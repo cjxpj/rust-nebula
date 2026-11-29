@@ -387,7 +387,9 @@ mod tests {
         let f = File::open(&a).unwrap();
         let mut z = zip::ZipArchive::new(f).unwrap();
         let names: Vec<String> = (0..z.len())
-            .map(|i| z.by_index(i).unwrap().name().to_string())
+            .map(|i| {
+                String::from_utf8_lossy(z.by_index(i).unwrap().name_raw()).into_owned()
+            })
             .collect();
         assert_eq!(
             names,
@@ -428,7 +430,9 @@ mod tests {
         let f = File::open(&r.path).unwrap();
         let mut z = zip::ZipArchive::new(f).unwrap();
         let names: Vec<String> = (0..z.len())
-            .map(|i| z.by_index(i).unwrap().name().to_string())
+            .map(|i| {
+                String::from_utf8_lossy(z.by_index(i).unwrap().name_raw()).into_owned()
+            })
             .collect();
         assert!(names.iter().any(|n| n == SIGNATURE_FILE), "{names:?}");
         let _ = fs::remove_dir_all(&base);

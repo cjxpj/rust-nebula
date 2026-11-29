@@ -35,10 +35,16 @@ pub fn unzip(zip_path: &str, dir: &str) -> Result<usize, String> {
     for i in 0..zf.len() {
         let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
         let Some(rel) = entry.enclosed_name() else {
-            return Err(format!("压缩包包含非法路径：{}", entry.name()));
+            return Err(format!(
+                "压缩包包含非法路径：{}",
+                String::from_utf8_lossy(entry.name_raw())
+            ));
         };
         if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
-            return Err(format!("压缩包包含符号链接条目：{}", entry.name()));
+            return Err(format!(
+                "压缩包包含符号链接条目：{}",
+                String::from_utf8_lossy(entry.name_raw())
+            ));
         }
         let target = Path::new(dir).join(rel);
         if entry.is_dir() {
@@ -54,7 +60,10 @@ pub fn unzip(zip_path: &str, dir: &str) -> Result<usize, String> {
         drop(out);
         if copied > MAX_ENTRY_BYTES {
             let _ = std::fs::remove_file(&target);
-            return Err(format!("条目解压后体积超出限制：{}", entry.name()));
+            return Err(format!(
+                "条目解压后体积超出限制：{}",
+                String::from_utf8_lossy(entry.name_raw())
+            ));
         }
         total = total.saturating_add(copied);
         if total > MAX_BYTES {
@@ -102,19 +111,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 越权条目（../ / 绝对路径）必须被拒绝，且不得写到目标目录之外。
+    /// 越权条目（`..` 必须拒绝；绝对路径由 zip 库改写为相对路径）不得写到目标目录之外。
     #[test]
     fn unzip_rejects_path_traversal() {
         let dir = temp_dir("trav");
-        for name in ["../evil.txt", "/evil_abs.txt"] {
-            let zip_path = dir.join("evil.zip");
-            let bytes = zip_files(&[(name.to_string(), b"x".to_vec())]).unwrap();
-            std::fs::write(&zip_path, &bytes).unwrap();
-            let out = dir.join("out");
-            let r = unzip(zip_path.to_str().unwrap(), out.to_str().unwrap());
-            assert!(r.is_err(), "越权条目应被拒绝：{name}");
-            assert!(!dir.join("evil.txt").exists(), "不得写到上级目录：{name}");
-        }
+        let zip_path = dir.join("evil.zip");
+        let out = dir.join("out");
+
+        let bytes = zip_files(&[("../evil.txt".to_string(), b"x".to_vec())]).unwrap();
+        std::fs::write(&zip_path, &bytes).unwrap();
+        assert!(
+            unzip(zip_path.to_str().unwrap(), out.to_str().unwrap()).is_err(),
+            "含 .. 的条目应被拒绝"
+        );
+        assert!(!dir.join("evil.txt").exists(), "不得写到上级目录");
+
+        // zip 9 会把绝对路径条目改写为相对路径：允许解出，但必须落在目标目录内。
+        let bytes = zip_files(&[("/evil_abs.txt".to_string(), b"x".to_vec())]).unwrap();
+        std::fs::write(&zip_path, &bytes).unwrap();
+        let _ = unzip(zip_path.to_str().unwrap(), out.to_str().unwrap());
+        assert!(!dir.join("evil_abs.txt").exists(), "不得写到上级目录");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

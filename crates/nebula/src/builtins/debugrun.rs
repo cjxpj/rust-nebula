@@ -25,6 +25,8 @@ const DOC_DENY_STEMS: &[&str] = &[
     "上传",
     "邮件",
     "数据库",
+    "mongodb",
+    "MongoDB",
     "SQL",
     "终端",
     "Shell",
@@ -107,7 +109,11 @@ pub fn register() {
             return Ok(Value::Str(body.to_string()));
         }
 
-        // 空路径时给一个默认的虚拟源码身份；内联模式不落盘，只用于导入解析。
+        // 空路径只允许出现在内联模式：此时它只是虚拟源码身份，不读磁盘。
+        // 非内联模式必须给出真实路径，避免空路径悄悄落到默认文件上被执行。
+        if path.is_empty() && !inline_mode {
+            return Err(EngineError::new("词库路径不能为空"));
+        }
         let rel = if path.is_empty() {
             "private/doc_example.n"
         } else {
@@ -263,7 +269,7 @@ fn run_plain_text(path: &str, content: &str, timeout_ms: u64) -> String {
     crate::runner::dic_run_timeout(&dic, SYNTH_TRIGGER, timeout_ms).output
 }
 
-/// 解析数据目录下的相对路径，拒绝绝对路径与 `..`。
+/// 解析数据目录下的相对路径，拒绝绝对路径、`..`、非 `.n` / `.wn` 文件与指向目录外的符号链接。
 pub(crate) fn resolve_rel(rel: &str) -> Result<PathBuf, String> {
     let rel = rel.trim();
     if rel.is_empty() {
@@ -281,7 +287,25 @@ pub(crate) fn resolve_rel(rel: &str) -> Result<PathBuf, String> {
             _ => {}
         }
     }
-    Ok(crate::layout::app_dir_path().join(p))
+    // 调试只针对词库文件：限定 .n / .wn，避免借调试执行读取数据目录里的其它文件。
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    if !matches!(ext.as_deref(), Some("n") | Some("wn")) {
+        return Err("调试执行只支持 .n / .wn 词库".to_string());
+    }
+    let base = crate::layout::app_dir_path();
+    // 词法检查拦不住符号链接：解析链接后必须仍落在数据目录内，避免调试执行读到目录外的文件。
+    let base_real = crate::sandbox::normalize_path(&base);
+    let target_real = crate::sandbox::normalize_path(&base.join(p));
+    if !crate::sandbox::path_prefix_match(
+        &crate::sandbox::path_key(&target_real),
+        &crate::sandbox::path_key(&base_real),
+    ) {
+        return Err("词库路径不合法".to_string());
+    }
+    Ok(base.join(p))
 }
 
 /// 把错误级编译诊断拼成多行文本：带诊断码、文件与行列位置，便于直接定位。

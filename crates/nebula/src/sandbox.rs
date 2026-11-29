@@ -698,6 +698,8 @@ pub(crate) const NET_FUNCS: &[(&str, usize)] = &[
     ("DNS解析", 1),
     ("下载文件", 1),
     ("创建mysql", 3),
+    // MongoDB：连接地址是 URI，第 1 参按网络地址校验。
+    ("创建mongodb", 1),
     // 腾讯接口 的第 3 参是 host，.调用 时按该 host 发起 HTTPS 请求。
     ("腾讯接口", 3),
 ];
@@ -717,10 +719,10 @@ pub(crate) fn url_host_port(raw: &str) -> Option<(String, u16)> {
         return None;
     }
     let authority = authority.rsplit('@').next().unwrap_or(authority);
-    let default_port = if scheme.eq_ignore_ascii_case("https") {
-        443
-    } else {
-        80
+    let default_port = match scheme.to_ascii_lowercase().as_str() {
+        "https" | "wss" => 443,
+        "mongodb" | "mongodb+srv" => 27017,
+        _ => 80,
     };
     if authority.starts_with('[') {
         if let Some(end) = authority.find(']') {
@@ -745,6 +747,22 @@ pub(crate) fn url_host_port(raw: &str) -> Option<(String, u16)> {
 /// SQLite 内存数据库标记（不是文件路径）。
 pub(crate) fn is_memory_database_path(raw: &str) -> bool {
     raw.eq_ignore_ascii_case(":内存:") || raw.eq_ignore_ascii_case(":memory:")
+}
+
+/// MongoDB 打开函数的连接地址：`创建mongodb 地址` 或 `打开数据库 "mongodb" 地址`。
+///
+/// 返回 Some 表示这个调用应按网络地址（URI）校验，而不是按文件路径。
+pub(crate) fn mongo_open_uri(name: &str, inputs: &crate::inputs::Args) -> Option<String> {
+    if name == "创建mongodb" {
+        return Some(inputs.string(1));
+    }
+    if name == "打开数据库" {
+        let kind = inputs.string(1).trim().to_ascii_lowercase();
+        if kind == "mongodb" || kind == "mongo" {
+            return Some(inputs.string(2));
+        }
+    }
+    None
 }
 
 /// 供原生类方法使用的路径守卫：原生类方法不经过函数名分发表，必须显式调用。
@@ -1115,21 +1133,37 @@ pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
     let Some((path_idxs, net_idx)) = GUARD_INDEX.get(name) else {
         return Ok(());
     };
-    for &i in path_idxs.iter() {
-        let raw = inputs.string(i);
-        let raw = raw.trim();
-        if raw.is_empty() {
-            continue;
-        }
-        // SQLite 的内存数据库不是文件路径，不能按路径白名单拦截。
-        if matches!(name, "打开sqlite" | "打开数据库") && is_memory_database_path(raw) {
-            continue;
-        }
-        if !check_path(Path::new(raw)) {
-            return Err(EngineError::new(format!("沙箱模式禁止访问路径：{}", raw)));
+    let mongo_uri = mongo_open_uri(name, inputs);
+    // MongoDB 的「路径」参数实际是 URI，交给下面的网络校验。
+    if mongo_uri.is_none() {
+        for &i in path_idxs.iter() {
+            let raw = inputs.string(i);
+            let raw = raw.trim();
+            if raw.is_empty() {
+                continue;
+            }
+            // SQLite 的内存数据库不是文件路径，不能按路径白名单拦截。
+            if matches!(name, "打开sqlite" | "打开数据库") && is_memory_database_path(raw) {
+                continue;
+            }
+            if !check_path(Path::new(raw)) {
+                return Err(EngineError::new(format!("沙箱模式禁止访问路径：{}", raw)));
+            }
         }
     }
-    if let Some(i) = net_idx {
+    if let Some(raw) = mongo_uri.as_deref() {
+        let raw = raw.trim();
+        if !raw.is_empty() {
+            if let Some((host, port)) = url_host_port(raw) {
+                if !check_net(&host, port) {
+                    return Err(EngineError::new(format!(
+                        "沙箱模式禁止访问网络地址：{}",
+                        host
+                    )));
+                }
+            }
+        }
+    } else if let Some(i) = net_idx {
         let raw = inputs.string(*i);
         if let Some((host, port)) = url_host_port(&raw) {
             if !check_net(&host, port) {

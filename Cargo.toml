@@ -8,12 +8,12 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.2"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 # 各 crate 继承 `license.workspace = true`，
 # 仓库根与各 crate 目录都带一份 MIT LICENSE 全文，`cargo package` 直接可用。
-rust-version = "1.75"
+rust-version = "1.89"
 
 [workspace.dependencies]
 nebula = { path = "crates/nebula" }
@@ -40,6 +40,11 @@ flate2 = "1"
 zstd = "0.13"
 quick-xml = "0.42"
 toml = "0.8"
+
+# 上游 figlet-rs 1.0.0 固定 zip 0.6（间接引入有告警的 zip 0.6.6）；
+# 用本地 fork 只升级 zip 依赖，源码与许可证见 vendor/figlet-rs。
+[patch.crates-io]
+figlet-rs = { path = "vendor/figlet-rs" }
 
 # 关闭增量编译：本机（Windows 文件锁 / 安全软件）下 rustc 写增量缓存会失败，
 # 报 `error copying object file ... metadata.rmeta ... os error 32`；缓存写入不完整后，

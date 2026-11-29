@@ -8,12 +8,12 @@ use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce as ChaChaNonce};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use num_bigint::BigInt;
-use rand::RngCore;
+use rand::{CryptoRng, RngCore};
 use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey};
 use rsa::pkcs8::{
     DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey, LineEnding,
 };
-use rsa::{Pkcs1v15Encrypt, RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey};
 use sha2::{Digest, Sha512};
 
 use crate::builtins::{err, reg};
@@ -348,6 +348,28 @@ fn parse_rsa_private_key(pem_str: &str) -> Result<RsaPrivateKey, String> {
     Err("私钥解析失败：不支持的私钥格式".to_string())
 }
 
+/// 把 rand 0.8 的 RNG 适配成 rsa 0.10 依赖的 rand_core 0.10 接口。
+struct Rng10<R>(R);
+
+impl<R: RngCore + CryptoRng> rsa::rand_core::TryRng for Rng10<R> {
+    type Error = rsa::rand_core::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        Ok(self.0.next_u32())
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        Ok(self.0.next_u64())
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        self.0.fill_bytes(dst);
+        Ok(())
+    }
+}
+
+impl<R: RngCore + CryptoRng> rsa::rand_core::TryCryptoRng for Rng10<R> {}
+
 fn rev32(b: &[u8; 32]) -> [u8; 32] {
     let mut r = [0u8; 32];
     for i in 0..32 {
@@ -546,7 +568,7 @@ pub fn register() {
         if !(1024..=4096).contains(&bits) {
             return Err(err("密钥位数必须在 1024~4096 之间"));
         }
-        let mut rng = rand::thread_rng();
+        let mut rng = Rng10(rand::thread_rng());
         let key = RsaPrivateKey::new(&mut rng, bits as usize)
             .map_err(|e| err(format!("生成RSA密钥失败: {}", e)))?;
         let private_pem = key
@@ -563,9 +585,8 @@ pub fn register() {
     });
     reg("RSA加密", 2, false, |d| {
         let pub_key = parse_rsa_public_key(&d.inputs.string(1)).map_err(err)?;
-        let mut rng = rand::thread_rng();
         let ct = pub_key
-            .encrypt(&mut rng, Pkcs1v15Encrypt, d.inputs.string(2).as_bytes())
+            .pkcs1v15_encrypt(d.inputs.string(2).as_bytes())
             .map_err(|e| err(format!("RSA加密失败: {}", e)))?;
         Ok(Value::Str(util::base64_encode(&ct)))
     });
@@ -574,7 +595,7 @@ pub fn register() {
         let ct =
             util::base64_decode(&d.inputs.string(2)).ok_or_else(|| err("密文base64解码失败"))?;
         let pt = priv_key
-            .decrypt(Pkcs1v15Encrypt, &ct)
+            .pkcs1v15_decrypt(&ct)
             .map_err(|e| err(format!("RSA解密失败: {}", e)))?;
         Ok(Value::Str(String::from_utf8_lossy(&pt).into_owned()))
     });

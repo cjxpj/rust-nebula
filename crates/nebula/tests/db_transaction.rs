@@ -243,3 +243,79 @@ $连接.关闭$
     assert!(out.contains("\"foreign_keys\":1"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn failed_commit_rolls_back_and_next_transaction_really_commits() {
+    let dir = temp_dir("failed_commit");
+    let db = dir.join("app.db");
+    let src = format!(
+        r#"[f]main
+连接:$打开数据库 "sqlite" "{}"$
+$连接.执行 "create table p(id integer primary key)"$
+$连接.执行 "create table c(pid integer references p(id) deferrable initially deferred)"$
+$连接.开始事务$
+$连接.执行 "insert into c(pid) values(1)"$
+try=错:
+    $连接.提交事务$
+结束
+失败:%错.信息%
+状态:$连接.事务状态$
+$连接.开始事务$
+$连接.执行 "insert into p(id) values(7)"$
+$连接.提交事务$
+$连接.关闭$
+=失败%失败%|状态%状态%"#,
+        dsl_path(&db)
+    );
+    let out = run(&src);
+    // 延迟外键在 COMMIT 时才发现，提交必须失败，且失败后不能把事务留给下一个人。
+    assert!(out.contains("状态false"), "提交失败后应回到自动提交：{out}");
+    assert!(!out.contains("状态true"), "{out}");
+
+    let check = format!(
+        r#"[f]main
+连接:$打开数据库 "sqlite" "{}"$
+父:$连接.查询 "select count(*) as rows_p from p"$
+子:$连接.查询 "select count(*) as rows_c from c"$
+=父%父%|子%子%"#,
+        dsl_path(&db)
+    );
+    let out = run(&check);
+    assert!(out.contains("\"rows_p\":1"), "后续事务必须真正提交：{out}");
+    assert!(out.contains("\"rows_c\":0"), "失败事务的写入必须回滚：{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn externally_begun_transaction_is_not_silently_nested() {
+    let dir = temp_dir("outer_tx");
+    let db = dir.join("app.db");
+    let src = format!(
+        r#"[f]main
+连接:$打开数据库 "sqlite" "{}"$
+$连接.执行 "create table t(x integer)"$
+$连接.执行 "BEGIN"$
+$连接.执行 "insert into t(x) values(1)"$
+$连接.开始事务$
+$连接.执行 "insert into t(x) values(2)"$
+$连接.提交事务$
+$连接.关闭$
+=完成"#,
+        dsl_path(&db)
+    );
+    let out = run(&src);
+    assert!(out.contains("完成"), "{out}");
+
+    let check = format!(
+        r#"[f]main
+连接:$打开数据库 "sqlite" "{}"$
+行:$连接.查询 "select count(*) as n from t"$
+=行%行%"#,
+        dsl_path(&db)
+    );
+    let out = run(&check);
+    // 外部 BEGIN 起的无主事务会被回滚，只有引擎「提交事务」提交的那一行留下；
+    // 旧实现会把它当嵌套保存点，返回成功但两行都在连接归还时被回滚。
+    assert!(out.contains("\"n\":1"), "引擎提交的数据必须落盘：{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

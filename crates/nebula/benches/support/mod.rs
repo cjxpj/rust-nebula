@@ -1,4 +1,10 @@
 //! 四个性能基准共用的极简计时驱动（T10）。
+//!
+//! `load` 子模块只有端到端压测（http_load / sqlite_concurrency）使用。
+
+#![allow(dead_code)]
+
+pub mod load;
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};

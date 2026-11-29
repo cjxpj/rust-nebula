@@ -624,6 +624,8 @@ fn check_unknown_struct_ref(lines: &[String], dic_path: &str, warnings: &mut Vec
 fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let mut i = 0usize;
     let mut in_comment = false;
+    // JSON / 结构块内部的 `$` 是数据（如 MongoDB 的 `$set`），不是调用，整块跳过。
+    let mut data_blocks: Vec<char> = Vec::new();
     while i < lines.len() {
         let t = lines[i].trim();
         if in_comment {
@@ -657,6 +659,25 @@ fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
             i = j + 1;
             continue;
         }
+        if let Some(&closer) = data_blocks.last() {
+            if t.len() == 1 && t.starts_with(closer) {
+                data_blocks.pop();
+            } else if let Some(c) = data_block_closer(t) {
+                data_blocks.push(c);
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(c) = data_block_closer(t) {
+            data_blocks.push(c);
+            i += 1;
+            continue;
+        }
+        // 单行 JSON / 结构字面量（`体:{"$set":…}`、`体:@{"$set":…}`）整行是数据。
+        if data_literal_value(t) {
+            i += 1;
+            continue;
+        }
         if let Some(pos) = unclosed_dollar_at(t) {
             warnings.push(BuildWarning::new(
                 crate::diagnostic::code::UNCLOSED_DOLLAR,
@@ -670,6 +691,36 @@ fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
         }
         i += 1;
     }
+}
+
+/// 多行数据块的闭合符：JSON 框 / 结构块 / 结构体数组块。
+fn data_block_closer(t: &str) -> Option<char> {
+    if let Some(kind) = crate::syntax::struct_block_open(t) {
+        return Some(kind.closer());
+    }
+    if let Some(a) = crate::syntax::lex_assign(t) {
+        if a.value.trim() == "[" {
+            return Some(']');
+        }
+    }
+    let head = t
+        .strip_prefix("返回 ")
+        .or_else(|| t.strip_prefix("return "))
+        .unwrap_or(t)
+        .trim_start();
+    (head == "@[").then_some(']')
+}
+
+/// 赋值值以 JSON / 结构字面量开头：整行是数据，不参与 `$...$` 配对检查。
+fn data_literal_value(t: &str) -> bool {
+    let Some(a) = crate::syntax::lex_assign(t) else {
+        return false;
+    };
+    let v = a.value.trim_start();
+    v.starts_with('{')
+        || v.starts_with('[')
+        || v.starts_with("@{")
+        || v.starts_with("@[")
 }
 
 /// 报错：函数框默认参数写法 `变量:[函数=默认参数]` 已移除，统一写 `变量:[函数]`。
@@ -4222,7 +4273,9 @@ fn build_dic_opts(
 
     warn_text_box_json(lines, dic_path, &mut warnings);
 
-    check_unclosed_dollar(lines, dic_path, &mut warnings);
+    // `$...$` 配对检查用原始行：块展开会把结构块子行改写成 `变量.键:值`，
+    // 其中的 `$set` 之类 JSON 键会被误当成未闭合调用。
+    check_unclosed_dollar(&raw_lines, dic_path, &mut warnings);
 
     check_import_outside_header(lines, dic_path, &mut warnings);
 
@@ -5720,6 +5773,32 @@ $不存在 1$
         assert_eq!(hits.len(), 1, "只应报告 不存在：{:?}", hits);
         assert!(hits[0].text.contains("不存在"), "{}", hits[0].text);
         assert!(!has_code(&w, crate::diagnostic::code::UNCLOSED_DOLLAR));
+    }
+
+    /// 数据块 / 数据字面量里的 `$` 是 JSON 键（如 MongoDB 的 `$set`），不当成未闭合调用。
+    #[test]
+    fn unclosed_dollar_ignores_json_data() {
+        let src = r#"[f]main
+体:@{
+$set:{"年龄":19}
+}
+体2:{
+"$set":{"年龄":19}
+}
+体3:{"$set":{"年龄":19}}
+体4::{"$set":{"$inc":1}}
+"#;
+        let w = build(src);
+        assert!(
+            !has_code(&w, crate::diagnostic::code::UNCLOSED_DOLLAR),
+            "{:?}",
+            w.iter()
+                .map(|x| (x.line, &x.code, &x.text))
+                .collect::<Vec<_>>()
+        );
+        // 真正的漏结尾 $ 仍然要报。
+        let bad = build("[f]main\n$世界.提示 %玩家名% \"坏\"\n");
+        assert!(has_code(&bad, crate::diagnostic::code::UNCLOSED_DOLLAR));
     }
 
     /// $系统变量$ / 继承场景无法静态枚举变量来源：整体放行，避免误报。

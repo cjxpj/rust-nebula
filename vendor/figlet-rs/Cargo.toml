@@ -1,0 +1,32 @@
+# Vendored fork of figlet-rs 1.0.0.
+#
+# 上游 1.0.0 固定 zip 0.6，会引入已披露 extract / AES / StreamReader 问题的
+# zip 0.6.6；这里只把依赖升到 zip 9，其余源码保持不变（本项目只使用内置字体，
+# 不调用 extract，但升级后可消除依赖告警）。
+# 许可证见同目录 LICENSE-APACHE 与 COPYRIGHT。
+[package]
+name = "figlet-rs"
+version = "1.0.0"
+authors = ["yuanbohan <yuanbo.han@gmail.com>"]
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.89"
+readme = "README.md"
+homepage = "https://github.com/yuanbohan/rs-figlet"
+repository = "https://github.com/yuanbohan/rs-figlet"
+description = """
+Rust implementation of FIGlet to create ascii art
+"""
+keywords = ["figlet", "ascii"]
+include = [
+    "Cargo.toml",
+    "README.md",
+    "LICENSE-APACHE",
+    "COPYRIGHT",
+    "src/**",
+    "resources/*.flf",
+    "resources/*.tlf",
+]
+
+[dependencies]
+zip = { version = "9", default-features = false, features = ["deflate"] }

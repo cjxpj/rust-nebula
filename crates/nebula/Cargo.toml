@@ -22,8 +22,9 @@ crate-type = ["rlib", "cdylib"]
 default = []
 # Cranelift JIT：桌面宿主启用；wasm / 移动端 SDK 保持纯解释执行（不启用该特性）。
 #
-# MSRV 说明：workspace 的 `rust-version = "1.75"` 只覆盖**不启用 `jit`** 的构建
-# （wasm / iOS / 纯解释器）。Cranelift 0.136 自身要求更新的工具链（约 1.96），
+# MSRV 说明：workspace 的 `rust-version = "1.89"` 覆盖**不启用 `jit`** 的构建
+# （wasm / iOS / 纯解释器）；安全修复后的 zip 9 / rusqlite 0.43 等依赖已要求 1.89。
+# Cranelift 0.136 自身要求更新的工具链（约 1.96），
 # 因此 `--features jit` 的构建请用 1.96+（CI / 发布脚本按特性区分工具链）。
 jit = [
     "dep:cranelift-codegen",
@@ -60,15 +61,15 @@ toml.workspace = true
 
 # 内置函数所需
 flate2.workspace = true
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 aes = "0.8"
 cbc = "0.1"
 cfb-mode = "0.8"
 ctr = "0.9"
 aes-gcm = "0.10"
-rsa = "0.9"
-ed25519-dalek = "2"
-x25519-dalek = "2"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+ed25519-dalek = "3"
+x25519-dalek = "3"
 hmac = "0.12"
 sha1 = "0.10"
 uuid = { version = "1", features = ["v4"] }
@@ -83,7 +84,8 @@ rand_chacha = "0.3"
 chacha20poly1305 = "0.10"
 hkdf = "0.12"
 pinyin = "0.10"
-# FIGlet 炫酷文字渲染
+# FIGlet 炫酷文字渲染（上游 1.0.0 固定 zip 0.6；根 Cargo.toml 用 [patch.crates-io]
+# 指向 vendor/figlet-rs，只把 zip 升到 9）
 figlet-rs = "1"
 
 # 画布文本渲染
@@ -116,8 +118,11 @@ bytes = "1"
 # HTTP 客户端（内置函数 `net` / 下载文件 / 网络图片）
 ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 # SQLite（全局数据库 + `db` 内置函数）与 MySQL
-rusqlite = { version = "0.32", features = ["bundled"] }
-mysql = { version = "25", default-features = false, features = ["minimal", "native-tls"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+mysql = { version = "28", default-features = false, features = ["minimal", "native-tls"] }
+# MongoDB（`创建mongodb` / `打开数据库 "mongodb"`）：同步 API 内部自带 tokio 运行时，
+# 内置函数保持同步；TLS 用纯 Rust 的 rustls，与项目其它网络能力一致。
+mongodb = { version = "3.2", default-features = false, features = ["sync", "rustls-tls", "dns-resolver", "compat-3-0-0"] }
 # 原生扩展加载（`.dll`/`.so`）
 libloading = "0.8"
 # HTML 解析 / 文本提取
@@ -125,7 +130,7 @@ html5ever = "0.39"
 markup5ever_rcdom = "0.39"
 # DNS 记录解析（内置函数 `解析域名` / `域名解析` / `DNS解析`）：同步 Resolver 读系统 DNS 配置，
 # 解析 LookupIP/CNAME/MX/NS/TXT/SRV/Addr。
-hickory-resolver = "0.24"
+hickory-resolver = "0.26"
 # Markdown 转 HTML
 comrak = "0.56"
 # 通用套接字原语（词库实现二进制协议）：TLS 客户端 + PEM CA 解析。
@@ -208,4 +213,14 @@ harness = false
 
 [[bench]]
 name = "static"
+harness = false
+
+# 端到端压测（非微基准）：HTTP 吞吐 / 延迟分位 / 重启恢复，SQLite 并发写与一致性校验。
+# 结果写 `--json` 指定文件（默认只打印），便于复现与横向对比。
+[[bench]]
+name = "http_load"
+harness = false
+
+[[bench]]
+name = "sqlite_concurrency"
 harness = false

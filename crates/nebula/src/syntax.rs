@@ -974,7 +974,18 @@ fn is_tx_header(line: &str) -> bool {
 }
 
 /// 取 `回滚 变量:` / `回滚>变量` 里的错误变量名；缺少变量名时返回 None。
+///
+/// 归一化后的块头是 `\u{1}回滚变量`（没有空格和冒号），源码原文则是
+/// `回滚 变量:` / `回滚>变量`，两种形式都要能取到变量名；原文仍要求冒号，
+/// 避免把以「回滚 」开头的普通输出行误判成块头。
 pub(crate) fn tx_rollback_var(line: &str) -> Option<&str> {
+    if let Some(rest) = line.strip_prefix(TX_ROLLBACK_OPEN) {
+        let name = rest.trim();
+        if name.is_empty() || name.chars().any(char::is_whitespace) {
+            return None;
+        }
+        return Some(name);
+    }
     let rest = line.strip_prefix("回滚")?;
     let name = if let Some(r) = rest.strip_prefix('>') {
         r.trim()

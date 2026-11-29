@@ -36,4 +36,4 @@ $连接.关闭$                                   // "true"
 
 `$连接.查询$` 返回「列表的映射」，`$连接.执行$` 返回 `{"影响行数": 整数, "最后插入ID": 整数}`；SQL 出错抛出类型为 `数据库` 的错误，可用 `try` 捕获。
 
-参数绑定、事务块与错误分类和 SQLite 相同，见 [SQLite](SQLite.md)；MySQL 可用全限定表名 `app.user`，`$打开数据库$` 与连接对象的 `迁移` 方法只支持 SQLite。
+参数绑定、事务块与错误分类和 SQLite 相同，见 [SQLite](SQLite.md)；MySQL 可用全限定表名 `app.user`。`$打开数据库$` 只用于 SQLite / [MongoDB](MongoDB.md)，连接对象的 `迁移` 方法只支持 SQLite。

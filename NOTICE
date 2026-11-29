@@ -43,6 +43,7 @@ Principal direct dependencies and their licenses (per the respective projects):
   quick-xml        MIT
   toml             MIT OR Apache-2.0
   cranelift-*      Apache-2.0 WITH LLVM-exception
+  figlet-rs        Apache-2.0 (vendored fork in vendor/figlet-rs; zip 9 upgrade)
 
 The Visual Studio Code extension in the vscode-nebula directory is distributed
 under the same license. Its npm dependencies, including vscode-languageclient,

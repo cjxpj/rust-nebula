@@ -43,10 +43,10 @@ path = "src/bin/np.rs"
 nebula = { workspace = true }
 # pkg：签名（Ed25519）、哈希与下载。
 base64.workspace = true
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 rand.workspace = true
 sha2.workspace = true
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 ureq = { version = "2", default-features = false, features = ["tls"] }
 # nebula-cli：JSON 输出与 --filter 正则。
 serde.workspace = true

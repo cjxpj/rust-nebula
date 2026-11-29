@@ -28,6 +28,9 @@ use crate::value::{ErrorValue, Val, Value};
 /// 事务期间所有语句固定使用这一条连接，不会从池里另取。
 pub(crate) struct SqliteSession {
     conn: SqliteConn,
+    /// 引擎当前是否持有一个最外层事务；用于区分「引擎自己的事务」与外部 SQL 直接
+    /// `BEGIN` / 提交失败后残留的无主事务（后者必须清理掉，不能当嵌套保存点）。
+    tx_active: bool,
     /// 引擎自动保存点序号（嵌套事务用）。
     savepoint_seq: u64,
     /// 嵌套事务对应的保存点栈；空表示只有最外层 BEGIN。
@@ -44,6 +47,7 @@ impl SqliteSession {
     fn pooled(conn: PooledConn) -> SqliteSession {
         SqliteSession {
             conn: SqliteConn::Pooled(conn),
+            tx_active: false,
             savepoint_seq: 0,
             tx_stack: Vec::new(),
         }
@@ -52,6 +56,7 @@ impl SqliteSession {
     fn direct(conn: Connection) -> SqliteSession {
         SqliteSession {
             conn: SqliteConn::Direct(conn),
+            tx_active: false,
             savepoint_seq: 0,
             tx_stack: Vec::new(),
         }
@@ -70,7 +75,27 @@ impl SqliteSession {
     }
 
     /// 开始事务；已在事务中时改用保存点实现嵌套（不报错、不换连接）。
+    ///
+    /// 连接在事务中、但引擎没有标记自己持有最外层事务时，说明这条事务没有归属（上一次
+    /// 最外层 COMMIT/ROLLBACK 报错后残留，或脚本用 `$执行 "BEGIN"$` 直接开启）。先回滚掉它：
+    /// 否则后续「提交事务」只会 `RELEASE SAVEPOINT` 并返回成功，数据留在无主事务里，
+    /// 连接归还时被整体回滚，表现为「提交成功但写入丢失」。
     fn begin(&mut self) -> Result<()> {
+        if !self.conn().is_autocommit() && !self.tx_active {
+            {
+                let conn = self.conn();
+                conn.execute_batch("ROLLBACK")
+                    .map_err(|e| database_error(format!("清理残留事务失败：{e}")))?;
+            }
+            self.savepoint_seq = 0;
+            self.tx_stack.clear();
+            crate::logger::log(
+                crate::logger::Level::Debug,
+                "db",
+                "检测到未归属的事务，已回滚后重新开始",
+                &[],
+            );
+        }
         if self.conn().is_autocommit() {
             {
                 let conn = self.conn();
@@ -79,6 +104,7 @@ impl SqliteSession {
             }
             self.tx_stack.clear();
             self.savepoint_seq = 0;
+            self.tx_active = true;
             return Ok(());
         }
         self.savepoint_seq += 1;
@@ -93,40 +119,75 @@ impl SqliteSession {
     }
 
     /// 提交事务：嵌套层释放保存点，最外层提交。
+    ///
+    /// 提交失败时事务在 SQLite 里可能仍然开着，这里必须就地回滚并返回错误：把残留事务
+    /// 留给下一次「开始事务」，它会退化成保存点，让后续提交变成「返回成功但没落盘」。
     fn commit(&mut self) -> Result<()> {
         if self.conn().is_autocommit() {
             self.tx_stack.clear();
+            self.tx_active = false;
             return Err(database_error("没有活动事务"));
         }
         if let Some(name) = self.tx_stack.pop() {
             let conn = self.conn();
-            conn.execute_batch(&format!("RELEASE SAVEPOINT {name}"))
-                .map_err(|e| database_error(format!("提交事务失败：{e}")))?;
+            if let Err(e) = conn.execute_batch(&format!("RELEASE SAVEPOINT {name}")) {
+                // 释放失败后保存点栈已不可信，清空；残留事务由下一次 begin 清理。
+                self.tx_stack.clear();
+                self.tx_active = false;
+                return Err(database_error(format!("提交事务失败：{e}")));
+            }
             return Ok(());
         }
         let conn = self.conn();
-        conn.execute_batch("COMMIT")
-            .map_err(|e| database_error(format!("提交事务失败：{e}")))?;
-        Ok(())
+        match conn.execute_batch("COMMIT") {
+            Ok(()) => {
+                if !conn.is_autocommit() {
+                    // 驱动返回成功但事务没结束：回滚并报错，绝不把未落盘当成功。
+                    let _ = conn.execute_batch("ROLLBACK");
+                    self.tx_stack.clear();
+                    self.tx_active = false;
+                    return Err(database_error("提交事务失败：连接仍处于事务中，已回滚"));
+                }
+                self.tx_active = false;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                self.tx_stack.clear();
+                self.tx_active = false;
+                Err(database_error(format!("提交事务失败：{e}")))
+            }
+        }
     }
 
     /// 回滚事务：嵌套层回滚到保存点后释放，最外层整体回滚。
     fn rollback(&mut self) -> Result<()> {
         if self.conn().is_autocommit() {
             self.tx_stack.clear();
+            self.tx_active = false;
             return Err(database_error("没有活动事务"));
         }
         if let Some(name) = self.tx_stack.pop() {
             let conn = self.conn();
-            conn.execute_batch(&format!("ROLLBACK TO SAVEPOINT {name}"))
-                .map_err(|e| database_error(format!("回滚事务失败：{e}")))?;
-            conn.execute_batch(&format!("RELEASE SAVEPOINT {name}"))
-                .map_err(|e| database_error(format!("回滚事务失败：{e}")))?;
+            if let Err(e) = conn.execute_batch(&format!("ROLLBACK TO SAVEPOINT {name}")) {
+                self.tx_stack.clear();
+                self.tx_active = false;
+                return Err(database_error(format!("回滚事务失败：{e}")));
+            }
+            if let Err(e) = conn.execute_batch(&format!("RELEASE SAVEPOINT {name}")) {
+                self.tx_stack.clear();
+                self.tx_active = false;
+                return Err(database_error(format!("回滚事务失败：{e}")));
+            }
             return Ok(());
         }
         let conn = self.conn();
-        conn.execute_batch("ROLLBACK")
-            .map_err(|e| database_error(format!("回滚事务失败：{e}")))?;
+        if let Err(e) = conn.execute_batch("ROLLBACK") {
+            self.tx_stack.clear();
+            self.tx_active = false;
+            return Err(database_error(format!("回滚事务失败：{e}")));
+        }
+        self.tx_active = false;
         Ok(())
     }
 }
@@ -1131,7 +1192,7 @@ fn run_query(
     max_rows: usize,
 ) -> rusqlite::Result<(Vec<String>, Vec<Vec<serde_json::Value>>)> {
     let mut stmt = conn.prepare(sql)?;
-    let columns: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+    let columns: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
     let col_count = columns.len();
     let mut rows = stmt.query([])?;
     let mut out: Vec<Vec<serde_json::Value>> = Vec::new();
@@ -1433,7 +1494,7 @@ fn sqlite_method_query(d: &mut DicInputs, id: i64) -> Result<Value> {
         if stmt.column_count() == 0 {
             return Err(database_error("查询语句没有返回列"));
         }
-        let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+        let cols: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
         let mut rows = stmt
             .query(params_from_iter(vals.iter().map(sql_value)))
             .map_err(|e| sqlite_stmt_error("查询失败", &e))?;
@@ -2558,9 +2619,11 @@ pub fn register() {
         let fail = d.inputs.string_default(3, "打开失败");
         if kind.is_empty() || kind == "sqlite" {
             open_sqlite_value(d, &raw, &fail)
+        } else if kind == "mongodb" || kind == "mongo" {
+            super::mongo::open(&raw, "", &fail)
         } else {
             Err(database_error(format!(
-                "不支持的数据库类型：{kind}（当前支持 sqlite）"
+                "不支持的数据库类型：{kind}（当前支持 sqlite、mongodb）"
             )))
         }
     });

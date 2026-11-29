@@ -508,12 +508,14 @@ fn net_resource(cap: Cap, func: &str, raw: &str) -> String {
     }
     let scheme = target.scheme.clone().unwrap_or_else(|| match func {
         "创建mysql" => "mysql".to_string(),
+        "创建mongodb" | "打开数据库" => "mongodb".to_string(),
         "腾讯接口" => "https".to_string(),
         _ => "http".to_string(),
     });
     let port = target.port.unwrap_or(match scheme.as_str() {
         "https" | "wss" => 443,
         "mysql" => 3306,
+        "mongodb" | "mongodb+srv" => 27017,
         _ => 80,
     });
     format!("{scheme}://{}:{port}", target.host)
@@ -928,32 +930,47 @@ pub fn guard_builtin(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
         return Ok(());
     }
     let mut mapped = false;
+    // MongoDB 的连接参数是 URI：`打开数据库 "mongodb" URI` 不按文件路径校验。
+    let mongo_uri = crate::sandbox::mongo_open_uri(name, inputs);
     if let Some(rule) = crate::sandbox::PATH_FUNCS
         .iter()
         .find(|rule| rule.0 == name)
     {
         mapped = true;
-        let cap = builtin_path_cap(name);
-        for &i in rule.1.iter() {
-            let raw = inputs.string(i);
-            let raw = raw.trim();
-            if raw.is_empty() {
-                continue;
+        if mongo_uri.is_none() {
+            let cap = builtin_path_cap(name);
+            for &i in rule.1.iter() {
+                let raw = inputs.string(i);
+                let raw = raw.trim();
+                if raw.is_empty() {
+                    continue;
+                }
+                if matches!(name, "打开sqlite" | "打开数据库")
+                    && crate::sandbox::is_memory_database_path(raw)
+                {
+                    continue;
+                }
+                check(cap, raw, name)?;
             }
-            if matches!(name, "打开sqlite" | "打开数据库")
-                && crate::sandbox::is_memory_database_path(raw)
-            {
-                continue;
-            }
-            check(cap, raw, name)?;
         }
     }
+    let mut net_mapped = false;
     if let Some(rule) = crate::sandbox::NET_FUNCS.iter().find(|rule| rule.0 == name) {
         mapped = true;
+        net_mapped = true;
         let raw = inputs.string(rule.1);
         let raw = raw.trim();
         if !raw.is_empty() {
             check(Cap::NetOut, &net_resource(Cap::NetOut, name, raw), name)?;
+        }
+    }
+    if !net_mapped {
+        if let Some(raw) = mongo_uri.as_deref() {
+            let raw = raw.trim();
+            if !raw.is_empty() {
+                mapped = true;
+                check(Cap::NetOut, &net_resource(Cap::NetOut, name, raw), name)?;
+            }
         }
     }
     if crate::sandbox::PROCESS_EXEC.contains(&name) {

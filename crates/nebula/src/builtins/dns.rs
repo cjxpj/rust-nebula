@@ -1,9 +1,10 @@
 use std::net::IpAddr;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use hickory_resolver::proto::rr::rdata::TXT;
 use hickory_resolver::proto::rr::{RData, RecordType};
-use hickory_resolver::Resolver;
+use hickory_resolver::TokioResolver;
 
 use crate::error::Result;
 use crate::inputs::DicInputs;
@@ -11,16 +12,33 @@ use crate::value::Value;
 
 use super::reg;
 
+/// DNS 查询等待上限：hickory 自身有单次查询超时，这里再兜底，避免进程被卡死。
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub fn register() {
     reg("解析域名", 2, false, dns_resolve);
     reg("域名解析", 2, false, dns_resolve);
     reg("DNS解析", 2, false, dns_resolve);
 }
 
-/// 进程级同步解析器（构造时读取系统 DNS 配置）。初始化失败时退化为「始终返回 []」。
-fn resolver() -> Option<&'static Resolver> {
-    static R: OnceLock<Option<Resolver>> = OnceLock::new();
-    R.get_or_init(|| Resolver::from_system_conf().ok()).as_ref()
+/// 进程级专用 tokio 运行时：hickory 0.26 只提供 async 接口，内置函数是同步的，
+/// 用独立运行时执行查询，避免与宿主运行时嵌套 block_on。
+fn runtime() -> &'static tokio::runtime::Runtime {
+    static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("创建 DNS 运行时失败")
+    })
+}
+
+/// 进程级解析器（构造时读取系统 DNS 配置）。初始化失败时退化为「始终返回 []」。
+fn resolver() -> Option<&'static TokioResolver> {
+    static R: OnceLock<Option<TokioResolver>> = OnceLock::new();
+    R.get_or_init(|| TokioResolver::builder_tokio().ok()?.build().ok())
+        .as_ref()
 }
 
 fn dns_resolve(d: &mut DicInputs) -> Result<Value> {
@@ -32,81 +50,118 @@ fn dns_resolve(d: &mut DicInputs) -> Result<Value> {
     if typ.is_empty() {
         typ = "A".to_string();
     }
-    let Some(resolver) = resolver() else {
-        return Ok(empty());
-    };
 
-    let out: Vec<String> = match typ.as_str() {
-        "A" | "IPV4" => resolver
-            .ipv4_lookup(name.as_str())
+    // 查询放到专用运行时里执行，调用线程用通道等待并带超时。
+    let (tx, rx) = std::sync::mpsc::channel();
+    runtime().spawn(async move {
+        let _ = tx.send(lookup(&name, &typ).await);
+    });
+    let out = rx
+        .recv_timeout(LOOKUP_TIMEOUT)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    Ok(json_of(out))
+}
+
+async fn lookup(name: &str, typ: &str) -> Option<Vec<String>> {
+    let resolver = resolver()?;
+    Some(match typ {
+        "A" | "IPV4" => answers(resolver, name, RecordType::A)
+            .await
+            .into_iter()
+            .filter_map(|rdata| match rdata {
+                RData::A(ip) => Some(ip.0.to_string()),
+                _ => None,
+            })
+            .collect(),
+        "AAAA" | "IPV6" => answers(resolver, name, RecordType::AAAA)
+            .await
+            .into_iter()
+            .filter_map(|rdata| match rdata {
+                RData::AAAA(ip) => Some(ip.0.to_string()),
+                _ => None,
+            })
+            .collect(),
+        "IP" => resolver
+            .lookup_ip(name)
+            .await
             .map(|l| l.iter().map(|ip| ip.to_string()).collect())
             .unwrap_or_default(),
-        "AAAA" | "IPV6" => resolver
-            .ipv6_lookup(name.as_str())
-            .map(|l| l.iter().map(|ip| ip.to_string()).collect())
-            .unwrap_or_default(),
-        "IP" => {
-            let mut out: Vec<String> = resolver
-                .ipv4_lookup(name.as_str())
-                .map(|l| l.iter().map(|ip| ip.to_string()).collect())
-                .unwrap_or_default();
-            if let Ok(l) = resolver.ipv6_lookup(name.as_str()) {
-                out.extend(l.iter().map(|ip| ip.to_string()));
-            }
-            out
-        }
-        "CNAME" => resolver
-            .lookup(name.as_str(), RecordType::CNAME)
-            .map(|l| {
-                l.iter()
-                    .filter_map(|rdata| match rdata {
-                        RData::CNAME(v) => Some(trim_dot(&v.0.to_string())),
-                        _ => None,
-                    })
-                    .collect()
+        "CNAME" => answers(resolver, name, RecordType::CNAME)
+            .await
+            .into_iter()
+            .filter_map(|rdata| match rdata {
+                RData::CNAME(v) => Some(trim_dot(&v.0.to_string())),
+                _ => None,
             })
-            .unwrap_or_default(),
-        "MX" => resolver
-            .mx_lookup(name.as_str())
-            .map(|l| {
-                l.iter()
-                    .map(|mx| trim_dot(&mx.exchange().to_string()))
-                    .collect()
+            .collect(),
+        "MX" => answers(resolver, name, RecordType::MX)
+            .await
+            .into_iter()
+            .filter_map(|rdata| match rdata {
+                RData::MX(mx) => Some(trim_dot(&mx.exchange.to_string())),
+                _ => None,
             })
-            .unwrap_or_default(),
-        "NS" => resolver
-            .ns_lookup(name.as_str())
-            .map(|l| l.iter().map(|ns| trim_dot(&ns.0.to_string())).collect())
-            .unwrap_or_default(),
-        "TXT" => resolver
-            .txt_lookup(name.as_str())
-            .map(|l| l.iter().map(txt_text).collect())
-            .unwrap_or_default(),
-        "SRV" => resolver
-            .srv_lookup(name.as_str())
-            .map(|l| {
-                l.iter()
-                    .map(|srv| trim_dot(&srv.target().to_string()))
-                    .collect()
+            .collect(),
+        "NS" => answers(resolver, name, RecordType::NS)
+            .await
+            .into_iter()
+            .filter_map(|rdata| match rdata {
+                RData::NS(ns) => Some(trim_dot(&ns.0.to_string())),
+                _ => None,
             })
-            .unwrap_or_default(),
+            .collect(),
+        "TXT" => answers(resolver, name, RecordType::TXT)
+            .await
+            .into_iter()
+            .filter_map(|rdata| match rdata {
+                RData::TXT(txt) => Some(txt_text(&txt)),
+                _ => None,
+            })
+            .collect(),
+        "SRV" => answers(resolver, name, RecordType::SRV)
+            .await
+            .into_iter()
+            .filter_map(|rdata| match rdata {
+                RData::SRV(srv) => Some(trim_dot(&srv.target.to_string())),
+                _ => None,
+            })
+            .collect(),
         "PTR" => match name.parse::<IpAddr>() {
-            Ok(ip) => resolver
-                .reverse_lookup(ip)
-                .map(|l| l.iter().map(|ptr| trim_dot(&ptr.0.to_string())).collect())
-                .unwrap_or_default(),
+            Ok(ip) => answers(resolver, &reverse_name(ip), RecordType::PTR)
+                .await
+                .into_iter()
+                .filter_map(|rdata| match rdata {
+                    RData::PTR(ptr) => Some(trim_dot(&ptr.0.to_string())),
+                    _ => None,
+                })
+                .collect(),
             Err(_) => Vec::new(),
         },
         _ => Vec::new(),
-    };
+    })
+}
 
-    Ok(json_of(out))
+/// 按记录类型取应答中的 RData；查询失败按空结果处理（与原同步接口一致）。
+async fn answers(resolver: &TokioResolver, name: &str, typ: RecordType) -> Vec<RData> {
+    resolver
+        .lookup(name, typ)
+        .await
+        .map(|lookup| {
+            lookup
+                .answers()
+                .iter()
+                .map(|record| record.data.clone())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// TXT 记录的一串字符串块拼接为一个文本。
 fn txt_text(txt: &TXT) -> String {
     let mut s = String::new();
-    for chunk in txt.txt_data() {
+    for chunk in &txt.txt_data {
         s.push_str(&String::from_utf8_lossy(chunk));
     }
     s
@@ -120,12 +175,8 @@ fn empty() -> Value {
     Value::Str("[]".to_string())
 }
 
-/// 记录列表编码为 JSON 数组字符串；空列表返回 []。
-fn json_of(list: Vec<String>) -> Value {
-    if list.is_empty() {
-        return empty();
-    }
-    Value::Str(serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string()))
+fn json_of(out: Vec<String>) -> Value {
+    Value::Str(serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string()))
 }
 
 /// 从任意输入中提取主机名，兼容 https://host/path、host:port、[::1]:port 等写法。
@@ -165,6 +216,24 @@ fn split_host_port(s: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// IPv4 / IPv6 地址 → 反向解析域名（in-addr.arpa / ip6.arpa）。
+fn reverse_name(ip: IpAddr) -> String {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            format!("{}.{}.{}.{}.in-addr.arpa.", o[3], o[2], o[1], o[0])
+        }
+        IpAddr::V6(v6) => {
+            let mut s = String::with_capacity(74);
+            for b in v6.octets().iter().rev() {
+                s.push_str(&format!("{:x}.{:x}.", b & 0x0f, b >> 4));
+            }
+            s.push_str("ip6.arpa.");
+            s
+        }
+    }
 }
 
 #[cfg(test)]

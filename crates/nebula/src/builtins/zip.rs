@@ -504,7 +504,8 @@ fn has_any_name(zip_path: &str, names: &HashSet<&str>) -> Result<bool> {
         let e = archive
             .by_index(i)
             .map_err(|e| err(format!("读取 zip 失败：{}", e)))?;
-        if names.contains(e.name()) {
+        let name = String::from_utf8_lossy(e.name_raw());
+        if names.contains(name.as_ref()) {
             return Ok(true);
         }
     }
@@ -565,7 +566,7 @@ fn write_entries(
                 let mut e = archive
                     .by_index(i)
                     .map_err(|e| err(format!("读取 zip 失败：{}", e)))?;
-                let name = e.name().to_string();
+                let name = String::from_utf8_lossy(e.name_raw()).into_owned();
                 if names.contains(name.as_str()) {
                     continue;
                 }
@@ -789,7 +790,7 @@ fn list_names(zip_path: &str) -> Result<String> {
         let e = archive
             .by_index(i)
             .map_err(|e| err(format!("读取 zip 失败：{}", e)))?;
-        names.push(e.name().to_string());
+        names.push(String::from_utf8_lossy(e.name_raw()).into_owned());
     }
     names.sort();
     Ok(serde_json::to_string(&names).unwrap_or_else(|_| "[]".to_string()))
@@ -804,11 +805,11 @@ fn info_zip(zip_path: &str, entry: &str) -> Result<String> {
         let e = archive
             .by_index(i)
             .map_err(|e| err(format!("读取 zip 失败：{}", e)))?;
-        if !entry.is_empty() && e.name() != entry {
+        if !entry.is_empty() && String::from_utf8_lossy(e.name_raw()).as_ref() != entry {
             continue;
         }
         items.push(json!({
-            "名称": e.name(),
+            "名称": String::from_utf8_lossy(e.name_raw()),
             "大小": e.size(),
             "压缩大小": e.compressed_size(),
             "CRC": e.crc32(),
@@ -833,7 +834,7 @@ fn test_zip(zip_path: &str) -> Result<String> {
         let mut e = archive
             .by_index(i)
             .map_err(|e| err(format!("读取 zip 失败：{}", e)))?;
-        let name = e.name().to_string();
+        let name = String::from_utf8_lossy(e.name_raw()).into_owned();
         let mut sink = io::sink();
         if io::copy(&mut e, &mut sink).is_err() {
             return Ok(name);
@@ -883,7 +884,7 @@ fn delete_zip_entry(zip_path: &str, entry: &str) -> Result<usize> {
             let mut e = archive
                 .by_index(i)
                 .map_err(|e| err(format!("读取 zip 失败：{}", e)))?;
-            let name = e.name().to_string();
+            let name = String::from_utf8_lossy(e.name_raw()).into_owned();
             if name == entry || name.starts_with(&prefix) {
                 removed += 1;
                 continue;

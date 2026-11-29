@@ -40,6 +40,8 @@ pub mod math;
 pub mod memory;
 pub mod misc;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod mongo;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod net;
 pub mod rand;
 pub mod regexp;
@@ -121,6 +123,7 @@ pub fn register_all() {
         net::register();
         server::register();
         db::register();
+        mongo::register();
         debugrun::register();
         debug_session::register();
         dns::register();

@@ -1292,10 +1292,16 @@ fn extract_zip<R: Read + Seek>(zf: &mut zip::ZipArchive<R>, dest: &Path) -> Resu
     for i in 0..zf.len() {
         let mut entry = zf.by_index(i).map_err(|e| e.to_string())?;
         let Some(rel) = entry.enclosed_name() else {
-            return Err(format!("压缩包包含非法路径：{}", entry.name()));
+            return Err(format!(
+                "压缩包包含非法路径：{}",
+                String::from_utf8_lossy(entry.name_raw())
+            ));
         };
         if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
-            return Err(format!("压缩包包含符号链接条目：{}", entry.name()));
+            return Err(format!(
+                "压缩包包含符号链接条目：{}",
+                String::from_utf8_lossy(entry.name_raw())
+            ));
         }
         let target = dest.join(rel);
         if entry.is_dir() {
@@ -1311,7 +1317,10 @@ fn extract_zip<R: Read + Seek>(zf: &mut zip::ZipArchive<R>, dest: &Path) -> Resu
         drop(out);
         if copied > MAX_ENTRY_BYTES {
             let _ = fs::remove_file(&target);
-            return Err(format!("条目解压后体积超出限制：{}", entry.name()));
+            return Err(format!(
+                "条目解压后体积超出限制：{}",
+                String::from_utf8_lossy(entry.name_raw())
+            ));
         }
         total = total.saturating_add(copied);
         if total > MAX_TOTAL_BYTES {
