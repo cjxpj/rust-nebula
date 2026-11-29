@@ -1,6 +1,6 @@
 # Secluded机器人
 
-Secluded 机器人接入（函数名与 Go 版 secludedbot 一致）：WS 长连接收消息 → 执行用户词库 → 回复。
+Secluded 机器人接入：WS 长连接收消息 → 执行用户词库 → 回复。
 
 - 版本：0.5.0
 - 地址：`github.com/cjxpj/rust-nebula/Secluded机器人`
@@ -47,7 +47,7 @@ Secluded:
 
 触发词支持消息正文与 `[群事件]` 等事件，示例见 `资源/Secluded默认词库.n`。
 
-## 主动发送（与 Go 版同名）
+## 主动发送
 
 ```n
 $群单发 群号 消息$
