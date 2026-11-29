@@ -1,8 +1,8 @@
 // Copyright (c) 2026 cjxpj <2960965389@qq.com>
-// Licensed under The Nebula License 1.0: use, modify and distribute freely,
-// provided that notices are retained and modified versions are not named "Nebula".
+// Licensed under the MIT License: use, modify and distribute freely,
+// provided that the copyright and permission notice are retained.
 // Full text: the LICENSE file in this crate.
-// SPDX-License-Identifier: LicenseRef-Nebula-1.0
+// SPDX-License-Identifier: MIT
 //! `nebula-launcher` 应用库：便携启动器、内嵌运行库释放、启动默认文件加载与面板自动化宿主。
 
 // 宿主生命周期：create → run → run_start_dir → stop；启动库由 <启动器目录>/start/ 显式编排。

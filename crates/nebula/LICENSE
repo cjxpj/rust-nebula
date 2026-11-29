@@ -1,158 +1,21 @@
-THE NEBULA LICENSE
-Version 1.0
+MIT License
 
 Copyright (c) 2026 cjxpj <2960965389@qq.com>
-All rights reserved.
 
-This License applies to the Nebula language implementation and to all associated
-source code, documentation, dictionaries, tooling and binary artifacts made
-available under it (the "Software"). Its structure follows the Python Software
-Foundation License Version 2, with the patent and trademark provisions customary
-in the Apache License, Version 2.0.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
---------------------------------------------------------------------------------
-
-1. DEFINITIONS
-
-1.1 "Author" means cjxpj, the original copyright holder of the Software, together
-    with any individual or entity that the Author has expressly designated in
-    writing as a copyright holder of the Software.
-
-1.2 "Software" means the Nebula language implementation made available by the
-    Author under this License, including its source code, documentation,
-    built-in dictionaries, standard library, command-line tooling and software
-    development kit, and any source, object or binary form of the foregoing.
-
-1.3 "You" (or "Licensee") means the individual or legal entity exercising rights
-    under this License.
-
-1.4 "Derivative Work" means any work, in source or object form, that is based on
-    or incorporates the Software or any part of it, including any modified
-    version of the Software.
-
-1.5 "Distribute" means to provide the Software or a Derivative Work to any third
-    party by any means, including publication, download, package registry,
-    application marketplace, container image, or embedding in another product.
-
-2. GRANT OF COPYRIGHT LICENSE
-
-Subject to the terms and conditions of this License, the Author hereby grants
-You a non-exclusive, royalty-free, worldwide license to:
-
-  (a) use, reproduce and run the Software, for any purpose, including commercial
-      purposes and production use, without payment of any fee or royalty;
-
-  (b) modify the Software and prepare Derivative Works;
-
-  (c) Distribute the Software and Derivative Works, in source or binary form,
-      with or without modification, and to charge a fee for such Distribution;
-
-  (d) sublicense the rights granted in (a) through (c) to the recipients of Your
-      Distribution, provided that each recipient receives a copy of this License
-      and complies with its terms.
-
-No rights are granted except as expressly stated in this License. All rights not
-expressly granted are reserved by the Author.
-
-3. CONDITIONS
-
-  (a) Notices. You must retain, in the source code of the Software and of any
-      Derivative Work that You Distribute, all copyright, patent and trademark
-      notices, the text of this License, and any file distributed with the
-      Software that is identified as a notice, attribution or credits file.
-
-  (b) Changes. If You Distribute a Derivative Work, You must include a brief
-      summary of the changes You made to the Software, in the source code, in
-      the accompanying documentation, or in the interface through which the
-      Derivative Work is made available.
-
-  (c) License Copy. Any Distribution of the Software or of a Derivative Work, in
-      source or binary form, must be accompanied by a copy of this License or by
-      a durable link to its canonical text.
-
-  (d) No Additional Restrictions. You may not impose any legal term or
-      technological measure that restricts a recipient's exercise of the rights
-      granted by this License.
-
-4. GRANT OF PATENT LICENSE
-
-Subject to the terms and conditions of this License, the Author hereby grants to
-You a perpetual, worldwide, non-exclusive, royalty-free patent license to make,
-have made, use, offer to sell, sell, import and otherwise transfer the Software,
-where such license applies only to those patent claims licensable by the Author
-that are necessarily infringed by the Software alone or by its combination with
-the Derivative Work to which You contributed. If You institute patent litigation
-against any entity alleging that the Software or a Derivative Work constitutes
-direct or contributory patent infringement, then any patent license granted to
-You under this License for that Software shall terminate as of the date such
-litigation is filed.
-
-5. TRADEMARKS AND NAMES
-
-  (a) This License does not grant permission to use the trade names, trademarks,
-      service marks or product names of the Author, except as required for
-      reasonable and customary use in describing the origin of the Software and
-      in reproducing the content of a notice file.
-
-  (b) A Derivative Work that is Distributed to third parties must not use the
-      name "Nebula", or any name, logo or mark confusingly similar to it, as its
-      own name or as the name under which it is promoted, unless the Author has
-      granted prior written permission. A Derivative Work must identify itself
-      clearly as a modified version and must not represent itself as the
-      official Software or as endorsed by the Author.
-
-6. NO WARRANTY
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. THE AUTHOR MAKES NO
-REPRESENTATION OR WARRANTY THAT THE SOFTWARE WILL MEET YOUR REQUIREMENTS OR THAT
-ITS OPERATION WILL BE UNINTERRUPTED OR ERROR-FREE. YOU ARE SOLELY RESPONSIBLE FOR
-DETERMINING THE APPROPRIATENESS OF USING THE SOFTWARE AND ASSUME ALL RISKS
-ASSOCIATED WITH YOUR EXERCISE OF THE RIGHTS GRANTED UNDER THIS LICENSE.
-
-7. LIMITATION OF LIABILITY
-
-IN NO EVENT AND UNDER NO LEGAL THEORY, WHETHER IN TORT (INCLUDING NEGLIGENCE),
-CONTRACT OR OTHERWISE, SHALL THE AUTHOR BE LIABLE TO YOU FOR ANY DIRECT,
-INDIRECT, SPECIAL, INCIDENTAL OR CONSEQUENTIAL DAMAGES OF ANY CHARACTER,
-INCLUDING, WITHOUT LIMITATION, DAMAGES FOR LOSS OF GOODWILL, WORK STOPPAGE,
-COMPUTER FAILURE OR MALFUNCTION, OR ANY OTHER COMMERCIAL DAMAGES OR LOSSES,
-EVEN IF THE AUTHOR HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
-
-8. TERMINATION
-
-  (a) This License terminates automatically if You materially breach any of its
-      terms and conditions and fail to cure the breach within thirty (30) days
-      after receiving written notice of it.
-
-  (b) Upon termination You must cease all use and Distribution of the Software
-      and destroy all copies in Your possession or control. Termination does not
-      affect the rights of third parties who received the Software or a
-      Derivative Work from You in compliance with this License.
-
-  (c) Sections 5, 6, 7 and 9 survive any termination of this License.
-
-9. MISCELLANEOUS
-
-  (a) This License is the complete and exclusive statement of the terms agreed
-      between You and the Author regarding the Software and supersedes any prior
-      or contemporaneous agreement on that subject.
-
-  (b) If any provision of this License is held unenforceable, that provision
-      shall be enforced to the maximum extent permissible and the remaining
-      provisions shall remain in full force and effect.
-
-  (c) Nothing in this License creates an agency, partnership, joint venture or
-      employment relationship between You and the Author.
-
-  (d) The Author may publish revised versions of this License, each identified
-      by a distinct version number. A revised version applies only to copies of
-      the Software Distributed after it is published; copies already received by
-      You remain governed by the version under which they were received.
-
-10. ACCEPTANCE
-
-By using, reproducing, modifying or Distributing the Software, You accept and
-agree to be bound by the terms and conditions of this License. If You do not
-agree to these terms and conditions, You have no right to use the Software.
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

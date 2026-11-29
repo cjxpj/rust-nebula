@@ -10,7 +10,7 @@ name = "nebula-wasm"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license-file = "LICENSE"
+license = "MIT"
 description = "Nebula 词库引擎的 WebAssembly 封装：仅导出「执行词库」接口"
 
 [lib]

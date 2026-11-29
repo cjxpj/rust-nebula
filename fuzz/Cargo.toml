@@ -5,8 +5,8 @@ name = "nebula-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2021"
-# dev-only，永不打包；直接指回仓库根的许可全文，避免维护副本。
-license-file = "../LICENSE"
+# dev-only，永不打包；许可与仓库根保持 MIT 一致。
+license = "MIT"
 
 [package.metadata]
 cargo-fuzz = true

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 cjxpj <2960965389@qq.com>
-// Licensed under The Nebula License 1.0: use, modify and distribute freely,
-// provided that notices are retained and modified versions are not named "Nebula".
+// Licensed under the MIT License: use, modify and distribute freely,
+// provided that the copyright and permission notice are retained.
 // Full text: the LICENSE file in this crate.
-// SPDX-License-Identifier: LicenseRef-Nebula-1.0
+// SPDX-License-Identifier: MIT
 use std::ffi::CStr;
 use std::fs;
 use std::os::raw::c_char;
