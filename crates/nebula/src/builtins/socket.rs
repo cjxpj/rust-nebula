@@ -632,7 +632,7 @@ pub fn register() {
         let host = d.inputs.string(1).trim().to_string();
         let port = d.inputs.int(2).clamp(1, 65535) as u16;
         let sni = d.inputs.string(3).trim().to_string();
-        let ca = d.inputs.string(4);
+        let ca = crate::builtins::expand_at_path(&d.inputs.string(4));
         let sni = if sni.is_empty() { host.clone() } else { sni };
         if host.is_empty() {
             return Err(EngineError::new("创建TLS连接：主机不能为空"));

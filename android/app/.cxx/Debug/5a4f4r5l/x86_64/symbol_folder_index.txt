@@ -1,1 +1,0 @@
-C:\Users\admin\Documents\rust\rust-nebula\android\app\build\intermediates\cxx\Debug\5a4f4r5l\obj\x86_64

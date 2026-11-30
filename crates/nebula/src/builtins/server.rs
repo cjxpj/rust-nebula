@@ -99,7 +99,8 @@ pub fn register() {
 fn register_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize) -> Result<Value> {
     let method = d.inputs.string(base);
     let path = d.inputs.string(base + 1);
-    let file = d.inputs.string(base + 2);
+    // 路由词库可能被其他线程 / 进程加载，登记时就把 `@/` 展开成真实路径。
+    let file = crate::builtins::expand_at_path(&d.inputs.string(base + 2));
     let trigger = d
         .inputs
         .string_default(base + 3, crate::model::MAIN_TRIGGER);
@@ -768,7 +769,7 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
     if !addr.starts_with('/') {
         addr = format!("/{}", addr);
     }
-    let dic_path = d.inputs.string(2);
+    let dic_path = crate::builtins::expand_at_path(&d.inputs.string(2));
     if dic_path.is_empty() {
         return Err(EngineError::new("创建WS：词库路径不能为空"));
     }
@@ -860,7 +861,7 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
         fn_map.insert(
             "设置词库路径".to_string(),
             Arc::new(move |d: &mut DicInputs| {
-                let p = d.inputs.string(1);
+                let p = crate::builtins::expand_at_path(&d.inputs.string(1));
                 if p.is_empty() {
                     return Err(EngineError::new("WS设置词库路径：路径不能为空"));
                 }
@@ -973,7 +974,9 @@ fn register_ws_method(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
     if !path.starts_with('/') {
         path = format!("/{}", path);
     }
-    let dic_path = d.inputs.string(2).trim().to_string();
+    let dic_path = crate::builtins::expand_at_path(&d.inputs.string(2))
+        .trim()
+        .to_string();
     if dic_path.is_empty() {
         return Err(EngineError::new("服务器.注册WS：会话词库路径不能为空"));
     }
@@ -1621,7 +1624,8 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
         fn_map.insert(
             "设置词库".to_string(),
             Arc::new(move |d: &mut DicInputs| {
-                cfg.lock().unwrap().dicpath = d.inputs.string(1);
+                // 连接线程稍后才加载会话词库，这里先把 `@/` 展开成真实路径。
+                cfg.lock().unwrap().dicpath = crate::builtins::expand_at_path(&d.inputs.string(1));
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );

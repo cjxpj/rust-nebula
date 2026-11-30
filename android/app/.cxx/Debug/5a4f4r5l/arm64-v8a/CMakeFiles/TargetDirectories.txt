@@ -1,3 +1,0 @@
-C:/Users/admin/Documents/rust/rust-nebula/android/app/.cxx/Debug/5a4f4r5l/arm64-v8a/CMakeFiles/nebula.dir
-C:/Users/admin/Documents/rust/rust-nebula/android/app/.cxx/Debug/5a4f4r5l/arm64-v8a/CMakeFiles/edit_cache.dir
-C:/Users/admin/Documents/rust/rust-nebula/android/app/.cxx/Debug/5a4f4r5l/arm64-v8a/CMakeFiles/rebuild_cache.dir

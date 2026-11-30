@@ -81,7 +81,7 @@ fn register_bot() {
             let platform = d.inputs.string(1);
             let account = d.inputs.string(2);
             let running = d.inputs.bool(3);
-            let admin = d.inputs.string(4);
+            let admin = crate::builtins::expand_at_path(&d.inputs.string(4));
             let reload: ReloadFn = {
                 let admin = admin.clone();
                 Arc::new(move |cfg: &serde_json::Value| {
@@ -149,7 +149,7 @@ fn register_event() {
                 runtime_bus::on(&event, listener);
                 return Ok(Value::Str(String::new()));
             }
-            let path = d.inputs.string(2);
+            let path = crate::builtins::expand_at_path(&d.inputs.string(2));
             let trigger = {
                 let t = d.inputs.string(3);
                 if t.trim().is_empty() {

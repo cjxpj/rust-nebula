@@ -27,7 +27,7 @@ pub fn register() {
         let platform = d_str(d, 1);
         let account = d_str(d, 2);
         let running = d.bool(3);
-        let admin = d_str(d, 4);
+        let admin = crate::builtins::expand_at_path(&d_str(d, 4));
         let reload: ReloadFn = {
             let admin = admin.clone();
             Arc::new(move |cfg: &serde_json::Value| {

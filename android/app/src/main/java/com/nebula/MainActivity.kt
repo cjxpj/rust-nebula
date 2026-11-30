@@ -65,8 +65,29 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        WebView.setWebContentsDebuggingEnabled(true)
         mWebView = WebView(this)
         setContentView(mWebView)
+        // 记录 WebView 每个请求的 URL 与状态码，便于定位面板加载问题。
+        mWebView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                Log.i(TAG, "WebView 页面加载完成: $url")
+            }
+
+            override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                Log.e(TAG, "WebView 加载失败: ${request?.url} err=${error?.errorCode} ${error?.description}")
+            }
+
+            override fun onReceivedHttpError(view: WebView?, request: android.webkit.WebResourceRequest?, errorResponse: android.webkit.WebResourceResponse?) {
+                Log.e(TAG, "WebView HTTP 错误: ${request?.url} status=${errorResponse?.statusCode} ${errorResponse?.reasonPhrase}")
+            }
+
+            override fun shouldInterceptRequest(view: WebView?, request: android.webkit.WebResourceRequest?): android.webkit.WebResourceResponse? {
+                val url = request?.url?.toString() ?: return null
+                if (url.contains("127.0.0.1:8080")) Log.d(TAG, "WebView 请求: $url")
+                return null
+            }
+        }
 
         mWebView.settings.apply {
             javaScriptEnabled = true
@@ -75,7 +96,6 @@ class MainActivity : Activity() {
             cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         }
-        mWebView.webViewClient = WebViewClient()
         mWebView.webChromeClient = WebChromeClient()
 
         mWebView.loadData(
@@ -135,9 +155,53 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------- 内置资源释放 ----------
+
+    /**
+     * 把 APK assets 里单个 ZIP 资源包（nebula-res.zip，def late 9 压缩）解压到数据目录。
+     * 用 JDK 自带 java.util.zip.ZipInputStream，零额外依赖；资源目录已存在时跳过，
+     * 避免覆盖用户对词库的改动。不写任何版本标记文件。
+     * 条目名带 pkg/ / start/ 前缀，拒绝 `..` 逃逸。
+     */
+    private fun extractAssetPackIfNeeded() {
+        val root = java.io.File(DIC_ROOT_DIR)
+        if (!root.exists() && !root.mkdirs()) throw java.io.IOException("无法创建数据目录: $root")
+        if (java.io.File(root, "pkg").isDirectory && java.io.File(root, "start/main.n").isFile) {
+            Log.i(TAG, "内置资源已存在，跳过释放")
+            return
+        }
+        Log.i(TAG, "解压内置资源包 → $root")
+        var count = 0
+        java.util.zip.ZipInputStream(assets.open("nebula-res.zip")).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                val name = entry.name.replace('\\', '/')
+                if (!entry.isDirectory && name.isNotEmpty() && !name.startsWith("/")
+                    && !name.contains(':') && name.split('/').none { it == ".." || it == "." || it.isEmpty() }
+                ) {
+                    val target = java.io.File(root, name)
+                    target.parentFile?.let { if (!it.exists()) it.mkdirs() }
+                    java.io.FileOutputStream(target).use { out -> zis.copyTo(out) }
+                    count++
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        Log.i(TAG, "内置资源解压完成：$count 个文件")
+    }
+
     // ---------- 启动 ----------
 
     private fun startAndLoad() {
+        // 把 APK assets 里单个 ZIP 资源包解压到数据目录；引擎从该目录加载词库与面板前端。
+        try {
+            extractAssetPackIfNeeded()
+        } catch (e: Throwable) {
+            Log.e(TAG, "解压内置资源包失败", e)
+            showError("解压内置资源包失败: ${e.message}")
+            return
+        }
         val cfg = JSONObject()
             .put("appDir", DIC_ROOT_DIR)
             .put("listen", "127.0.0.1:8080")
@@ -175,7 +239,20 @@ class MainActivity : Activity() {
         } catch (e: Throwable) {
             "/nebula"
         }
-        val url = HTTP_HOST + opuiUrl
+        // 面板库把本次快捷登录码写进 private/面板/sdk.json（key 字段）；
+        // 与桌面启动横幅的 ?key= 一致，拼到 URL 上免密登录，避免手机端无法看到控制台输出的密码。
+        var url = HTTP_HOST + opuiUrl
+        try {
+            val sdk = java.io.File(DIC_ROOT_DIR, "private/面板/sdk.json")
+            if (sdk.isFile) {
+                val key = JSONObject(sdk.readText()).optString("key", "")
+                if (key.isNotEmpty()) {
+                    url += "?key=$key"
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "读取快捷登录码失败，走密码登录", e)
+        }
         Log.i(TAG, "加载 opui: $url")
         mHandler.post {
             mWebView.clearHistory()
@@ -187,13 +264,16 @@ class MainActivity : Activity() {
         val deadline = System.currentTimeMillis() + timeoutSeconds * 1000L
         while (System.currentTimeMillis() < deadline) {
             try {
-                val conn = URL("$HTTP_HOST/").openConnection() as HttpURLConnection
+                // 必须等面板路由（/nebula）真正返回 200：根路径 404 只说明端口在听，
+                // 此时面板库的 [广播函数]服务器启动 可能还没注册完 /nebula 路由，
+                // WebView 抢跑会拿到 404。用面板页本身作为就绪信号最可靠。
+                val conn = URL("$HTTP_HOST/nebula").openConnection() as HttpURLConnection
                 conn.connectTimeout = 2000
                 conn.readTimeout = 2000
                 conn.requestMethod = "GET"
                 val code = conn.responseCode
                 conn.disconnect()
-                if (code > 0) {
+                if (code == 200) {
                     Log.i(TAG, "HTTP 服务就绪 (HTTP $code)")
                     return true
                 }

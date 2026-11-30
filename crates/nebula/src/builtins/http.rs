@@ -182,7 +182,7 @@ pub fn register() {
     reg("输出静态", 2, false, |d| {
         // 静态直出：按 Accept-Encoding 选择同目录 .br/.gz，处理 ETag/304 与 Range。
         // 第 2 参数是浏览器缓存秒数，0 表示 no-cache（适合 index.html）。
-        let path = d.inputs.string(1);
+        let path = crate::builtins::expand_at_path(&d.inputs.string(1));
         if path.trim().is_empty() {
             return Ok(Value::Str(String::new()));
         }
@@ -227,7 +227,7 @@ pub fn register() {
     });
 
     reg("执行网页词库文件", 1, false, |d| {
-        let path = d.inputs.string(1);
+        let path = crate::builtins::expand_at_path(&d.inputs.string(1));
         if path.trim().is_empty() {
             return Ok(Value::Str(String::new()));
         }
@@ -272,10 +272,11 @@ fn exec_dic_func(
     args: &[String],
 ) -> crate::error::Result<String> {
     crate::init();
-    let mut dic = NebulaDic::from_file(path)?;
+    let path = crate::builtins::expand_at_path(path);
+    let mut dic = NebulaDic::from_file(&path)?;
     let root = d.v.root();
     dic.val.scope = root.clone();
-    if let Some(lib) = crate::runner::lib_name_of_path(path) {
+    if let Some(lib) = crate::runner::lib_name_of_path(&path) {
         let module = crate::runner::lib_module(&lib);
         // 调用方根帧本身就是该库模块时不能再把父帧指向自己：自引用会让变量查找无限递归。
         if !std::sync::Arc::ptr_eq(&root, &module) {
@@ -1204,7 +1205,8 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "执行文件".to_string(),
             Arc::new(move |d: &mut DicInputs| {
-                let path = d.inputs.string(1);
+                // 隔离执行时正文由 worker 读取，路径必须先展开成真实绝对路径。
+                let path = crate::builtins::expand_at_path(&d.inputs.string(1));
                 if path.trim().is_empty() {
                     return Ok(Value::Str(String::new()));
                 }

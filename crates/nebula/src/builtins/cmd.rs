@@ -8,6 +8,8 @@ use indexmap::IndexMap;
 
 use super::reg;
 use crate::error::EngineError;
+#[cfg(target_os = "android")]
+use crate::inputs::Args;
 use crate::inputs::DicInputs;
 use crate::model::{BuildValue, DicClass, FuncBox, NasFunc};
 #[cfg(not(target_arch = "wasm32"))]

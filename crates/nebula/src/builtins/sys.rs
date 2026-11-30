@@ -57,7 +57,7 @@ pub fn register() {
 
     // 词库信息：读词库头部 [函数]词库信息 的键值，返回 JSON 对象文本（读不到返回 {}）。
     reg("词库信息", 1, false, |d| {
-        let rel = d.inputs.string(1);
+        let rel = crate::builtins::expand_at_path(&d.inputs.string(1));
         let path = resolve_app_path(&rel);
         let json = match crate::NebulaDic::from_file(&path.to_string_lossy()) {
             Ok(dic) => dic

@@ -42,7 +42,7 @@
     $响应状态 404$
     返回
 如果尾
-html:$读文件 %库目录%/public/index.html$
+html:$读文件 @/public/index.html$
 html:$替换 %html% </head> <script>window.__NEBULA_DOCS__=1</script></head>$
 $设置头部 Content-Type text/html;charset=UTF-8$
 $设置头部 Cache-Control no-cache$
@@ -70,4 +70,4 @@ $设置头部 Cache-Control no-cache$
 如果:$取后字符 1 %尾%$==/
     尾+:index.html
 如果尾
-$输出静态 %库目录%/public%尾% 0$
+$输出静态 @/public%尾% 0$

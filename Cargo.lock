@@ -2414,9 +2414,13 @@ dependencies = [
  "native-tls",
  "pem 4.0.0",
  "percent-encoding",
+ "rustls",
+ "rustls-pemfile",
  "socket2",
  "twox-hash",
  "url",
+ "webpki",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -2479,7 +2483,7 @@ checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
 
 [[package]]
 name = "nebula"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ab_glyph",
  "aes",
@@ -2558,7 +2562,7 @@ dependencies = [
 
 [[package]]
 name = "nebula-launcher"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -4561,6 +4565,16 @@ dependencies = [
  "phf_codegen 0.13.1",
  "string_cache",
  "string_cache_codegen",
+]
+
+[[package]]
+name = "webpki"
+version = "0.22.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed63aea5ce73d0ff405984102c42de94fc55a6b75765d621c65262469b3c9b53"
+dependencies = [
+ "ring",
+ "untrusted",
 ]
 
 [[package]]

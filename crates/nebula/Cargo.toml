@@ -119,7 +119,6 @@ bytes = "1"
 ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 # SQLite（全局数据库 + `db` 内置函数）与 MySQL
 rusqlite = { version = "0.43", features = ["bundled"] }
-mysql = { version = "28", default-features = false, features = ["minimal", "native-tls"] }
 # MongoDB（`创建mongodb` / `打开数据库 "mongodb"`）：同步 API 内部自带 tokio 运行时，
 # 内置函数保持同步；TLS 用纯 Rust 的 rustls，与项目其它网络能力一致。
 mongodb = { version = "3.2", default-features = false, features = ["sync", "rustls-tls", "dns-resolver", "compat-3-0-0"] }
@@ -145,9 +144,13 @@ rustls-pemfile = "2"
 tungstenite = { version = "0.24", features = ["native-tls"] }
 # 邮件 SMTP STARTTLS / 465 隐式 TLS
 native-tls = "0.2"
+# MySQL：桌面走系统 TLS（schannel / Security），无 OpenSSL 依赖。
+mysql = { version = "28", default-features = false, features = ["minimal", "native-tls"] }
 
 [target.'cfg(all(not(target_arch = "wasm32"), any(target_os = "linux", target_os = "android")))'.dependencies]
 tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+# Linux / Android 系统无 OpenSSL（Android 交叉编译也不便提供），MySQL 改用纯 Rust 的 rustls。
+mysql = { version = "28", default-features = false, features = ["minimal", "rustls-tls-ring"] }
 webpki-roots = "0.26"
 
 # 仅 wasm 目标：`rand`/`uuid` 在 `wasm32-unknown-unknown` 上需要 JS 后端提供随机源。

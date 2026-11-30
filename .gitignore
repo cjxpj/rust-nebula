@@ -13,6 +13,8 @@ target*
 /android/build
 /android/app/build
 /android/.gradle
+# Android Gradle 生成的 CMake 构建缓存（存本机绝对路径，换目录后会失效）
+/android/app/.cxx
 /.workbuddy
 /.screenshots
 /crates/nebula/tenants

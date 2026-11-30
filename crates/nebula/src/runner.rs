@@ -96,6 +96,11 @@ pub fn current_source_path() -> Option<Arc<str>> {
     EXEC_SOURCES.with(|s| s.borrow().last().cloned())
 }
 
+/// 当前来源栈快照（由内到外），供 `@/` 解析跳过自动并入的 `lib/` 函数。
+pub fn source_paths() -> Vec<Arc<str>> {
+    EXEC_SOURCES.with(|s| s.borrow().clone())
+}
+
 /// 取词条字节码（带最近一次调用缓存）。
 pub(crate) fn compiled_instrs_cached(
     entry: &Arc<crate::model::BuildDic>,
@@ -310,6 +315,10 @@ impl NebulaDic {
     }
 
     fn from_file_opts(path: &str, keep_tests: bool) -> Result<NebulaDic> {
+        // `@/` 按调用方词库的资源根展开：加载后的路径就是真实绝对路径，
+        // 词条来源、库归属与相对引入都按它解析。
+        let resolved = crate::builtins::expand_at_path(path);
+        let path = resolved.as_str();
         let bytes =
             std::fs::read(path).or_else(|e| crate::imports::read_app_bytes(path).ok_or(e))?;
         let lines = split_lines(&bytes);

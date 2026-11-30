@@ -58,6 +58,24 @@ fn engine_run_uses_current_dir_as_data_dir() {
         base.join("private").display()
     );
 
+    // 自动并入的 lib/ 包装函数（$执行词库文件）不改变 `@/` 的资源根：仍按调用方词库解析。
+    std::fs::create_dir_all(base.join("pkg/探针库")).unwrap();
+    std::fs::write(base.join("pkg/探针库/子.n"), "\n[f]main\n子文\n").unwrap();
+    std::fs::write(
+        base.join("pkg/探针库/main.n"),
+        "\n[f]main\n$执行词库文件 @/子.n main 继承$\n",
+    )
+    .unwrap();
+    let wrapper = NebulaDic::from_file(
+        base.join("pkg/探针库/main.n").to_string_lossy().as_ref(),
+    )
+    .unwrap();
+    assert_eq!(
+        dic_run(&wrapper, "main"),
+        "子文",
+        "`@/` 应穿透 lib/ 包装函数按调用方库根解析"
+    );
+
     let _ = std::env::set_current_dir(&old);
     let _ = std::fs::remove_dir_all(&base);
 }

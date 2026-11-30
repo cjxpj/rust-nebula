@@ -139,24 +139,61 @@ pub(crate) fn err(msg: impl Into<String>) -> EngineError {
     EngineError::new(msg)
 }
 
+/// 词库路径（虚拟路径 / 绝对路径）→ 资源根目录：属于某个库（`pkg/<库名>/...`，
+/// 含子包与子文件）时取库根，其余取该 .n 所在目录。
+fn dic_dir_of_raw(raw: &str) -> Option<std::path::PathBuf> {
+    if raw.trim().is_empty() {
+        return None;
+    }
+    if let Some(lib) = crate::imports::lib_owner_from_path(raw) {
+        return Some(crate::layout::lib_dir(&lib));
+    }
+    crate::imports::abs_path_of(raw)
+        .parent()
+        .map(|p| p.to_path_buf())
+}
+
+/// 引擎自动并入的 `lib/*.n` 函数没有自己的资源根：它们被调用时 `@/`
+/// 应穿透到调用方词库，而不是落到 `<数据目录>/<私有目录>/lib`。
+fn is_auto_lib_source(raw: &str) -> bool {
+    let lib_root = crate::layout::app_dir_path()
+        .join(crate::layout::private_dir_name())
+        .join(crate::layout::LIB_DIR_NAME);
+    crate::imports::abs_path_of(raw).starts_with(lib_root)
+}
+
+/// 按当前执行词条的来源文件取资源根；宿主直接调用（无执行上下文）时返回 None。
+fn source_dic_dir() -> Option<std::path::PathBuf> {
+    for raw in crate::runner::source_paths().into_iter().rev() {
+        if raw.trim().is_empty() || is_auto_lib_source(&raw) {
+            continue;
+        }
+        if let Some(dir) = dic_dir_of_raw(&raw) {
+            return Some(dir);
+        }
+    }
+    None
+}
+
 /// 当前执行词库的资源根：属于某个库（`pkg/<库名>/...`，含子包与子文件）时取库根，
 /// 其余（启动词库、`private/`、`lib/` 等）取当前 .n 所在目录。
 /// 优先按当前执行词条的来源文件判断，库函数被主词库调用时仍指向该库自己的 .n；
 /// 取不到时回退到 `_词库路径_`。
 pub(crate) fn current_dic_dir(d: &DicInputs) -> Option<std::path::PathBuf> {
-    let raw = match crate::runner::current_source_path() {
-        Some(p) if !p.trim().is_empty() => p.to_string(),
-        _ => match d.v.root().get_raw("_词库路径_") {
-            Some(Value::Str(s)) if !s.trim().is_empty() => s,
-            _ => return None,
-        },
-    };
-    if let Some(lib) = crate::imports::lib_owner_from_path(&raw) {
-        return Some(crate::layout::lib_dir(&lib));
+    if let Some(dir) = source_dic_dir() {
+        return Some(dir);
     }
-    crate::imports::abs_path_of(&raw)
-        .parent()
-        .map(|p| p.to_path_buf())
+    match d.v.root().get_raw("_词库路径_") {
+        Some(Value::Str(s)) => dic_dir_of_raw(&s),
+        _ => None,
+    }
+}
+
+/// 把 `@/` 后的相对路径拼到资源根上，返回绝对路径文本。
+fn at_join(dir: std::path::PathBuf, rest: &str) -> String {
+    let rest = rest.trim_start_matches(['/', '\\']);
+    let p = if rest.is_empty() { dir } else { dir.join(rest) };
+    p.to_string_lossy().into_owned()
 }
 
 /// 解析 `@/` 前缀：相对当前词库的资源根（库根 / 词库文件目录），返回绝对路径文本。
@@ -164,112 +201,20 @@ pub(crate) fn current_dic_dir(d: &DicInputs) -> Option<std::path::PathBuf> {
 /// （如宿主直接调用内置函数）时退化为数据目录。
 pub(crate) fn at_path(d: &DicInputs, raw: &str) -> Option<String> {
     let rest = raw.trim_start().strip_prefix("@/")?;
-    let dir = current_dic_dir(d).unwrap_or_else(crate::layout::app_dir_path);
-    let rest = rest.trim_start_matches(['/', '\\']);
-    let p = if rest.is_empty() { dir } else { dir.join(rest) };
-    Some(p.to_string_lossy().into_owned())
+    Some(at_join(
+        current_dic_dir(d).unwrap_or_else(crate::layout::app_dir_path),
+        rest,
+    ))
 }
 
-/// 当前插件的目录（`_词库路径_` 原文）。宿主没有预置时返回空串。
-pub(crate) fn dic_path(d: &DicInputs) -> String {
-    match d.v.root().get_raw("_词库路径_") {
-        Some(Value::Str(s)) => s.to_string(),
-        _ => String::new(),
-    }
-}
-
-/// 插件自己的数据目录：`<词库根>/_data/<插件名>`。
+/// 把 `@/` 前缀展开成绝对路径文本；非 `@/` 路径原样返回。
 ///
-/// 词库根取 `_词库路径_` 的父目录、插件名取其最后一段，所以 `nebula/登录` 的数据落在
-/// `nebula/_data/登录`。`nebula/` 根下因此只剩插件目录与 `_data`，
-/// 备份/迁移时不用在一堆源码里挑出哪些是运行期数据。
-///
-/// **库（`pkg/<库名>/…`）不参与**：库是随启动器分发的整包资源，升级时整库覆盖
-/// （`bundle::prune_subset` 会删掉内嵌清单外的文件），数据写进 `_data` 会被一起清掉；
-/// 而且同一库的多个文件（`协议/main.n`、`长连接.n`、`面板.n`）会各看各的
-/// `_data/<文件名>`，互相读不到对方存的账号数据。库内相对路径按开发规范落数据目录。
-pub(crate) fn dic_data_dir(d: &DicInputs) -> Option<std::path::PathBuf> {
-    let raw = dic_path(d);
-    let path = std::path::Path::new(raw.trim());
-    if path.as_os_str().is_empty() {
-        return None;
-    }
-    let name = path.file_name()?.to_string_lossy().into_owned();
-    let root = path.parent()?;
-    // 只有裸文件名（`t.n`）或纯文本词库没有插件目录，不能凭空造出 `_data/<名>`：
-    // 这种词库的相对路径仍按运行目录（数据目录）解析。
-    if root.as_os_str().is_empty() {
-        return None;
-    }
-    if crate::imports::lib_owner_from_path(&raw).is_some() {
-        return None;
-    }
-    Some(root.join("_data").join(name))
-}
-
-/// 把相对路径落到插件数据目录；绝对路径返回 `None`，交回原有解析规则。
-///
-/// 这样 `$写文件 账号.json %文本%$` 直接写进自己的数据目录，插件既不用拼
-/// `_词库路径_`，也不会把运行期数据混进源码目录。`@/` 前缀仍先由 [`at_path`]
-/// 按资源根解析，语义不变。
-pub(crate) fn data_path(d: &DicInputs, raw: &str) -> Option<String> {
-    let text = raw.trim();
-    if text.is_empty() {
-        return None;
-    }
-    // 绝对路径：`/x`、`\x`、UNC、`C:\x` / `C:/x`，以及 Windows 的盘符相对 `C:foo`。
-    if text.starts_with('/') || text.starts_with('\\') {
-        return None;
-    }
-    let bytes = text.as_bytes();
-    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-        return None;
-    }
-    let path = std::path::Path::new(text);
-    if path.is_absolute() {
-        return None;
-    }
-    let dir = dic_data_dir(d)?;
-    adopt_legacy_plugin_dir(&dic_path(d), &dir);
-    Some(dir.join(path).to_string_lossy().into_owned())
-}
-
-/// 11-22 迁移：老插件把运行数据写在 `<插件>/data/`，第一次访问数据目录时整目录搬进
-/// `_data/<插件名>`。两边同在 `nebula/` 下，rename 是原子操作，不会出现搬一半。
-///
-/// 只搬一次：目标目录已存在就直接返回，后续读写都在新位置。
-fn adopt_legacy_plugin_dir(plugin: &str, target: &std::path::Path) {
-    let plugin = plugin.trim();
-    if plugin.is_empty() || target.exists() {
-        return;
-    }
-    let legacy = std::path::Path::new(plugin).join("data");
-    if !legacy.is_dir() {
-        return;
-    }
-    if let Some(parent) = target.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::rename(&legacy, target);
-}
-
-/// 11-22 之前插件把数据写在自己目录里（如 `登录/data/账号.json`）。
-///
-/// 读相对路径时，新位置还没有而老位置有，就继续读老的那份——这样升级不用手工搬，
-/// 下一次写入自然落到 `_data`，老目录不会再被碰。
-pub(crate) fn legacy_data_path(d: &DicInputs, raw: &str) -> Option<String> {
-    let text = raw.trim();
-    if text.is_empty() || text.starts_with('/') || text.starts_with('\\') {
-        return None;
-    }
-    let bytes = text.as_bytes();
-    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-        return None;
-    }
-    let plugin = dic_path(d);
-    let plugin = plugin.trim();
-    if plugin.is_empty() {
-        return None;
-    }
-    Some(std::path::Path::new(plugin).join(text).to_string_lossy().into_owned())
+/// 给「加载词库 / 证书 / 静态目录」等不是文件读写函数、但同样吃路径的参数用：
+/// 这些地方在注册时就要拿到真实路径（可能跨线程、跨进程加载），不能等到执行期再解析。
+pub(crate) fn expand_at_path(raw: &str) -> String {
+    let Some(rest) = raw.trim_start().strip_prefix("@/") else {
+        return raw.to_string();
+    };
+    let dir = source_dic_dir().unwrap_or_else(crate::layout::app_dir_path);
+    at_join(dir, rest)
 }

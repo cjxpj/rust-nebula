@@ -1137,8 +1137,9 @@ pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
     // MongoDB 的「路径」参数实际是 URI，交给下面的网络校验。
     if mongo_uri.is_none() {
         for &i in path_idxs.iter() {
-            let raw = inputs.string(i);
-            let raw = raw.trim();
+            // `@/` 按当前词库资源根展开后再校验，避免被当成字面量相对路径拒绝。
+            let expanded = crate::builtins::expand_at_path(&inputs.string(i));
+            let raw = expanded.trim();
             if raw.is_empty() {
                 continue;
             }

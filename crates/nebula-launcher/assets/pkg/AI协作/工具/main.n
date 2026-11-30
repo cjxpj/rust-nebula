@@ -3,28 +3,9 @@ $引入 文件变更$
 $引入 技能$
 $引入 智能体$
 
-// 工具定义（OpenAI function 数组）。
+// 工具定义（OpenAI function 数组），数据在 config.n。
 [公开函数]定义
-工:[
-{"type":"function","function":{"name":"list_files","description":"列出应用目录下某个目录的文件与子目录。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"相对应用目录的路径，空表示根目录"}},"required":[]}}},
-{"type":"function","function":{"name":"search_files","description":"按关键词搜索文件名，返回匹配的相对路径。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"搜索起点目录"},"keyword":{"type":"string","description":"关键词"}},"required":["keyword"]}}},
-{"type":"function","function":{"name":"read_file","description":"读取文本文件内容。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"相对应用目录的文件路径"}},"required":["path"]}}},
-{"type":"function","function":{"name":"write_file","description":"覆盖写入文本文件；只能写入编辑器中已打开的文件，目标未打开时先让用户打开。会记录改动，可在面板驳回。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"相对应用目录的文件路径"},"content":{"type":"string","description":"完整文件内容"}},"required":["path","content"]}}},
-{"type":"function","function":{"name":"delete_file","description":"删除文件；会记录改动，可在面板驳回。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"相对应用目录的文件路径"}},"required":["path"]}}},
-{"type":"function","function":{"name":"rename_file","description":"重命名文件（同目录内改名）。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"原文件路径"},"new_name":{"type":"string","description":"新文件名（不含目录）"}},"required":["path","new_name"]}}},
-{"type":"function","function":{"name":"move_file","description":"移动文件到目标路径。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"原文件路径"},"target":{"type":"string","description":"目标路径（含文件名）"}},"required":["path","target"]}}},
-{"type":"function","function":{"name":"read_dic","description":"读取 .n / .wn 词库，返回源码与编译诊断。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"词库路径"}},"required":["path"]}}},
-{"type":"function","function":{"name":"save_dic","description":"覆盖写入词库并返回编译诊断与函数清单；只能写入编辑器中已打开的词库，未打开时先让用户打开。会记录改动。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"词库路径"},"content":{"type":"string","description":"完整词库源码"}},"required":["path","content"]}}},
-{"type":"function","function":{"name":"check_dic","description":"只检查词库编译诊断，不写文件。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"词库路径"},"content":{"type":"string","description":"可选：要检查的源码，留空则读文件"}},"required":["path"]}}},
-{"type":"function","function":{"name":"run_dic","description":"运行 .n 词库的触发词，返回输出与诊断。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"词库路径"},"trigger":{"type":"string","description":"触发词，默认 main"}},"required":["path"]}}},
-{"type":"function","function":{"name":"run_web_dic","description":"渲染 .wn 网页词库，返回 HTML 与诊断。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"网页词库路径"}},"required":["path"]}}},
-{"type":"function","function":{"name":"search_docs","description":"检索内置文档，返回命中文件与片段原文。","parameters":{"type":"object","properties":{"query":{"type":"string","description":"要检索的关键词或问题"}},"required":["query"]}}},
-{"type":"function","function":{"name":"read_dic_doc","description":"不传 doc 时列出全部文档；传 doc 读取单篇。","parameters":{"type":"object","properties":{"doc":{"type":"string","description":"相对文档根的文件路径"}},"required":[]}}},
-{"type":"function","function":{"name":"read_skill","description":"读取一个 AI 技能文档。","parameters":{"type":"object","properties":{"name":{"type":"string","description":"技能编号"}},"required":["name"]}}},
-{"type":"function","function":{"name":"view_image","description":"查看图片格式、尺寸与体积（相对应用目录）。","parameters":{"type":"object","properties":{"path":{"type":"string","description":"图片路径"}},"required":["path"]}}},
-{"type":"function","function":{"name":"switch_agent","description":"转交其他智能体；不传 agent 返回可选清单。","parameters":{"type":"object","properties":{"agent":{"type":"string","description":"智能体编号或名称"}},"required":[]}}}
-]
-%工%
+$执行词库文件 @/工具/config.n$
 
 // 校验并规范相对路径：拒绝绝对路径、.. 与盘符；不合法返回空串。
 [公开函数]安全路径 原
@@ -49,7 +30,7 @@ $引入 智能体$
 
 // 文档根。
 [函数]文档根
-%程序目录%/pkg/管理面板/文档
+@/../管理面板/文档
 
 // 编辑器里已打开的文件（AI 面板 / QQ 沙箱共用同一份标签配置）。
 [函数]已打开标签

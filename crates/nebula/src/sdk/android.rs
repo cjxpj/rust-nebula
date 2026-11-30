@@ -56,13 +56,27 @@ pub extern "C" fn NebulaRun(cfg_json: *const std::os::raw::c_char) -> *mut std::
         if let Err(e) = engine.run() {
             return crate::ffi::err_env(format!("启动失败：{}", e));
         }
-        let start = std::path::Path::new(&app_dir).join("start.n");
-        if start.is_file() {
-            let _ = engine.run_start(&start);
+        // 与桌面启动器一致：优先执行 `<appDir>/start/` 目录（合并目录下全部 .n 后跑 main）。
+        // 启动词库的 [f]初始化 会 $创建服务器$ + .启动()，[f]main 广播服务器启动给面板库挂路由。
+        // 没有 start/ 时回退到单个 start.n；错误必须回传，否则宿主只能看到 ok 却白屏。
+        let root = std::path::Path::new(&app_dir);
+        let start_dir = root.join("start");
+        let boot = if start_dir.is_dir() {
+            engine.run_start_dir(&start_dir)
+        } else {
+            let file = root.join("start.n");
+            if file.is_file() {
+                engine.run_start(&file)
+            } else {
+                Ok(String::new())
+            }
+        };
+        if let Err(e) = boot {
+            return crate::ffi::err_env(format!("启动词库执行失败：{e}"));
         }
         let _alive: &'static Engine = Box::leak(engine);
 
-        let info = crate::ffi::ok_env(json!({ "listen": listen, "opuiUrl": "/" }));
+        let info = crate::ffi::ok_env(json!({ "listen": listen, "opuiUrl": "/nebula" }));
         STARTED.store(true, Ordering::SeqCst);
         if let Ok(mut g) = RUNTIME_INFO.lock() {
             *g = Some(info.clone());
@@ -74,5 +88,5 @@ pub extern "C" fn NebulaRun(cfg_json: *const std::os::raw::c_char) -> *mut std::
 /// 应用根路径（控制面板已移除，Android 壳可加载根路径）。
 #[no_mangle]
 pub extern "C" fn NebulaGetOpuiUrl() -> *mut std::os::raw::c_char {
-    crate::ffi::guard(|| crate::ffi::ok_env(json!("/")))
+    crate::ffi::guard(|| crate::ffi::ok_env(json!("/nebula")))
 }

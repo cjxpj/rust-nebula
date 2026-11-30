@@ -30,6 +30,10 @@ path = "src/bin/nebula-dic.rs"
 name = "nebula-pack"
 path = "src/bin/nebula-pack.rs"
 
+[[bin]]
+name = "nebula-res-pack"
+path = "src/bin/nebula-res-pack.rs"
+
 # 语言工具链子命令（fmt / lint / doc / test / lsp / dap / repl / audit / 扩展签名）
 # 不再单独产出二进制：实现移入 `src/cli/`（lib 层），发布态的 `nebula-launcher`
 # 直接透传同名子命令（`nebula.exe lsp`），`nebula-cli` 只作为历史名称保留在文档里。

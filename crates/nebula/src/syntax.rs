@@ -1736,6 +1736,9 @@ pub fn expand_end_blocks_full(
         if t == "]" {
             if let Some((var, _, close)) = arrays.pop() {
                 match close {
+                    Some((true, parent)) if parent.is_empty() => {
+                        out.push(format!("{}%{}%", "    ".repeat(level), var))
+                    }
                     Some((true, parent)) => {
                         out.push(format!("{}{}+:%{}%", "    ".repeat(level), parent, var))
                     }
@@ -1856,9 +1859,11 @@ pub fn expand_end_blocks_full(
                 None => {
                     array_seq += 1;
                     let var = format!("_数组{array_seq}");
-                    let close = arrays
-                        .last()
-                        .map(|(v, _, _)| (true, v.clone()));
+                    // 外层数组里的匿名元素：闭合时追加；顶层裸数组：闭合时直接输出值。
+                    let close = match arrays.last() {
+                        Some((v, _, _)) => Some((true, v.clone())),
+                        None => Some((true, String::new())),
+                    };
                     (var, close)
                 }
             };

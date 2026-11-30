@@ -47,6 +47,11 @@ android {
     // 预编译的 libnebula.so（由 cargo-ndk 交叉编译）放入该目录，打包时自动包含
     sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs")
 
+    // 内置词库资源：单个 zstd 归档 nebula-res.bin（由 nebula-res-pack 生成，压缩率 ~36%）。
+    // 不再把 pkg/ + start/ 的 424 个散文件塞进 APK；引擎在 NebulaRun 时解压到数据目录。
+    // 更新资源（start/main.n 用 android/start-main.n 精简版覆盖）：
+    // cargo run -p nebula-launcher --bin nebula-res-pack -- --in crates/nebula-launcher/assets --out android/app/src/main/assets/nebula-res.bin --override android/start-main.n:start/main.n
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
