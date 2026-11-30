@@ -1,0 +1,68 @@
+name: Linux Release
+
+# 在 Ubuntu 上原生构建 Linux 产物并挂到已有 Release。
+# 手动触发：gh workflow run linux-release.yml -f tag=v0.3.0
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要上传到的 Release tag（如 v0.3.0）'
+        required: true
+        type: string
+        default: 'v0.3.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          # jit 依赖 Cranelift 0.136，需要 1.96+
+          toolchain: 1.96.0
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libssl-dev upx-ucl
+
+      # .cargo/config.toml 把 TMP/TEMP 强制指向 target；先建目录，避免某些构建脚本找不到临时目录。
+      - name: Prepare target directory
+        run: mkdir -p target
+
+      - name: Build portable launcher (JIT enabled)
+        run: cargo build --release -p nebula-launcher --bin nebula-launcher --features jit
+
+      - name: Build C ABI SDK (libnebula.so)
+        run: cargo build --release -p nebula --lib
+
+      - name: Package
+        run: |
+          mkdir -p dist/linux
+          cp target/release/nebula-launcher dist/linux/nebula-linux-x64
+          cp target/release/libnebula.so dist/linux/libnebula.so
+          cp crates/nebula/include/nebula.h dist/linux/nebula.h
+          chmod +x dist/linux/nebula-linux-x64
+          # UPX 压缩失败不阻断发布（部分 runner 内核不支持）
+          upx --best --lzma dist/linux/nebula-linux-x64 || echo "UPX compression skipped"
+          ls -lh dist/linux
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release upload "$TAG" \
+            dist/linux/nebula-linux-x64 \
+            dist/linux/libnebula.so \
+            dist/linux/nebula.h \
+            --clobber
