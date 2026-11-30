@@ -50,15 +50,26 @@ jobs:
           mkdir -p dist/linux
           # release 构建不会编译期内嵌 assets（dev_entries 仅 debug_assertions），
           # 必须用 nebula-pack 把 pkg/start 追加为尾部包，否则运行时不会释放词库。
+          # 顺序关键：UPX 会在 ELF 尾部追加自己的元数据，必须先压缩启动器本体，
+          # 再追加包体；反过来会让 NEBULABUNDLE-V2 不在最后 25 字节，read_self() 找不到包。
+          cp target/release/nebula-launcher dist/linux/nebula-upx
+          upx --best --lzma dist/linux/nebula-upx || echo "UPX compression skipped"
           ./target/release/nebula-pack \
-            --launcher target/release/nebula-launcher \
+            --launcher dist/linux/nebula-upx \
             --pkg crates/nebula-launcher/assets/pkg \
             --start crates/nebula-launcher/assets/start \
             --out dist/linux/nebula-linux-x64
           chmod +x dist/linux/nebula-linux-x64
-          # UPX 保留尾部 overlay，包体魔数仍在。
-          upx --best --lzma dist/linux/nebula-linux-x64 || echo "UPX compression skipped"
+          rm -f dist/linux/nebula-upx
           ls -lh dist/linux
+
+      - name: Verify embedded bundle
+        run: |
+          # bundle::read_self() 按最后 25 字节解析，最后 16 字节必须是魔数。
+          printf 'NEBULABUNDLE-V2\000' > /tmp/nebula-magic
+          tail -c 16 dist/linux/nebula-linux-x64 > /tmp/nebula-tail
+          cmp /tmp/nebula-magic /tmp/nebula-tail
+          echo "bundle footer OK"
 
       - name: Upload to release
         env:
