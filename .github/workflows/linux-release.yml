@@ -42,12 +42,21 @@ jobs:
       - name: Build portable launcher (JIT enabled)
         run: cargo build --release -p nebula-launcher --bin nebula-launcher --features jit
 
+      - name: Build packer
+        run: cargo build --release -p nebula-launcher --bin nebula-pack --no-default-features
+
       - name: Package
         run: |
           mkdir -p dist/linux
-          cp target/release/nebula-launcher dist/linux/nebula-linux-x64
+          # release 构建不会编译期内嵌 assets（dev_entries 仅 debug_assertions），
+          # 必须用 nebula-pack 把 pkg/start 追加为尾部包，否则运行时不会释放词库。
+          ./target/release/nebula-pack \
+            --launcher target/release/nebula-launcher \
+            --pkg crates/nebula-launcher/assets/pkg \
+            --start crates/nebula-launcher/assets/start \
+            --out dist/linux/nebula-linux-x64
           chmod +x dist/linux/nebula-linux-x64
-          # UPX 压缩失败不阻断发布（部分 runner 内核不支持）
+          # UPX 保留尾部 overlay，包体魔数仍在。
           upx --best --lzma dist/linux/nebula-linux-x64 || echo "UPX compression skipped"
           ls -lh dist/linux
 
