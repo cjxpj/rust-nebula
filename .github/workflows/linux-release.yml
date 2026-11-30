@@ -35,6 +35,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pkg-config libssl-dev upx-ucl
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # 管理面板/public 被 gitignore，fresh checkout 里没有；与 Windows 包保持一致，
+      # 必须先构建前端，否则内嵌词库缺 246 个面板页面资源。
+      - name: Build panel frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build:panel
+
       # .cargo/config.toml 把 TMP/TEMP 强制指向 target；先建目录，避免某些构建脚本找不到临时目录。
       - name: Prepare target directory
         run: mkdir -p target
