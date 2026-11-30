@@ -84,11 +84,12 @@ jobs:
           printf 'NEBULABUNDLE-V2\000' > /tmp/nebula-magic
           tail -c 16 dist/linux/nebula-linux-x64 > /tmp/nebula-tail
           cmp /tmp/nebula-magic /tmp/nebula-tail
-          # 包体长度（footer 前 8 字节）必须大于阈值：只有词库时约 0.3 MB，
-          # 带上面板前端后约 10 MB；低于 5 MB 说明前端没构建或资源漏打。
+          # 包体长度（footer 前 8 字节）必须大于阈值：只有词库时约 0.3 MB；
+          # 带上面板前端后未压缩约 11 MB，nebula-pack 会整包 zstd 压缩到约 4.3 MB。
+          # 阈值取压缩后的量级，低于 3 MB 说明前端没构建或资源漏打。
           payload_len=$(( $(od -An -tu8 -j $(( $(stat -c%s dist/linux/nebula-linux-x64) - 25 )) -N8 dist/linux/nebula-linux-x64) ))
           echo "bundle payload: $payload_len bytes"
-          test "$payload_len" -gt 5000000
+          test "$payload_len" -gt 3000000
           echo "bundle footer OK"
 
       - name: Upload to release
