@@ -11,7 +11,7 @@ const opuiForm = ref({
   open: false,
   path: '',
   cors: false,
-  doc_public: true,
+  doc_public: false,
   doc_path: '/docs',
 })
 
@@ -32,7 +32,7 @@ async function loadConfig() {
     opuiForm.value.open = Boolean(opuiData.open)
     opuiForm.value.path = opuiData.path || ''
     opuiForm.value.cors = Boolean(opuiData.cors)
-    opuiForm.value.doc_public = opuiData.doc_public !== false
+    opuiForm.value.doc_public = opuiData.doc_public === true
     opuiForm.value.doc_path = opuiData.doc_path || '/docs'
     hasQuickToken.value = Boolean(opuiData.has_quick_token)
     hasPassword.value = Boolean(opuiData.has_password)
@@ -465,7 +465,7 @@ onMounted(() => {
             inactive-text="关闭"
           />
           <div class="form-hint">
-            开启后无需登录即可通过 {{ opuiForm.doc_path || '/docs' }} 查看面板文档，默认开启；关闭后该地址返回 404
+            开启后无需登录即可通过 {{ opuiForm.doc_path || '/docs' }} 查看面板文档，默认关闭；关闭后该地址返回 404
           </div>
         </ElFormItem>
 

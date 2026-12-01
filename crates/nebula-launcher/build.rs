@@ -5,6 +5,12 @@ fn main() {
         return;
     }
 
+    // 受限环境（无 Windows SDK / 不允许 reg.exe）可用 NEBULA_SKIP_WINRES=1 跳过图标与版本资源。
+    if std::env::var("NEBULA_SKIP_WINRES").is_ok() {
+        println!("cargo:warning=NEBULA_SKIP_WINRES 已设置，跳过图标 / 版本信息嵌入");
+        return;
+    }
+
     let icon = "assets/pkg/初始化/资源/默认/public/favicon.ico";
     println!("cargo:rerun-if-changed={icon}");
 

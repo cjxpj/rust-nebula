@@ -124,6 +124,8 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 mongodb = { version = "3.2", default-features = false, features = ["sync", "rustls-tls", "dns-resolver", "compat-3-0-0"] }
 # 原生扩展加载（`.dll`/`.so`）
 libloading = "0.8"
+# Android 内置资源包解压（zstd 单归档）
+zstd.workspace = true
 # HTML 解析 / 文本提取
 html5ever = "0.39"
 markup5ever_rcdom = "0.39"

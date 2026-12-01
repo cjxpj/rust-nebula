@@ -183,6 +183,46 @@ const SAMPLE = [
   '',
 ];
 
+// Ctrl+F5 走 noDebug：只执行、不中断，输出与结束事件必须照常送回。
+async function runNoDebug(report) {
+  const file = path.join(os.tmpdir(), `nebula-dap-run-${process.pid}-${Date.now()}.n`);
+  fs.writeFileSync(file, SAMPLE.join('\n'), 'utf8');
+  const client = new DapClient({
+    command: findCli(),
+    args: ['dap', '--stdio'],
+    cwd: REPO,
+    logger: () => {},
+  });
+  try {
+    client.start();
+    await client.request('initialize', { clientID: 'nebula-vscode', adapterID: 'nebula' });
+    await client.waitEvent('initialized');
+    await client.request('launch', {
+      program: file,
+      trigger: 'main',
+      stopOnEntry: true,
+      noDebug: true,
+      cwd: path.dirname(file),
+    });
+    await client.request('configurationDone', {});
+    const out = await client.waitEvent('output', (body) => body.category === 'stdout');
+    report('noDebug 运行送回词库输出', /你好，1/.test(out.output || ''), JSON.stringify(out).slice(0, 160));
+    await client.waitEvent('terminated');
+    report('noDebug 不会停在入口或断点',
+      !client.events.some((item) => item.event === 'stopped'),
+      JSON.stringify(client.events.map((item) => item.event)));
+  } catch (error) {
+    report('noDebug 端到端流程无异常', false, error.message);
+  } finally {
+    client.stop();
+    try {
+      fs.unlinkSync(file);
+    } catch (_) {
+      // 忽略清理异常。
+    }
+  }
+}
+
 async function run(report) {
   const file = path.join(os.tmpdir(), `nebula-dap-${process.pid}-${Date.now()}.n`);
   const text = SAMPLE.join('\n');
@@ -252,6 +292,7 @@ async function run(report) {
       // 忽略清理异常。
     }
   }
+  await runNoDebug(report);
 }
 
 module.exports = { run };

@@ -24,7 +24,16 @@ fn repo_docs() -> PathBuf {
         .join("pkg")
         .join("管理面板")
         .join("文档")
-        .join("内置函数")
+        .join("函数")
+}
+
+/// 移动端专属函数不在桌面注册，只有把它们也纳入扫描才会进「平台」白名单。
+fn repo_mobile_docs() -> PathBuf {
+    workspace_root()
+        .join("pkg")
+        .join("管理面板")
+        .join("文档")
+        .join("手机端专属")
 }
 
 fn run(args: &[&str]) -> Output {
@@ -84,7 +93,12 @@ fn default_path_check_passes() {
 
 #[test]
 fn repo_json_separates_categories_and_has_no_drift() {
-    let out = run(&["--check", "--json", repo_docs().to_str().unwrap()]);
+    let out = run(&[
+        "--check",
+        "--json",
+        repo_docs().to_str().unwrap(),
+        repo_mobile_docs().to_str().unwrap(),
+    ]);
     assert_eq!(out.status.code(), Some(0));
     let value = json(&out);
     assert_eq!(value["ok"], true);

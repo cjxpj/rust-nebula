@@ -70,6 +70,35 @@
               >
                 {{ docLabel(d) }}
               </div>
+              <div
+                v-for="sg in g.subgroups"
+                :key="g.name + '/' + sg.name"
+                class="doc-tree-subgroup"
+              >
+                <div
+                  class="doc-tree-group-head doc-tree-subgroup-head"
+                  @click="toggleGroup(g.name + '/' + sg.name)"
+                >
+                  <ElIcon
+                    class="doc-group-caret"
+                    :class="{ open: isGroupOpen(g.name + '/' + sg.name) }"
+                  >
+                    <ArrowRight />
+                  </ElIcon>
+                  <span class="doc-tree-group-name">{{ sg.name }}</span>
+                </div>
+                <div v-show="isGroupOpen(g.name + '/' + sg.name)">
+                  <div
+                    v-for="d in sg.docs"
+                    :key="d.path"
+                    :class="['doc-tree-item', { active: d.path === currentPath }]"
+                    :title="d.title"
+                    @click="selectDoc(d.path)"
+                  >
+                    {{ docLabel(d) }}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -171,6 +200,34 @@
                 @click="onDrawerDocSelect(d.path)"
               >
                 {{ docLabel(d) }}
+              </div>
+              <div
+                v-for="sg in g.subgroups"
+                :key="g.name + '/' + sg.name"
+                class="doc-tree-subgroup"
+              >
+                <div
+                  class="doc-tree-group-head doc-tree-subgroup-head"
+                  @click="toggleGroup(g.name + '/' + sg.name)"
+                >
+                  <ElIcon
+                    class="doc-group-caret"
+                    :class="{ open: isGroupOpen(g.name + '/' + sg.name) }"
+                  >
+                    <ArrowRight />
+                  </ElIcon>
+                  <span class="doc-tree-group-name">{{ sg.name }}</span>
+                </div>
+                <div v-show="isGroupOpen(g.name + '/' + sg.name)">
+                  <div
+                    v-for="d in sg.docs"
+                    :key="d.path"
+                    :class="['doc-tree-item', { active: d.path === currentPath }]"
+                    @click="onDrawerDocSelect(d.path)"
+                  >
+                    {{ docLabel(d) }}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -790,20 +847,35 @@ const currentPath = ref('')
 const currentTitle = ref('')
 const currentGroup = ref('')
 
+// 分组名可以带一层子分组（扩展库/<库名>）：一级渲染分组标题，二级渲染库折叠栏。
 const docGroups = computed(() => {
   const groups = []
   const index = new Map()
   for (const d of docList.value) {
-    const name = d.group || '其他'
-    let i = index.get(name)
+    const full = d.group || '其他'
+    const slash = full.indexOf('/')
+    const topName = slash >= 0 ? full.slice(0, slash) : full
+    const subName = slash >= 0 ? full.slice(slash + 1) : ''
+    let i = index.get(topName)
     if (i === undefined) {
       i = groups.length
-      index.set(name, i)
-      groups.push({ name, docs: [] })
+      index.set(topName, i)
+      groups.push({ name: topName, docs: [], subgroups: [], subIndex: new Map() })
     }
-    groups[i].docs.push(d)
+    const g = groups[i]
+    if (!subName) {
+      g.docs.push(d)
+      continue
+    }
+    let j = g.subIndex.get(subName)
+    if (j === undefined) {
+      j = g.subgroups.length
+      g.subIndex.set(subName, j)
+      g.subgroups.push({ name: subName, docs: [] })
+    }
+    g.subgroups[j].docs.push(d)
   }
-  return groups
+  return groups.map((g) => ({ name: g.name, docs: g.docs, subgroups: g.subgroups }))
 })
 
 // ===== 左侧「文档」分组折叠 =====
@@ -828,7 +900,9 @@ function isGroupOpen(name) {
   // 走响应式对象自己的 hasOwnProperty 才能收集依赖：
   // 用 Object.prototype.hasOwnProperty.call 新增分组键时不会触发模板重渲染（表现为点了展不开）。
   if (groupOpen.hasOwnProperty(name)) return groupOpen[name]
-  return name === activeDocGroup.value
+  if (name === activeDocGroup.value) return true
+  // 一级分组：当前文档在它的某个子分组里时默认展开。
+  return !!activeDocGroup.value && activeDocGroup.value.startsWith(name + '/')
 }
 
 function toggleGroup(name) {
@@ -836,10 +910,16 @@ function toggleGroup(name) {
   if (autoOpenedGroup === name) autoOpenedGroup = ''
 }
 
+// 自动展开当前文档所在的分组链（扩展库 → 库名），并收起上一次自动展开的那个。
 watch(activeDocGroup, (name) => {
   if (!name) return
-  if (autoOpenedGroup && autoOpenedGroup !== name) delete groupOpen[autoOpenedGroup]
-  groupOpen[name] = true
+  const chain = []
+  const parts = name.split('/')
+  for (let i = 1; i <= parts.length; i++) chain.push(parts.slice(0, i).join('/'))
+  if (autoOpenedGroup && autoOpenedGroup !== name && !chain.includes(autoOpenedGroup)) {
+    delete groupOpen[autoOpenedGroup]
+  }
+  for (const key of chain) groupOpen[key] = true
   autoOpenedGroup = name
 })
 
@@ -1294,6 +1374,20 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
+/* 二级折叠栏：扩展库 → 每个库一栏 */
+.doc-tree-subgroup + .doc-tree-subgroup {
+  margin-top: 2px;
+}
+
+.doc-tree-subgroup-head {
+  padding-left: 8px;
+  margin-bottom: 2px;
+}
+
+.doc-tree-subgroup .doc-tree-item {
+  padding-left: 22px;
+}
+
 .toc-sidebar {
   width: 200px;
   flex-shrink: 0;
@@ -1369,6 +1463,14 @@ onBeforeUnmount(() => {
 .drawer-tree .doc-tree-item {
   font-size: 14px;
   padding: 6px 8px;
+}
+
+.drawer-tree .doc-tree-subgroup-head {
+  padding-left: 8px;
+}
+
+.drawer-tree .doc-tree-subgroup .doc-tree-item {
+  padding-left: 26px;
 }
 
 .toc-drawer-nav {

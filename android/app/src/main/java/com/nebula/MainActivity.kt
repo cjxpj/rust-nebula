@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private val mHandler = Handler(Looper.getMainLooper())
     @Volatile private var mServiceStarted = false
     private var mStoragePermissionRequested = false
+    private var mPanelHistoryCleared = false
 
     private val mDexLoaders = ConcurrentHashMap<String, DexClassLoader>()
     private val mNotifyIdCounter = AtomicInteger(1000)
@@ -72,6 +73,11 @@ class MainActivity : Activity() {
         mWebView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 Log.i(TAG, "WebView 页面加载完成: $url")
+                // 首次进入面板后清掉启动占位页（data: 加载页）的历史，避免返回键退到空白页。
+                if (!mPanelHistoryCleared && url != null && url.startsWith(HTTP_HOST)) {
+                    mPanelHistoryCleared = true
+                    view?.clearHistory()
+                }
             }
 
             override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
@@ -158,54 +164,52 @@ class MainActivity : Activity() {
     // ---------- 内置资源释放 ----------
 
     /**
-     * 把 APK assets 里单个 ZIP 资源包（nebula-res.zip，def late 9 压缩）解压到数据目录。
-     * 用 JDK 自带 java.util.zip.ZipInputStream，零额外依赖；资源目录已存在时跳过，
-     * 避免覆盖用户对词库的改动。不写任何版本标记文件。
-     * 条目名带 pkg/ / start/ 前缀，拒绝 `..` 逃逸。
+     * 把 APK assets 里单个 zstd 归档（nebula-res.bin）拷到数据目录，交给引擎 NebulaRun 解压。
+     * Kotlin 只做字节搬运，不引入 zstd 依赖；资源目录已存在时跳过，避免覆盖用户对词库的改动。
+     * 已存在时返回 null（不下发 resPack），否则返回归档的绝对路径。
      */
-    private fun extractAssetPackIfNeeded() {
+    private fun copyAssetPackIfNeeded(): String? {
         val root = java.io.File(DIC_ROOT_DIR)
         if (!root.exists() && !root.mkdirs()) throw java.io.IOException("无法创建数据目录: $root")
-        if (java.io.File(root, "pkg").isDirectory && java.io.File(root, "start/main.n").isFile) {
+        val target = java.io.File(root, "nebula-res.bin")
+        val extracted = java.io.File(root, "pkg").isDirectory && java.io.File(root, "start/main.n").isFile
+        // 引擎解压成功后删除归档：资源齐全且归档已消失才算释放完成；残留归档说明上次解压中断。
+        if (extracted && !target.exists()) {
             Log.i(TAG, "内置资源已存在，跳过释放")
-            return
+            return null
         }
-        Log.i(TAG, "解压内置资源包 → $root")
-        var count = 0
-        java.util.zip.ZipInputStream(assets.open("nebula-res.zip")).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                val name = entry.name.replace('\\', '/')
-                if (!entry.isDirectory && name.isNotEmpty() && !name.startsWith("/")
-                    && !name.contains(':') && name.split('/').none { it == ".." || it == "." || it.isEmpty() }
-                ) {
-                    val target = java.io.File(root, name)
-                    target.parentFile?.let { if (!it.exists()) it.mkdirs() }
-                    java.io.FileOutputStream(target).use { out -> zis.copyTo(out) }
-                    count++
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
-            }
+        Log.i(TAG, "复制内置资源包 → $target")
+        assets.open("nebula-res.bin").use { input ->
+            java.io.FileOutputStream(target).use { out -> input.copyTo(out) }
         }
-        Log.i(TAG, "内置资源解压完成：$count 个文件")
+        return target.absolutePath
     }
 
     // ---------- 启动 ----------
 
     private fun startAndLoad() {
-        // 把 APK assets 里单个 ZIP 资源包解压到数据目录；引擎从该目录加载词库与面板前端。
         try {
-            extractAssetPackIfNeeded()
+            startAndLoadInner()
         } catch (e: Throwable) {
-            Log.e(TAG, "解压内置资源包失败", e)
-            showError("解压内置资源包失败: ${e.message}")
+            Log.e(TAG, "启动异常", e)
+            showError("启动异常：${e.message}")
+        }
+    }
+
+    private fun startAndLoadInner() {
+        // 把 APK assets 里的 zstd 资源包拷到数据目录；引擎在 NebulaRun 里解压并加载词库与面板前端。
+        val resPack = try {
+            copyAssetPackIfNeeded()
+        } catch (e: Throwable) {
+            Log.e(TAG, "释放内置资源包失败", e)
+            showError("释放内置资源包失败: ${e.message}")
             return
         }
-        val cfg = JSONObject()
+        val cfgObj = JSONObject()
             .put("appDir", DIC_ROOT_DIR)
             .put("listen", "127.0.0.1:8080")
-            .toString()
+        if (resPack != null) cfgObj.put("resPack", resPack)
+        val cfg = cfgObj.toString()
         val res = try {
             Nebula.run(cfg)
         } catch (e: Throwable) {
@@ -215,7 +219,15 @@ class MainActivity : Activity() {
         }
         Log.i(TAG, "Nebula.run => $res")
         if (!res.contains("\"ok\":true")) {
-            showError("原生服务启动失败: $res")
+            // 引擎返回的错误信封带 error；boot 为启动词库的输出，一并显示到手机页面便于真机排查。
+            val env = try {
+                JSONObject(res)
+            } catch (_: Throwable) {
+                null
+            }
+            val err = env?.optString("error", "").orEmpty().ifEmpty { res }
+            val boot = env?.optString("boot", "").orEmpty()
+            showError(if (boot.isBlank()) err else "$err\n\n启动词库输出：\n$boot")
             return
         }
 
@@ -254,10 +266,7 @@ class MainActivity : Activity() {
             Log.w(TAG, "读取快捷登录码失败，走密码登录", e)
         }
         Log.i(TAG, "加载 opui: $url")
-        mHandler.post {
-            mWebView.clearHistory()
-            mWebView.loadUrl(url)
-        }
+        mHandler.post { mWebView.loadUrl(url) }
     }
 
     private fun waitForHttpReady(timeoutSeconds: Int): Boolean {
@@ -287,12 +296,23 @@ class MainActivity : Activity() {
         return false
     }
 
+    // 启动失败页：把原因直接渲染到手机 WebView，真机没有 logcat 时也能看到失败详情。
     private fun showError(msg: String) {
         Log.e(TAG, msg)
-        val safe = msg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
-        val html =
-            "<html><body style='display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;background:#1a1a2e;color:#e74c3c'><div style='text-align:center;padding:20px'><h2>错误</h2><p>$safe</p></div></body></html>"
-        mHandler.post { mWebView.loadData(html, "text/html", "UTF-8") }
+        val esc = { s: String ->
+            s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+        }
+        val root = java.io.File(DIC_ROOT_DIR)
+        val pkgOk = java.io.File(root, "pkg/管理面板/main.n").isFile
+        val startOk = java.io.File(root, "start/main.n").isFile
+        val html = "<html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head>" +
+            "<body style=\"margin:0;padding:24px;font-family:sans-serif;background:#1a1a2e;color:#eee\">" +
+            "<h2 style=\"color:#e74c3c;margin-top:0\">启动失败</h2>" +
+            "<pre style=\"white-space:pre-wrap;word-break:break-all;background:#0f0f1a;padding:12px;border-radius:8px;font-size:13px\">${esc(msg)}</pre>" +
+            "<p style=\"color:#888;font-size:12px\">数据目录：${esc(DIC_ROOT_DIR)}<br>" +
+            "pkg/管理面板：${if (pkgOk) "已释放" else "缺失"}　start/：${if (startOk) "已释放" else "缺失"}</p>" +
+            "</body></html>"
+        mHandler.post { mWebView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null) }
     }
 
     // ---------- 手机端 6 个函数（hostFunc） ----------

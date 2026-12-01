@@ -277,7 +277,7 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(opui["has_password"], json!(false));
     assert_eq!(opui["path"], json!("/nebula"));
     assert_eq!(opui["open"], json!(true));
-    assert_eq!(opui["doc_public"], json!(true), "公开文档应默认开启");
+    assert_eq!(opui["doc_public"], json!(false), "公开文档应默认关闭");
     assert!(opui["version"].as_str().unwrap_or("").len() > 0);
 
     // 未配置口令时本机校验通过，并记住本连接的认证状态。
@@ -331,11 +331,11 @@ fn dic_ws_panel_basic_protocol() {
         .filter_map(|d| d["path"].as_str())
         .collect();
     assert!(
-        paths.iter().any(|p| *p == "内置扩展库/服务端注入库.md"),
+        paths.iter().any(|p| *p == "扩展库/服务端注入库.md"),
         "sdk_call 没有注入服务端文档：{docs}"
     );
     assert!(
-        paths.iter().any(|p| *p == "内置扩展库/客户端注入库.md"),
+        paths.iter().any(|p| *p == "扩展库/客户端注入库.md"),
         "NebulaCallRunning 没有注入客户端文档：{docs}"
     );
 
@@ -369,7 +369,7 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(
         c.call(
             "save_opui",
-            json!({ "open": true, "path": "/nebula", "cors": false, "password": "s3cret", "auth_password": "anything" })
+            json!({ "open": true, "path": "/nebula", "cors": false, "doc_public": true, "password": "s3cret", "auth_password": "anything" })
         )["status"],
         json!("ok")
     );
@@ -387,7 +387,7 @@ fn dic_ws_panel_basic_protocol() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|d| d["path"] == json!("内置扩展库/管理面板.md")),
+            .any(|d| d["path"] == json!("扩展库/管理面板/总览.md")),
         "文档列表缺少各库注入的文档：{docs}"
     );
     assert_eq!(
@@ -450,7 +450,7 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(opui["open"], json!(false));
     assert_eq!(opui["path"], json!("/x"));
     assert_eq!(opui["cors"], json!(true));
-    assert_eq!(opui["doc_public"], json!(true), "未传 doc_public 时应保持默认开启");
+    assert_eq!(opui["doc_public"], json!(false), "未传 doc_public 时应回到默认关闭");
     assert_eq!(opui["doc_path"], json!("/docs"), "未传 doc_path 时应保持默认路径");
 
     // 关闭公开文档后，未登录的文档接口恢复鉴权

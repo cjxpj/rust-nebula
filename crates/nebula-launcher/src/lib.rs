@@ -1,7 +1,7 @@
 // Copyright (c) 2026 cjxpj <2960965389@qq.com>
 // Licensed under the MIT License: use, modify and distribute freely,
 // provided that the copyright and permission notice are retained.
-// Full text: the LICENSE file in this crate.
+// Full text: the LICENSE file at the repository root.
 // SPDX-License-Identifier: MIT
 //! `nebula-launcher` 应用库：便携启动器、内嵌运行库释放、启动默认文件加载与面板自动化宿主。
 

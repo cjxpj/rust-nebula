@@ -2,7 +2,7 @@
   "name": "n-language",
   "displayName": "Rust Nebula",
   "description": "Nebula 词库语言支持：语法高亮、预编译警告/错误诊断、断点调试、格式化、补全、悬停、跳转、重命名与规则检查",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "publisher": "nebula",
   "license": "MIT",
   "icon": "./icon.png",
@@ -13,11 +13,13 @@
     "onLanguage:nebula-web",
     "onDebugResolve:nebula",
     "onDebugInitialConfigurations",
+    "onDebugDynamicConfigurations:nebula",
     "onCommand:nebula.restartServer",
     "onCommand:nebula.formatDocument",
     "onCommand:nebula.lintDocument",
     "onCommand:nebula.checkDocument",
     "onCommand:nebula.debugCurrentDic",
+    "onCommand:nebula.runCurrentDic",
     "onCommand:nebula.showServerOutput"
   ],
   "main": "./extension.js",
@@ -81,8 +83,8 @@
               },
               "stopOnEntry": {
                 "type": "boolean",
-                "description": "在首个可执行行之前暂停。",
-                "default": true
+                "description": "在首个可执行行之前暂停。按 F5 想直接跑完时保持 false。",
+                "default": false
               },
               "noDebug": {
                 "type": "boolean",
@@ -104,7 +106,16 @@
             "name": "调试当前词库",
             "program": "${file}",
             "trigger": "main",
-            "stopOnEntry": true,
+            "stopOnEntry": false,
+            "cwd": "${workspaceFolder}"
+          },
+          {
+            "type": "nebula",
+            "request": "launch",
+            "name": "运行当前词库（不调试）",
+            "program": "${file}",
+            "trigger": "main",
+            "noDebug": true,
             "cwd": "${workspaceFolder}"
           }
         ]
@@ -159,8 +170,13 @@
         },
         "nebula.debug.stopOnEntry": {
           "type": "boolean",
+          "default": false,
+          "description": "调试时默认在首个可执行行前暂停；可在 launch.json 里用 stopOnEntry 覆盖。"
+        },
+        "nebula.debug.saveBeforeStart": {
+          "type": "boolean",
           "default": true,
-          "description": "默认在首个可执行行前暂停；可在 launch.json 里用 stopOnEntry 覆盖。"
+          "description": "按 F5 / 运行前自动保存当前词库。DAP 从磁盘读取文件，未保存的改动不会生效。"
         },
         "nebula.format.provider": {
           "type": "string",
@@ -186,15 +202,34 @@
       { "command": "nebula.formatDocument", "title": "Nebula: 格式化当前词库" },
       { "command": "nebula.lintDocument", "title": "Nebula: 检查当前词库（lint 规则 + 编译错误）" },
       { "command": "nebula.checkDocument", "title": "Nebula: 预编译检测当前词库（编译错误）" },
-      { "command": "nebula.debugCurrentDic", "title": "Nebula: 调试当前词库（断点）" },
+      { "command": "nebula.debugCurrentDic", "title": "Nebula: 调试当前词库（断点）", "icon": "$(debug-alt)" },
+      { "command": "nebula.runCurrentDic", "title": "Nebula: 运行当前词库（不调试）", "icon": "$(play)" },
       { "command": "nebula.showServerOutput", "title": "Nebula: 查看语言服务器日志" }
     ],
+    "keybindings": [
+      {
+        "command": "nebula.debugCurrentDic",
+        "key": "f5",
+        "when": "editorTextFocus && editorLangId == 'nebula' && !inDebugMode && debuggersAvailable"
+      },
+      {
+        "command": "nebula.runCurrentDic",
+        "key": "ctrl+f5",
+        "mac": "cmd+f5",
+        "when": "editorTextFocus && editorLangId == 'nebula' && !inDebugMode && debuggersAvailable"
+      }
+    ],
     "menus": {
+      "editor/title": [
+        { "command": "nebula.runCurrentDic", "when": "editorLangId == 'nebula' && !inDebugMode", "group": "navigation@90" },
+        { "command": "nebula.debugCurrentDic", "when": "editorLangId == 'nebula' && !inDebugMode", "group": "navigation@91" }
+      ],
       "commandPalette": [
         { "command": "nebula.formatDocument", "when": "editorLangId == 'nebula' || editorLangId == 'nebula-web'" },
         { "command": "nebula.lintDocument", "when": "editorLangId == 'nebula' || editorLangId == 'nebula-web'" },
         { "command": "nebula.checkDocument", "when": "editorLangId == 'nebula' || editorLangId == 'nebula-web'" },
         { "command": "nebula.debugCurrentDic", "when": "editorLangId == 'nebula'" },
+        { "command": "nebula.runCurrentDic", "when": "editorLangId == 'nebula'" },
         { "command": "nebula.restartServer" },
         { "command": "nebula.showServerOutput" }
       ]

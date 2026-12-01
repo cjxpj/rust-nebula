@@ -17,8 +17,8 @@ android {
         applicationId = "com.cjxpj.nebula"
         minSdk = 30
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 302
+        versionName = "0.3.2"
 
         // JNI 桥接层：编译 jni_bridge.cpp 并链接预编译的 libnebula.so
         externalNativeBuild {
@@ -26,10 +26,7 @@ android {
                 cppFlags += listOf("-std=c++17")
             }
         }
-        ndk {
-            // 与 cargo-ndk 的目标 ABI 保持一致
-            abiFilters += listOf("arm64-v8a", "x86_64")
-        }
+        // ABI 由下面的 splits.abi 决定（两者不能同时配置 abiFilters）
     }
 
     externalNativeBuild {
@@ -47,10 +44,27 @@ android {
     // 预编译的 libnebula.so（由 cargo-ndk 交叉编译）放入该目录，打包时自动包含
     sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs")
 
+    // 体积：.so 在 APK 内改用压缩存储（安装时解压到 lib 目录），可把安装包减半左右
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    // 体积：按 ABI 拆分，每个安装包只带一个架构的 libnebula.so（单包约 17 MB）
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+
     // 内置词库资源：单个 zstd 归档 nebula-res.bin（由 nebula-res-pack 生成，压缩率 ~36%）。
     // 不再把 pkg/ + start/ 的 424 个散文件塞进 APK；引擎在 NebulaRun 时解压到数据目录。
-    // 更新资源（start/main.n 用 android/start-main.n 精简版覆盖）：
-    // cargo run -p nebula-launcher --bin nebula-res-pack -- --in crates/nebula-launcher/assets --out android/app/src/main/assets/nebula-res.bin --override android/start-main.n:start/main.n
+    // 更新资源（直接打包启动库 start/，不再用单文件覆盖 main.n）：
+    // cargo run -p nebula-launcher --bin nebula-res-pack -- --in crates/nebula-launcher/assets --out android/app/src/main/assets/nebula-res.bin
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

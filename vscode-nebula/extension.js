@@ -927,18 +927,8 @@ function registerCommands(context) {
       }
       await runCheck(document);
     },
-    'nebula.debugCurrentDic': async () => {
-      const document = savedNebulaDocument();
-      if (!document) {
-        vscode.window.showWarningMessage('请先打开并保存一个 .n 词库文件再启动调试');
-        return;
-      }
-      const folder = (vscode.workspace.workspaceFolders || [])[0];
-      const started = await vscode.debug.startDebugging(folder, defaultDebugConfig(document));
-      if (!started) {
-        vscode.window.showErrorMessage('Nebula 调试会话启动失败（请检查输出日志与 nebula.cliPath）');
-      }
-    },
+    'nebula.debugCurrentDic': () => startNebulaSession(false),
+    'nebula.runCurrentDic': () => startNebulaSession(true),
     'nebula.showServerOutput': () => output.show(true),
     'nebula.ignoreCode': async (code) => {
       const list = cfg().get('diagnostics.ignoredCodes', []).slice();
@@ -964,9 +954,16 @@ function registerCommands(context) {
 
 // ---------------------------------------------------------------------------
 // DAP 断点调试：把 nebula-cli dap --stdio 交给 VS Code，协议由适配器自己处理。
+//
+// F5 的默认绑定是全局的 workbench.action.debug.start，会去跑 launch.json 里选中的
+// 第一个配置（本仓库是 CodeLLDB 的启动器配置），跟 .n 文件毫无关系。所以在
+// package.json 里给 .n 覆盖了 F5 / Ctrl+F5（when 带 !inDebugMode，调试中的 F5 仍是
+// 继续执行）。这里的命令与 resolve* 走同一套配置生成，保证键位、命令面板、
+// launch.json 三条入口行为一致。
 // ---------------------------------------------------------------------------
 
-function savedNebulaDocument() {
+/** 当前编辑器里可交给 DAP 的词库文档：必须是已落盘的 .n。 */
+function activeNebulaDocument() {
   const document = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document;
   // DAP 的 run_program 用 NebulaDic::from_file，只支持 .n；.wn 是网页词库，
   // untitled 的 fsPath 为空。两者都不能交给适配器，否则断点永远打不中。
@@ -975,22 +972,152 @@ function savedNebulaDocument() {
     : null;
 }
 
+/** 当前文件为什么不能调试：给一句能照着做的提示。 */
+function debugTargetProblem() {
+  const document = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document;
+  if (!document) {
+    return '请先打开一个 .n 词库文件';
+  }
+  if (document.languageId === 'nebula-web') {
+    return 'DAP 调试只支持 .n 词库；.wn 网页词库请用面板「调试运行」';
+  }
+  if (document.languageId !== 'nebula') {
+    return '当前文件不是 Nebula 词库（.n），无法用 F5 运行';
+  }
+  return '请先把词库保存为 .n 文件（未保存的缓冲区没有磁盘路径）';
+}
+
 function isDebugTarget(config) {
   const program = config && typeof config.program === 'string' ? config.program : '';
   return !program || !/\.wn\s*$/i.test(program);
 }
 
-function defaultDebugConfig(document) {
+function folderFor(document) {
+  if (document && typeof vscode.workspace.getWorkspaceFolder === 'function') {
+    const found = vscode.workspace.getWorkspaceFolder(document.uri);
+    if (found) {
+      return found;
+    }
+  }
+  return (vscode.workspace.workspaceFolders || [])[0];
+}
+
+/** 没有具体文件时给动态配置用的占位（program 交给 ${file} 替换）。 */
+function placeholderDebugConfig(noDebug) {
   const folder = (vscode.workspace.workspaceFolders || [])[0];
-  return {
+  const config = {
     type: 'nebula',
     request: 'launch',
-    name: document ? `调试 ${path.basename(document.uri.fsPath)}` : '调试词库',
-    program: document ? document.uri.fsPath : '${file}',
+    name: noDebug ? '运行当前词库（不调试）' : '调试当前词库',
+    program: '${file}',
     trigger: cfg().get('debug.trigger', 'main'),
-    stopOnEntry: cfg().get('debug.stopOnEntry', true),
-    cwd: folder ? folder.uri.fsPath : undefined,
+    stopOnEntry: noDebug ? false : cfg().get('debug.stopOnEntry', false),
   };
+  if (folder) {
+    config.cwd = folder.uri.fsPath;
+  }
+  if (noDebug) {
+    config.noDebug = true;
+  }
+  return config;
+}
+
+function debugConfigFor(document, options) {
+  if (!document) {
+    return placeholderDebugConfig(!!(options && options.noDebug));
+  }
+  const noDebug = !!(options && options.noDebug);
+  const folder = folderFor(document);
+  const config = {
+    type: 'nebula',
+    request: 'launch',
+    name: `${noDebug ? '运行' : '调试'} ${path.basename(document.uri.fsPath)}`,
+    program: document.uri.fsPath,
+    trigger: cfg().get('debug.trigger', 'main'),
+    stopOnEntry: noDebug ? false : cfg().get('debug.stopOnEntry', false),
+    cwd: folder ? folder.uri.fsPath : path.dirname(document.uri.fsPath),
+  };
+  if (noDebug) {
+    config.noDebug = true;
+  }
+  return config;
+}
+
+/**
+ * 取可调试文档并在需要时保存。DAP 从磁盘读文件，编辑器里的未保存改动不会生效，
+ * 不先保存就会「明明改了却没跑新代码」，所以默认自动保存（可在设置里关掉）。
+ */
+async function prepareDebugDocument() {
+  const document = activeNebulaDocument();
+  if (!document) {
+    vscode.window.showWarningMessage(debugTargetProblem());
+    return null;
+  }
+  if (document.isDirty && cfg().get('debug.saveBeforeStart', true)) {
+    const saved = await document.save();
+    if (!saved) {
+      vscode.window.showWarningMessage('词库保存失败，已取消启动');
+      return null;
+    }
+    log(`启动前已保存：${document.uri.fsPath}`);
+  } else if (document.isDirty) {
+    log('词库有未保存改动：DAP 执行的是磁盘上的版本');
+  }
+  return document;
+}
+
+/** F5 / Ctrl+F5 / 命令面板共用的启动入口。 */
+async function startNebulaSession(noDebug) {
+  const document = await prepareDebugDocument();
+  if (!document) {
+    return false;
+  }
+  const started = await vscode.debug.startDebugging(
+    folderFor(document),
+    debugConfigFor(document, { noDebug })
+  );
+  if (!started) {
+    vscode.window.showErrorMessage(
+      `Nebula ${noDebug ? '运行' : '调试'}会话启动失败（请检查输出日志与 nebula.cliPath）`
+    );
+  }
+  return started;
+}
+
+/** 没有 launch.json 时 VS Code 传空壳过来，用当前编辑器里的 .n 补齐。 */
+async function resolveDebugConfiguration(folder, config) {
+  const given = config || {};
+  const empty = !given.type && !given.request && !given.name && !given.program;
+  if (empty) {
+    const document = await prepareDebugDocument();
+    if (!document) {
+      return undefined;
+    }
+    // options.noDebug（Ctrl+F5）已经由 VS Code 写进 config，空壳场景也要沿用。
+    return debugConfigFor(document, { noDebug: !!given.noDebug });
+  }
+  if (!isDebugTarget(given)) {
+    vscode.window.showWarningMessage('DAP 调试只支持 .n 词库；.wn 网页词库请用面板「调试运行」');
+    return undefined;
+  }
+  if (!given.program || given.program === '${file}') {
+    const document = await prepareDebugDocument();
+    if (!document) {
+      // 已经弹过提示；continue 只会换一句「缺少 program」。
+      return undefined;
+    }
+    given.program = document.uri.fsPath;
+  }
+  if (!given.cwd) {
+    const owner = folder || folderFor(activeNebulaDocument());
+    if (owner) {
+      given.cwd = owner.uri.fsPath;
+    }
+  }
+  if (given.trigger === undefined) {
+    given.trigger = cfg().get('debug.trigger', 'main');
+  }
+  return given;
 }
 
 function registerDebug(context) {
@@ -1005,47 +1132,42 @@ function registerDebug(context) {
     })
   );
 
+  // 只保留 resolve 职责：launch.json 模板交给 package.json 的 initialConfigurations，
+  // 否则 F5 会先走「创建 launch.json」那套 UI。
   context.subscriptions.push(
     vscode.debug.registerDebugConfigurationProvider('nebula', {
-      provideDebugConfigurations() {
-        return [defaultDebugConfig(savedNebulaDocument())];
-      },
-      resolveDebugConfiguration(folder, config) {
-        // 没有 launch.json 时 VS Code 会传一个空壳；用当前已保存的 .n 文件补齐。
-        if (!config || (!config.type && !config.request && !config.name)) {
-          const document = savedNebulaDocument();
-          if (!document) {
-            vscode.window.showWarningMessage('请先打开并保存一个 .n 词库文件再启动调试');
-            return undefined;
-          }
-          return defaultDebugConfig(document);
-        }
-        if (!isDebugTarget(config)) {
-          vscode.window.showWarningMessage('DAP 调试只支持 .n 词库；.wn 网页词库请用面板「调试运行」');
-          return undefined;
-        }
-        if (!config.program) {
-          const document = savedNebulaDocument();
-          config.program = document ? document.uri.fsPath : '${file}';
-        }
-        if (!config.cwd && folder) {
-          config.cwd = folder.uri.fsPath;
-        }
-        if (config.trigger === undefined) {
-          config.trigger = 'main';
-        }
-        return config;
-      },
+      resolveDebugConfiguration,
       // ${file} 等变量在这一步才替换完成，这里才能看到真实的 .wn 路径。
       resolveDebugConfigurationWithSubstitutedVariables(folder, config) {
         if (!isDebugTarget(config)) {
           vscode.window.showWarningMessage('DAP 调试只支持 .n 词库；.wn 网页词库请用面板「调试运行」');
           return undefined;
         }
+        if (!config.program) {
+          vscode.window.showWarningMessage('launch 配置缺少 program（.n 词库路径）');
+          return undefined;
+        }
         return config;
       },
     })
   );
+
+  // 动态配置：让「选择并启动调试」下拉里出现「运行/调试当前词库」，
+  // 也让没有 launch.json 的工作区不必先造一份。
+  const triggerKind = vscode.DebugConfigurationProviderTriggerKind;
+  if (triggerKind && triggerKind.Dynamic !== undefined) {
+    context.subscriptions.push(
+      vscode.debug.registerDebugConfigurationProvider('nebula', {
+        provideDebugConfigurations() {
+          const document = activeNebulaDocument();
+          return [
+            debugConfigFor(document, { noDebug: true }),
+            debugConfigFor(document),
+          ];
+        },
+      }, triggerKind.Dynamic)
+    );
+  }
 
   context.subscriptions.push(
     vscode.debug.onDidStartDebugSession((session) => {
@@ -1054,7 +1176,7 @@ function registerDebug(context) {
       }
       debugSessions += 1;
       updateStatus();
-      log(`调试会话开始：${session.name}`);
+      log(`调试会话开始：${session.name}${session.configuration && session.configuration.noDebug ? '（不调试）' : ''}`);
     })
   );
   context.subscriptions.push(

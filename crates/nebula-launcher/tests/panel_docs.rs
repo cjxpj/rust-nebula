@@ -1,4 +1,4 @@
-//! `/docs` 公开文档页回归：默认直出面板前端产物，关闭「公开文档」或面板关闭时返回 404。
+//! `/docs` 公开文档页回归：默认返回 404，开启「公开文档」后直出面板前端产物，关闭或面板关闭时返回 404。
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -122,9 +122,23 @@ fn docs_page_follows_public_document_switch() {
     call_method(cls, "启动", vec![nebula::Value::Str("启动".into())]);
     std::thread::sleep(Duration::from_millis(200));
 
-    // 默认公开：/docs 直出面板前端产物，并注入文档模式标记。
+    // 默认关闭：/docs 返回 404。
+    let (status, _) = http_get(port, "/docs");
+    assert_eq!(status, 404, "默认应关闭公开文档页");
+
+    // 开启公开文档：/docs 直出面板前端产物，并注入文档模式标记。
+    // 这里直接调函数（不建 WS 会话），末尾的审计写入会因为没有 ws 连接对象而报错，
+    // 但配置在审计之前已经完成；返回值因此不解析，只验证 HTTP 行为。
+    let ws_dic = assets.join("pkg").join("管理面板").join("WS").join("main.n");
+    let d2 = nebula::NebulaDic::from_file(&ws_dic.to_string_lossy()).expect("加载 WS 词库失败");
+    let _ = nebula::runner::call_func(
+        &d2,
+        "存面板配置",
+        &[r#"{"open":true,"path":"/nebula","cors":false,"doc_public":true,"doc_path":"/docs"}"#
+            .to_string()],
+    );
     let (status, body) = http_get(port, "/docs");
-    assert_eq!(status, 200, "默认应公开文档页：{body}");
+    assert_eq!(status, 200, "开启后应公开文档页：{body}");
     assert!(body.contains("<div id=\"app\">"), "返回的不是面板页面：{body}");
     assert!(
         body.contains("window.__NEBULA_DOCS__=1"),
@@ -132,10 +146,6 @@ fn docs_page_follows_public_document_switch() {
     );
 
     // 面板配置里改路径：立即注册新路由，旧路径 404。
-    // 这里直接调函数（不建 WS 会话），末尾的审计写入会因为没有 ws 连接对象而报错，
-    // 但配置与路由注册在审计之前已经完成；返回值因此不解析，只验证 HTTP 行为。
-    let ws_dic = assets.join("pkg").join("管理面板").join("WS").join("main.n");
-    let d2 = nebula::NebulaDic::from_file(&ws_dic.to_string_lossy()).expect("加载 WS 词库失败");
     let _ = nebula::runner::call_func(
         &d2,
         "存面板配置",
@@ -204,7 +214,7 @@ fn docs_registry_injects_library_docs_and_watches_updates() {
 
     let list = nebula::runner::call_func(&ws, "文档列表", &[]);
     let list: serde_json::Value =
-        serde_json::from_str(&list).unwrap_or_else(|e| panic!("文档列表不是合法 JSON（{e}）"));
+        serde_json::from_str(&list).unwrap_or_else(|e| panic!("文档列表不是合法 JSON（{e}）：{list}"));
     let paths: Vec<&str> = list["list"]
         .as_array()
         .unwrap_or_else(|| panic!("文档列表缺少 list：{list}"))
@@ -212,11 +222,11 @@ fn docs_registry_injects_library_docs_and_watches_updates() {
         .filter_map(|x| x["path"].as_str())
         .collect();
     assert!(
-        paths.iter().any(|p| *p == "内置扩展库/管理面板.md"),
+        paths.iter().any(|p| *p == "扩展库/管理面板/总览.md"),
         "缺少面板自身注入的文档：{list}"
     );
     assert!(
-        paths.iter().any(|p| *p == "内置扩展库/QQ官方机器人.md"),
+        paths.iter().any(|p| *p == "扩展库/QQ官方机器人/总览.md"),
         "缺少机器人库注入的文档：{list}"
     );
     assert!(
@@ -228,11 +238,11 @@ fn docs_registry_injects_library_docs_and_watches_updates() {
     let got = nebula::runner::call_func(
         &ws,
         "文档获取",
-        &[r#"{"doc":"内置扩展库/QQ官方机器人.md"}"#.to_string()],
+        &[r#"{"doc":"扩展库/QQ官方机器人/总览.md"}"#.to_string()],
     );
     let got: serde_json::Value =
         serde_json::from_str(&got).unwrap_or_else(|e| panic!("文档获取不是合法 JSON（{e}）"));
-    assert_eq!(got["path"], serde_json::json!("内置扩展库/QQ官方机器人.md"));
+    assert_eq!(got["path"], serde_json::json!("扩展库/QQ官方机器人/总览.md"));
     assert!(
         !got["content"].as_str().unwrap_or("").is_empty(),
         "注入文档内容为空：{got}"

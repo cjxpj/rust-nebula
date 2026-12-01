@@ -72,6 +72,30 @@ function sampleDocument() {
   };
 }
 
+/** 已落盘的 .n 文档：调试入口只接受这种，额外带 save 计数方便断言「启动前保存」。 */
+function fileDocument(fsPath) {
+  return {
+    languageId: 'nebula',
+    version: 1,
+    isDirty: false,
+    saveCalls: 0,
+    uri: {
+      scheme: 'file',
+      fsPath,
+      toString: () => `file:///${fsPath.replace(/\\/g, '/')}`,
+    },
+    getText: () => '',
+    lineCount: 1,
+    lineAt: () => ({ text: '' }),
+    positionAt: (offset) => new Position(0, offset),
+    async save() {
+      this.saveCalls += 1;
+      this.isDirty = false;
+      return true;
+    },
+  };
+}
+
 function makeVscodeMock(state) {
   const defaults = {
     'cliPath': '',
@@ -133,6 +157,7 @@ function makeVscodeMock(state) {
     workspace: {
       workspaceFolders: [{ uri: { fsPath: REPO, toString: () => `file:///${REPO.replace(/\\/g, '/')}` }, name: 'rust-nebula' }],
       textDocuments: [sampleDocument()],
+      getWorkspaceFolder: () => undefined,
       getConfiguration: () => ({
         get: (key, fallback) => (key in defaults ? defaults[key] : fallback),
         update: () => Promise.resolve(),
@@ -167,15 +192,23 @@ function makeVscodeMock(state) {
     },
     debug: {
       registerDebugAdapterDescriptorFactory: (type) => { state.debug.push(`adapter:${type}`); return disposable(); },
-      registerDebugConfigurationProvider: (type, provider) => {
+      registerDebugConfigurationProvider: (type, provider, triggerKind) => {
         state.debug.push(`config:${type}`);
-        state.debugConfigProvider = provider;
+        state.debugProviders.push({ type, provider, triggerKind });
+        if (typeof provider.resolveDebugConfiguration === 'function') {
+          state.debugConfigProvider = provider;
+        }
         return disposable();
       },
       onDidStartDebugSession: disposable,
       onDidTerminateDebugSession: disposable,
-      startDebugging: () => { state.debugStarts += 1; return Promise.resolve(true); },
+      startDebugging: (folder, config) => {
+        state.debugStarts += 1;
+        state.lastDebugConfig = config;
+        return Promise.resolve(true);
+      },
     },
+    DebugConfigurationProviderTriggerKind: { Initial: 1, Dynamic: 2 },
     DebugAdapterExecutable: class {
       constructor(command, args, options) {
         Object.assign(this, { command, args, options });
@@ -203,7 +236,10 @@ function waitFor(condition, timeoutMs) {
 async function run(report) {
   const Module = require('module');
   const originalLoad = Module._load;
-  const state = { diagnostics: [], providers: [], commands: {}, debug: [], debugStarts: 0 };
+  const state = {
+    diagnostics: [], providers: [], commands: {}, debug: [],
+    debugProviders: [], debugStarts: 0, lastDebugConfig: null,
+  };
   const vscodeMock = makeVscodeMock(state);
   Module._load = function (request, parent, isMain) {
     if (request === 'vscode') {
@@ -221,12 +257,16 @@ async function run(report) {
     extension.activate(context);
     report('activate 未抛异常', true);
     report('注册全部 10 类 provider', state.providers.length >= 10, `实际 ${state.providers.length}`);
-    report('注册 6 个公开命令',
-      ['nebula.restartServer', 'nebula.formatDocument', 'nebula.lintDocument', 'nebula.checkDocument', 'nebula.debugCurrentDic', 'nebula.showServerOutput']
+    report('注册 7 个公开命令',
+      ['nebula.restartServer', 'nebula.formatDocument', 'nebula.lintDocument', 'nebula.checkDocument',
+        'nebula.debugCurrentDic', 'nebula.runCurrentDic', 'nebula.showServerOutput']
         .every((name) => typeof state.commands[name] === 'function'));
     report('注册内部忽略码命令', typeof state.commands['nebula.ignoreCode'] === 'function');
     report('注册 DAP 适配器与配置提供器',
       state.debug.includes('adapter:nebula') && state.debug.includes('config:nebula'));
+    report('注册动态配置提供器（没有 launch.json 也能选）',
+      state.debugProviders.some((item) => item.type === 'nebula' && item.triggerKind === 2),
+      JSON.stringify(state.debugProviders.map((item) => item.triggerKind)));
     report('订阅生命周期资源', context.subscriptions.length >= 17, `实际 ${context.subscriptions.length}`);
 
     vscodeMock.window.activeTextEditor = {
@@ -235,11 +275,35 @@ async function run(report) {
     await state.commands['nebula.debugCurrentDic']();
     report('untitled 文档不会启动 DAP 会话', state.debugStarts === 0,
       `实际启动 ${state.debugStarts} 次`);
+
+    // F5 场景：没有 launch.json 时 VS Code 传空壳配置，插件用当前 .n 补齐。
+    const dicDoc = fileDocument(path.join(REPO, 'dev', 'host-runtime', 'pkg', '主词库', 'main.n'));
+    vscodeMock.window.activeTextEditor = { document: dicDoc };
+    const resolved = await state.debugConfigProvider.resolveDebugConfiguration(undefined, {});
+    report('F5 空壳配置补齐 program', !!resolved && resolved.program === dicDoc.uri.fsPath,
+      JSON.stringify(resolved));
+    report('F5 默认不在首行暂停', !!resolved && resolved.stopOnEntry === false);
+    report('F5 空壳配置带触发词与 cwd',
+      !!resolved && resolved.trigger === 'main' && resolved.cwd === REPO);
+
+    const runResolved = await state.debugConfigProvider.resolveDebugConfiguration(undefined, { noDebug: true });
+    report('Ctrl+F5 空壳配置保留 noDebug', !!runResolved && runResolved.noDebug === true);
+
+    dicDoc.isDirty = true;
+    await state.commands['nebula.debugCurrentDic']();
+    report('启动前自动保存词库', dicDoc.saveCalls === 1, `实际保存 ${dicDoc.saveCalls} 次`);
+    report('调试命令启动 DAP 会话',
+      !!state.lastDebugConfig && state.lastDebugConfig.program === dicDoc.uri.fsPath
+      && !state.lastDebugConfig.noDebug);
+
+    await state.commands['nebula.runCurrentDic']();
+    report('运行命令走 noDebug', !!state.lastDebugConfig && state.lastDebugConfig.noDebug === true);
+    report('运行会话不在首行暂停', !!state.lastDebugConfig && state.lastDebugConfig.stopOnEntry === false);
     vscodeMock.window.activeTextEditor = undefined;
 
     const wnConfig = { type: 'nebula', request: 'launch', name: '网页词库', program: '/tmp/a.wn' };
     report('.wn 调试配置被拒绝',
-      state.debugConfigProvider.resolveDebugConfiguration(undefined, wnConfig) === undefined);
+      (await state.debugConfigProvider.resolveDebugConfiguration(undefined, wnConfig)) === undefined);
     report('替换变量后仍拒绝 .wn',
       state.debugConfigProvider.resolveDebugConfigurationWithSubstitutedVariables(undefined, wnConfig) === undefined);
     report('替换变量后放行 .n',

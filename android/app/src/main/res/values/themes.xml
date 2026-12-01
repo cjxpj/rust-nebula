@@ -2,5 +2,9 @@
 <resources>
     <style name="Theme.Nebula" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="android:windowFullscreen">true</item>
+        <!-- 面板默认深色（#1A1B1D），导航栏同步深色，避免底部出现一条白色区域 -->
+        <item name="android:navigationBarColor">#1A1B1D</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
     </style>
 </resources>

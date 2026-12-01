@@ -26,3 +26,11 @@ endif()
 
 # 引擎是 Rust staticlib，Android 上需要链接的运行时依赖（z 供 flate2/libz-sys 使用）
 target_link_libraries(nebula log dl m z)
+
+# 体积优化：丢弃未引用段、折叠相同函数、只导出 JNI 符号（Rust 符号一律隐藏）
+target_link_options(nebula PRIVATE
+    -Wl,--gc-sections
+    -Wl,--icf=safe
+    -Wl,--exclude-libs,ALL
+    -Wl,--strip-all
+)

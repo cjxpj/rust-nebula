@@ -1,13 +1,13 @@
 
-// 公开文档开关：读面板配置 doc_public，缺省开启。
+// 公开文档开关：读面板配置 doc_public，缺省关闭。
 // 这里是独立的请求词库，不复用 WS 子包里的同名逻辑，避免把整份 WS 词库带进静态请求。
 [函数]文档开
 原:$db_读 panel opui$
-开:true
+开:false
 如果:$JSON判断 %原%$
     值:%原.doc_public%
-    如果:%值%==false
-        开:false
+    如果:%值%==true
+        开:true
     如果尾
 如果尾
 %开%

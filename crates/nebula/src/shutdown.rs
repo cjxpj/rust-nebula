@@ -27,7 +27,7 @@ pub const PRIORITY_EXECUTOR_POOL: i32 = 85;
 pub const PRIORITY_TASK_POOL: i32 = 84;
 /// 内置定时任务线程钩子优先级。
 pub const PRIORITY_RUNTIME_BUS: i32 = 80;
-/// 内置扩展库钩子优先级。
+/// 扩展库钩子优先级。
 pub const PRIORITY_EXTLOADER: i32 = 70;
 /// 内置临时目录钩子优先级。
 pub const PRIORITY_TEMPDIR: i32 = 40;
