@@ -11,8 +11,6 @@ const props = defineProps({
   // 后端 output_segments 的分段结果：[{type:'text',text},{type:'img',src}]。
   // 词库把图片字节写进输出时（`±img=…±` 信封）靠它直接渲染成图片。
   segments: { type: Array, default: () => [] },
-  // 运行期间的帧推流画面（data URI），在输出文字上方实时刷新。
-  liveFrame: { type: String, default: '' },
   problems: { type: Array, default: () => [] },
   session: { type: String, default: 'idle' },
   line: { type: Number, default: 0 },
@@ -42,8 +40,8 @@ const zoom = ref(1)
 
 const zoomPercent = computed(() => Math.round(zoom.value * 100))
 
-// 只有输出里真的有图片段（或实时帧）时才显示放大 / 缩小
-const hasImage = computed(() => !!props.liveFrame || richSegments.value.some((seg) => seg.type === 'img'))
+// 只有输出里真的有图片段时才显示放大 / 缩小
+const hasImage = computed(() => richSegments.value.some((seg) => seg.type === 'img'))
 
 // 1 时保持原来的 max-width / max-height 自适应；其余档按百分比设定宽度并放开上限
 const zoomStyle = computed(() =>
@@ -126,7 +124,6 @@ function onDragStart(e) {
     path: props.path,
     output: props.output,
     segments: props.segments,
-    liveFrame: props.liveFrame,
     problems: props.problems,
     session: props.session,
     line: props.line,
@@ -191,11 +188,8 @@ async function copyOutput() {
       <button v-if="closable" class="run-output-close" title="关闭面板" @click="emit('close')">✕</button>
     </div>
 
-    <div v-if="activeTab === 'output' && liveFrame" class="run-output-live">
-      <img class="run-output-img" :src="liveFrame" :style="zoomStyle" alt="实时画面" />
-    </div>
     <pre v-if="activeTab === 'output' && output" class="run-output-text"><template v-for="(seg, i) in richSegments" :key="i"><span v-if="seg.type === 'text'">{{ seg.text }}</span><img v-else class="run-output-img" :src="seg.src" :style="zoomStyle" alt="词库图片" /></template></pre>
-    <div v-else-if="activeTab === 'output' && !liveFrame" class="run-output-empty">暂无运行输出</div>
+    <div v-else-if="activeTab === 'output'" class="run-output-empty">暂无运行输出</div>
     <div v-else-if="activeTab === 'problems'" class="run-output-problems">
       <div v-if="!problems.length" class="run-output-empty">没有诊断信息</div>
       <div v-for="(p, i) in problems" :key="i" class="run-output-problem">
@@ -204,7 +198,7 @@ async function copyOutput() {
         <span class="run-output-problem-text">{{ p.text }}</span>
       </div>
     </div>
-    <div v-else class="run-output-preview">
+    <div v-else-if="activeTab === 'preview'" class="run-output-preview">
       <iframe
         ref="frameEl"
         class="run-output-frame"
@@ -364,15 +358,6 @@ async function copyOutput() {
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 4px;
   background: #fff;
-}
-
-/* 实时帧：运行期间显示在输出文字上方，自身可滚动，避免撑开整个面板 */
-.run-output-live {
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: 460px;
-  overflow: auto;
-  padding: 4px 10px;
 }
 
 .run-output-problems {

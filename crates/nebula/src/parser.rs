@@ -3215,11 +3215,36 @@ fn parse_shortcut_value(v: &str) -> Option<(String, &'static str, String)> {
     Some((name.to_string(), op, operand.to_string()))
 }
 
+/// 右值是否是单个变量引用：`%名%`（中间不再有 `%`，名非空）。
+fn is_plain_var_ref(s: &str) -> bool {
+    let Some(inner) = s.strip_prefix('%').and_then(|x| x.strip_suffix('%')) else {
+        return false;
+    };
+    !inner.trim().is_empty() && !inner.contains('%')
+}
+
+/// 右值是否是单个 `[JSON]` 结构体复制：`@名称`（不带参数、不带块）。
+fn is_plain_struct_ref(s: &str) -> bool {
+    let Some(name) = s.strip_prefix('@') else {
+        return false;
+    };
+    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// 是否是终止当前分支的 `返回` / `return`（含带值写法 `返回 @{ … }`）。
+fn is_terminal_return(line: &str) -> bool {
+    let t = line.trim();
+    t == "返回" || t == "return" || t.starts_with("返回 ") || t.starts_with("return ")
+}
+
 /// NEB0092：`a:$函数$` 紧跟 `%a%` 只是把同一份结果输出，可合并成一行 `$函数$`。
 ///
 /// `$函数$` 单写一行就会输出返回值，赋值只是中转：本词条里前面没读过 `%a%`、
 /// 后面到 `a` 再次赋值之前也没再读，才说明这份结果只用于输出。右值带前后缀时
 /// 合并后写法不同，也不报。
+///
+/// 单行结构体复制 `a:@名` 没有「省略变量名就输出实例」的写法，只有 `%a%` 后紧跟
+/// `返回` 时分支已结束，才能合并成 `返回 @名{}`。
 fn check_redundant_assign_output(
     lines: &[String],
     dic_path: &str,
@@ -3239,8 +3264,8 @@ fn check_redundant_assign_output(
         {
             entry_start = idx;
         }
-        // 两种写法：整行 `键:$函数$`；或结构块 `键:@名{ … }` / `键:@{ … }`（省略变量名即输出）。
-        let (key, value, out_idx, is_block) =
+        // 三种写法：整行 `键:$函数$`、整行 `键:%变量%`；或结构块 `键:@名{ … }` / `键:@{ … }`。
+        let (key, value, out_idx, is_block, is_var, is_struct) =
             if let Some(close) = struct_block_close(lines, idx) {
                 let Ok(cpos) = code.binary_search(&close) else {
                     continue;
@@ -3254,12 +3279,16 @@ fn check_redundant_assign_output(
                         format!("@{name}{{ … }}"),
                         out,
                         true,
+                        false,
+                        false,
                     ),
                     Some(crate::syntax::StructHead::Object { target }) => (
                         target.trim().to_string(),
                         "@{ … }".to_string(),
                         out,
                         true,
+                        false,
+                        false,
                     ),
                     _ => continue,
                 }
@@ -3274,10 +3303,20 @@ fn check_redundant_assign_output(
                     continue;
                 }
                 let value = a.value.trim();
-                if !crate::syntax::is_call_line(value) {
+                let is_call = crate::syntax::is_call_line(value);
+                let is_var = is_plain_var_ref(value);
+                let is_struct = is_plain_struct_ref(value);
+                if !is_call && !is_var && !is_struct {
                     continue;
                 }
-                (a.key.trim().to_string(), value.to_string(), out_idx, false)
+                (
+                    a.key.trim().to_string(),
+                    value.to_string(),
+                    out_idx,
+                    false,
+                    is_var,
+                    is_struct,
+                )
             };
         let key = key.as_str();
         if key.is_empty()
@@ -3288,7 +3327,9 @@ fn check_redundant_assign_output(
             || key == "_"
             || key == "忽"
             || key.chars().all(|c| c.is_ascii_digit())
-            || is_system_var(key)
+            // 这里按原始源码行判断，不会出现展开期生成的 `_结构1`；用户自己写的
+            // `_体` 之类下划线变量照常提示（系统变量只按保留名过滤）。
+            || (is_system_var(key) && !key.starts_with('_') && !key.ends_with('_'))
             || is_block_key(key)
         {
             continue;
@@ -3299,12 +3340,42 @@ fn check_redundant_assign_output(
         if key_used_before(lines, entry_start, idx, key) {
             continue;
         }
-        if key_used_after(lines, &code_set, out_idx + 1, key) {
+        // 输出行后面紧跟 `返回` 时这条分支已经结束，后面即使再读 `key` 也到不了，
+        // 可以安全合并成 `返回 @{ … }` / `返回 $函数$` / `返回 %变量%`。
+        let tail_return = crate::syntax::next_code_line(lines, out_idx + 1)
+            .map(is_terminal_return)
+            .unwrap_or(false);
+        if !tail_return && key_used_after(lines, &code_set, out_idx + 1, key) {
             continue;
         }
-        let text = if is_block {
+        let text = if tail_return {
+            if is_block {
+                format!(
+                    "`{}` 结构块赋值后只用于下一行 `%{}%` 输出，且该分支随后 `返回`：可直接写 `返回 @{{ … }}`",
+                    key, key
+                )
+            } else if is_struct {
+                format!(
+                    "`{}` 赋值后只用于下一行 `%{}%` 输出，且该分支随后 `返回`：可直接写 `返回 {}{{}}`",
+                    key, key, value
+                )
+            } else {
+                format!(
+                    "`{}` 赋值后只用于下一行 `%{}%` 输出，且该分支随后 `返回`：可直接写 `返回 {}`",
+                    key, key, value
+                )
+            }
+        } else if is_struct {
+            // 单行 `@名` 没有「省略变量名就会输出实例」的等价写法，只有紧跟 `返回` 时才能合并。
+            continue;
+        } else if is_block {
             format!(
                 "`{}` 赋值后只用于下一行 `%{}%` 输出：可直接写 `{}`（省略变量名的结构块会在 `}}` 处输出实例），要复用这个值时才保留赋值",
+                key, key, value
+            )
+        } else if is_var {
+            format!(
+                "`{}` 赋值后只用于下一行 `%{}%` 输出：输出行可直接写 `{}`；赋值若同时写库状态或供后面复用，保留不动",
                 key, key, value
             )
         } else {
@@ -3673,6 +3744,57 @@ fn check_cond_bracket_group(lines: &[String], dic_path: &str, warnings: &mut Vec
             ),
         ));
     });
+}
+
+/// 触发词自带 `^` / `$` 锚点：引擎本来按整条消息匹配，锚点纯属冗余。
+///
+/// `interp::run_for` / `run_for_indexed` 的正则分支统一写成 `format!("^{}$", 触发词)`，
+/// 纯文本触发词（`model::is_plain_trigger`）走全等比较——两条路径都以「整条消息」为准，
+/// 所以 `^开猜$` 与 `开猜` 命中范围完全相同。
+///
+/// 锚点还不只是冗余：触发词里带 `|` 交替时，`^{}$` 包装会把 `^甲|乙$` 拼成 `^^甲|乙$$`，
+/// 两侧分支各自贴边，前缀 / 后缀也都能命中，和写触发词的本意相反。
+fn check_trigger_anchor(
+    trigger: &str,
+    line: i64,
+    raw: &str,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let t = trigger.trim();
+    let head = t.starts_with('^');
+    // 结尾的 `$` 若是 `\$` 转义出来的字面美元符，就不是锚点（`a\\$` 这种成对反斜杠除外）。
+    let has_dollar = t.ends_with('$');
+    let escaped = has_dollar && {
+        let before = &t[..t.len() - 1];
+        before.ends_with('\\') && !before.ends_with("\\\\")
+    };
+    let tail = has_dollar && !escaped;
+    if !head && !tail {
+        return;
+    }
+    // 只剥最外层这一对：`[^abc]`、`a$b` 里的 `^` / `$` 是正则本体，不动。
+    let bare = t.strip_prefix('^').unwrap_or(t);
+    let bare = bare.strip_suffix('$').unwrap_or(bare);
+    if bare.is_empty() {
+        return;
+    }
+    let what = match (head, tail) {
+        (true, true) => "开头有 `^`、结尾有 `$`",
+        (true, false) => "开头有 `^`",
+        _ => "结尾有 `$`",
+    };
+    warnings.push(BuildWarning::new(
+        crate::diagnostic::code::TRIGGER_ANCHOR,
+        "warning",
+        dic_path,
+        line,
+        crate::diagnostic::indent_column(raw),
+        format!(
+            "触发词「{t}」{what}：匹配以整条消息为准（正则分支由引擎包成 `^…$`，\
+             纯文本触发词直接全等比较），锚点是多余的，去掉后写 `{bare}` 命中范围一致"
+        ),
+    ));
 }
 
 /// 匿名结构块（`@{ … }` / `@名{ … }`）的闭合行；带变量名、内联 JSON、块内混控制流时返回 None。
@@ -5283,6 +5405,17 @@ fn build_dic_opts(
                             item,
                         );
                     } else {
+                        // 普通触发词由用户消息匹配：`^` / `$` 由引擎自己加，手写是冗余的。
+                        check_trigger_anchor(
+                            &dic_trigger,
+                            dic_trigger_line,
+                            lines
+                                .get(dic_trigger_line.saturating_sub(1) as usize)
+                                .map(String::as_str)
+                                .unwrap_or(""),
+                            dic_path,
+                            &mut warnings,
+                        );
                         dic_text.push(item);
                     }
                 }

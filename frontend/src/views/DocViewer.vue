@@ -884,6 +884,40 @@ const ROOT_GROUP = '文档'
 const groupOpen = reactive({})
 let autoOpenedGroup = ''
 
+// 阅读状态持久化：文档页在面板里是动态 import，切走再回来会重新 mount。
+// 折叠状态和当前文档只放内存的话，每次打开都得重新找。
+// 公开文档页与面板内分开存，避免两处的阅读进度互相串。
+const VIEW_STATE_KEY = props.publicMode
+  ? 'nebula_doc_view_state_public'
+  : 'nebula_doc_view_state'
+
+function readViewState() {
+  try {
+    const raw = localStorage.getItem(VIEW_STATE_KEY)
+    if (!raw) return null
+    const state = JSON.parse(raw)
+    return state && typeof state === 'object' ? state : null
+  } catch {
+    return null
+  }
+}
+
+function saveViewState() {
+  try {
+    const open = {}
+    for (const key of Object.keys(groupOpen)) open[key] = !!groupOpen[key]
+    localStorage.setItem(
+      VIEW_STATE_KEY,
+      JSON.stringify({ path: currentPath.value, open })
+    )
+  } catch {
+    // 隐私模式 / 配额满时静默跳过，不影响阅读
+  }
+}
+
+watch(currentPath, saveViewState)
+watch(groupOpen, saveViewState, { deep: true })
+
 // 根目录文档排到最后，其余分组保持文档列表里的原始顺序
 const orderedDocGroups = computed(() => {
   const rest = docGroups.value.filter((g) => g.name !== ROOT_GROUP)
@@ -1075,9 +1109,19 @@ watch(currentPath, () => {
   watchRev = ''
 })
 
-onMounted(() => {
-  fetchDocList()
-  loadDoc()
+onMounted(async () => {
+  const saved = readViewState()
+  const savedOpen = saved && saved.open && typeof saved.open === 'object' ? saved.open : {}
+  const savedPath = saved && typeof saved.path === 'string' ? saved.path : ''
+  await fetchDocList()
+  await loadDoc(savedPath)
+  // 目录加载完会按当前文档自动展开分组链，这里把上次手选的折叠状态盖回去。
+  // 等一拍再写，确保上面那次自动展开的 watch 已经跑完。
+  await nextTick()
+  for (const key of Object.keys(savedOpen)) {
+    if (typeof savedOpen[key] === 'boolean') groupOpen[key] = savedOpen[key]
+  }
+  autoOpenedGroup = activeDocGroup.value
   checkDocChanges()
   watchTimer = setInterval(checkDocChanges, 5000)
 })

@@ -228,6 +228,11 @@ impl Server {
             return Vec::new();
         }
         let path = uri_to_path(uri);
+        // 库根按被检测文件定位：从文件目录向上找最近的 `pkg/`，把程序目录设为它的父目录。
+        // 否则 `$引入 兄弟库` 会按 LSP 进程自身目录找库，对工作区里的库文件误报「库不存在」。
+        if let Some(dir) = program_dir_for(&path) {
+            crate::layout::set_program_dir(&dir.to_string_lossy());
+        }
         let warnings = match crate::runner::check_dic(&path, text) {
             Ok(w) => w,
             Err(e) => {
@@ -1084,6 +1089,25 @@ fn workspace_root(params: &Value) -> Option<PathBuf> {
         .and_then(|folder| folder.get("uri"))
         .and_then(Value::as_str)
         .map(|uri| PathBuf::from(uri_to_path(uri)))
+}
+
+/// 诊断用的程序目录：从文件目录向上找最近的 `pkg/`，返回它的父目录；找不到返回 None。
+fn program_dir_for(path: &str) -> Option<PathBuf> {
+    let mut cur = Path::new(path).parent();
+    let mut depth = 0;
+    while let Some(dir) = cur {
+        if dir.file_name().map(|n| n == crate::layout::PACKAGE_DIR_NAME) == Some(true) {
+            return dir
+                .parent()
+                .map(|p| crate::imports::normalize_abs(p));
+        }
+        cur = dir.parent();
+        depth += 1;
+        if depth > 24 {
+            break;
+        }
+    }
+    None
 }
 
 fn push_unique_dir(out: &mut Vec<PathBuf>, dir: PathBuf) {

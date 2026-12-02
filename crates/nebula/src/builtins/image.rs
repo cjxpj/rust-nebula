@@ -246,6 +246,8 @@ struct Canvas {
     size: f64,
     font: Option<Vec<u8>>,
     frames: Vec<(RgbaImage, i32)>,
+    /// 撤销快照：每次压入当前整幅图像，撤销时弹回（上层库控制何时压栈）。
+    history: Vec<RgbaImage>,
 }
 
 impl Canvas {
@@ -256,6 +258,7 @@ impl Canvas {
             size: 1.0,
             font: None,
             frames: Vec::new(),
+            history: Vec::new(),
         }
     }
 
@@ -849,6 +852,80 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                     out.push(px[3]);
                 }
                 Ok(Value::Bytes(Arc::new(out)))
+            }) as NasFunc,
+        );
+    }
+
+    // 测量文本：按当前字体与字号返回 `宽,高`，供上层做对齐 / 移动排版。
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "测量文本".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let text = s_at(d, 1);
+                let g = cv.lock().unwrap();
+                let font_bytes = match &g.font {
+                    Some(b) => b.clone(),
+                    None => load_default_font()
+                        .ok_or_else(|| err("请先设置字体（$画布.字体 font.ttf$）"))?,
+                };
+                let size = if g.size > 0.0 { g.size as f32 } else { 1.0 };
+                let (w, h) = measure_text(&font_bytes, size, &text)?;
+                Ok(Value::Str(format!(
+                    "{},{}",
+                    w.ceil() as i64,
+                    h.ceil() as i64
+                )))
+            }) as NasFunc,
+        );
+    }
+
+    // 压入历史：保存当前整幅图像，供上层实现撤销（最多保留 20 步）。
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "压入历史".into(),
+            Arc::new(move |_d: &mut DicInputs| -> crate::error::Result<Value> {
+                let mut g = cv.lock().unwrap();
+                let snap = g.img.clone();
+                if g.history.len() >= 20 {
+                    g.history.remove(0);
+                }
+                g.history.push(snap);
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+
+    // 撤销：弹回上一份快照；没有可撤销内容时返回 false。
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "撤销".into(),
+            Arc::new(move |_d: &mut DicInputs| -> crate::error::Result<Value> {
+                let mut g = cv.lock().unwrap();
+                match g.history.pop() {
+                    Some(img) => {
+                        g.img = img;
+                        Ok(Value::Str("true".into()))
+                    }
+                    None => Ok(Value::Str("false".into())),
+                }
+            }) as NasFunc,
+        );
+    }
+
+    // 填满：用指定颜色覆盖整幅画布（换底色 / 清空）。
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "填满".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
+                let mut g = cv.lock().unwrap();
+                let color = parse_color(d.inputs.get(1)).unwrap_or_else(|| g.brush());
+                let (w, h) = g.img.dimensions();
+                g.img = RgbaImage::from_pixel(w, h, color);
+                Ok(Value::Null)
             }) as NasFunc,
         );
     }
@@ -2458,6 +2535,35 @@ mod tests {
         assert!(dic_run(&bad, "main").contains("裁剪区域超出画布"));
         let bad2 = NebulaDic::from_text("t.n", "\n[f]main\nc:$创建画布 4 4$\n$c.裁剪 0 0 0 2$\n");
         assert!(dic_run(&bad2, "main").contains("裁剪参数不对"));
+    }
+
+    /// 画布历史：压入快照后填满，撤销应恢复原图像。
+    #[test]
+    fn canvas_history_undo_restores_pixels() {
+        use crate::{dic_run, init, NebulaDic};
+        init();
+        let d = NebulaDic::from_text(
+            "t.n",
+            "\n[f]main\nc:$创建画布 4 4 #ffffff$\n$c.压入历史$\n$c.填满 #ff0000$\n好:$c.撤销$\n%好%|$c.取像素 0 0$\n",
+        );
+        let out = dic_run(&d, "main");
+        assert!(out.starts_with("true|"), "撤销应返回 true：{out}");
+        assert!(out.contains("#FFFFFF"), "撤销后应恢复白色像素：{out}");
+    }
+
+    /// 测量文本：按当前字号返回正的宽高。
+    #[test]
+    fn canvas_measure_text_returns_size() {
+        use crate::{dic_run, init, NebulaDic};
+        init();
+        let d = NebulaDic::from_text(
+            "t.n",
+            "\n[f]main\nc:$创建画布 100 50 #ffffff$\n$c.大小 16$\n尺:$c.测量文本 Ag$\n%尺%\n",
+        );
+        let out = dic_run(&d, "main");
+        let (w, h) = out.split_once(',').expect("测量文本应返回 宽,高");
+        assert!(w.parse::<i64>().unwrap() > 0, "文本宽度应大于 0：{out}");
+        assert!(h.parse::<i64>().unwrap() > 0, "文本高度应大于 0：{out}");
     }
 
     /// 读取引擎内置字体（单元测试专用）。

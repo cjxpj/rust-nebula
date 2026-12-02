@@ -43,8 +43,6 @@ export const ideDebug = reactive({
   // 后端把输出切成文本 / 图片段（词库返回图片字节时是 `±img=…±` 信封），
   // 输出面板按它渲染成图片，而不是刷一屏 base64。
   segments: [],
-  // 运行期间的帧推流画面（data URI）：库把画布帧推到 `frame_poll`，前端轮询后实时显示。
-  liveFrame: '',
   problems: [],
   problemPath: '',
   panelOpen: false,
@@ -191,7 +189,6 @@ export function resetPanel() {
   ideDebug.segments = []
   ideDebug.problems = []
   ideDebug.error = ''
-  ideDebug.liveFrame = ''
 }
 
 function setProblems(list) {
@@ -200,13 +197,13 @@ function setProblems(list) {
 }
 
 // 运行结束时收尾面板：有输出看输出（错误优先看问题），只有诊断看问题，什么都没有就收起，
-// 避免停在空白的「输出」页上。实时帧也按有输出处理，否则只画图不返回值的库会被收起。
+// 避免停在空白的「输出」页上。
 function settlePanel() {
   if (isOutputTabBound(ideDebug.path)) {
     closePanel()
     return
   }
-  if (ideDebug.output || ideDebug.liveFrame) {
+  if (ideDebug.output) {
     openPanel(ideDebug.problems.some((p) => p.level === 'error') ? 'problems' : 'output')
   } else if (ideDebug.problems.length) {
     openPanel('problems')
@@ -224,53 +221,6 @@ export function keepProblemsFor(path) {
   }
 }
 
-// ---------------- 帧推流 ----------------
-
-// 运行期间按固定间隔轮询最新画布帧；流名随每次运行随机生成，
-// 通过 dic_debug_run 传给后端，库从注入的 `面板帧流` 读到后推帧。
-const FRAME_POLL_MS = 80
-let liveStream = ''
-let liveSeq = 0
-let liveTimer = null
-
-function startLiveFrame() {
-  stopLiveFrame()
-  liveStream = `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-  liveSeq = 0
-  ideDebug.liveFrame = ''
-  liveTimer = setTimeout(pollLiveFrame, FRAME_POLL_MS)
-  return liveStream
-}
-
-async function pollLiveFrame() {
-  const stream = liveStream
-  if (!stream) return
-  try {
-    const data = await apiPost(
-      { type: 'frame_poll', data: { stream, seq: liveSeq } },
-      { noRetry: true, timeout: 5000 },
-    )
-    if (stream !== liveStream) return
-    const seq = Number(data && data.seq) || 0
-    if (seq > liveSeq && data && data.src) {
-      liveSeq = seq
-      ideDebug.liveFrame = String(data.src)
-    }
-  } catch (e) {
-    // 帧轮询失败不影响运行本身，下一轮继续。
-  }
-  if (stream === liveStream) liveTimer = setTimeout(pollLiveFrame, FRAME_POLL_MS)
-}
-
-function stopLiveFrame() {
-  liveStream = ''
-  liveSeq = 0
-  if (liveTimer) {
-    clearTimeout(liveTimer)
-    liveTimer = null
-  }
-}
-
 // 普通运行：无断点时走 dic_debug_run，保留语法告警与运行后变量快照。
 // 传了 content 就执行内存里的源码（临时测试词库），不读本地文件。
 export async function runPlain(path, content) {
@@ -280,24 +230,14 @@ export async function runPlain(path, content) {
   openPanelForRun('output')
   const isWeb = String(path).toLowerCase().endsWith('.wn')
   const runData = { path, g: {}, timeout: 15 }
-  if (!isWeb) {
-    runData.trigger = 'main'
-    runData.frameStream = startLiveFrame()
-  }
+  if (!isWeb) runData.trigger = 'main'
   if (typeof content === 'string') runData.content = content
-  let data
-  try {
-    data = await apiPost(
-      { type: 'dic_debug_run', data: runData },
-      { timeout: 15 * 1000 + 300000 },
-    )
-  } finally {
-    stopLiveFrame()
-  }
+  const data = await apiPost(
+    { type: 'dic_debug_run', data: runData },
+    { timeout: 15 * 1000 + 300000 },
+  )
   ideDebug.output = (data && data.output) || ''
   ideDebug.segments = Array.isArray(data && data.segments) ? data.segments : []
-  // 最终结果里已经有图片段（GIF / PNG）时不再保留最后一帧，避免同一画面显示两次。
-  if (ideDebug.segments.some((seg) => seg && seg.type === 'img')) ideDebug.liveFrame = ''
   const list = []
   if (data && data.compileError) list.push({ line: 0, text: data.compileError, level: 'error' })
   else if (data && data.error) list.push({ line: 0, text: data.error, level: 'error' })

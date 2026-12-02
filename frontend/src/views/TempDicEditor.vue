@@ -9,7 +9,6 @@
         :path="ideDebug.path"
         :output="ideDebug.output"
         :segments="ideDebug.segments"
-        :live-frame="ideDebug.liveFrame"
         :problems="ideDebug.problems"
         :session="ideDebug.session"
         :line="ideDebug.line"

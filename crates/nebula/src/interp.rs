@@ -3657,7 +3657,16 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
         }
     }
     if let Some(rest) = value.trim().strip_prefix('@') {
-        let rest = rest.trim();
+        // `@名{}`：空结构块的单行写法，等价 `@名`（不带字段覆盖）。
+        let rest = match rest.trim().strip_suffix("{}") {
+            Some(name)
+                if !name.is_empty()
+                    && name.chars().all(|c| c.is_alphanumeric() || c == '_') =>
+            {
+                name
+            }
+            _ => rest.trim(),
+        };
         // `@%变量%`：复制变量里的对象 / JSON 文本（结构块 `键:@%变量%{ … }` 展开后即此形态）。
         if rest.starts_with('%') && rest.ends_with('%') && rest.len() > 2 {
             let inner = &rest[1..rest.len() - 1];
@@ -3707,6 +3716,22 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
     let (rt, stop) = runs_val_typed(ctx, &value, prefix, decl, ty);
     if !stop && !ctx.stop() {
         put_var_typed(ctx, decl, prefix, Value::Str(rt), ty);
+    }
+}
+
+/// 单行空结构块字面量 `@名{}` 里的结构体名；其它写法返回 None。
+fn empty_struct_literal_name(text: &str) -> Option<&str> {
+    let name = text.trim().strip_prefix('@')?.strip_suffix("{}")?;
+    (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(name)
+}
+
+/// 按 `[JSON]` 名称取一份结构体副本（对象 / 数组 / JSON 文本），其它类型返回 None。
+fn struct_copy(ctx: &ExecCtx, name: &str) -> Option<Value> {
+    let v = ctx.val.get(name)?;
+    match &v {
+        Value::Map(_) | Value::List(_) => Some(v),
+        Value::Str(s) if crate::util::is_json(s) => Some(v),
+        _ => None,
     }
 }
 
@@ -4225,6 +4250,12 @@ impl<'a> Runtime for Interp<'a> {
         self.ctx.set_line(line);
         if self.ctx.stop() {
             return String::new();
+        }
+        // `返回 @名{}`：空结构块的单行写法，等价 `返回 @名{` 换行 `}`。
+        if let Some(name) = empty_struct_literal_name(text) {
+            if let Some(v) = struct_copy(self.ctx, name) {
+                return any_to_string(&v);
+            }
         }
         // 字节值（画布快照、读文件等）原样登记，调用方按字节返回；其余照旧转文本。
         let v = runs_any(self.ctx, text);

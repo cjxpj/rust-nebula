@@ -96,6 +96,15 @@ pub fn clear() {
     }
 }
 
+/// 捕获前的原 stdout 句柄与管道写端（0 表示尚未建立或已经排空）。
+#[cfg(windows)]
+static CAPTURE_ORIG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(windows)]
+static CAPTURE_WRITE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// 转发线程见到管道 EOF 后发出的完成信号。
+#[cfg(windows)]
+static CAPTURE_DONE: OnceLock<Mutex<std::sync::mpsc::Receiver<()>>> = OnceLock::new();
+
 /// 把 stdout 重定向到匿名管道，后台线程读取后「写回原终端 + 写进缓冲」。
 ///
 /// 必须在进程开始产生输出之前调用；重复调用会叠加多条管道，所以这里只允许一次。
@@ -168,6 +177,11 @@ pub fn start_stdout_capture() {
         // 原始句柄裸指针不能跨线程，转成整数带进闭包再转回来。
         let read_addr = read_h as usize;
         let orig_addr = orig as usize;
+        // 记下写端与完成信号，供退出前 flush_stdout_capture 排空。
+        CAPTURE_ORIG.store(orig_addr, Ordering::SeqCst);
+        CAPTURE_WRITE.store(write_h as usize, Ordering::SeqCst);
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let _ = CAPTURE_DONE.set(Mutex::new(done_rx));
 
         // Rust 的 StdoutRaw 每次 write 都重新 GetStdHandle，所以 SetStdHandle 立刻生效。
         let _ = std::thread::Builder::new()
@@ -193,9 +207,54 @@ pub fn start_stdout_capture() {
                     let mut written: u32 = 0;
                     WriteFile(orig, data.as_ptr(), read, &mut written, ptr::null_mut());
                 }
+                // 管道排空（写端已全部关闭）才算完，退出前的 flush 就等这个信号。
+                let _ = done_tx.send(());
             });
     }
 }
+
+/// 退出前把 stdout 管道里剩下的内容推完；重复调用无副作用。
+///
+/// 转发是异步的：`println!` 只把字节写进管道，真正落到终端要等后台线程醒来。
+/// 短命进程（`--help`、`list`、启动失败摘要）往往在它醒来之前就 `exit` 了，
+/// 输出于是整个丢掉，终端上表现为「命令跑了，什么都没打印」。
+/// 所以退出前先恢复原句柄、关掉本进程的写端，再等转发线程读到 EOF 并写完。
+#[cfg(windows)]
+pub fn flush_stdout_capture() {
+    use std::ffi::c_void;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetStdHandle(n: u32, h: *mut c_void) -> i32;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+
+    const STD_OUTPUT_HANDLE: u32 = 0xFFFF_FFF5u32;
+
+    let write = CAPTURE_WRITE.swap(0, Ordering::SeqCst);
+    let orig = CAPTURE_ORIG.load(Ordering::SeqCst);
+    if write == 0 || orig == 0 {
+        return;
+    }
+    unsafe {
+        // 先把 stdout 还回原句柄：之后即使还有输出也直写终端，不会落进正在关闭的管道。
+        SetStdHandle(STD_OUTPUT_HANDLE, orig as *mut c_void);
+        // 关掉本进程的写端，转发线程读到 EOF 就退出。
+        CloseHandle(write as *mut c_void);
+    }
+    if let Some(done) = CAPTURE_DONE.get() {
+        if let Ok(rx) = done.lock() {
+            // 子进程（终端 / 面板）可能仍握着继承来的写端，EOF 会迟迟不来：
+            // 宁可丢掉尾巴，也不能把退出卡死。
+            let _ = rx.recv_timeout(Duration::from_millis(300));
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn flush_stdout_capture() {}
 
 #[cfg(not(windows))]
 pub fn start_stdout_capture() {}

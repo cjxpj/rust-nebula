@@ -71,7 +71,16 @@ fn main() {
             1
         }
     };
-    std::process::exit(code);
+    exit_flushing(code);
+}
+
+/// 退出前先排空 stdout 捕获管道，再走正常 `exit`。
+///
+/// 捕获是异步转发（见 [`nebula::console::start_stdout_capture`]），短命进程里
+/// `--help` / `list` 这类一次性输出会在转发线程醒来之前就丢掉；启动失败摘要同理。
+fn exit_flushing(code: i32) -> ! {
+    nebula::console::flush_stdout_capture();
+    std::process::exit(code)
 }
 
 /// 首参数是本工具链子命令就就地执行并返回退出码；否则返回 `None` 交回启动流程。
@@ -134,7 +143,8 @@ fn parse_args() -> Result<Cli, String> {
             }
             "-h" | "--help" => {
                 print_help();
-                std::process::exit(0);
+                // 帮助文本同样走捕获管道，必须排空后才退出，否则终端上看不到。
+                exit_flushing(0);
             }
             s if s.starts_with('-') => {
                 return Err(format!("未知参数：{s}（--help 查看用法）"))
@@ -154,7 +164,7 @@ fn parse_args() -> Result<Cli, String> {
 fn print_help() {
     println!("Nebula 启动器");
     println!(
-        "<子命令>                     内置库管理器，如 install <来源> / list / remove / pack（--help 查看全部）"
+        "<子命令>                     内置库管理器，如 install <来源> / list / remove / pack（np --help 查看全部）"
     );
     println!("np <子命令>                  兼容写法（等同直接写子命令）");
     println!(

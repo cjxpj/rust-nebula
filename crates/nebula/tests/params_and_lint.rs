@@ -585,6 +585,48 @@ fn redundant_assign_output_on_struct_block() {
     assert!(!d3.data.warnings.iter().any(|w| w.code == "NEB0092"));
 }
 
+/// 单行结构体复制 `let x:@名` 紧跟 `%x%` 与 `返回`：合并成 `返回 @名{}`，告警 NEB0092。
+#[test]
+fn redundant_assign_output_on_single_line_struct_ref() {
+    let src = "\n[JSON]拒绝访问\nstatus::error\nerror::拒绝访问\n\n[f]main\nlet _体:@拒绝访问\n%_体%\n返回\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0092")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 7, "应指向赋值行：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("返回 @拒绝访问{}"),
+        "{}",
+        hits[0].text
+    );
+
+    // 合并写法 `返回 @名{}` 与赋值写法返回值应一致；单行 `@名{}` 赋值同样等价 `@名`。
+    let merged = "\n[JSON]拒绝访问\nstatus::error\nerror::拒绝访问\n\n[f]main\n返回 @拒绝访问{}\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(merged), "main"),
+        "合并前后返回值应一致"
+    );
+    let braced = "\n[JSON]拒绝访问\nstatus::error\nerror::拒绝访问\n\n[f]main\nlet _体:@拒绝访问{}\n%_体%\n";
+    assert_eq!(dic_run(&d, "main"), dic_run(&build(braced), "main"));
+
+    // 后面还要读这个值、或输出行后不是 `返回` 时不报。
+    for src in [
+        "\n[JSON]状态\nstatus::ok\n\n[f]main\nlet a:@状态\n%a%\n用:%a%\n",
+        "\n[JSON]状态\nstatus::ok\n\n[f]main\nlet a:@状态\n%a%\n用:1\n",
+    ] {
+        let d = build(src);
+        assert!(
+            !d.data.warnings.iter().any(|w| w.code == "NEB0092"),
+            "误报 NEB0092：{src:?}"
+        );
+    }
+}
+
 /// 变量在重新赋值前还会被读、右值带前后缀、下一行不是裸 `%a%`、或多值解构时都不报 NEB0092。
 #[test]
 fn redundant_assign_output_requires_bare_single_use() {
@@ -1094,4 +1136,134 @@ fn function_box_default_param_is_removed() {
         .find(|w| w.level == "error" && w.text.contains("[函数=") && w.text.contains("已移除"))
         .expect("[函数=触发] 应报已移除");
     assert!(hit.text.contains("变量:[函数]"), "{}", hit.text);
+}
+
+/// 触发词手写 `^` 开头 / `$` 结尾：匹配以整条消息为准，锚点冗余，告警 NEB0100。
+#[test]
+fn trigger_anchor_warns() {
+    let src = "\n^开猜 (\\S+)$\n开局 %括号1%\n\n^状态$\n无\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0100")
+        .collect();
+    assert_eq!(hits.len(), 2, "两个触发词都应报：{:?}", d.data.warnings);
+    assert_eq!(hits[0].level, "warning");
+    assert_eq!(hits[0].line, 2, "应指向触发词行：{:?}", hits[0]);
+    assert_eq!(hits[0].column, 1);
+    assert!(
+        hits[0].text.contains("开猜 (\\S+)"),
+        "建议应给出不带锚点的写法：{}",
+        hits[0].text
+    );
+
+    // 去掉锚点后命中文本一致：正则捕获组照旧。
+    let plain = build("\n开猜 (\\S+)\n开局 %括号1%\n\n状态\n无\n");
+    assert_eq!(
+        dic_run(&d, "开猜 甲"),
+        dic_run(&plain, "开猜 甲"),
+        "去锚点前后输出应一致"
+    );
+    assert_eq!(dic_run(&d, "状态"), dic_run(&plain, "状态"));
+
+    // 只有一头写锚点也认。
+    let half = build("\n开猜 (.+)$\n开局\n\n^状态\n无\n");
+    let hits: Vec<_> = half
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0100")
+        .collect();
+    assert_eq!(hits.len(), 2, "单侧锚点也要报：{:?}", hits);
+}
+
+/// 纯文本触发词、锚点在中间（`[^abc]` / `a$b`）、转义 `\$`、整条只有锚点：都不报 NEB0100。
+#[test]
+fn trigger_anchor_skips() {
+    for src in [
+        // 纯文本
+        "\n签到\n好\n",
+        // 正则但没有锚点
+        "\n下子 (.+)\n好\n",
+        // 结尾的 `$` 是转义出来的字面美元符
+        "\n价格\\$\n好\n",
+        // 整条就是锚点，没有可建议的替代写法
+        "\n^\n好\n",
+        // 函数 / 内部词条按名查找，不受触发词匹配影响
+        "\n[函数]开猜\n好\n\n[f]main\n$开猜$\n",
+    ] {
+        let d = build(src);
+        let hits: Vec<_> = d
+            .data
+            .warnings
+            .iter()
+            .filter(|w| w.code == "NEB0100")
+            .collect();
+        assert!(hits.is_empty(), "误报 NEB0100：{src:?} => {hits:?}");
+    }
+}
+
+/// `a:%变量%` 紧跟 `%a%`：输出行可直接写 `%变量%`（赋值可能同时在写库状态），告警 NEB0092。
+#[test]
+fn redundant_assign_output_on_var_ref() {
+    let src = "\n[f]main\n乙:值\na:%乙%\n%a%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0092")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 4, "应指向赋值行：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("可直接写 `%乙%`"),
+        "{}",
+        hits[0].text
+    );
+    assert_eq!(dic_run(&d, "main"), "值", "简化输出行前后结果一致");
+
+    // 后面还要读这个变量时不报。
+    let reused = "\n[f]main\n乙:值\na:%乙%\n%a%\n用:%a%\n";
+    let d2 = build(reused);
+    assert!(!d2.data.warnings.iter().any(|w| w.code == "NEB0092"));
+
+    // 右值带前后缀不是纯变量引用，不报。
+    let mixed = "\n[f]main\n乙:值\na:前%乙%\n%a%\n";
+    let d3 = build(mixed);
+    assert!(!d3.data.warnings.iter().any(|w| w.code == "NEB0092"));
+}
+
+/// 输出行后紧跟 `返回`：后面即使再读这个变量也到不了，结构块可合并成 `返回 @{ … }`。
+#[test]
+fn redundant_assign_output_before_return() {
+    let src = "\n[f]main\n回:@{\nstatus::ok\n}\n%回%\n返回\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0092")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报一次：{:?}", d.data.warnings);
+    assert!(hits[0].text.contains("返回 @{"), "{}", hits[0].text);
+
+    // 变量中转同理：`返回 %乙%`。
+    let var_src = "\n[f]main\n乙:值\na:%乙%\n%a%\n返回\n";
+    let d2 = build(var_src);
+    let hits2: Vec<_> = d2
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0092")
+        .collect();
+    assert_eq!(hits2.len(), 1, "应报一次：{:?}", d2.data.warnings);
+    assert!(hits2[0].text.contains("返回 %乙%"), "{}", hits2[0].text);
+
+    // 输出行后面不是返回、且后面继续读：照旧不报。
+    let reused = "\n[f]main\n乙:值\na:%乙%\n%a%\n用:%a%\n";
+    let d3 = build(reused);
+    assert!(!d3.data.warnings.iter().any(|w| w.code == "NEB0092"));
 }

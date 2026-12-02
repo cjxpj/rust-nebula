@@ -81,6 +81,8 @@ pub mod code {
     pub const REDUNDANT_TRUE_COMPARE: &str = "NEB0098";
     /// `如果:[a==a]` 把方括号当逻辑分组：运行期会先剥掉这对括号，直接写 `如果:a==a`。
     pub const COND_BRACKET_GROUP: &str = "NEB0099";
+    /// 触发词手写 `^` 开头 / `$` 结尾：匹配时引擎已经按整条消息包成 `^…$`，锚点冗余。
+    pub const TRIGGER_ANCHOR: &str = "NEB0100";
     pub const PRIVATE_ACCESS: &str = "NEB0074";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
@@ -150,6 +152,7 @@ pub mod code {
         STRUCT_BLOCK_BEFORE_RETURN,
         REDUNDANT_TRUE_COMPARE,
         COND_BRACKET_GROUP,
+        TRIGGER_ANCHOR,
         PRIVATE_ACCESS,
     ];
 }
@@ -318,7 +321,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::ENTRY_IN_BLOCK, severity: Severity::Warning, title: "块未闭合就遇到词条头", hint: "块里的 `[f]` / `[函数]` / `[测试]` 等词条头会被整段并进块内，运行期这些词条不存在；请在词条头之前补上 `如果尾` 或 `结束`。缩进不会自动收尾整个块，判断块必须写 `如果尾`。" },
     CodeInfo { code: code::TAIL_EMPTY_RETURN, severity: Severity::Warning, title: "函数结尾空返回", hint: "函数正文最后一行写无值的 `返回` / `return` 是多余收尾：上方输出在走到正文末尾时会自动作为返回值带出，这条语句既不清空输出、也不阻断调用方；删除这一行，或补上要返回的值（`返回 值`）。若正文只有这一行，它等价于空函数，应删除整个函数或写一行注释占位。正文只有 `{}` / `[]` 加一条裸 `返回` 时，提示把输出并进返回：删掉 `{}` 那一行、直接写 `返回 {}`（`[]` 同理），结果一致。带值返回（`返回 值`）、后面还有语句的返回、块内提前返回都不报。" },
     CodeInfo { code: code::LOOP_RANGE_MISSING_BOUND, severity: Severity::Error, title: "范围循环缺少边界", hint: "范围循环要写全 `循环:i=起始~终止`（含起点、不含终点），`~` 两边都不能空着；只写 `0~` 时终点缺省，运行时按 1 补成 `0~1`，实际只跑一轮（i=0），和预期区间完全不同。补全端点即可（如 `循环:i=0~%上%`）；范围写法与次数写法等价：`循环:i=0~%上%` 等同于 `循环:i=%上%`。" },
-    CodeInfo { code: code::REDUNDANT_ASSIGN_OUTPUT, severity: Severity::Warning, title: "赋值只为输出", hint: "`$函数$` 单写一行就会输出返回值，省略变量名的结构块（`@名{ … }` / `@{ … }`）也会在块结束处输出实例：`a:$函数$` 或 `a:@名{ … }` 紧跟一行 `%a%` 时，可直接删掉变量名与这行输出。本词条前面已读过 `%a%`、或这个值在后面重新赋值前还会被读取（含复合赋值 `a+:值`、`a.字段:值`）时确实需要中转，不报。" },
+    CodeInfo { code: code::REDUNDANT_ASSIGN_OUTPUT, severity: Severity::Warning, title: "赋值只为输出", hint: "`$函数$` 单写一行就会输出返回值，省略变量名的结构块（`@名{ … }` / `@{ … }`）也会在块结束处输出实例：`a:$函数$` 或 `a:@名{ … }` 紧跟一行 `%a%` 时，可直接删掉变量名与这行输出；`a:%变量%` 紧跟 `%a%` 时只提示输出行可直接写 `%变量%`（赋值可能同时在写库状态，保留）。单行结构体复制 `a:@名` 没有等价输出写法，只有 `%a%` 后紧跟 `返回` 时提示合并成 `返回 @名{}`。本词条前面已读过 `%a%`、或这个值在后面重新赋值前还会被读取（含复合赋值 `a+:值`、`a.字段:值`）时确实需要中转，不报；`%a%` 后紧跟 `返回` 时该分支已结束，可合并成 `返回 @{ … }` / `返回 @名{}` / `返回 $函数$` / `返回 %变量%`。" },
     CodeInfo { code: code::JSON_MEMBER_SHORTCUT, severity: Severity::Warning, title: "可用点路径赋值", hint: "`变量:$JSON设置 %变量% 键 值$` 可写成 `变量.键:值`；`$JSON设置值` 对应 `变量.键::值`（按字符串写）。键是字面名时才提示，键来自 `%变量%` 的动态写法保持原样。" },
     CodeInfo { code: code::MEMBER_AFTER_STRUCT_BLOCK, severity: Severity::Warning, title: "字段可并入结构块", hint: "结构块 `变量:@名{ … }` / `变量:@{ … }` 的直接子行会展开成 `变量.键:值`，所以块闭合后再写 `变量.键:值` / `变量.键::值` 与写在块内完全等价：把 `键:值` / `键::值` 挪进块里即可，块内省略变量名，也少一次 JSON 读写。" },
     CodeInfo { code: code::BARE_BRACKET_ASSIGN, severity: Severity::Warning, title: "方括号里只有一个变量", hint: "`变量:[%原变量%]` 的方括号不是算术表达式：文本行里 `[...]` 不求值、原样保留方括号，赋值路径却会算一遍，同一写法两种结果。去掉方括号写 `变量:%原变量%`；确实要算就把运算写全（`[%原变量%+0]`）。这个中间变量若只当循环上界，直接写 `循环:i=%原变量%`，整行都可删。" },
@@ -326,6 +329,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::STRUCT_BLOCK_BEFORE_RETURN, severity: Severity::Warning, title: "结构块可并入返回", hint: "匿名结构块（`@{ … }` / `@名{ … }`）紧跟无值 `返回`：块在闭合处先输出实例、`返回` 再把输出当返回值带出，两步可合成 `返回 @{ … }`——闭合处直接返回实例，少一行也不依赖「输出即返回值」这条隐式规则。函数正文末尾那条 `返回` 归 NEB0090 管（建议删掉），带变量名的块（`出:@{ … }`）闭合时不输出实例、两种写法不等价，都不报。" },
     CodeInfo { code: code::REDUNDANT_TRUE_COMPARE, severity: Severity::Warning, title: "`==true` 可省略", hint: "条件以 `$函数$` / 比较式收尾时结果本来就是 `true` / `false`，`如果:X` 与 `如果:X==true` 完全等价，去掉 `==true` 即可。`%变量%==true` 不报：裸条件 `如果:%变量%` 只把 `true` / `1` 当真（`abc`、`2` 之类都是假），和 `==true` 的字符串比较不是一回事，去掉会改语义。`!=true` 也不报（没有对应的单目写法）。" },
     CodeInfo { code: code::COND_BRACKET_GROUP, severity: Severity::Warning, title: "条件不必用方括号", hint: "条件本身就是逻辑表达式，不需要再用 `[]` 分组：引擎会先剥掉最外层这对括号，所以 `如果:[%a%==1]` 与 `如果:%a%==1` 完全等价，直接去掉方括号即可；`否则如果:` / `条件循环:` 同理。括号里写三目（`?` / `:`）、按位 `&` / `|`、或逻辑 `&&` / `||` / `!` 时不报：那一路交给算术表达式求值器，真值与按位规则和条件解析不完全等价，去掉括号可能改语义。" },
+    CodeInfo { code: code::TRIGGER_ANCHOR, severity: Severity::Warning, title: "触发词不必写 `^` / `$`", hint: "触发词匹配的是整条消息：正则分支由引擎自己包成 `^…$`，纯文本触发词直接全等比较。所以 `^开猜$` 与 `开猜` 命中范围完全相同，手写的锚点是冗余的；触发词里带 `|` 交替时还会被拆成各自贴边的分支（`^甲|乙$` 变成前缀 / 后缀都能命中），去掉锚点即可。" },
 ];
 
 /// 按诊断码查静态元信息。

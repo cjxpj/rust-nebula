@@ -98,7 +98,7 @@ _:$db_写 ai.cancel %号% 1$
 如果尾
 值:$db_读 ai.cancel %号%$
 如果:%值%==1
-返回
+    true
     返回
 如果尾
 false

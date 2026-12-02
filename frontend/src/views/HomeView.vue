@@ -495,7 +495,6 @@
                     :path="tab.path"
                     :output="tab.output"
                     :segments="tab.segments || []"
-                    :live-frame="tab.liveFrame || ''"
                     :problems="tab.problems"
                     :session="tab.session"
                     :line="tab.line"
@@ -2005,7 +2004,6 @@ function paneOutputProps(t) {
     path: tab.path,
     output: tab.output,
     segments: tab.segments || [],
-    liveFrame: tab.liveFrame || '',
     problems: tab.problems,
     session: tab.session,
     line: tab.line,
@@ -2219,7 +2217,6 @@ function openOutputTab(payload) {
       name: '',
       output: '',
       segments: [],
-      liveFrame: '',
       problems: [],
       session: 'idle',
       line: 0,
@@ -2229,7 +2226,6 @@ function openOutputTab(payload) {
   }
   tab.output = String(payload.output || '')
   tab.segments = Array.isArray(payload.segments) ? payload.segments : []
-  tab.liveFrame = String(payload.liveFrame || '')
   tab.problems = Array.isArray(payload.problems) ? payload.problems.map((p) => ({ ...p })) : []
   tab.session = String(payload.session || 'idle')
   tab.line = Number(payload.line) || 0
@@ -2242,14 +2238,13 @@ function openOutputTab(payload) {
 
 // 标签页开着时继续调试 / 再次运行，输出跟着更新（只更新同来源文件的标签）
 watch(
-  () => [ideDebug.path, ideDebug.output, ideDebug.segments, ideDebug.liveFrame, ideDebug.problems, ideDebug.session, ideDebug.line],
+  () => [ideDebug.path, ideDebug.output, ideDebug.segments, ideDebug.problems, ideDebug.session, ideDebug.line],
   () => {
     for (const tab of openTabs.value) {
       if (tab.type !== 'output' || !tab.path || tab.path !== ideDebug.path) continue
       tab.output = ideDebug.output
       // 分段（图片 / GIF）也要一起换，否则标签页一直停在拖进来那一刻的画面
       tab.segments = Array.isArray(ideDebug.segments) ? ideDebug.segments.slice() : []
-      tab.liveFrame = ideDebug.liveFrame
       tab.problems = ideDebug.problems.slice()
       tab.session = ideDebug.session
       tab.line = ideDebug.line
