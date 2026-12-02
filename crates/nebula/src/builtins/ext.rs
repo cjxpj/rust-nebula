@@ -9,8 +9,8 @@ use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
 use super::ui::{
-    decode_image, Align, ButtonKind, PanelKind, TextKind, ThemeKind, UiActionEvent, UiActionHandler,
-    UiDoc, UiImage, UiInput, UiKind, UiWidget,
+    decode_image, decode_image_bytes, raw_image_data, Align, ButtonKind, ImageData, PanelKind,
+    TextKind, ThemeKind, UiActionEvent, UiActionHandler, UiDoc, UiImage, UiInput, UiKind, UiWidget,
 };
 use crate::builtins::{err, reg};
 use crate::error::Result;
@@ -657,6 +657,8 @@ struct HtmlState {
     /// 网页动作令牌：不可猜测，网页端凭它调用注入函数。
     token: String,
     window_id: u64,
+    /// `设置图像` 设置的实时画面：已解码，刷新窗口时直接复用，不再读文件 / 解 base64。
+    image: Option<Arc<ImageData>>,
 }
 
 static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
@@ -689,6 +691,7 @@ fn window_new(d: &mut DicInputs) -> Result<Value> {
         actions: HashMap::new(),
         token: new_window_token(),
         window_id: NEXT_WINDOW_ID.fetch_add(1, Ordering::Relaxed),
+        image: None,
     }));
     Ok(Value::Class(build_window_class(state, None)))
 }
@@ -1102,6 +1105,39 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
             Ok(Value::Str(String::new()))
         }),
     );
+    // 实时画面：传图片字节 / `±img=...±` 信封 / 地址均可；同一窗口反复调用只替换这一张图，
+    // 刷新时直接复用已解码的 BGRA，适合逐帧绘制（海龟绘图的窗口展示）。
+    m.insert(
+        "设置图像".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.image = match d.inputs.get(1) {
+                Some(Value::Bytes(b)) => decode_image_bytes(b.as_slice()),
+                Some(Value::Str(s)) => {
+                    let s = s.trim();
+                    if s.is_empty() {
+                        None
+                    } else if let Some((bytes, _)) = crate::util::decode_image_marker(s) {
+                        decode_image_bytes(&bytes)
+                    } else {
+                        decode_image(s)
+                    }
+                }
+                _ => None,
+            };
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    // 原始像素：接收 `$画布.原始$`（前 8 字节宽高 + BGRA），不经过图片编解码，适合逐帧刷新。
+    m.insert(
+        "设置原始图像".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.image = match d.inputs.get(1) {
+                Some(Value::Bytes(b)) => raw_image_data(b.as_slice()),
+                _ => None,
+            };
+            Ok(Value::Str(String::new()))
+        }),
+    );
     m.insert(
         "设置输入框".into(),
         html_method(state.clone(), node, |st, d| {
@@ -1376,6 +1412,17 @@ fn build_ui_doc(st: &HtmlState) -> UiDoc {
         .iter()
         .filter_map(|&id| convert_ui_node(st, id))
         .collect();
+    // `设置图像`：实时画面固定排在最后，反复刷新只替换这一张图。
+    if let Some(data) = &st.image {
+        doc.widgets.push(UiWidget {
+            kind: UiKind::Image,
+            image: Some(UiImage {
+                alt: String::new(),
+                data: Some(data.clone()),
+            }),
+            ..Default::default()
+        });
+    }
     doc
 }
 

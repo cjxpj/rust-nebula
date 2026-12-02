@@ -13,6 +13,7 @@ const LspClient = require('../lsp-client');
 const diag = require('../diagnostics');
 const activation = require('./activation');
 const dapTest = require('./dap');
+const breakpointTest = require('./breakpoints');
 
 const ROOT = path.resolve(__dirname, '..');
 const REPO = path.resolve(ROOT, '..');
@@ -390,6 +391,8 @@ async function main() {
   await activation.run(check);
   section('DAP 断点调试（真实 nebula-cli dap）');
   await dapTest.run(check);
+  section('断点调试全家桶');
+  await breakpointTest.run(check);
   await lspChecks();
   console.log(`\n结果：${passed} 通过，${failed} 失败`);
   process.exitCode = failed ? 1 : 0;

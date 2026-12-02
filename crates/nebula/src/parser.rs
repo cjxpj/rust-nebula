@@ -335,7 +335,7 @@ fn check_import_outside_header(
             text_delim = Some(delim.to_string());
             continue;
         }
-        if !(t.starts_with("$引入 ") || t == "$引入$") {
+        if crate::syntax::parse_import_line(t).is_none() {
             continue;
         }
         warnings.push(BuildWarning::new(
@@ -1748,7 +1748,7 @@ fn check_match_blocks(
             stack.push(Frame::Other);
         }
     }
-    // 文件末尾未闭合的匹配块（缺 `结束` 已由展开阶段报错）：仍然结算一次。
+    // 文件末尾未闭合的匹配块（缺 `结束` 不再报错）：仍然结算一次。
     while let Some(frame) = stack.pop() {
         if let Frame::Match(ctx) = frame {
             settle(ctx, warnings);
@@ -2192,11 +2192,8 @@ fn is_system_var(name: &str) -> bool {
             | "触发"
             | "触发词"
             | "报错"
-            | "应用目录"
+            | "工作目录"
             | "程序目录"
-            | "库名"
-            | "库短名"
-            | "库作者"
             | "库目录"
             | "Class"
             | "事件"
@@ -2355,6 +2352,19 @@ fn auto_import_alias(target: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+/// 被引入库根是否落在当前词库所属库根之内（即库内文件引入本库子包）。
+/// 库内互调依赖裸函数名，这类引入保持全平铺，不改成只绑定模块名。
+fn same_library_root(root: &str, target: &str) -> bool {
+    if target.is_empty() {
+        return false;
+    }
+    let root = root.replace('\\', "/");
+    let root = root.trim_end_matches('/');
+    let target = target.replace('\\', "/");
+    let target = target.trim_end_matches('/');
+    target == root || target.starts_with(&format!("{}/", root))
 }
 
 /// 词条正文是否属于「代码词条」（函数 / 类 / JSON / 测试…）。
@@ -4121,7 +4131,7 @@ fn build_dic_opts(
     let raw_lines: Vec<String> = lines.to_vec();
     // 函数框头空格的检查要用原始行：展开阶段会把 `[函数]` 改写成内部标记并丢掉空格。
     check_func_box_header_space(&raw_lines, dic_path, &mut warnings);
-    // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结束`），缺失闭合行直接报错。
+    // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结束`），文件末尾缺失的闭合行按隐式收尾。
     let expanded_end;
     let base_lines: &[String] = if crate::syntax::has_block_syntax(lines) {
         let expansion = crate::syntax::expand_end_blocks_full(lines, &[]);
@@ -4614,20 +4624,31 @@ fn build_dic_opts(
                         for (k, v) in li.value.json_fields.iter() {
                             json_fields.entry(k.clone()).or_insert_with(|| v.clone());
                         }
-                        // 未写值的 `$引入 目标$` 额外用目标末段绑定模块名，
-                        // 这样 `$引入 库名/配置$` 可以直接写 `$配置.函数$`。
-                        let auto_alias = if var_name.is_empty() && !li.is_dir && !li.is_file {
+                        // `*:$引入 目标$`：平铺全部公开函数（等同 from 目标 import *），不绑定模块名。
+                        let star = var_name == "*";
+                        // 库内文件引入本库根下的子包：库内互调依赖裸名，保持全平铺。
+                        let same_lib = !star
+                            && crate::imports::lib_root_of(dic_path)
+                                .map(|root| same_library_root(&root, &li.root))
+                                .unwrap_or(false);
+                        // 绑定名：`*` 不绑定；`_` 丢弃不绑定；裸引入取目标末段；其余用显式别名。
+                        let bind_name: Option<String> = if star || var_name == "_" {
+                            None
+                        } else if !var_name.is_empty() {
+                            Some(var_name.clone())
+                        } else {
                             auto_import_alias(&target).filter(|alias| {
                                 !class_text.contains_key(alias)
                                     && !li.value.class.contains_key(alias)
                                     && !import_aliases.contains(alias)
                             })
-                        } else {
-                            None
                         };
-                        if let Some(alias) = &auto_alias {
+                        if let Some(alias) = &bind_name {
                             import_aliases.insert(alias.clone());
                         }
+                        // 没有可用绑定名（与类 / 已有模块重名）时退回全平铺，避免函数彻底不可见。
+                        let flatten_all =
+                            star || same_lib || (bind_name.is_none() && var_name != "_");
                         if var_name == "_" {
                             // 丢弃实例：只并入库生命周期与广播函数，不把公开函数放进全局名字表。
                             for (k, v) in li.value.dic_funcs.iter() {
@@ -4646,36 +4667,7 @@ fn build_dic_opts(
                                 });
                             }
                             warnings.extend(li.value.warnings.iter().cloned());
-                        } else if !var_name.is_empty() && !li.is_dir {
-                            // 赋予值形式：函数包成实例；但库生命周期词条（[f]初始化 / 头部）
-                            // 仍需并入本词库，才能建立库模块状态，供实例方法读取。
-                            for (k, v) in li.value.dic_funcs.iter() {
-                                for e in v {
-                                    if k == "广播函数"
-                                        || e.trigger.starts_with(crate::model::LIB_INIT_PREFIX)
-                                    {
-                                        chajian_text.entry(k.clone()).or_default().push(e.clone());
-                                    }
-                                }
-                            }
-                            // 库内类（协议 / 用户端类）仍需进入类表，供实例方法 `变量:new $类名$` 使用。
-                            for (k, c) in li.value.class.iter() {
-                                class_text.entry(k.clone()).or_insert_with(|| ClassBuild {
-                                    funcs: (*c.dic_funcs).clone(),
-                                    fn_map: (*c.fn_map).clone(),
-                                });
-                            }
-                            class_text.insert(
-                                var_name.clone(),
-                                ClassBuild {
-                                    funcs: li.value.dic_funcs.clone(),
-                                    fn_map: HashMap::new(),
-                                },
-                            );
-                            runheadtext.push(format!("{}:new ${}$", var_name, var_name));
-                            runhead_line_nums.push((dic_i + 1) as i64);
-                            warnings.extend(li.value.warnings.iter().cloned());
-                        } else {
+                        } else if flatten_all {
                             for (k, v) in li.value.dic_funcs.iter() {
                                 for e in v {
                                     // 子包引入的头部代码并入引入方头部，避免它的
@@ -4725,11 +4717,68 @@ fn build_dic_opts(
                                     }
                                 }
                             }
-                            if let Some(alias) = auto_alias {
+                            if let Some(alias) = bind_name {
                                 class_text.insert(
                                     alias.clone(),
                                     ClassBuild {
                                         funcs: li.value.dic_funcs.clone(),
+                                        fn_map: HashMap::new(),
+                                    },
+                                );
+                                runheadtext.push(format!("{}:new ${}$", alias, alias));
+                                runhead_line_nums.push((dic_i + 1) as i64);
+                            }
+                            warnings.extend(li.value.warnings.iter().cloned());
+                        } else {
+                            // 绑定值（默认写法）：库外引入只绑定模块名。全部词条并入运行表，
+                            // 公开函数标成 private（只对同库 owner 放行）：引入方裸名 `$函数$`
+                            // 不命中，必须写 `$模块.函数$`；模块方法 / 库初始化内部互调照常解析。
+                            // 私有目录里的本地库没有 owner，这里补上模块名，内部调用才认得自己的库。
+                            let owner_name = bind_name
+                                .clone()
+                                .or_else(|| crate::imports::lib_target_name(&target))
+                                .unwrap_or_default();
+                            let module_owner: Arc<str> = Arc::from(owner_name.as_str());
+                            for (k, v) in li.value.dic_funcs.iter() {
+                                for e in v {
+                                    let mut nd = (**e).clone();
+                                    if k == "公开函数" && !nd.private {
+                                        nd.private = true;
+                                    }
+                                    if nd.owner.is_none() {
+                                        nd.owner = Some(module_owner.clone());
+                                    }
+                                    chajian_text
+                                        .entry(k.clone())
+                                        .or_default()
+                                        .push(Arc::new(nd));
+                                }
+                            }
+                            for (k, c) in li.value.class.iter() {
+                                class_text.entry(k.clone()).or_insert_with(|| ClassBuild {
+                                    funcs: (*c.dic_funcs).clone(),
+                                    fn_map: (*c.fn_map).clone(),
+                                });
+                            }
+                            if let Some(alias) = bind_name {
+                                let mut funcs: HashMap<String, Vec<Arc<BuildDic>>> = HashMap::new();
+                                if let Some(pubv) = li.value.dic_funcs.get("公开函数") {
+                                    let tagged: Vec<Arc<BuildDic>> = pubv
+                                        .iter()
+                                        .map(|e| {
+                                            let mut nd = (**e).clone();
+                                            if nd.owner.is_none() {
+                                                nd.owner = Some(module_owner.clone());
+                                            }
+                                            Arc::new(nd)
+                                        })
+                                        .collect();
+                                    funcs.insert("公开函数".to_string(), tagged);
+                                }
+                                class_text.insert(
+                                    alias.clone(),
+                                    ClassBuild {
+                                        funcs,
                                         fn_map: HashMap::new(),
                                     },
                                 );
@@ -5196,6 +5245,12 @@ fn build_dic_opts(
                         compiled_lines: Arc::new(std::sync::Mutex::new(
                             crate::model::CompiledBody::None,
                         )),
+                        compiled_debug: Arc::new(std::sync::Mutex::new(
+                            crate::model::CompiledBody::None,
+                        )),
+                        compiled_lines_debug: Arc::new(std::sync::Mutex::new(
+                            crate::model::CompiledBody::None,
+                        )),
                         var_needs: std::sync::OnceLock::new(),
                         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                         jit: Arc::new(Default::default()),
@@ -5327,6 +5382,8 @@ fn build_dic_opts(
             decorators: Vec::new(),
             compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
             compiled_lines: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
+            compiled_debug: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
+            compiled_lines_debug: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
             var_needs: std::sync::OnceLock::new(),
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             jit: Arc::new(Default::default()),

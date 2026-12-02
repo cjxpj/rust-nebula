@@ -70,9 +70,9 @@ const DOC_DENY_STEMS: &[&str] = &[
 const DOC_DENY_NAMES: &[&str] = &["读", "写", "重命名", "复制粘贴", "系统变量"];
 
 pub fn register() {
-    // 参数：路径 触发词 超时秒 文档沙箱 内联模式 内联源码 变量JSON。
+    // 参数：路径 触发词 超时秒 文档沙箱 内联模式 内联源码 变量JSON 帧流名。
     // 返回调试结果 JSON 文本；致命错误用 Err（调用方转成 status=error）。
-    reg("调试执行", 7, false, |d| {
+    reg("调试执行", 8, false, |d| {
         let path = d.inputs.string(1).trim().to_string();
         let trigger = d.inputs.string(2);
         let timeout_secs = d.inputs.string(3).trim().parse::<i64>().unwrap_or(0);
@@ -81,6 +81,8 @@ pub fn register() {
         let inline = d.inputs.string(6);
         // 变量表允许直接传结构（Map / List），统一转成 JSON 文本再解析。
         let vars_json = crate::util::any_to_string(&d.inputs.get_cloned(7));
+        // 帧流名：面板运行前生成，库通过注入的 `面板帧流` 读到后推帧。
+        let frame_stream = d.inputs.string(8).trim().to_string();
 
         let mut timeout_ms = if timeout_secs > 0 {
             (timeout_secs as u64) * 1000
@@ -148,6 +150,11 @@ pub fn register() {
             }
         }
 
+        // 运行开始先清空旧帧：同一流名重跑时前端不会先看到上一轮的最后一帧。
+        if !frame_stream.is_empty() {
+            super::framestream::reset(&frame_stream);
+        }
+
         let dic = if inline_mode {
             crate::NebulaDic::from_text(&full_str, &content)
         } else {
@@ -180,6 +187,14 @@ pub fn register() {
                     dic.val.root().set(&k, Value::Str(text));
                 }
             }
+        }
+
+        // 面板帧流名注入到词库根变量：库在绘制过程中读 `%面板帧流%` 即可推帧，
+        // 不要求用户改代码或显式传参。
+        if !frame_stream.is_empty() {
+            dic.val
+                .root()
+                .set("面板帧流", Value::Str(frame_stream.clone()));
         }
 
         let _ = crate::httpd::take_response_headers();

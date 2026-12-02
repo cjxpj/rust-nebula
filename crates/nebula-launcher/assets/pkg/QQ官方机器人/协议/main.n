@@ -544,7 +544,7 @@ $访问POST %自己.基址%%根%/messages %体% %头%$
 如果:%用%!=true
     返回
 如果尾
-路:$读配置 private/system/config.yaml %节%.WS词库 @/协议/会话.n$
+路:$读配置 private/system/config.yaml %节%.WS词库 %库目录%/协议/会话.n$
 拍:$读配置 private/system/config.yaml %节%.WS心跳 15000$
 原:$读配置 private/system/config.yaml %节%.调试打印 false$
 调:false

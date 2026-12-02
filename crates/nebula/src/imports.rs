@@ -574,6 +574,14 @@ fn dir_entry_file(dir: &str) -> Option<String> {
     }
 }
 
+/// 库入口文件所属的库根目录（`pkg/库名/main.n` → `pkg/库名`）。
+fn entry_parent(entry: &str) -> String {
+    entry
+        .rsplit_once(['/', '\\'])
+        .map(|(dir, _)| dir.to_string())
+        .unwrap_or_default()
+}
+
 /// 目录是否为库根：存在入口 main.n。
 fn lib_dir_here(dir: &str) -> bool {
     app_file_exists(&path_join(dir, "main.n"))
@@ -897,6 +905,8 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .unwrap_or_default(),
         compiled,
         compiled_lines,
+        compiled_debug: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
+        compiled_lines_debug: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
         var_needs: std::sync::OnceLock::new(),
         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
         jit: Arc::new(Default::default()),
@@ -1845,6 +1855,9 @@ pub struct LoadedImport {
     pub is_dir: bool,
     /// 目标是单个 `.n` 文件：等价于 `*` 引入，不绑定模块名，也不支持赋予值。
     pub is_file: bool,
+    /// 被引入库的根目录（虚拟路径，如 `pkg/管理面板`）；解析失败时为空。
+    /// 引入方在自己库根内引入子包时据此判定「库内引用」，保持全平铺。
+    pub root: String,
     pub value: BuildValue,
     pub instance_name: String,
 }
@@ -1931,6 +1944,7 @@ impl ImportStack {
             return Ok(LoadedImport {
                 is_dir: false,
                 is_file: false,
+                root: String::new(),
                 value: pkg,
                 instance_name: String::new(),
             });
@@ -1949,6 +1963,7 @@ impl ImportStack {
             return Ok(LoadedImport {
                 is_dir: false,
                 is_file: false,
+                root: String::new(),
                 value: pkg,
                 instance_name: String::new(),
             });
@@ -1957,6 +1972,7 @@ impl ImportStack {
         let mut files_to_load: Vec<String> = Vec::new();
         let mut lib_name: Option<String> = None;
         let mut lib_entry: Option<String> = None;
+        let lib_root: String;
         if let Some(found) = resolve_library(dic_path, &self.private_rel, target) {
             match found {
                 Ok((full, entry, is_pkg_lib)) => {
@@ -1964,6 +1980,7 @@ impl ImportStack {
                         lib_name = Some(full);
                         lib_entry = Some(entry.clone());
                     }
+                    lib_root = entry_parent(&entry);
                     files_to_load.push(entry);
                 }
                 Err(e) => {
@@ -1971,6 +1988,7 @@ impl ImportStack {
                     return Ok(LoadedImport {
                         is_dir: false,
                         is_file: false,
+                        root: String::new(),
                         value: pkg,
                         instance_name: String::new(),
                     });
@@ -1978,7 +1996,10 @@ impl ImportStack {
             }
         } else if let Some(sub) = subpackage_path(crate::layout::PACKAGE_DIR_NAME, target) {
             match dir_entry_file(&sub) {
-                Some(entry) => files_to_load.push(entry),
+                Some(entry) => {
+                    lib_root = entry_parent(&entry);
+                    files_to_load.push(entry);
+                }
                 None => {
                     self.add_error(
                         crate::diagnostic::code::IMPORT_ERROR,
@@ -1988,6 +2009,7 @@ impl ImportStack {
                     return Ok(LoadedImport {
                         is_dir: false,
                         is_file: false,
+                        root: String::new(),
                         value: pkg,
                         instance_name: String::new(),
                     });
@@ -2002,6 +2024,7 @@ impl ImportStack {
             return Ok(LoadedImport {
                 is_dir: false,
                 is_file: false,
+                root: String::new(),
                 value: pkg,
                 instance_name: String::new(),
             });
@@ -2080,6 +2103,7 @@ impl ImportStack {
         Ok(LoadedImport {
             is_dir: false,
             is_file: false,
+            root: lib_root,
             value: pkg,
             instance_name: String::new(),
         })

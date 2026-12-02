@@ -420,14 +420,12 @@ fn unsupported_request_reports_method_not_found() {
     assert_eq!(response["success"], json!(true));
     let (response, _) = adapter.request("launch", json!({"program": program}));
     assert_eq!(response["success"], json!(true));
-    let (response, _) = adapter.request(
-        "setVariable",
-        json!({"variablesReference": 1, "name": "x", "value": "1"}),
-    );
+    // setVariable / restart / breakpointLocations 都已实现，改用真正不支持的请求。
+    let (response, _) = adapter.request("completions", json!({"text": "x"}));
     assert_eq!(
         response["success"],
         json!(false),
-        "变量视图未实现：{response}"
+        "未实现的请求应报错：{response}"
     );
     assert_eq!(response["body"]["error"]["id"], json!(-32601));
     assert!(

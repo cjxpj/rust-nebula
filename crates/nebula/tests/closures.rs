@@ -86,6 +86,13 @@ fn sort_by_uses_callback_key() {
     assert!(out.contains("结果=[1,2,3]"), "output was {out:?}");
 }
 
+#[test]
+fn sort_by_descending_keeps_equal_order() {
+    let src = "\n[f]main\n回调:%函数@取键%\n结果:$数组排序By [3,1,3,2] %回调% true$\n结果=%结果%\n\n[函数]取键\n%参数1%\n";
+    let out = run_src(src);
+    assert!(out.contains("结果=[3,3,2,1]"), "output was {out:?}");
+}
+
 /// 高阶函数内部回调报错时，错误从内置函数边界上抛。
 #[test]
 fn map_callback_error_propagates() {

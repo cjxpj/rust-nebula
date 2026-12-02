@@ -57,6 +57,9 @@ pub struct BuildDic {
     pub decorators: Vec<DecoratorCall>,
     pub compiled: Arc<Mutex<CompiledBody>>,
     pub compiled_lines: Arc<Mutex<CompiledBody>>,
+    /// 调试器挂载时的字节码槽（禁用函数折叠）：函数断点与单步进入函数体都依赖它。
+    pub compiled_debug: Arc<Mutex<CompiledBody>>,
+    pub compiled_lines_debug: Arc<Mutex<CompiledBody>>,
     pub(crate) var_needs: std::sync::OnceLock<VarNeeds>,
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub(crate) jit: Arc<crate::jit::JitState>,
@@ -68,6 +71,15 @@ pub struct VarNeeds {
     pub trigger_word: bool,
     pub paren0: bool,
     pub params: bool,
+}
+
+/// 调试态编译环境：禁用函数折叠，保证 `$函数$` 在运行时真的被调用——
+/// 折叠成常量后函数体不产生行事件，函数断点、单步进入与异常栈都会失效。
+fn debug_fold_env() -> Arc<crate::lower::FoldEnv> {
+    Arc::new(crate::lower::FoldEnv {
+        no_func_fold: true,
+        ..Default::default()
+    })
 }
 
 const VAR_NEEDS_ALL: VarNeeds = VarNeeds {
@@ -124,6 +136,8 @@ impl BuildDic {
             decorators: Vec::new(),
             compiled: Arc::new(Mutex::new(CompiledBody::None)),
             compiled_lines: Arc::new(Mutex::new(CompiledBody::None)),
+            compiled_debug: Arc::new(Mutex::new(CompiledBody::None)),
+            compiled_lines_debug: Arc::new(Mutex::new(CompiledBody::None)),
             var_needs: std::sync::OnceLock::new(),
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             jit: Arc::new(Default::default()),
@@ -140,6 +154,14 @@ impl BuildDic {
         &self,
         env: Arc<crate::lower::FoldEnv>,
     ) -> Arc<Vec<crate::compile::Instr>> {
+        if crate::debug::attached() {
+            return Self::cached_instrs(
+                &self.compiled_debug,
+                debug_fold_env(),
+                &self.text,
+                &self.line_nums,
+            );
+        }
         Self::cached_instrs(&self.compiled, env, &self.text, &self.line_nums)
     }
 
@@ -148,6 +170,14 @@ impl BuildDic {
         &self,
         env: Arc<crate::lower::FoldEnv>,
     ) -> Arc<Vec<crate::compile::Instr>> {
+        if crate::debug::attached() {
+            return Self::cached_instrs(
+                &self.compiled_lines_debug,
+                debug_fold_env(),
+                &self.text,
+                &self.line_nums,
+            );
+        }
         Self::cached_instrs(&self.compiled_lines, env, &self.text, &self.line_nums)
     }
 
@@ -315,7 +345,12 @@ impl FuncBox {
                 content,
                 line_nums,
                 compiled,
-            } => BuildDic::cached_instrs(compiled, env, content, line_nums),
+            } => {
+                if crate::debug::attached() {
+                    return BuildDic::compile_instrs(content, line_nums, debug_fold_env());
+                }
+                BuildDic::cached_instrs(compiled, env, content, line_nums)
+            }
         }
     }
 }

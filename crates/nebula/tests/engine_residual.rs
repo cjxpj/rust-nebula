@@ -288,7 +288,7 @@ fn resource_dic_single_file_import_is_rejected() {
     assert!(resource_dic("GreetLib.n").is_some());
     assert!(resource_dic("NoSuchLib").is_none());
 
-    let d = NebulaDic::from_text("t.n", "$引入 GreetLib.n$\n\n[f]main\n$问好$\n");
+    let d = NebulaDic::from_text("t.n", "*:$引入 GreetLib.n$\n\n[f]main\n$问好$\n");
     assert!(
         d.data
             .warnings

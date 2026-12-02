@@ -44,7 +44,7 @@ fn library_root_import_falls_back_to_lib_root() {
     .unwrap();
     fs::write(
         lib.join("main.n"),
-        "$引入 子包$\n\n[公开函数]入口\n$子包名$\n",
+        "*:$引入 子包$\n\n[公开函数]入口\n$子包名$\n",
     )
     .unwrap();
     fs::write(
@@ -54,19 +54,19 @@ fn library_root_import_falls_back_to_lib_root() {
     .unwrap();
     fs::write(
         lib.join("子包").join("main.n"),
-        "$引入 工具$\n\n[公开函数]子包名\n$工具名$\n",
+        "*:$引入 工具$\n\n[公开函数]子包名\n$工具名$\n",
     )
     .unwrap();
     fs::write(
         lib.join("资源").join("说明").join("main.n"),
-        "$引入 子包$\n\n[公开函数]资源说明\n$子包名$\n",
+        "*:$引入 子包$\n\n[公开函数]资源说明\n$子包名$\n",
     )
     .unwrap();
 
     nebula::layout::set_app_dir(&app.to_string_lossy());
     nebula::layout::set_program_dir(&base.to_string_lossy());
 
-    let root_entry = NebulaDic::from_text("a.n", "$引入 演示库$\n\n[f]main\n$入口$\n");
+    let root_entry = NebulaDic::from_text("a.n", "*:$引入 演示库$\n\n[f]main\n$入口$\n");
     assert_eq!(
         dic_run(&root_entry, "main"),
         "库根工具",
@@ -75,7 +75,7 @@ fn library_root_import_falls_back_to_lib_root() {
 
     let nested = NebulaDic::from_text(
         "b.n",
-        "$引入 演示库/资源/说明$\n\n[f]main\n$资源说明$\n",
+        "*:$引入 演示库/资源/说明$\n\n[f]main\n$资源说明$\n",
     );
     assert_eq!(
         dic_run(&nested, "main"),
@@ -85,7 +85,7 @@ fn library_root_import_falls_back_to_lib_root() {
 
     let full = NebulaDic::from_text(
         "c.n",
-        "$引入 演示库/子包$\n\n[f]main\n$子包名$\n",
+        "*:$引入 演示库/子包$\n\n[f]main\n$子包名$\n",
     );
     assert_eq!(dic_run(&full, "main"), "库根工具", "子包全名写法保持可用");
 

@@ -47,7 +47,7 @@ fn legacy_author_directory_is_not_resolved() {
     for target in ["cjxpj/演示库", "演示库"] {
         let dic = NebulaDic::from_text(
             "legacy.n",
-            &format!("$引入 {target}$\n\n[f]main\n$问候$\n"),
+            &format!("*:$引入 {target}$\n\n[f]main\n$问候$\n"),
         );
         let out = dic_run(&dic, "main");
         assert!(
@@ -81,7 +81,7 @@ fn flat_library_import_and_identity() {
         fs::write(
             dir.join("main.n"),
             format!(
-                "\n[f]初始化\n\n[公开函数]身份\n%库名%|%库短名%|%库作者%|{label}\n"
+                "\n[f]初始化\n\n[公开函数]身份\n%库目录%|{label}\n"
             ),
         )
         .unwrap();
@@ -104,18 +104,18 @@ fn flat_library_import_and_identity() {
         Some("演示库副本".to_string())
     );
 
-    let r = NebulaDic::from_text("flat.n", "$引入 演示库$\n\n[f]main\n$身份$\n");
+    let r = NebulaDic::from_text("flat.n", "*:$引入 演示库$\n\n[f]main\n$身份$\n");
     assert_eq!(
         dic_run(&r, "main"),
-        "演示库|演示库|cjxpj|平铺",
-        "库名就是文件夹名，作者取清单"
+        format!("{}|平铺", flat.to_string_lossy()),
+        "库目录应指向平铺库文件夹"
     );
-    let r = NebulaDic::from_text("sub.n", "$引入 演示库/子包$\n\n[f]main\n$子自增$\n");
+    let r = NebulaDic::from_text("sub.n", "*:$引入 演示库/子包$\n\n[f]main\n$子自增$\n");
     assert_eq!(dic_run(&r, "main"), "平铺子包");
-    let r = NebulaDic::from_text("renamed.n", "$引入 演示库副本$\n\n[f]main\n$身份$\n");
+    let r = NebulaDic::from_text("renamed.n", "*:$引入 演示库副本$\n\n[f]main\n$身份$\n");
     assert_eq!(
         dic_run(&r, "main"),
-        "演示库副本|演示库副本|cjxpj|改名",
+        format!("{}|改名", renamed.to_string_lossy()),
         "同名时改文件夹名，按新名字引入"
     );
 

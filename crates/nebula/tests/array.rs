@@ -147,6 +147,48 @@ f:$数组查找 %a% 2$
 }
 
 #[test]
+fn sort_descending_by_axis() {
+    let src = r#"
+a:[
+3,1,2,1
+]
+m:[
+[2,9],
+[7,3]
+]
+s:$数组排序 %a% 0 true$
+i:$数组排序索引 %a% 0 true$
+t:$数组排序 %m% 1 true$
+%a%|%s%|%i%|%t%
+"#;
+    assert_eq!(
+        run(src),
+        "[3,1,2,1]|[3,2,1,1]|[0,2,1,3]|[[9,2],[7,3]]"
+    );
+}
+
+#[test]
+fn sort_by_key_field_and_direction() {
+    let src = r#"
+数据:[{"n":"9","v":"a"},{"n":"10","v":"b"},{"n":"9","v":"c"}]
+空:
+升:$数组排序键 %数据% n$
+降:$数组排序键 %数据% n true$
+标:$数组排序键 [3,1,2] %空% false$
+%升%|%降%|%标%
+"#;
+    assert_eq!(
+        run(src),
+        concat!(
+            r#"[{"n":"9","v":"a"},{"n":"9","v":"c"},{"n":"10","v":"b"}]"#,
+            "|",
+            r#"[{"n":"10","v":"b"},{"n":"9","v":"a"},{"n":"9","v":"c"}]"#,
+            "|[1,2,3]"
+        )
+    );
+}
+
+#[test]
 fn linalg_det_inv_solve_dot() {
     let src = r#"
 a:[

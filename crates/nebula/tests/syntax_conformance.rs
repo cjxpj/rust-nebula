@@ -250,7 +250,7 @@ fn plain_text_and_calls_are_not_assignments() {
 fn line_forms_cover_grammar_productions() {
     assert_eq!(lex_line(""), LineForm::Blank);
     assert_eq!(lex_line("// 注释"), LineForm::Comment);
-    assert_eq!(lex_line("$引入 工具$"), LineForm::Import);
+    assert_eq!(lex_line("*:$引入 工具$"), LineForm::Import);
     assert_eq!(lex_line("#引入=工具"), LineForm::Text);
     assert_eq!(lex_line("$执行词库 a.n main$"), LineForm::Call);
     assert_eq!(
@@ -269,7 +269,7 @@ fn line_forms_cover_grammar_productions() {
 fn head_line_rule_matches_grammar() {
     for line in [
         "//@资源",
-        "$引入 a$",
+        "*:$引入 a$",
         "变量:$引入 a$",
         "a:1",
         "$执行词库 a$",
@@ -283,7 +283,7 @@ fn head_line_rule_matches_grammar() {
 
 #[test]
 fn blank_free_file_head_mode() {
-    assert!(first_head_like_line(&["$引入 a$".to_string()]));
+    assert!(first_head_like_line(&["*:$引入 a$".to_string()]));
     assert!(first_head_like_line(&["a:1".to_string()]));
     assert!(first_head_like_line(&["循环:i=3".to_string()]));
     assert!(!first_head_like_line(&["触发词".to_string()]));

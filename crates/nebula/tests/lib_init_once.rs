@@ -9,7 +9,7 @@ fn lib_init_runs_once_across_importers() {
     fs::create_dir_all(app.join("pkg/ProbeLib")).unwrap();
     fs::write(
         app.join("pkg/ProbeLib/main.n"),
-        "忽:$写文件 %库目录%/header_count 1$\n\n[函数]词库信息\n名称:Probe\n\n[f]初始化\n计数:0\n忽:$写文件 %库目录%/init_count 1$\n\n[公开函数]自增\n计数:$计算 %计数% + 1$\n%计数%\n\n[公开函数]追加\n计数+:1\n%计数%\n\n[公开函数]取值\n%计数%\n\n[公开函数]取库名\n%库名%\n\n[成员:Test]值\n\n[函数:Test]new\n计数:$计算 %计数% + 1$\n.值:%计数%\n",
+        "忽:$写文件 %库目录%/header_count 1$\n\n[函数]词库信息\n名称:Probe\n\n[f]初始化\n计数:0\n忽:$写文件 %库目录%/init_count 1$\n\n[公开函数]自增\n计数:$计算 %计数% + 1$\n%计数%\n\n[公开函数]追加\n计数+:1\n%计数%\n\n[公开函数]取值\n%计数%\n\n[公开函数]取目录\n%库目录%\n\n[成员:Test]值\n\n[函数:Test]new\n计数:$计算 %计数% + 1$\n.值:%计数%\n",
     )
     .unwrap();
     fs::create_dir_all(app.join("pkg/DirectLib")).unwrap();
@@ -22,21 +22,24 @@ fn lib_init_runs_once_across_importers() {
     nebula::layout::set_program_dir(&app.to_string_lossy());
     init();
 
-    let a = NebulaDic::from_text("a.n", "$引入 ProbeLib$\n\n[f]main\n$自增$\n");
-    let b = NebulaDic::from_text("b.n", "$引入 ProbeLib$\n\n[f]main\n$取值$\n");
+    let a = NebulaDic::from_text("a.n", "*:$引入 ProbeLib$\n\n[f]main\n$自增$\n");
+    let b = NebulaDic::from_text("b.n", "*:$引入 ProbeLib$\n\n[f]main\n$取值$\n");
     assert_eq!(dic_run(&a, "main"), "1", "首次调用应读到模块初始值并自增");
     assert_eq!(dic_run(&b, "main"), "1", "另一个引入方应共享同一模块状态");
-    let b_inc = NebulaDic::from_text("b2.n", "$引入 ProbeLib$\n\n[f]main\n$自增$\n");
+    let b_inc = NebulaDic::from_text("b2.n", "*:$引入 ProbeLib$\n\n[f]main\n$自增$\n");
     assert_eq!(
         dic_run(&b_inc, "main"),
         "2",
         "跨引入方的自增应累加到同一模块状态"
     );
     assert_eq!(dic_run(&a, "main"), "3", "原引入方应看到更新后的模块状态");
-    let d = NebulaDic::from_text("d.n", "$引入 ProbeLib$\n\n[f]main\nT:new $Test$\n%T.值%\n");
+    let d = NebulaDic::from_text("d.n", "*:$引入 ProbeLib$\n\n[f]main\nT:new $Test$\n%T.值%\n");
     assert_eq!(dic_run(&d, "main"), "4", "库类构造函数应共享模块状态");
-    let e = NebulaDic::from_text("e.n", "$引入 ProbeLib$\n\n[f]main\n$取库名$\n");
-    assert_eq!(dic_run(&e, "main"), "ProbeLib", "模块级 `库名` 应全局共享");
+    let e = NebulaDic::from_text("e.n", "*:$引入 ProbeLib$\n\n[f]main\n$取目录$\n");
+    assert!(
+        dic_run(&e, "main").ends_with(&format!("pkg{}ProbeLib", std::path::MAIN_SEPARATOR)),
+        "库内应能读取 `库目录`"
+    );
     let count = fs::read_to_string(app.join("pkg/ProbeLib/init_count")).unwrap_or_default();
     assert_eq!(count.trim(), "1", "库初始化应只执行一次（全局共享）");
     let header = fs::read_to_string(app.join("pkg/ProbeLib/header_count")).unwrap_or_default();
@@ -47,7 +50,7 @@ fn lib_init_runs_once_across_importers() {
     let _ = fs::remove_file(&init_file);
     let _ = fs::remove_file(&header_file);
     nebula::runner::clear_lib_init_done();
-    let c = NebulaDic::from_text("c.n", "$引入 ProbeLib$\n\n[f]main\nC\n");
+    let c = NebulaDic::from_text("c.n", "*:$引入 ProbeLib$\n\n[f]main\nC\n");
     let _ = dic_run(&c, "main");
     assert!(init_file.is_file(), "清空记录后应可再次初始化");
     assert!(header_file.is_file(), "清空记录后头部代码也应再次执行");
@@ -64,7 +67,7 @@ fn lib_init_runs_once_across_importers() {
         "直接执行库入口不应重复执行 [f]初始化"
     );
 
-    let direct_imp = NebulaDic::from_text("di.n", "$引入 DirectLib$\n\n[f]main\n$取值$\n");
+    let direct_imp = NebulaDic::from_text("di.n", "*:$引入 DirectLib$\n\n[f]main\n$取值$\n");
     assert_eq!(dic_run(&direct_imp, "main"), "0");
     let direct_path = app.join("pkg/DirectLib/main.n");
     let direct = NebulaDic::from_file(direct_path.to_string_lossy().as_ref()).unwrap();
@@ -98,7 +101,7 @@ fn lib_init_runs_once_across_importers() {
     .unwrap();
     let same_imp = NebulaDic::from_text(
         "same.n",
-        "$引入 SameA$\n$引入 SameB$\n\n[f]main\nA:$取A$\nB:$取B$\n%A%|%B%\n",
+        "*:$引入 SameA$\n*:$引入 SameB$\n\n[f]main\nA:$取A$\nB:$取B$\n%A%|%B%\n",
     );
     assert_eq!(
         dic_run(&same_imp, "main"),
@@ -118,21 +121,21 @@ fn lib_init_runs_once_across_importers() {
         "\n[公开函数]子自增\n子计数:$计算 %子计数% + 1$\n%子计数%\n",
     )
     .unwrap();
-    let sub_init = NebulaDic::from_text("sub0.n", "$引入 SubLib$\n\n[f]main\n$取值$\n");
+    let sub_init = NebulaDic::from_text("sub0.n", "*:$引入 SubLib$\n\n[f]main\n$取值$\n");
     assert_eq!(dic_run(&sub_init, "main"), "0");
-    let sub_a = NebulaDic::from_text("sub_a.n", "$引入 SubLib/sub$\n\n[f]main\n$子自增$\n");
+    let sub_a = NebulaDic::from_text("sub_a.n", "*:$引入 SubLib/sub$\n\n[f]main\n$子自增$\n");
     assert_eq!(dic_run(&sub_a, "main"), "1");
-    let sub_b = NebulaDic::from_text("sub_b.n", "$引入 SubLib/sub$\n\n[f]main\n$子自增$\n");
+    let sub_b = NebulaDic::from_text("sub_b.n", "*:$引入 SubLib/sub$\n\n[f]main\n$子自增$\n");
     assert_eq!(dic_run(&sub_b, "main"), "2", "子包引入方应共享库模块状态");
 
     // 模块变量只在库内可见：引入方裸名读取不回退到库模块，赋值只写本地。
     let base = dic_run(
-        &NebulaDic::from_text("mod_base.n", "$引入 ProbeLib$\n\n[f]main\n$取值$\n"),
+        &NebulaDic::from_text("mod_base.n", "*:$引入 ProbeLib$\n\n[f]main\n$取值$\n"),
         "main",
     );
     let read = NebulaDic::from_text(
         "mod_read.n",
-        "$引入 ProbeLib$\n\n[函数]读计数\n%计数%\n\n[f]main\n%计数%\n$读计数$\n",
+        "*:$引入 ProbeLib$\n\n[函数]读计数\n%计数%\n\n[f]main\n%计数%\n$读计数$\n",
     );
     assert_eq!(
         dic_run(&read, "main"),
@@ -151,7 +154,7 @@ fn lib_init_runs_once_across_importers() {
 
     let qualified = NebulaDic::from_text(
         "mod_qualified.n",
-        "$引入 ProbeLib$\n\n[f]main\n%ProbeLib.计数%\n如果:%ProbeLib.计数%!=\n    有\n如果尾\n",
+        "*:$引入 ProbeLib$\n\n[f]main\n%ProbeLib.计数%\n如果:%ProbeLib.计数%!=\n    有\n如果尾\n",
     );
     assert_eq!(
         dic_run(&qualified, "main"),
@@ -175,7 +178,7 @@ fn lib_init_runs_once_across_importers() {
 
     let write = NebulaDic::from_text(
         "mod_write.n",
-        "$引入 ProbeLib$\n\n[f]main\n计数:5\n%计数%|$取值$\n",
+        "*:$引入 ProbeLib$\n\n[f]main\n计数:5\n%计数%|$取值$\n",
     );
     assert_eq!(
         dic_run(&write, "main"),
@@ -185,7 +188,7 @@ fn lib_init_runs_once_across_importers() {
 
     let ptr = NebulaDic::from_text(
         "mod_ptr.n",
-        "$引入 ProbeLib$\n\n[f]main\np:%&计数%\n*p:7\n%计数%|$取值$\n",
+        "*:$引入 ProbeLib$\n\n[f]main\np:%&计数%\n*p:7\n%计数%|$取值$\n",
     );
     assert_eq!(
         dic_run(&ptr, "main"),
@@ -195,7 +198,7 @@ fn lib_init_runs_once_across_importers() {
 
     let in_func = NebulaDic::from_text(
         "mod_func.n",
-        "$引入 ProbeLib$\n\n[函数]写本地\n计数:5\n\n[f]main\n$写本地$\n$取值$\n",
+        "*:$引入 ProbeLib$\n\n[函数]写本地\n计数:5\n\n[f]main\n$写本地$\n$取值$\n",
     );
     assert_eq!(
         dic_run(&in_func, "main"),
@@ -206,7 +209,7 @@ fn lib_init_runs_once_across_importers() {
     let next = base.parse::<i64>().unwrap_or(0) + 1;
     let in_lib = NebulaDic::from_text(
         "mod_lib_func.n",
-        "$引入 ProbeLib$\n\n[f]main\n$追加$\n$取值$\n",
+        "*:$引入 ProbeLib$\n\n[f]main\n$追加$\n$取值$\n",
     );
     assert_eq!(
         dic_run(&in_lib, "main"),

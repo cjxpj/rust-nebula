@@ -3197,7 +3197,7 @@ fn wire_lib_method_frame(ctx: &ExecCtx, funcv: &Arc<Val>, module_name: Option<&s
         if root.parent().is_none() && !std::sync::Arc::ptr_eq(&root, &m) {
             root.set_parent(Some(m.clone()));
         }
-        for key in ["库名", "库短名", "库作者", "库目录"] {
+        for key in ["库目录"] {
             if let Some(v) = m.get(key) {
                 funcv.set(key, v);
             }

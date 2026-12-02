@@ -289,17 +289,14 @@ fn indent_issues(lines: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// 文件末尾的块按隐式收尾：判断块不写 `如果尾` 也不报块结构错误。
 #[test]
-fn trailing_if_block_must_endif() {
+fn trailing_if_block_closes_at_file_end() {
     let w = indent_issues(&["[f]main", "如果:1==1", "尾部"]);
-    assert!(
-        w.iter().any(|t| t.contains("缺少 `如果尾`")),
-        "判断块在文件末尾也必须写 `如果尾`，实际：{:?}",
-        w
-    );
+    assert!(w.is_empty(), "文件末尾的判断块应按隐式收尾，实际：{:?}", w);
 }
 
-/// 文件末尾判断块写全 `如果尾` 后正常执行；没写时报「缺少 `如果尾`」。
+/// 文件末尾判断块写全 `如果尾` 后正常执行；省略 `如果尾` 也按隐式收尾正常执行。
 #[test]
 fn trailing_if_block_with_endif_runs_body() {
     let src = "\n[f]main\nx:1\n如果:%x%==1\n    是\n如果尾\n";
@@ -310,8 +307,8 @@ fn trailing_if_block_with_endif_runs_body() {
 
     let open = indent_issues(&["[f]main", "x:1", "如果:%x%==1", "    是"]);
     assert!(
-        open.iter().any(|t| t.contains("缺少 `如果尾`")),
-        "未闭合的判断块应报错，实际：{:?}",
+        open.is_empty(),
+        "文件末尾省略 `如果尾` 不应报错，实际：{:?}",
         open
     );
 }
@@ -417,21 +414,32 @@ fn closed_block_before_entry_head_is_clean() {
     );
 }
 
-/// 文件末尾的判断块没有后续词条头，但省略 `如果尾` 仍报「缺少 `如果尾`」。
+/// 文件末尾的块（判断 / 循环）省略闭合行按隐式收尾：不报诊断，正文照常执行。
 #[test]
-fn trailing_if_block_without_endif_reports_missing_endif() {
-    let src = "\n[f]甲\n如果:1==1\n    内\n";
+fn trailing_block_without_closer_is_implicitly_closed() {
+    let src = "\n[f]main\n如果:1==1\n    内\n";
     let warns = nebula::runner::check_dic("t.n", src).unwrap();
     assert!(
-        warns
-            .iter()
-            .any(|w| w.code == "NEB0011" && w.text.contains("缺少 `如果尾`")),
-        "文件末尾也不能省略 `如果尾`，实际：{:?}",
+        !warns.iter().any(|w| w.code == "NEB0011"),
+        "文件末尾省略 `如果尾` 不应报块结构错误，实际：{:?}",
         warns
             .iter()
             .map(|w| (&w.code, &w.level, &w.text))
             .collect::<Vec<_>>()
     );
+    assert_eq!(run_src(src), "内");
+
+    let src = "\n[f]main\n循环:i=2\n    %i%\n";
+    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    assert!(
+        !warns.iter().any(|w| w.code == "NEB0011"),
+        "文件末尾省略 `结束` 不应报块结构错误，实际：{:?}",
+        warns
+            .iter()
+            .map(|w| (&w.code, &w.level, &w.text))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(run_src(src), "01");
 }
 
 /// 创建对象赋值之后的调用按对象层次缩进；格式化幂等。

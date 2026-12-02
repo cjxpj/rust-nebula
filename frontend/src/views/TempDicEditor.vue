@@ -8,11 +8,14 @@
         v-model:tab="ideDebug.panelTab"
         :path="ideDebug.path"
         :output="ideDebug.output"
+        :segments="ideDebug.segments"
+        :live-frame="ideDebug.liveFrame"
         :problems="ideDebug.problems"
         :session="ideDebug.session"
         :line="ideDebug.line"
         draggable
         closable
+        @run="runShortcut"
         @close="closePanel"
       />
     </div>
@@ -26,14 +29,11 @@ import RunOutputPanel from '@/components/RunOutputPanel.vue'
 import { monaco } from '@/monacoNebula.js'
 import {
   ideDebug,
-  runPlain,
-  openPanel,
   closePanel,
   breakpointsOf,
-  hasBreakpoints,
   toggleBreakpoint,
-  startDebug,
   resume,
+  runTempDicDoc,
 } from '@/ideDebug.js'
 import { tempDicOf } from '@/tempDic.js'
 
@@ -113,17 +113,8 @@ async function run() {
   if (running.value || !doc.value) return
   running.value = true
   try {
-    // 有断点时走调试会话（等同文件标签 F5），否则普通运行
-    if (!isWeb.value && hasBreakpoints(currentPath())) {
-      await startDebug({ path: currentPath(), content: doc.value.source, stopOnEntry: false })
-    } else {
-      await runPlain(currentPath(), doc.value.source)
-    }
-  } catch (e) {
-    const text = e?.message || '运行失败'
-    ideDebug.error = text
-    ideDebug.problems = [{ line: 0, text, level: 'error' }]
-    openPanel('problems')
+    // 与「输出窗口里按 F5」共用同一条执行路径（有断点走调试会话，否则普通运行）
+    await runTempDicDoc(props.tempId)
   } finally {
     running.value = false
   }

@@ -329,7 +329,7 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         return value;
     }
 
-    if val == "应用目录" {
+    if val == "工作目录" {
         return Value::Str(crate::layout::app_dir());
     }
 

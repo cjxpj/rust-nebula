@@ -25,6 +25,10 @@ impl PauseHost for CtxHost<'_> {
     fn evaluate(&self, expr: &str) -> Result<EvalOutcome, String> {
         eval(self.0, expr)
     }
+
+    fn set_variable(&self, scope: &str, name: &str, value: &str) -> Result<VarSnapshot, String> {
+        set_variable(self.0, scope, name, value)
+    }
 }
 
 /// 抓取暂停帧的作用域快照：局部、参数（有才给）、全局。
@@ -95,6 +99,63 @@ pub fn scopes_from_maps(
     }
     out.push(build_scope("全局", "global", global_vars, None));
     out
+}
+
+/// 在暂停现场改写一个变量，返回改写后的快照。
+///
+/// 值按「JSON 字面量 → `%变量%` 引用 → 裸文本」三级解析，与调试控制台的输入习惯一致：
+/// `1` / `true` / `[1,2]` / `"文本"` 得到对应类型，`%甲%` 取现有变量，其余按文本写入。
+pub fn set_variable(
+    ctx: &ExecCtx,
+    scope: &str,
+    name: &str,
+    value_text: &str,
+) -> Result<VarSnapshot, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("变量名不能为空".to_string());
+    }
+    if name.starts_with('_') {
+        return Err("不能修改以 _ 开头的内部变量".to_string());
+    }
+    if is_sensitive(name) {
+        return Err("敏感字段不允许在调试器里改写（避免把脱敏值写回真实变量）".to_string());
+    }
+    let text = value_text.trim();
+    if text.is_empty() {
+        return Err("值不能为空：清空请显式写成 空 或 null".to_string());
+    }
+    if text.chars().count() > settings::DAP_EVAL_MAX_CHARS {
+        return Err(format!(
+            "值过长：最多 {} 个字符",
+            settings::DAP_EVAL_MAX_CHARS
+        ));
+    }
+    let value = parse_set_value(ctx, text)?;
+    // 全局作用域写实例根；局部与参数都在当前执行帧（assign 会沿链写最近的定义处）。
+    let target = if scope == "global" {
+        ctx.val.root()
+    } else {
+        ctx.val.scope.clone()
+    };
+    target.assign(name, value.clone());
+    let this = ctx.val.scope.self_class();
+    Ok(snapshot(name, &value, 1, this.as_ref()))
+}
+
+fn parse_set_value(ctx: &ExecCtx, text: &str) -> Result<Value, String> {
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) {
+        return Ok(util::json_to_value(&parsed));
+    }
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() > 2 && chars[0] == '%' && chars[chars.len() - 1] == '%' {
+        let inner: String = chars[1..chars.len() - 1].iter().collect();
+        if let Some(value) = ctx.val.get(&inner) {
+            return Ok(value);
+        }
+        return Err(format!("变量不存在：{inner}"));
+    }
+    Ok(Value::Str(text.to_string()))
 }
 
 fn build_scope(

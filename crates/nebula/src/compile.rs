@@ -563,15 +563,20 @@ impl Compiler {
         }
         match text {
             "返回" | "return" => {
-                self.emit(Instr::new(Op::Halt));
+                let mut in_ = Instr::new(Op::Halt);
+                // 行号必须带上：调试器靠它给 `返回` 行下断点、单步停在返回处。
+                in_.line = line;
+                self.emit(in_);
             }
             _ if text.starts_with("返回 ") && text.len() > "返回 ".len() => {
                 let mut in_ = Instr::new(Op::HaltOut);
+                in_.line = line;
                 in_.text = text["返回 ".len()..].to_string();
                 self.emit(in_);
             }
             _ if text.starts_with("return ") && text.len() > "return ".len() => {
                 let mut in_ = Instr::new(Op::HaltOut);
+                in_.line = line;
                 in_.text = text["return ".len()..].to_string();
                 self.emit(in_);
             }

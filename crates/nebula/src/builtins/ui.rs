@@ -179,6 +179,29 @@ impl UiWidget {
     }
 }
 
+/// 解析原始像素：前 8 字节宽 / 高（小端 u32），之后是 BGRA 字节。
+///
+/// 与 `$画布.原始$` 对应，供 `$窗口.设置原始图像$` 逐帧刷新，不经过图片编解码。
+pub(crate) fn raw_image_data(bytes: &[u8]) -> Option<Arc<ImageData>> {
+    if bytes.len() < 8 {
+        return None;
+    }
+    let width = u32::from_le_bytes(bytes[0..4].try_into().ok()?);
+    let height = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 24_000_000 {
+        return None;
+    }
+    let need = 8 + width as usize * height as usize * 4;
+    if bytes.len() != need {
+        return None;
+    }
+    Some(Arc::new(ImageData {
+        width,
+        height,
+        bgra: bytes[8..].to_vec(),
+    }))
+}
+
 /// 一份完整界面。
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UiDoc {
@@ -226,10 +249,17 @@ pub(crate) fn decode_image(src: &str) -> Option<Arc<ImageData>> {
         let path = src.strip_prefix("file://").unwrap_or(src);
         std::fs::read(path).ok()?
     };
+    decode_image_bytes(&bytes)
+}
+
+/// 把图片字节解码成 BGRA（PNG / JPG / GIF 等，格式交给 image 识别）。
+///
+/// 供 `$窗口.设置图像$` 直接使用内存里的画面，免去落盘与 base64 往返。
+pub(crate) fn decode_image_bytes(bytes: &[u8]) -> Option<Arc<ImageData>> {
     if bytes.len() > 24 * 1024 * 1024 {
         return None;
     }
-    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 24_000_000 {
         return None;

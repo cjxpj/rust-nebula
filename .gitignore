@@ -26,5 +26,7 @@ target*
 /lib
 /private
 
+/test
+
 # 测试运行时在 tests/ 落盘的临时词库与标记文件（进程被中断时会残留）
 /crates/nebula/tests/__*

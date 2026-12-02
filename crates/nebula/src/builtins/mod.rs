@@ -30,6 +30,7 @@ pub mod extra;
 pub mod figlet;
 pub mod file;
 pub mod flow;
+pub mod framestream;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod http;
 pub mod image;
@@ -101,6 +102,7 @@ pub fn register_all() {
     file::register();
     config::register();
     info::register();
+    framestream::register();
     cmd::register();
     time::register();
     rand::register();

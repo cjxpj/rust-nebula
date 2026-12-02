@@ -178,11 +178,19 @@ fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpRespon
     // 词库用 `$设置头部 Content-Type …$` 显式指定时优先采用（静态资源直出依赖它，
     // 否则 HTML / JS / CSS 会全部按 text/plain 发，nosniff 下浏览器直接拒绝执行）；
     // 未指定时再按正文首字符猜 JSON / 纯文本。
+    //
+    // 路由函数返回 Bytes（如 `$输出图 png$`）时，dic_run 的文本化结果是 `±img=<base64>±`
+    // 信封；整段就是一个信封时必须还原成二进制，否则浏览器只会显示这串文本。
+    let img = crate::util::decode_image_marker(out.trim());
+    let img_mime = img.as_ref().map(|(_, m)| *m);
     let content_type = hs
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
         .map(|(_, v)| v.clone())
         .unwrap_or_else(|| {
+            if let Some(mime) = img_mime {
+                return mime.to_string();
+            }
             let head = out.trim_start();
             if head.starts_with('{') || head.starts_with('[') {
                 "application/json; charset=utf-8".to_string()
@@ -199,7 +207,10 @@ fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpRespon
     HttpResponse {
         status,
         content_type,
-        body: out.into_bytes(),
+        body: match img {
+            Some((bytes, _)) => bytes,
+            None => out.into_bytes(),
+        },
     }
 }
 

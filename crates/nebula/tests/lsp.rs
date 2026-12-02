@@ -285,7 +285,7 @@ fn definition_jumps_to_function_in_same_library() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 跨库：`$引入 库B$` 后 Ctrl+点击能跳到 `pkg/库B/main.n`。
+/// 跨库：`*:$引入 库B$` 后 Ctrl+点击能跳到 `pkg/库B/main.n`。
 #[test]
 fn definition_jumps_to_imported_library() {
     let root = std::env::temp_dir().join(format!("nebula-lsp-import-{}", std::process::id()));
@@ -298,7 +298,7 @@ fn definition_jumps_to_imported_library() {
     std::fs::write(lib_b.join("nebula.ini"), "名称 = 库B\n").unwrap();
     let main = lib_a.join("main.n");
     let target = lib_b.join("main.n");
-    let main_text = "\n$引入 库B$\n\n[f]main\n$问候 甲$\n";
+    let main_text = "\n*:$引入 库B$\n\n[f]main\n$问候 甲$\n";
     std::fs::write(&main, main_text).unwrap();
     std::fs::write(&target, "\n[函数]问候 名字\n你好 %名字%\n").unwrap();
 
@@ -334,7 +334,7 @@ fn definition_from_non_library_dir_finds_pkg_library() {
     std::fs::write(lib.join("nebula.ini"), "名称 = 库B\n").unwrap();
     std::fs::write(lib.join("main.n"), "\n[函数]问候 名字\n你好 %名字%\n").unwrap();
     let main = start.join("main.n");
-    let main_text = "\n$引入 库B$\n\n[f]main\n$问候 甲$\n";
+    let main_text = "\n*:$引入 库B$\n\n[f]main\n$问候 甲$\n";
     std::fs::write(&main, main_text).unwrap();
 
     let mut server = nebula::lsp::Server::new();
@@ -366,7 +366,7 @@ fn index_builds_from_start_and_writes_cache() {
     std::fs::write(lib.join("nebula.ini"), "名称 = 库B\n").unwrap();
     std::fs::write(lib.join("main.n"), "\n[函数]问候 名字\n你好 %名字%\n").unwrap();
     let start = root.join("start.n");
-    let start_text = "\n$引入 库B$\n\n[f]main\n$问候 甲$\n";
+    let start_text = "\n*:$引入 库B$\n\n[f]main\n$问候 甲$\n";
     std::fs::write(&start, start_text).unwrap();
 
     let mut server = nebula::lsp::Server::new();

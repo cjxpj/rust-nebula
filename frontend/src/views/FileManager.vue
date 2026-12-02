@@ -13,7 +13,7 @@ import {
   breakpointsOf,
   hasBreakpoints,
   toggleBreakpoint,
-  openPanel,
+  openPanelForRun,
   closePanel,
   runPlain,
   startDebug,
@@ -1415,7 +1415,7 @@ async function runDicContent(path, content) {
     const text = e.message || '运行失败'
     ideDebug.error = text
     ideDebug.problems = [{ line: 0, text, level: 'error' }]
-    openPanel('problems')
+    openPanelForRun('problems')
     return false
   } finally {
     runLoading.value = false
@@ -1435,13 +1435,63 @@ async function runCurrentFile() {
 
 // 桌面端：运行当前标签文件
 async function runDesktopTab(tab) {
-  if (!tab || !isDicFile(tab.path) || tab.loading || tab.binary || tab.saving) return
+  if (!tab || !isDicFile(tab.path) || tab.binary || tab.saving) return
+  if (tab.loading) {
+    // 内容还没读完（在输出窗口按 F5 时源标签可能是刚被重新挂回来的）：读完后补跑
+    tab.pendingRun = true
+    return
+  }
   const content = tab.content
   const ok = await runDicContent(tab.path, content)
   if (ok) {
     tab.loadedContent = content
     tab.externalChanged = false
   }
+}
+
+// ===== 底部输出面板：拖动上边缘上下拉伸，高度记在本地 =====
+const PANEL_HEIGHT_KEY = 'nebula_fm_debug_panel_height'
+const PANEL_MIN_HEIGHT = 120
+const panelEl = ref(null)
+const panelHeight = ref(loadPanelHeight())
+
+// 读回上次拉出的高度，没有记录或记录异常时用默认 200px
+function loadPanelHeight() {
+  const saved = Number(localStorage.getItem(PANEL_HEIGHT_KEY))
+  return Number.isFinite(saved) && saved >= PANEL_MIN_HEIGHT ? saved : 200
+}
+
+// 拖动起点：面板底边固定在容器底部，用「底边 - 鼠标 Y」算新高度
+let panelDrag = null
+
+function startPanelResize(e) {
+  if (e.button !== 0 || !panelEl.value) return
+  e.preventDefault()
+  const rect = panelEl.value.getBoundingClientRect()
+  const host = panelEl.value.parentElement
+  const hostHeight = host ? host.getBoundingClientRect().height : rect.height
+  // 最多把上面的编辑器压到 80px，防止一次拉到顶看不见代码
+  const max = Math.max(PANEL_MIN_HEIGHT, hostHeight - 80)
+  panelDrag = { bottom: rect.bottom, max }
+  document.body.classList.add('fm-panel-resizing')
+  document.addEventListener('mousemove', onPanelResizeMove)
+  document.addEventListener('mouseup', endPanelResize)
+}
+
+function onPanelResizeMove(e) {
+  if (!panelDrag) return
+  e.preventDefault()
+  const next = panelDrag.bottom - e.clientY
+  panelHeight.value = Math.round(Math.min(panelDrag.max, Math.max(PANEL_MIN_HEIGHT, next)))
+}
+
+function endPanelResize() {
+  if (!panelDrag) return
+  panelDrag = null
+  document.body.classList.remove('fm-panel-resizing')
+  document.removeEventListener('mousemove', onPanelResizeMove)
+  document.removeEventListener('mouseup', endPanelResize)
+  localStorage.setItem(PANEL_HEIGHT_KEY, String(panelHeight.value))
 }
 
 // F5：与 VSCode 一致——暂停时继续，空闲时运行当前文件
@@ -1627,7 +1677,14 @@ async function openDesktopTab(rawPath) {
       removeTabByPath(path)
     }
   } finally {
-    if (seq === tabLoadSeq) tab.loading = false
+    if (seq === tabLoadSeq) {
+      tab.loading = false
+      // 读取期间按下的 F5 / 输出标签发来的运行请求，等内容到位后补跑一次
+      if (tab.pendingRun) {
+        tab.pendingRun = false
+        runDesktopTab(tab)
+      }
+    }
   }
 }
 
@@ -2298,6 +2355,9 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onImageKeydown)
   document.removeEventListener('mousemove', onImageDragMove)
   document.removeEventListener('mouseup', onImageDragEnd)
+  document.removeEventListener('mousemove', onPanelResizeMove)
+  document.removeEventListener('mouseup', endPanelResize)
+  document.body.classList.remove('fm-panel-resizing')
 })
 
 watch(hasMore, async (vals) => {
@@ -2527,10 +2587,13 @@ watch(hasMore, async (vals) => {
           v-model:tab="ideDebug.panelTab"
           :path="ideDebug.path"
           :output="ideDebug.output"
+          :segments="ideDebug.segments"
+          :live-frame="ideDebug.liveFrame"
           :problems="ideDebug.problems"
           :session="ideDebug.session"
           :line="ideDebug.line"
           closable
+          @run="runShortcut"
           @close="closePanel"
         />
       </div>
@@ -2626,16 +2689,29 @@ watch(hasMore, async (vals) => {
             </template>
             <ElEmpty v-else description="从左侧选择文件开始编辑" />
           </div>
-          <div v-if="ideDebug.panelOpen" class="fm-debug-panel">
+          <div
+            v-if="ideDebug.panelOpen"
+            ref="panelEl"
+            class="fm-debug-panel"
+            :style="{ height: panelHeight + 'px' }"
+          >
+            <div
+              class="fm-debug-resizer"
+              title="拖动调整输出面板高度"
+              @mousedown="startPanelResize"
+            ></div>
             <RunOutputPanel
               v-model:tab="ideDebug.panelTab"
               :path="ideDebug.path"
               :output="ideDebug.output"
+              :segments="ideDebug.segments"
+              :live-frame="ideDebug.liveFrame"
               :problems="ideDebug.problems"
               :session="ideDebug.session"
               :line="ideDebug.line"
               draggable
               closable
+              @run="runShortcut"
               @close="closePanel"
             />
           </div>
@@ -3736,14 +3812,48 @@ watch(hasMore, async (vals) => {
   flex: 0 0 auto;
   height: 200px;
   min-height: 120px;
+  /* 窗口变矮时不让面板把上面编辑器挤没，始终留 80px 给代码区 */
+  max-height: calc(100% - 80px);
   display: flex;
   flex-direction: column;
   border-top: 1px solid var(--el-border-color-lighter);
   background: var(--el-bg-color);
 }
+
+/* 面板上边缘的拖动条：不占额外高度，热区骑在分割线上下各几像素 */
+.fm-debug-resizer {
+  flex: none;
+  position: relative;
+  z-index: 2;
+  height: 0;
+  cursor: row-resize;
+}
+
+.fm-debug-resizer::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  height: 8px;
+}
+
+.fm-debug-resizer:hover::before {
+  background: var(--el-color-primary-light-5);
+}
 </style>
 
 <style>
+/* 拖动底部输出面板期间：整页锁成上下箭头，鼠标划进编辑器 / iframe 也不丢拖动状态 */
+body.fm-panel-resizing {
+  cursor: row-resize;
+  user-select: none;
+}
+
+body.fm-panel-resizing * {
+  cursor: row-resize !important;
+}
+
 /* 断点红点：Monaco 动态生成的节点带不上 scoped 属性，样式必须放全局。
    占满整条 glyph 边距并靠右贴住行号，避免红点和行号之间出现大段空白。 */
 .fm-bp-glyph,

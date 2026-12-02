@@ -292,7 +292,7 @@ fn imported_subpackage_struct_with_args() {
     let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../nebula-launcher/assets");
     nebula::layout::set_program_dir(&assets.to_string_lossy());
-    let src = "$引入 管理面板/dto$\n\n[f]main\nu:@导航菜单数据 1 2\n%u%\n";
+    let src = "*:$引入 管理面板/dto$\n\n[f]main\nu:@导航菜单数据 1 2\n%u%\n";
     assert_eq!(run_src(src).trim(), "{\"groups\":1,\"items\":2}");
 }
 

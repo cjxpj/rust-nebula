@@ -273,10 +273,10 @@ fn ir_keeps_indent_block_with_blank_lines_in_one_entry() {
 #[test]
 fn import_after_header_blank_line_is_reported() {
     let lines: Vec<String> = [
-        "$引入 配置$",
+        "*:$引入 配置$",
         "",
-        "$引入 机器人$",
-        "$引入 WS$",
+        "*:$引入 机器人$",
+        "*:$引入 WS$",
         "[f]main",
         "ok",
     ]
@@ -295,7 +295,7 @@ fn import_after_header_blank_line_is_reported() {
 
 #[test]
 fn import_in_header_is_not_reported() {
-    let lines: Vec<String> = ["$引入 配置$", "$引入 WS$", "", "[f]main", "ok"]
+    let lines: Vec<String> = ["*:$引入 配置$", "*:$引入 WS$", "", "[f]main", "ok"]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -316,10 +316,10 @@ fn import_in_comment_or_text_block_is_not_reported() {
         "[f]main",
         "",
         "/*",
-        "$引入 示例库$",
+        "*:$引入 示例库$",
         "*/",
         "\"\"\"",
-        "$引入 也是示例$",
+        "*:$引入 也是示例$",
         "\"\"\"",
         "ok",
     ]

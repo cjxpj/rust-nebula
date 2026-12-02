@@ -23,7 +23,7 @@ http://%改%
 空:
 时:$当前时间$
 try=错:
-    $追加写文件 %应用目录%/private/system/frp-debug.log %时% 隧道启动$
+    $追加写文件 %工作目录%/private/system/frp-debug.log %时% 隧道启动$
 结束
 已:$临时读 BeerFrp/已启动 %空%$
 如果:%已%==true
@@ -35,8 +35,8 @@ try=错:
 如果:%本%==
     本:http://127.0.0.1:8080
 如果尾
-// 会话词库路径：`@/` 按库根解析，面板事件触发时同样可用。
-湖:@/客户端.n
+// 会话词库路径：`%库目录%` 按库根解析，面板事件触发时同样可用。
+湖:%库目录%/客户端.n
 W:
 try=错:
     W:$WS连接 wss://frp.cjxpj.com/api/ws true 30000$
@@ -67,7 +67,7 @@ _:$临时写 BeerFrp/主连接 %W%$
 空:
 时:$当前时间$
 try=错:
-    $追加写文件 %应用目录%/private/system/frp-debug.log %时% 隧道停止$
+    $追加写文件 %工作目录%/private/system/frp-debug.log %时% 隧道停止$
 结束
 $WS断开 BeerFrp$
 $打印 隧道已停止$

@@ -77,11 +77,18 @@ export function tempDicRunPath(id) {
   return tempDicDocs[id]?.runPath || ''
 }
 
-export function tempDicTitleByRunPath(path) {
+// 反向查：运行输出标签记的是内存虚拟路径，F5 要按它找回对应的临时词库页面
+export function tempDicIdByRunPath(path) {
+  if (!path) return ''
   for (const doc of Object.values(tempDicDocs)) {
-    if (doc.runPath === path) return doc.title
+    if (doc.runPath === path) return doc.id
   }
   return ''
+}
+
+export function tempDicTitleByRunPath(path) {
+  const id = tempDicIdByRunPath(path)
+  return id ? tempDicDocs[id].title : ''
 }
 
 // 文档「试一试」：在新建的临时词库中打开示例，保留之前已打开的

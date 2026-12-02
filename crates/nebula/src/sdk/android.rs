@@ -108,10 +108,13 @@ pub extern "C" fn NebulaRun(cfg_json: *const std::os::raw::c_char) -> *mut std::
 }
 
 /// 从 nebula-res-pack 生成的 zstd 归档解压到 appDir。
-/// 条目名带 `pkg/` / `start/` 前缀；拒绝绝对路径、`..`、盘符，防止写出目标目录。
+/// 条目名带 `pkg/` / `start/` 前缀；先拒绝绝对路径、`..`、盘符，拼接后再规范化校验最终落点仍在 appDir 内。
 fn extract_res_pack(pack: &std::path::Path, app_dir: &std::path::Path) -> Result<(), String> {
     let data = std::fs::read(pack).map_err(|e| format!("读取资源包失败：{e}"))?;
     let body = zstd::stream::decode_all(&data[..]).map_err(|e| format!("zstd 解压失败：{e}"))?;
+    // 目标根目录先规范化：后面每个条目都以它为前缀基准，挡掉 zip-slip / 符号链接逃逸。
+    let root = std::fs::canonicalize(app_dir)
+        .map_err(|e| format!("无法规范化目标目录（{}）：{e}", app_dir.display()))?;
     let mut cur = 0usize;
     while cur < body.len() {
         if cur + 2 > body.len() {
@@ -138,9 +141,41 @@ fn extract_res_pack(pack: &std::path::Path, app_dir: &std::path::Path) -> Result
         {
             return Err(format!("资源包路径非法：{name}"));
         }
-        let target = app_dir.join(&rel);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
+        // 逐级校验并创建目录：任一级命中符号链接直接拒绝，避免在 appDir 之外建目录。
+        let parts: Vec<&str> = rel.split('/').collect();
+        let mut dir = app_dir.to_path_buf();
+        for part in &parts[..parts.len() - 1] {
+            dir.push(part);
+            match std::fs::symlink_metadata(&dir) {
+                Ok(md) if md.file_type().is_symlink() => {
+                    return Err(format!("资源包路径逃逸：{name}"));
+                }
+                Ok(md) if !md.is_dir() => {
+                    return Err(format!("资源包路径非法：{name}"));
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    std::fs::create_dir(&dir).map_err(|e| format!("创建目录失败：{e}"))?;
+                }
+                Err(e) => return Err(format!("检查路径失败：{e}")),
+            }
+        }
+        let name_last = parts[parts.len() - 1];
+        let target = dir.join(name_last);
+        if let Ok(md) = std::fs::symlink_metadata(&target) {
+            if md.file_type().is_symlink() {
+                return Err(format!("资源包路径逃逸：{name}"));
+            }
+            if !md.is_file() {
+                return Err(format!("资源包路径非法：{name}"));
+            }
+        }
+        // 拼接后按规范化路径复核一次，确保最终落点严格位于 appDir 内。
+        let dir = std::fs::canonicalize(&dir).map_err(|e| format!("无法规范化目标目录：{e}"))?;
+        let target =
+            std::fs::canonicalize(dir.join(name_last)).unwrap_or_else(|_| dir.join(name_last));
+        if !target.starts_with(&root) {
+            return Err(format!("资源包路径逃逸：{name}"));
         }
         std::fs::write(&target, &body[cur..cur + data_len])
             .map_err(|e| format!("写入 {} 失败：{e}", target.display()))?;
@@ -155,4 +190,101 @@ fn extract_res_pack(pack: &std::path::Path, app_dir: &std::path::Path) -> Result
 #[no_mangle]
 pub extern "C" fn NebulaGetOpuiUrl() -> *mut std::os::raw::c_char {
     crate::ffi::guard(|| crate::ffi::ok_env(json!("/nebula")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// 按资源包格式拼接条目并整体 zstd 压缩。
+    fn pack_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut body: Vec<u8> = Vec::new();
+        for (name, data) in entries {
+            body.extend((name.len() as u16).to_le_bytes());
+            body.extend(name.as_bytes());
+            body.extend((data.len() as u32).to_le_bytes());
+            body.extend(*data);
+        }
+        zstd::stream::encode_all(&body[..], 1).unwrap()
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula_res_pack_{}_{}_{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 正常条目解压到 appDir 内，成功后删除归档。
+    #[test]
+    fn extracts_entries_inside_app_dir() {
+        let base = temp_dir("ok");
+        let app = base.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let pack = base.join("res.bin");
+        std::fs::write(&pack, pack_bytes(&[("pkg/演示/main.n", b"[f]main\n")])).unwrap();
+        extract_res_pack(&pack, &app).unwrap();
+        assert_eq!(
+            std::fs::read(app.join("pkg/演示/main.n")).unwrap(),
+            b"[f]main\n"
+        );
+        assert!(!pack.exists(), "解压成功后应删除归档");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `..`、绝对路径与盘符条目在字符串阶段就被拒绝，不写到 appDir 之外。
+    #[test]
+    fn rejects_traversal_names() {
+        let base = temp_dir("trav");
+        let app = base.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        for name in [
+            "../evil.txt",
+            "pkg/../../evil.txt",
+            "/abs.txt",
+            "C:/evil.txt",
+        ] {
+            let pack = base.join("res.bin");
+            std::fs::write(&pack, pack_bytes(&[(name, b"x")])).unwrap();
+            let err = extract_res_pack(&pack, &app).unwrap_err();
+            assert!(err.contains("路径非法"), "{name}: {err}");
+        }
+        assert!(!base.join("evil.txt").exists(), "不得写到上级目录");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// appDir 内存在指向外部的符号链接目录时，拼接后的规范化落点校验必须拒绝写入。
+    #[test]
+    fn rejects_symlink_escape() {
+        let base = temp_dir("link");
+        let app = base.join("app");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let link = app.join("pkg");
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_dir(&outside, &link).is_ok();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&outside, &link).is_ok();
+        if !linked {
+            println!("[测试跳过] 无法创建符号链接");
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+        let pack = base.join("res.bin");
+        std::fs::write(&pack, pack_bytes(&[("pkg/evil.txt", b"x")])).unwrap();
+        let err = extract_res_pack(&pack, &app).unwrap_err();
+        assert!(err.contains("逃逸"), "{err}");
+        assert!(!outside.join("evil.txt").exists(), "不得写到 appDir 之外");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

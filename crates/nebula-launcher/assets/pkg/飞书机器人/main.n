@@ -36,7 +36,7 @@ $系统变量 面板文档库 %档列%$
     返回
 如果尾
 $创建文件夹 %录%$
-文:$读文件 @/资源/飞书默认词库.n$
+文:$读文件 %库目录%/资源/飞书默认词库.n$
 如果:%文%==
     返回
 如果尾
@@ -48,24 +48,24 @@ $打印 已写入默认词库 %录%/dic.n$
 如果:%飞书开%==true
     $确保默认词库$
 如果尾
-_:$服务器.注册路由 POST /%飞书路% @/网络回调.n 处理$
+_:$服务器.注册路由 POST /%飞书路% %库目录%/网络回调.n 处理$
 飞书事:new $事件$
 如果:%飞书事%!=
-    $飞书事.监听 feishu_status @/面板.n 状态$
-    $飞书事.监听 feishu_bot_send @/面板.n 发送$
-    $飞书事.监听 feishu_sandbox_run @/面板.n 沙箱$
+    $飞书事.监听 feishu_status %库目录%/面板.n 状态$
+    $飞书事.监听 feishu_bot_send %库目录%/面板.n 发送$
+    $飞书事.监听 feishu_sandbox_run %库目录%/面板.n 沙箱$
 如果尾
 如果:%飞书开%==true
     $打印 已上线（POST /%飞书路%）$
 如果尾
 飞书机:new $机器人$
-$飞书机.注册 feishu 飞书 %飞书开% @/main.n$
+$飞书机.注册 feishu 飞书 %飞书开% %库目录%/main.n$
 
 // 面板「保存配置 / 重载」回调（由 `$机.注册` 以本文件执行）：按新配置重登记回调路径并刷新在线状态。
 [函数]重载
 机:new $机器人$
 路:$读配置 private/system/config.yaml 飞书.访问路径 feishu-bot$
-忽:$注册路由 POST /%路% @/网络回调.n 处理$
+忽:$注册路由 POST /%路% %库目录%/网络回调.n 处理$
 开:$读配置 private/system/config.yaml 飞书.启用 false$
 号:$读配置 private/system/config.yaml 飞书.APPID$
 密:$读配置 private/system/config.yaml 飞书.密钥$

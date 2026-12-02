@@ -377,7 +377,7 @@ fn import_module_breakpoint_stops_in_library() {
     let program = write_source(
         &dir.join("private"),
         "词库.n",
-        "$引入 库$\n\n[f]main\n$导入函数$\n",
+        "*:$引入 库$\n\n[f]main\n$导入函数$\n",
     );
 
     let mut adapter = Adapter::spawn(&dir);

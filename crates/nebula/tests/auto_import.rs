@@ -23,6 +23,33 @@ fn builtin_lib_folder_is_auto_imported() {
     assert_eq!(dic_run(&d, "main"), "a&amp;b|xx|image/png");
 }
 
+/// 内置 `$排序$`：对象按字段稳定排序、数值优先，键为空时排序标量数组。
+#[test]
+fn builtin_sort_orders_objects_and_scalars() {
+    init();
+    let d = NebulaDic::from_text(
+        "t.n",
+        concat!(
+            "\n[f]main\n",
+            r#"数据:[{"n":"9","v":"a"},{"n":"10","v":"b"},{"n":"9","v":"c"}]"#,
+            "\n空:\n标:[3,1,2]\n",
+            "升:$排序 n %数据% false$\n",
+            "降:$排序 n %数据% true$\n",
+            "数:$排序 %空% %标% false$\n",
+            "%升%|%降%|%数%",
+        ),
+    );
+    assert_eq!(
+        dic_run(&d, "main"),
+        concat!(
+            r#"[{"n":"9","v":"a"},{"n":"9","v":"c"},{"n":"10","v":"b"}]"#,
+            "|",
+            r#"[{"n":"10","v":"b"},{"n":"9","v":"a"},{"n":"9","v":"c"}]"#,
+            "|[1,2,3]"
+        )
+    );
+}
+
 #[test]
 fn builtin_drawing_lib_uses_canvas() {
     init();

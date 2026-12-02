@@ -72,8 +72,7 @@ pub fn any_to_string(v: &Value) -> String {
 }
 
 /// 图片字节 → ±img=<base64>±；非图片返回 None。
-fn image_bytes_marker(b: &[u8]) -> Option<String> {
-    let is_image = b.starts_with(b"\x89PNG\r\n\x1a\n")
+fn image_bytes_marker(b: &[u8]) -> Option<String> {    let is_image = b.starts_with(b"\x89PNG\r\n\x1a\n")
         || b.starts_with(b"\xff\xd8\xff")
         || b.starts_with(b"GIF87a")
         || b.starts_with(b"GIF89a")
@@ -84,6 +83,29 @@ fn image_bytes_marker(b: &[u8]) -> Option<String> {
         return None;
     }
     Some(format!("±img={}±", base64_encode(b)))
+}
+
+/// 图片信封 → (原始字节, MIME)；不是信封或解不开返回 None。
+///
+/// 与 [`image_bytes_marker`] 互逆。HTTP 路由把函数返回值当响应体时用它还原二进制，
+/// 否则浏览器拿到的是 `±img=<base64>±` 这串文本。
+pub fn decode_image_marker(s: &str) -> Option<(Vec<u8>, &'static str)> {
+    let b64 = s.strip_prefix("±img=")?.strip_suffix('±')?;
+    let b = base64_decode(b64)?;
+    let mime = if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if b.starts_with(b"\xff\xd8\xff") {
+        "image/jpeg"
+    } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        "image/gif"
+    } else if b.len() >= 12 && b.starts_with(b"RIFF") && &b[8..12] == b"WEBP" {
+        "image/webp"
+    } else if b.starts_with(b"BM") {
+        "image/bmp"
+    } else {
+        return None;
+    };
+    Some((b, mime))
 }
 
 /// 类实例转 JSON 的最大展开层数；成员互相引用时到此退化为 `"[对象]"`，避免无限递归。

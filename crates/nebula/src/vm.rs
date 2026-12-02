@@ -523,6 +523,10 @@ pub(crate) fn run_with<R: Runtime>(
                 if let Some(b) = fast_b.or(fast_expr_b) {
                     rt.set_line(b.line);
                 }
+                // LoopFast 把循环体压成一条指令，正常执行不经过主循环的 cover 钩子。
+                // 调试器挂载时必须手动补行事件，且必须逐条在“执行前”上报，
+                // 否则断点看到的是整轮开始前的旧变量值。
+                let traced = crate::debug::attached();
                 loop {
                     if rt.stop() {
                         if !live {
@@ -531,10 +535,28 @@ pub(crate) fn run_with<R: Runtime>(
                         return rt.output();
                     }
                     if let Some(b) = fast_b {
+                        if traced {
+                            rt.cover(b.line, 0);
+                            if rt.stop() {
+                                if !live {
+                                    sync_loop_var(rt, &frames, loop_id, &loop_name);
+                                }
+                                return rt.output();
+                            }
+                        }
                         if !rt.assign_int_fast(b.prefix_id, b.v_type, b.fast_int.unwrap_or(0)) {
                             rt.assign(b.line, &b.text, b.v_type, &b.prefix, &b.suffix);
                         }
                     } else if let Some(b) = fast_expr_b {
+                        if traced {
+                            rt.cover(b.line, 0);
+                            if rt.stop() {
+                                if !live {
+                                    sync_loop_var(rt, &frames, loop_id, &loop_name);
+                                }
+                                return rt.output();
+                            }
+                        }
                         if let Some(plan) = &b.expr_plan {
                             if !rt.assign_expr_fast(b.prefix_id, plan) {
                                 rt.assign(b.line, &b.text, 6, &b.prefix, &b.suffix);
@@ -542,6 +564,15 @@ pub(crate) fn run_with<R: Runtime>(
                         }
                     } else {
                         for b in body {
+                            if traced && b.line > 0 {
+                                rt.cover(b.line, 0);
+                                if rt.stop() {
+                                    if !live {
+                                        sync_loop_var(rt, &frames, loop_id, &loop_name);
+                                    }
+                                    return rt.output();
+                                }
+                            }
                             match b.op {
                                 Op::Line => {
                                     rt.set_line(b.line);

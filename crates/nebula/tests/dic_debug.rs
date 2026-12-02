@@ -56,8 +56,9 @@ fn web_check_reports_unclosed_inline() {
     );
 }
 
+/// 执行块末尾省略闭合行按隐式收尾（不再报「块未闭合」），未知函数仍照常提示。
 #[test]
-fn web_check_reports_if_pairing_and_unknown_func() {
+fn web_check_ignores_unclosed_tail_block_and_reports_unknown_func() {
     let p = write_temp(
         "pairing.wn",
         "<html><?n\n循环:2\n甲\n$不存在的内置函数名 ABC$\n?></html>\n",
@@ -65,8 +66,8 @@ fn web_check_reports_if_pairing_and_unknown_func() {
     let warns = dic_debug::web_check(&p.to_string_lossy());
     let _ = std::fs::remove_file(&p);
     assert!(
-        warns.iter().any(|w| w.contains("未闭合")),
-        "应报出未闭合的块，warns={:?}",
+        !warns.iter().any(|w| w.contains("未闭合")),
+        "执行块末尾省略 `结束` 不应报未闭合，warns={:?}",
         warns
     );
     assert!(

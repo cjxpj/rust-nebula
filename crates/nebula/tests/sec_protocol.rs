@@ -60,11 +60,11 @@ fn dispatch_exposes_context_to_user_dic() {
     let data = r#"[{"Group":"Group","GroupId":"123456","Uin":"10002","UinName":"tester","MsgId":"m1","Account":"10001"},{"Text":"你好"}]"#;
     let head = r#"{"Group":"Group","GroupId":"123456","Uin":"10002","UinName":"tester","MsgId":"m1","Account":"10001"}"#;
     // JSON 里必然有逗号 / 分号，不能直接当 `$...$` 实参，先落变量。
-    // 入口放在库外 `$引入 库名$`：库入口的 [f]初始化 才会执行，上下文变量才声明到模块上。
+    // 入口放在库外 `*:$引入 库名$`：库入口的 [f]初始化 才会执行，上下文变量才声明到模块上。
     fs::write(
         &entry,
         format!(
-            "$引入 Secluded机器人$\n\n[f]main\n数:{data}\n头:{head}\nP:new $Secluded协议$\n$P.派发 %数% %头%$\n"
+            "*:$引入 Secluded机器人$\n\n[f]main\n数:{data}\n头:{head}\nP:new $Secluded协议$\n$P.派发 %数% %头%$\n"
         ),
     )
     .unwrap();

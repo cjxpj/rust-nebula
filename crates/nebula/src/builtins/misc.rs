@@ -62,7 +62,7 @@ pub fn register() {
         ))
     });
 
-    reg("应用目录", 0, false, |_d| {
+    reg("工作目录", 0, false, |_d| {
         Ok(Value::Str(crate::layout::app_dir()))
     });
 

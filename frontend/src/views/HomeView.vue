@@ -494,9 +494,12 @@
                     v-model:tab="tab.outputTab"
                     :path="tab.path"
                     :output="tab.output"
+                    :segments="tab.segments || []"
+                    :live-frame="tab.liveFrame || ''"
                     :problems="tab.problems"
                     :session="tab.session"
                     :line="tab.line"
+                    @run="f5Shortcut()"
                   />
                 </div>
 
@@ -591,6 +594,7 @@
                       <RunOutputPanel
                         v-if="paneOutputProps(t)"
                         v-bind="paneOutputProps(t)"
+                        @run="f5Shortcut(paneOutputProps(t)?.path || '')"
                         @update:tab="(v) => setPaneOutputTab(t, v)"
                       />
                       <div v-else class="vsc-pane-missing">输出标签已关闭</div>
@@ -729,6 +733,7 @@ import {
   createTempDic,
   ensureTempDic,
   isTempDicPage,
+  tempDicIdByRunPath,
   tempDicRunPath,
   tempDicTitle,
   tempDicTitleByRunPath,
@@ -740,10 +745,12 @@ import {
   addWatch,
   removeWatch,
   resume,
+  runTempDicDoc,
   stopSession,
   selectFrame,
   keepProblemsFor,
   closePanel,
+  setOutputTabPaths,
 } from '@/ideDebug.js'
 
 const DEFAULT_BG = ''
@@ -1397,9 +1404,7 @@ function closeTabsUnder(path) {
   )
   if (!closing.length) return
   const activeClosed = closing.some((t) => t.id === activeTabId.value)
-  const closedIds = new Set(closing.map((t) => t.id))
   openTabs.value = openTabs.value.filter((t) => !closing.includes(t))
-  removePaneTabs((t) => t.kind === 'output' && closedIds.has(t.tabId))
   if (!activeClosed) return
   const next = openTabs.value[openTabs.value.length - 1]
   if (next) activateTab(next.id)
@@ -1540,11 +1545,47 @@ const runRequest = ref(null)
 let runSeq = 0
 provide('runRequest', runRequest)
 
-function runActiveFile() {
-  if (!canRunActiveFile.value) return
-  // 临时词库是内存页，用页面 id 交给对应的 TempDicEditor 自己执行
-  const path = isTempDicActive.value ? activePage.value : activeFilePath.value
+// 运行一个目标：词库文件路径，或临时词库的页面 id。
+// 输出标签里按 F5 传进来的就是它对应的源，所以「在输出窗口按 F5」跑的是产生这份输出的东西。
+function runTarget(path) {
+  if (!path) return
+  // 临时词库是内存页：页面开着就交给它自己的编辑器（保留防抖与调试状态），
+  // 焦点在它的输出标签上时编辑器已卸载，只能直接跑内存文档
+  if (isTempDicPage(path)) {
+    if (activeTabId.value === path) runRequest.value = { path, seq: ++runSeq, done: false }
+    else runTempDicDoc(path)
+    return
+  }
+  if (!/\.(n|wn)$/i.test(path)) return
+  // 临时词库的输出标签带的是内存虚拟路径：按它反查页面，直接跑内存里的源码
+  const tempId = tempDicIdByRunPath(path)
+  if (tempId) {
+    runTempDicDoc(tempId)
+    return
+  }
+  // 源文件标签可能已经被关掉：先挂回来，等编辑器就位再发运行请求
+  if (!tabById(fileTabId(path))) {
+    openFile(path)
+    nextTick(() => runTarget(path))
+    return
+  }
   runRequest.value = { path, seq: ++runSeq, done: false }
+}
+
+function runActiveFile() {
+  runTarget(activeRunTarget.value)
+}
+
+// F5 语义（与 VSCode 一致）：暂停时继续，空闲时运行，运行中忽略。
+// window 上的 F5 和「预览页 iframe 里的 F5」共用这一条，避免两条入口行为分叉。
+function f5Shortcut(path) {
+  if (ideDebug.session === 'paused') {
+    resume('continue')
+    return
+  }
+  if (ideDebug.session !== 'idle') return
+  if (path) runTarget(path)
+  else runActiveFile()
 }
 
 // ===== 运行和调试侧栏：一键打开调试词库 =====
@@ -1693,6 +1734,13 @@ const dbTabs = computed(() => openTabs.value.filter((t) => t.type === 'db'))
 
 // 运行输出标签：由编辑区底部调试面板拖到标签栏生成
 const outputTabs = computed(() => openTabs.value.filter((t) => t.type === 'output'))
+
+// 有输出标签就说明这个文件的输出已经在标签页里：运行 / 调试只更新标签，底部面板不再弹出
+watch(
+  () => outputTabs.value.map((t) => t.path).filter(Boolean),
+  (paths) => setOutputTabPaths(paths),
+  { immediate: true },
+)
 
 const activeTabIsFile = computed(() => tabById(activeTabId.value)?.type === 'file')
 
@@ -1845,9 +1893,19 @@ const mainSize = ref(Number(savedWorkspace.mainSize) > 0 ? Number(savedWorkspace
 const activeFilePath = computed(() => tabById(activeTabId.value)?.path || '')
 // 临时词库是页面标签，但运行行为与词库文件一致
 const isTempDicActive = computed(() => isTempDicPage(activePage.value))
-const canRunActiveFile = computed(
-  () => isTempDicActive.value || /\.(n|wn)$/i.test(activeFilePath.value),
-)
+// 当前焦点下「能跑的东西」：文件标签 / 运行输出标签看 path，临时词库页面看页面 id。
+// 输出标签的 path 就是产生这份输出的源文件——焦点在输出窗口时按 F5 要重跑它，
+// 而不是让浏览器把整个面板刷新掉。
+const activeRunTarget = computed(() => {
+  const tab = tabById(activeTabId.value)
+  if (tab && (tab.type === 'file' || tab.type === 'output')) return tab.path || ''
+  return isTempDicActive.value ? activePage.value : ''
+})
+const canRunActiveFile = computed(() => {
+  const target = activeRunTarget.value
+  if (!target) return false
+  return isTempDicPage(target) || /\.(n|wn)$/i.test(target)
+})
 const runHint = computed(() => {
   if (isTempDicActive.value) {
     return '临时词库：F5 / Ctrl+Enter 运行，仅存内存，结果在下方输出面板'
@@ -1946,6 +2004,8 @@ function paneOutputProps(t) {
     tab: tab.outputTab,
     path: tab.path,
     output: tab.output,
+    segments: tab.segments || [],
+    liveFrame: tab.liveFrame || '',
     problems: tab.problems,
     session: tab.session,
     line: tab.line,
@@ -2158,6 +2218,8 @@ function openOutputTab(payload) {
       path,
       name: '',
       output: '',
+      segments: [],
+      liveFrame: '',
       problems: [],
       session: 'idle',
       line: 0,
@@ -2166,6 +2228,8 @@ function openOutputTab(payload) {
     openTabs.value.push(tab)
   }
   tab.output = String(payload.output || '')
+  tab.segments = Array.isArray(payload.segments) ? payload.segments : []
+  tab.liveFrame = String(payload.liveFrame || '')
   tab.problems = Array.isArray(payload.problems) ? payload.problems.map((p) => ({ ...p })) : []
   tab.session = String(payload.session || 'idle')
   tab.line = Number(payload.line) || 0
@@ -2178,11 +2242,14 @@ function openOutputTab(payload) {
 
 // 标签页开着时继续调试 / 再次运行，输出跟着更新（只更新同来源文件的标签）
 watch(
-  () => [ideDebug.path, ideDebug.output, ideDebug.problems, ideDebug.session, ideDebug.line],
+  () => [ideDebug.path, ideDebug.output, ideDebug.segments, ideDebug.liveFrame, ideDebug.problems, ideDebug.session, ideDebug.line],
   () => {
     for (const tab of openTabs.value) {
       if (tab.type !== 'output' || !tab.path || tab.path !== ideDebug.path) continue
       tab.output = ideDebug.output
+      // 分段（图片 / GIF）也要一起换，否则标签页一直停在拖进来那一刻的画面
+      tab.segments = Array.isArray(ideDebug.segments) ? ideDebug.segments.slice() : []
+      tab.liveFrame = ideDebug.liveFrame
       tab.problems = ideDebug.problems.slice()
       tab.session = ideDebug.session
       tab.line = ideDebug.line
@@ -2432,8 +2499,6 @@ async function closeTab(id) {
     }
   }
   openTabs.value.splice(idx, 1)
-  // 输出标签被关掉后，窗格里引用它的输出标签也一并收掉
-  removePaneTabs((t) => t.kind === 'output' && t.tabId === id)
   if (activeTabId.value !== id) return
   const next = openTabs.value[idx] || openTabs.value[idx - 1]
   if (next) activateTab(next.id)
@@ -2514,7 +2579,6 @@ async function closeOtherTabs(keepId) {
   const closing = openTabs.value.filter((t) => t.id !== keepId)
   if (!(await confirmDiscardDirty(dirtyFileNames(closing), '关闭其他标签页'))) return
   openTabs.value = [keep]
-  removePaneTabs((t) => t.kind === 'output' && t.tabId !== keep.id)
   activateTab(keepId)
 }
 
@@ -2801,17 +2865,16 @@ const pageGroupMap = computed(() => {
 })
 
 // F5：与 VSCode 一致——暂停时继续，空闲时运行当前文件。
-// 编辑器内由 Monaco 的 F5 动作处理，这里兜底资源管理器等焦点；只拦截文件管理页，
-// 其它页面保留浏览器刷新。
+// 编辑器内由 Monaco 的 F5 动作处理，这里兜底输出面板 / 资源管理器等焦点；
+// 运行输出标签也算可运行焦点（F5 重跑它对应的源文件），
+// 只有当前标签根本不可运行（设置、文档等页面）时才把 F5 留给浏览器刷新。
 function onGlobalF5(e) {
   if (e.key !== 'F5' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
-  if (activePage.value !== 'file-manager' && !isTempDicPage(activePage.value)) return
   if (!canRunActiveFile.value) return
   const target = e.target
   if (target && target.closest && target.closest('.monaco-editor')) return
   e.preventDefault()
-  if (ideDebug.session === 'paused') resume('continue')
-  else if (ideDebug.session === 'idle') runActiveFile()
+  f5Shortcut()
 }
 
 // 窗口缩小时同步收窄 AI 停靠栏，保持编辑区可见

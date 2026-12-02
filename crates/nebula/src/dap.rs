@@ -106,6 +106,8 @@ struct State {
     generation: u64,
     /// DAP 变量引用表：reference -> 该节点的子变量快照。
     var_refs: std::collections::HashMap<i64, Vec<debug::VarSnapshot>>,
+    /// 变量引用归属的作用域（local / args / global）：只有作用域顶层可改写。
+    var_scopes: std::collections::HashMap<i64, String>,
     /// 下一个可分配的变量引用；每次暂停或 launch 从 1 重新开始。
     next_var_ref: i64,
 }
@@ -123,6 +125,8 @@ struct Launch {
     imported_sources: Vec<String>,
     trigger: String,
     no_debug: bool,
+    /// 首个可执行行前暂停；restart 时沿用。
+    stop_on_entry: bool,
     generation: u64,
 }
 
@@ -211,8 +215,10 @@ fn handle(shared: &Arc<Shared>, message: Value) -> Outcome {
             ..Outcome::default()
         },
         "launch" => handle_launch(shared, &id, &params),
+        "restart" => handle_restart(shared, &id, &params),
         "setBreakpoints" => handle_set_breakpoints(shared, &id, &params),
         "setFunctionBreakpoints" => handle_set_function_breakpoints(shared, &id, &params),
+        "breakpointLocations" => handle_breakpoint_locations(shared, &id, &params),
         "configurationDone" => handle_configuration_done(shared, &id),
         "threads" => Outcome::reply(response(
             &id,
@@ -224,7 +230,9 @@ fn handle(shared: &Arc<Shared>, message: Value) -> Outcome {
         "stackTrace" => handle_stack_trace(shared, &id, &params),
         "scopes" => handle_scopes(shared, &id),
         "variables" => handle_variables(shared, &id, &params),
+        "setVariable" => handle_set_variable(shared, &id, &params),
         "evaluate" => handle_evaluate(shared, &id, &params),
+        "exceptionInfo" => handle_exception_info(shared, &id, &params),
         "continue" => {
             debug::resume();
             Outcome::reply(response(
@@ -280,21 +288,18 @@ fn handle(shared: &Arc<Shared>, message: Value) -> Outcome {
     }
 }
 
-fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
+/// 解析并装载一次执行参数：launch 与 restart 共用。
+///
+/// 负责 debug 状态复位、异常过滤器保留、当前 launch 记录与断点重放；不产生任何
+/// 协议响应，由调用方决定回 launch 还是 restart。
+fn begin_launch(shared: &Arc<Shared>, params: &Value) -> Result<Launch, String> {
     let program = params
         .get("program")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|program| !program.is_empty())
-        .map(str::to_string);
-    let Some(program) = program else {
-        return Outcome::reply(error_response(
-            id,
-            "launch",
-            ERR_INTERNAL,
-            "launch 缺少 program 参数（.n 词库文件路径）",
-        ));
-    };
+        .map(str::to_string)
+        .ok_or_else(|| "launch 缺少 program 参数（.n 词库文件路径）".to_string())?;
     let trigger = params
         .get("trigger")
         .and_then(Value::as_str)
@@ -316,12 +321,7 @@ fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
         .map(str::trim)
         .filter(|cwd| !cwd.is_empty())
         .map(PathBuf::from);
-    let exec_path = match resolve_program(&program, cwd.as_deref()) {
-        Ok(exec_path) => exec_path,
-        Err(message) => {
-            return Outcome::reply(error_response(id, "launch", ERR_INTERNAL, &message))
-        }
-    };
+    let exec_path = resolve_program(&program, cwd.as_deref())?;
     // 调试副本在系统临时目录时，客户端额外传 sourcePath：适配器只从 program
     // 指向的真实副本读文本，源码身份仍按 private/... 解析，`@/` 与相对引入不变。
     let source_path = params
@@ -354,24 +354,34 @@ fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
         }
     };
 
+    // reset 会清掉断点与异常过滤器：断点由 reapply_breakpoints 恢复，过滤器必须自己留住，
+    // 否则 restart / 二次 launch 之后异常断点会静默失效。
+    let filters = debug::exception_filters();
     debug::reset();
+    debug::set_exception_filters(filters);
     let generation = {
         let mut state = lock(&shared.state);
         state.generation += 1;
-        let generation = state.generation;
-        state.launch = Some(Launch {
-            exec_path: exec_path.clone(),
-            source_path,
-            source_text,
-            imported_sources,
-            trigger,
-            no_debug,
-            generation,
-        });
+        state.generation
+    };
+    let launch = Launch {
+        exec_path,
+        source_path,
+        source_text,
+        imported_sources,
+        trigger,
+        no_debug,
+        stop_on_entry,
+        generation,
+    };
+    {
+        let mut state = lock(&shared.state);
+        state.launch = Some(launch.clone());
         state.configured = false;
         state.finished = false;
         state.last_stop = None;
         state.var_refs.clear();
+        state.var_scopes.clear();
         state.next_var_ref = 1;
         state.entry_pending = false;
         state.jit_prev = None;
@@ -379,9 +389,7 @@ fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
         for bp in &mut state.function_breakpoints {
             bp.target = None;
         }
-        generation
-    };
-    let _ = generation;
+    }
     if !no_debug {
         let previous = jit_set_enabled(false);
         lock(&shared.state).jit_prev = Some(previous);
@@ -392,7 +400,51 @@ fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
         }
     }
     reapply_breakpoints(shared);
-    Outcome::reply(response(id, "launch", json!({})))
+    Ok(launch)
+}
+
+fn handle_launch(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
+    match begin_launch(shared, params) {
+        Ok(_) => Outcome::reply(response(id, "launch", json!({}))),
+        Err(message) => Outcome::reply(error_response(id, "launch", ERR_INTERNAL, &message)),
+    }
+}
+
+/// DAP restart：沿用上次 launch 参数（可用 arguments 覆盖），换一代重新执行。
+fn handle_restart(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
+    let previous = lock(&shared.state).launch.clone();
+    let Some(previous) = previous else {
+        return Outcome::reply(error_response(
+            id,
+            "restart",
+            ERR_INTERNAL,
+            "尚未 launch，无法重启调试会话",
+        ));
+    };
+    let mut config = json!({
+        "program": previous.exec_path,
+        "sourcePath": previous.source_path,
+        "trigger": previous.trigger,
+        "noDebug": previous.no_debug,
+        "stopOnEntry": previous.stop_on_entry,
+    });
+    if let Some(arguments) = params.get("arguments").and_then(Value::as_object) {
+        for (key, value) in arguments {
+            config[key] = value.clone();
+        }
+    }
+    match begin_launch(shared, &config) {
+        Ok(launch) => {
+            // restart 之后客户端不会再发 configurationDone。
+            lock(&shared.state).configured = true;
+            Outcome {
+                messages: vec![response(id, "restart", json!({}))],
+                exit: false,
+                start: Some(launch),
+            }
+        }
+        Err(message) => Outcome::reply(error_response(id, "restart", ERR_INTERNAL, &message)),
+    }
 }
 
 fn handle_configuration_done(shared: &Arc<Shared>, id: &Value) -> Outcome {
@@ -654,12 +706,14 @@ fn handle_scopes(shared: &Arc<Shared>, id: &Value) -> Outcome {
     };
     let mut state = lock(&shared.state);
     state.var_refs.clear();
+    state.var_scopes.clear();
     state.next_var_ref = 1;
     let mut scopes = Vec::new();
     for scope in &stop.scopes {
         let reference = state.next_var_ref;
         state.next_var_ref += 1;
         state.var_refs.insert(reference, scope.vars.clone());
+        state.var_scopes.insert(reference, scope.key.clone());
         scopes.push(json!({
             "name": scope.name.clone(),
             "presentationHint": scope.key.clone(),
@@ -754,6 +808,126 @@ fn handle_evaluate(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome 
             }),
         )),
         Err(message) => Outcome::reply(error_response(id, "evaluate", ERR_EVAL, &message)),
+    }
+}
+
+/// 改写作用域里的变量。只支持「局部 / 参数 / 全局」的顶层变量：展开后的成员
+/// 没有独立作用域归属，跨线程按路径改写风险过高，明确报错比静默改错好。
+fn handle_set_variable(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
+    let reference = params
+        .get("variablesReference")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    let value = params.get("value").and_then(Value::as_str).unwrap_or("");
+    let scope = lock(&shared.state).var_scopes.get(&reference).cloned();
+    let Some(scope) = scope else {
+        return Outcome::reply(error_response(
+            id,
+            "setVariable",
+            ERR_INTERNAL,
+            "这个变量不能直接改写：只能修改「局部 / 参数 / 全局」作用域里的顶层变量",
+        ));
+    };
+    if lock(&shared.state).last_stop.is_none() {
+        return Outcome::reply(error_response(
+            id,
+            "setVariable",
+            ERR_INTERNAL,
+            "当前没有暂停现场：请先等到 stopped 事件",
+        ));
+    }
+    match debug::set_variable_on_paused(&scope, name, value, Duration::from_secs(5)) {
+        Ok(snapshot) => {
+            // 同步刷新快照，客户端紧接着重新拉 variables 时能立即看到新值。
+            if let Some(list) = lock(&shared.state).var_refs.get_mut(&reference) {
+                if let Some(entry) = list.iter_mut().find(|item| item.name.as_str() == name) {
+                    *entry = snapshot.clone();
+                }
+            }
+            Outcome::reply(response(
+                id,
+                "setVariable",
+                json!({
+                    "value": display_value(&snapshot),
+                    "type": snapshot.type_name,
+                    "variablesReference": 0,
+                }),
+            ))
+        }
+        Err(message) => Outcome::reply(error_response(id, "setVariable", ERR_INTERNAL, &message)),
+    }
+}
+
+/// 异常断点命中后客户端的追问：给出异常类型、文本与捕获状态。
+fn handle_exception_info(shared: &Arc<Shared>, id: &Value, _params: &Value) -> Outcome {
+    let stop = lock(&shared.state).last_stop.clone();
+    let Some(exception) = stop.and_then(|stop| stop.exception) else {
+        return Outcome::reply(error_response(
+            id,
+            "exceptionInfo",
+            ERR_INTERNAL,
+            "当前暂停不是异常断点",
+        ));
+    };
+    Outcome::reply(response(
+        id,
+        "exceptionInfo",
+        json!({
+            "exceptionId": exception.kind,
+            "description": exception.text,
+            "breakMode": if exception.caught { "always" } else { "unhandled" },
+            "details": {
+                "message": exception.text,
+                "typeName": exception.kind,
+                "stackTrace": exception.stack.iter().map(|frame| frame.text()).collect::<Vec<_>>(),
+            },
+        }),
+    ))
+}
+
+/// 列出某段行区间里可下断点的位置（编辑器用它把断点吸附到可执行行）。
+fn handle_breakpoint_locations(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
+    let source = params.get("source").cloned().unwrap_or_else(|| json!({}));
+    let path = source
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty());
+    let Some(path) = path else {
+        return Outcome::reply(error_response(
+            id,
+            "breakpointLocations",
+            ERR_INTERNAL,
+            "breakpointLocations 缺少 source.path",
+        ));
+    };
+    let line = params.get("line").and_then(Value::as_i64).unwrap_or(1).max(1);
+    let end_line = params
+        .get("endLine")
+        .and_then(Value::as_i64)
+        .unwrap_or(line)
+        .max(line);
+    let launch = lock(&shared.state).launch.clone();
+    let text_override = launch
+        .as_ref()
+        .filter(|launch| same_file(path, &launch.source_path))
+        .and_then(|launch| launch.source_text.as_deref());
+    match source_executable_lines(path, text_override) {
+        Ok(lines) => {
+            let breakpoints: Vec<Value> = lines
+                .range(line..=end_line)
+                .map(|line| json!({"line": line, "column": 1}))
+                .collect();
+            Outcome::reply(response(
+                id,
+                "breakpointLocations",
+                json!({"breakpoints": breakpoints}),
+            ))
+        }
+        Err(message) => {
+            Outcome::reply(error_response(id, "breakpointLocations", ERR_INTERNAL, &message))
+        }
     }
 }
 
@@ -1270,16 +1444,20 @@ fn initialize_capabilities() -> Value {
         "supportsHitConditionalBreakpoints": true,
         "supportsFunctionBreakpoints": true,
         "supportsEvaluateForHovers": true,
-        "supportsSetVariable": false,
-        "supportsRestartRequest": false,
+        "supportsSetVariable": true,
+        "supportsRestartRequest": true,
+        "supportsExceptionInfoRequest": true,
+        "supportsBreakpointLocationsRequest": true,
         "supportsTerminateRequest": true,
         "supportsLoadedSourcesRequest": false,
         "supportsDelayedStackTraceLoading": false,
         "supportsSteppingGranularity": false,
         "supportsLogPoints": true,
         "exceptionBreakpointFilters": [
-            {"filter": "all", "label": "全部异常"},
-            {"filter": "uncaught", "label": "未捕获异常"},
+            {"filter": "all", "label": "全部异常", "description": "含 try 内已捕获的异常"},
+            {"filter": "uncaught", "label": "未捕获异常", "description": "只暂停没有被捕获的异常"},
+            {"filter": "type:运行时", "label": "运行时错误", "description": "按类型过滤：运行时"},
+            {"filter": "type:类型", "label": "类型错误", "description": "按类型过滤：类型"}
         ],
     })
 }

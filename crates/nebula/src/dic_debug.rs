@@ -310,17 +310,7 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
             }
         }
     }
-    for (no, is_if) in stack {
-        // 判断块也必须写 `如果尾`，执行块结尾不例外。
-        warns.push((
-            no,
-            format!(
-                "第 {} 行：块未闭合（缺少 `{}`）",
-                no,
-                if is_if { "如果尾" } else { "结束" }
-            ),
-        ));
-    }
+    // 执行块末尾仍开着的块按隐式收尾处理，不再补报「块未闭合」。
 }
 
 /// 执行块内调用了不存在的内置函数； 请求级注入函数（设置头部 / GET / POST）与块内自定义函数视为已定义。

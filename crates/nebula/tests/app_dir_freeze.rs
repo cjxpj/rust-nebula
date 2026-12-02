@@ -82,7 +82,7 @@ fn set_working_dir_freezes_data_dir() {
         "private 文件应落在新的工作目录下：{}",
         private_file.display()
     );
-    let d = NebulaDic::from_text("private/x.n", "$引入 MyLib$\n\n[f]main\n$问好$\n");
+    let d = NebulaDic::from_text("private/x.n", "*:$引入 MyLib$\n\n[f]main\n$问好$\n");
     assert_eq!(
         dic_run(&d, "main"),
         "来自 程序目录",

@@ -224,7 +224,7 @@ fn imported_enum_declarations_are_merged() {
     let main = dir.join("private").join("main.n");
     std::fs::write(
         &main,
-        "$引入 状态库$\n\n[f]main\n值:$枚举 状态 开启$\n变:%值.变体%\n变%变%\n",
+        "*:$引入 状态库$\n\n[f]main\n值:$枚举 状态 开启$\n变:%值.变体%\n变%变%\n",
     )
     .unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();

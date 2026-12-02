@@ -496,25 +496,6 @@ fn ensure_lib_extensions(lib: &str) {
 #[cfg(target_arch = "wasm32")]
 fn ensure_lib_extensions(_lib: &str) {}
 
-/// 从 `nebula.ini` 读取「作者」元信息；平铺库没有作者目录。
-fn manifest_author(dir: &std::path::Path) -> String {
-    let Ok(text) = std::fs::read_to_string(dir.join("nebula.ini")) else {
-        return String::new();
-    };
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
-            continue;
-        }
-        if let Some((k, v)) = line.split_once('=') {
-            if k.trim() == "作者" {
-                return v.trim().to_string();
-            }
-        }
-    }
-    String::new()
-}
-
 /// 取（或创建）某库的模块作用域。
 pub fn lib_module(name: &str) -> Arc<Val> {
     let mut g = lib_modules().lock().unwrap();
@@ -524,13 +505,19 @@ pub fn lib_module(name: &str) -> Arc<Val> {
     let v = Val::arc();
     v.set_module(true);
     let dir = crate::layout::lib_dir(name);
-    let author = manifest_author(&dir);
-    v.set("库名", Value::Str(name.to_string()));
-    v.set("库短名", Value::Str(name.to_string()));
-    v.set("库作者", Value::Str(author));
     v.set("库目录", Value::Str(dir.to_string_lossy().into_owned()));
     g.insert(name.to_string(), v.clone());
     v
+}
+
+/// 库内词库直接写入 `库目录`：路由 / 面板事件 / 子包等执行帧都能读到，
+/// 不再只依赖库模块父帧继承。
+fn set_lib_dir_var(root: &Val, path: &str) {
+    let Some(lib) = lib_name_of_path(path) else {
+        return;
+    };
+    let dir = crate::layout::lib_dir(&lib);
+    root.set_raw("库目录", Value::Str(dir.to_string_lossy().into_owned()));
 }
 
 /// 取已存在的库模块作用域（不创建，不存在返回 None）。
@@ -636,6 +623,8 @@ fn prepare_ctx(
             root.set_parent(Some(module));
         }
     }
+    // 库内词库逐个直写 `库目录`，供 `%库目录%` 在路由 / 面板事件 / 子包里直接使用。
+    set_lib_dir_var(&root, &d.path);
     let mut modules: Vec<(String, Arc<Val>)> = Vec::new();
     for lib in d.data.lib_names() {
         ensure_lib_extensions(&lib);
@@ -779,9 +768,6 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
         return out;
     }
     let mut snap_vars = ctx.val.root().clone_deep().get_all();
-    snap_vars.remove("库名");
-    snap_vars.remove("库短名");
-    snap_vars.remove("库作者");
     snap_vars.remove("库目录");
     let snap = InitSnapshot {
         out: out.clone(),
@@ -1158,6 +1144,7 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
         })
         .or_else(|| lib_name_of_path(&d.path));
     let root = d.val.root();
+    set_lib_dir_var(&root, &d.path);
     if let Some(o) = module_name.as_deref() {
         let module = lib_module(o);
         // 根帧就是库模块时跳过，避免父帧自引用。

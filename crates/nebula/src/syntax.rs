@@ -2031,18 +2031,7 @@ pub fn expand_end_blocks_full(
         }
         out.push(format!("{}{}", "    ".repeat(level), t));
     }
-    // 块一律要写闭合行：判断块用 `如果尾`，其它块用 `结束`；文件末尾也不省略。
-    for (kind, _, no, _) in stack {
-        issues.push((
-            no,
-            if kind == EndKind::If {
-                "块缺少 `如果尾` 闭合行"
-            } else {
-                "块缺少 `结束` 闭合行"
-            }
-            .to_string(),
-        ));
-    }
+    // 文件末尾仍开着的块按隐式收尾处理：块体到文件结束为止，不再要求补 `结束` / `如果尾`。
     for (_, _, _, no, _, _) in frames {
         issues.push((no, "结构块缺少 `}` 闭合行".to_string()));
     }
@@ -2094,7 +2083,7 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
 }
 
 /// 「Nebula2」归一化：源码用 `如果尾` / `结束` 闭合块——先展开闭合行，再把缩进块改写为内部行内框标记。
-/// 判断块只认 `如果尾`，其它块只认 `结束`。没有闭合行的旧缩进写法会在展开阶段报「缺少闭合行」。
+/// 判断块只认 `如果尾`，其它块只认 `结束`。文件末尾仍开着的块按隐式收尾处理。
 pub fn normalize_indent_if(
     lines: &[String],
     line_nums: &[i64],
@@ -2614,12 +2603,7 @@ fn normalize_indent_if_core(
 
     let tail = last_line_no();
     close_indent_frames(&mut out, &mut nums, tail, &mut stack, &mut frames, 0);
-    for (_, no) in explicit.drain(..) {
-        issue(no, "Nebula2：显式 `如果:` 块缺少 `如果尾` 闭合行");
-    }
-    for (_, no, _) in explicit_loops.drain(..) {
-        issue(no, "Nebula2：显式循环块缺少 `结束` 闭合行");
-    }
+    // 文件末尾仍开着的块按隐式收尾处理，不再补报「缺少闭合行」。
     (out, nums, issues)
 }
 

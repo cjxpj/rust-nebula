@@ -50,7 +50,7 @@ fn alias_passes_arguments() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 不写值的 `$引入 目标$`：函数照常并入，同时用目标末段绑定模块名。
+/// 不写值的 `$引入 目标$`：默认只绑定模块名，公开函数不平铺（裸名调用不命中）。
 #[test]
 fn plain_import_binds_library_name() {
     let _guard = APP_LOCK.lock().unwrap();
@@ -72,7 +72,33 @@ fn plain_import_binds_library_name() {
     )
     .unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
-    assert_eq!(dic_run(&d, "main"), "来自自动模块|来自自动模块");
+    assert_eq!(dic_run(&d, "main"), "来自自动模块|$问候$");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `*:$引入 目标$`：公开函数平铺，裸名可直接调用，且不再绑定模块名。
+#[test]
+fn star_import_flattens_public_functions() {
+    let _guard = APP_LOCK.lock().unwrap();
+    nebula::init();
+    let dir = temp_dir("star_flat");
+    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    let private = dir.join("private");
+    std::fs::create_dir_all(&private).unwrap();
+    std::fs::create_dir_all(private.join("工具")).unwrap();
+    std::fs::write(
+        private.join("工具").join("main.n"),
+        "\n[公开函数]问候\n来自星号\n",
+    )
+    .unwrap();
+    let main = private.join("main.n");
+    std::fs::write(
+        &main,
+        "*:$引入 工具$\n\n[f]main\n甲:$问候$\n乙:$工具.问候$\n%甲%|%乙%\n",
+    )
+    .unwrap();
+    let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
+    assert_eq!(dic_run(&d, "main"), "来自星号|$工具.问候$");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -194,7 +220,7 @@ fn single_file_inits_share_one_block() {
     let main = private.join("main.n");
     std::fs::write(
         &main,
-        "$引入 甲$\n$引入 乙$\n\n[f]main\n$说甲$|$说乙$\n",
+        "*:$引入 甲$\n*:$引入 乙$\n\n[f]main\n$说甲$|$说乙$\n",
     )
     .unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();

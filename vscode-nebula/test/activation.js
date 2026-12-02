@@ -282,7 +282,7 @@ async function run(report) {
     const resolved = await state.debugConfigProvider.resolveDebugConfiguration(undefined, {});
     report('F5 空壳配置补齐 program', !!resolved && resolved.program === dicDoc.uri.fsPath,
       JSON.stringify(resolved));
-    report('F5 默认不在首行暂停', !!resolved && resolved.stopOnEntry === false);
+    report('F5 默认停在首行（完整调试）', !!resolved && resolved.stopOnEntry === true);
     report('F5 空壳配置带触发词与 cwd',
       !!resolved && resolved.trigger === 'main' && resolved.cwd === REPO);
 

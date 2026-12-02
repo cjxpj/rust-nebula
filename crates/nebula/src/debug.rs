@@ -230,6 +230,8 @@ pub trait PauseHost {
     fn scopes(&self) -> Vec<ScopeSnapshot>;
     /// 在暂停线程上执行一个受限表达式。
     fn evaluate(&self, expr: &str) -> Result<EvalOutcome, String>;
+    /// 在暂停线程上改写一个作用域变量；`scope` 取 `local` / `args` / `global`。
+    fn set_variable(&self, scope: &str, name: &str, value: &str) -> Result<VarSnapshot, String>;
 }
 
 /// 调试线程投递、暂停线程执行的求值请求。
@@ -238,8 +240,19 @@ struct EvalRequest {
     reply: std::sync::mpsc::Sender<Result<EvalOutcome, String>>,
 }
 
+/// 调试线程投递、暂停线程执行的变量改写请求。
+struct SetVarRequest {
+    scope: String,
+    name: String,
+    value: String,
+    reply: std::sync::mpsc::Sender<Result<VarSnapshot, String>>,
+}
+
 /// 挂起的求值请求；[on_line_with] 在暂停循环里取走并在暂停线程上执行。
 static EVAL_PENDING: Mutex<Vec<EvalRequest>> = Mutex::new(Vec::new());
+
+/// 挂起的变量改写请求；与求值共用同一个暂停循环。
+static SETVAR_PENDING: Mutex<Vec<SetVarRequest>> = Mutex::new(Vec::new());
 
 /// 暂停循环检查求值请求的粒度：足够小以免调试器等太久，又不会忙等。
 const EVAL_POLL: Duration = Duration::from_millis(20);
@@ -267,14 +280,52 @@ pub fn evaluate_on_paused(expr: &str, timeout: Duration) -> Result<EvalOutcome, 
     }
 }
 
+/// 调试线程调用：把变量改写投递给暂停线程执行，阻塞等待结果。
+///
+/// 写入必须发生在暂停线程上：变量表是解释器现场的一部分，跨线程直接改会绕开
+/// 块级作用域与类型槽。超时同样只返回中文错误，不阻塞 DAP 线程。
+pub fn set_variable_on_paused(
+    scope: &str,
+    name: &str,
+    value: &str,
+    timeout: Duration,
+) -> Result<VarSnapshot, String> {
+    if !is_stopped() {
+        return Err("当前未暂停，无法修改变量；请先等到 stopped 事件".to_string());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    SETVAR_PENDING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(SetVarRequest {
+            scope: scope.to_string(),
+            name: name.to_string(),
+            value: value.to_string(),
+            reply: tx,
+        });
+    condvar().notify_all();
+    match rx.recv_timeout(timeout) {
+        Ok(result) => result,
+        Err(_) => Err("修改变量超时：暂停线程没有在限定时间内返回结果".to_string()),
+    }
+}
+
 /// 取走全部挂起的求值请求。
 fn take_evals() -> Vec<EvalRequest> {
     std::mem::take(&mut *EVAL_PENDING.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// 取走全部挂起的变量改写请求。
+fn take_setvars() -> Vec<SetVarRequest> {
+    std::mem::take(&mut *SETVAR_PENDING.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// 程序继续运行时取消挂起的求值请求，避免调试线程一直等到超时。
 fn cancel_evals(message: &str) {
     for request in take_evals() {
+        let _ = request.reply.send(Err(message.to_string()));
+    }
+    for request in take_setvars() {
         let _ = request.reply.send(Err(message.to_string()));
     }
 }
@@ -920,14 +971,22 @@ fn hold_paused(mut st: MutexGuard<'static, DebugState>, host: Option<&dyn PauseH
         if st.status != RunState::Stopped || !attached() {
             break;
         }
-        // 求值请求必须在暂停线程上执行：先放开状态锁，跑完再拿回来。
+        // 求值与变量改写必须在暂停线程上执行：先放开状态锁，跑完再拿回来。
         let requests = take_evals();
-        if !requests.is_empty() {
+        let rewrites = take_setvars();
+        if !requests.is_empty() || !rewrites.is_empty() {
             drop(st);
             for request in requests {
                 let result = match host {
                     Some(h) => h.evaluate(&request.expr),
                     None => Err("当前暂停点没有可用的求值上下文".to_string()),
+                };
+                let _ = request.reply.send(result);
+            }
+            for request in rewrites {
+                let result = match host {
+                    Some(h) => h.set_variable(&request.scope, &request.name, &request.value),
+                    None => Err("当前暂停点没有可用的变量上下文".to_string()),
                 };
                 let _ = request.reply.send(result);
             }

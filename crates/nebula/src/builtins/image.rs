@@ -830,6 +830,29 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
         );
     }
 
+    // 原始：返回画布像素，前 8 字节为宽、高（小端 u32），之后是 BGRA；
+    // 供 $窗口.设置原始图像$ 逐帧刷新，省去 PNG 编解码。
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "原始".into(),
+            Arc::new(move |_d: &mut DicInputs| -> crate::error::Result<Value> {
+                let g = cv.lock().unwrap();
+                let (w, h) = g.img.dimensions();
+                let mut out = Vec::with_capacity(8 + (w as usize) * (h as usize) * 4);
+                out.extend_from_slice(&w.to_le_bytes());
+                out.extend_from_slice(&h.to_le_bytes());
+                for px in g.img.pixels() {
+                    out.push(px[2]);
+                    out.push(px[1]);
+                    out.push(px[0]);
+                    out.push(px[3]);
+                }
+                Ok(Value::Bytes(Arc::new(out)))
+            }) as NasFunc,
+        );
+    }
+
     {
         let cv = canvas.clone();
         m.insert(
@@ -1306,21 +1329,44 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                     num_args -= 1;
                 }
                 let mut points: Vec<(f64, f64)> = Vec::new();
-                for i in 1..=num_args {
-                    let s = s_at(d, i);
-                    let parts: Vec<&str> = s.split(',').collect();
-                    if parts.len() != 2 {
-                        return Err(err(format!("参数{}格式错误，期望 x,y 格式", i)));
+                // 点也支持一次性传 JSON 数组 [[x,y],...]（$画布.多边形 点数组 颜色$）。
+                let mut from_json = false;
+                if num_args == 1 {
+                    let first = s_at(d, 1);
+                    let text = first.trim();
+                    if text.starts_with('[') {
+                        from_json = true;
+                        if let Ok(Json::Array(items)) = serde_json::from_str::<Json>(text) {
+                            for item in items {
+                                if let Json::Array(pair) = item {
+                                    if let (Some(x), Some(y)) = (
+                                        pair.first().and_then(Json::as_f64),
+                                        pair.get(1).and_then(Json::as_f64),
+                                    ) {
+                                        points.push((x, y));
+                                    }
+                                }
+                            }
+                        }
                     }
-                    let x = parts[0]
-                        .trim()
-                        .parse::<f64>()
-                        .map_err(|_| err(format!("参数{}坐标转换错误", i)))?;
-                    let y = parts[1]
-                        .trim()
-                        .parse::<f64>()
-                        .map_err(|_| err(format!("参数{}坐标转换错误", i)))?;
-                    points.push((x, y));
+                }
+                if !from_json {
+                    for i in 1..=num_args {
+                        let s = s_at(d, i);
+                        let parts: Vec<&str> = s.split(',').collect();
+                        if parts.len() != 2 {
+                            return Err(err(format!("参数{}格式错误，期望 x,y 格式", i)));
+                        }
+                        let x = parts[0]
+                            .trim()
+                            .parse::<f64>()
+                            .map_err(|_| err(format!("参数{}坐标转换错误", i)))?;
+                        let y = parts[1]
+                            .trim()
+                            .parse::<f64>()
+                            .map_err(|_| err(format!("参数{}坐标转换错误", i)))?;
+                        points.push((x, y));
+                    }
                 }
                 if points.len() < min_pts {
                     return Err(err(format!("至少需要{}个点", min_pts)));
@@ -1866,7 +1912,11 @@ fn draw_pie(
     }
 }
 
-fn draw_polygon(img: &mut RgbaImage, pts: &[(f64, f64)], c: Rgba<u8>, _stroke: bool, lw: i64) {
+fn draw_polygon(img: &mut RgbaImage, pts: &[(f64, f64)], c: Rgba<u8>, stroke: bool, lw: i64) {
+    if !stroke {
+        fill_polygon(img, pts, c);
+        return;
+    }
     for i in 0..pts.len() {
         let (x1, y1) = pts[i];
         let (x2, y2) = pts[(i + 1) % pts.len()];

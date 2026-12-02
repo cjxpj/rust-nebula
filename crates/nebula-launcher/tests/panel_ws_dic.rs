@@ -143,8 +143,8 @@ impl TestClient {
         }
     }
 
-    /// 发一条请求并返回 (id, data)；id 保持字符串形态以贴合前端用法。
-    fn request(&mut self, ty: &str, data: Json) -> (String, Json) {
+    /// 只发请求不读响应，返回请求 id（用于验证并发响应顺序）。
+    fn send(&mut self, ty: &str, data: Json) -> String {
         self.next_id += 1;
         let id = format!("r{}", self.next_id);
         let req = json!({ "id": id, "type": ty, "data": data });
@@ -152,6 +152,11 @@ impl TestClient {
             .write_all(&client_frame(0x1, req.to_string().as_bytes()))
             .unwrap();
         self.sock.flush().unwrap();
+        id
+    }
+
+    /// 读一条响应，返回 (id, data)。
+    fn read_json(&mut self) -> (String, Json) {
         let (opcode, payload) = self.read_frame();
         assert_eq!(opcode, 0x1, "期望文本帧");
         let resp: Json = serde_json::from_slice(&payload).unwrap_or_else(|e| {
@@ -160,14 +165,20 @@ impl TestClient {
                 String::from_utf8_lossy(&payload)
             )
         });
-        let got = resp.get("id").cloned().unwrap_or(Json::Null);
-        assert_eq!(
-            got,
-            json!(id),
-            "响应 id 必须原样回传（字符串形态），实际 {}",
-            got
-        );
+        let id = resp
+            .get("id")
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .to_string();
         (id, resp.get("data").cloned().unwrap_or(Json::Null))
+    }
+
+    /// 发一条请求并返回 (id, data)；id 保持字符串形态以贴合前端用法。
+    fn request(&mut self, ty: &str, data: Json) -> (String, Json) {
+        let id = self.send(ty, data);
+        let (got, body) = self.read_json();
+        assert_eq!(got, id, "响应 id 必须原样回传（字符串形态），实际 {}", got);
+        (id, body)
     }
 
     fn call(&mut self, ty: &str, data: Json) -> Json {
@@ -985,9 +996,49 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(run["output"], json!("这是输出"), "调试输出不对：{run}");
     assert_eq!(run["hit"], json!(true));
     assert_eq!(run["timedOut"], json!(false));
+
+    // 运行词库不能占住连接：慢词库运行期间，同一连接上的 ping / file_list 必须照常响应，
+    // 否则资源管理器展开文件夹会一直排队到运行结束（读循环被运行请求卡住）。
+    fs::write(
+        root.join("private/slow.n"),
+        "[函数]main\n$延迟 1500$\n慢运行结束\n",
+    )
+    .unwrap();
+    let run_id = c.send(
+        "dic_debug_run",
+        json!({ "path": "private/slow.n", "trigger": "main", "timeout": 15 }),
+    );
+    let ping_id = c.send("ping", json!({}));
+    let (first_id, first) = c.read_json();
+    assert_eq!(
+        first_id, ping_id,
+        "慢运行占住了连接读循环：第一个响应应是 ping，实际 {first}"
+    );
+    assert_eq!(first["pong"], json!(true));
+    let list_id = c.send("file_list", json!({ "path": "private" }));
+    let (list_back, list) = c.read_json();
+    assert_eq!(
+        list_back, list_id,
+        "运行期间列目录被排队：展开文件夹会卡住，实际 {list}"
+    );
+    assert!(
+        list["entries"]
+            .as_array()
+            .map(|a| !a.is_empty())
+            .unwrap_or(false),
+        "运行期间列目录结果为空：{list}"
+    );
+    let (after_id, after) = c.read_json();
+    assert_eq!(after_id, run_id, "运行结果应按同一 id 回推：{after}");
+    assert!(
+        after["output"].as_str().unwrap_or("").contains("慢运行结束"),
+        "运行输出不对：{after}"
+    );
+
     let broken = c.call(
         "dic_debug_run",
-        json!({ "content": "如果:%x%==\n", "trigger": "" }),
+        // `$...$` 未闭合是 error 级诊断（NEB0004）；`如果:%x%==` 现在只是未声明变量的 warning。
+        json!({ "content": "$没闭合\n", "trigger": "" }),
     );
     assert!(
         broken.get("compileError").is_some(),

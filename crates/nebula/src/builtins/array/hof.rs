@@ -113,16 +113,69 @@ fn reduce(d: &mut DicInputs) -> Result<Value> {
     Ok(acc)
 }
 
-/// `数组排序By 数组 回调`：回调返回排序键，稳定升序。
+/// `数组排序By 数组 回调 [倒序]`：回调返回排序键，稳定排序；第三个参数为 true 时降序。
 fn sort_by(d: &mut DicInputs) -> Result<Value> {
     let items = list_arg(d, 1)?;
     let f = func_arg(d, 2)?;
+    let desc = super::arg_bool(d, 3);
     let mut keyed = Vec::with_capacity(items.len());
     for item in items {
         let key = call(d, &f, vec![item.clone()])?;
         keyed.push((key, item));
     }
-    keyed.sort_by(|a, b| cmp_key(&a.0, &b.0));
+    keyed.sort_by(|a, b| {
+        let o = cmp_key(&a.0, &b.0);
+        if desc {
+            o.reverse()
+        } else {
+            o
+        }
+    });
+    Ok(Value::list(
+        keyed.into_iter().map(|(_, item)| item).collect(),
+    ))
+}
+
+/// 按点号路径取 JSON 字段；缺失路径与 `$JSON解析` 一致，返回空串。
+fn field_value(item: &Value, path: &str) -> Value {
+    let mut cur = item.clone();
+    for seg in path.split('.') {
+        cur = match cur {
+            Value::Map(m) => m.get(seg).cloned().unwrap_or(Value::Str(String::new())),
+            Value::List(l) => seg
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| l.get(i).cloned())
+                .unwrap_or(Value::Str(String::new())),
+            _ => Value::Str(String::new()),
+        };
+    }
+    cur
+}
+
+/// `数组排序键 数组 字段 [倒序]`：字段为空时按元素值排序，否则按对象字段排序；
+/// 稳定排序，两侧都能转数值时按数值，否则按文本。
+fn sort_by_key(d: &mut DicInputs) -> Result<Value> {
+    let items = list_arg(d, 1)?;
+    let field = d.inputs.string(2).trim().to_string();
+    let desc = super::arg_bool(d, 3);
+    let mut keyed = Vec::with_capacity(items.len());
+    for item in items {
+        let key = if field.is_empty() {
+            item.clone()
+        } else {
+            field_value(&item, &field)
+        };
+        keyed.push((key, item));
+    }
+    keyed.sort_by(|a, b| {
+        let o = cmp_key(&a.0, &b.0);
+        if desc {
+            o.reverse()
+        } else {
+            o
+        }
+    });
     Ok(Value::list(
         keyed.into_iter().map(|(_, item)| item).collect(),
     ))
@@ -133,5 +186,6 @@ pub(super) fn register() {
     reg("数组映射", 2, false, map);
     reg("数组过滤", 2, false, filter);
     reg("数组归约", 3, false, reduce);
-    reg("数组排序By", 2, false, sort_by);
+    reg("数组排序By", 3, false, sort_by);
+    reg("数组排序键", 3, false, sort_by_key);
 }

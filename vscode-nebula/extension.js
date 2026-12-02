@@ -1011,7 +1011,7 @@ function placeholderDebugConfig(noDebug) {
     name: noDebug ? '运行当前词库（不调试）' : '调试当前词库',
     program: '${file}',
     trigger: cfg().get('debug.trigger', 'main'),
-    stopOnEntry: noDebug ? false : cfg().get('debug.stopOnEntry', false),
+    stopOnEntry: noDebug ? false : cfg().get('debug.stopOnEntry', true),
   };
   if (folder) {
     config.cwd = folder.uri.fsPath;
@@ -1034,7 +1034,7 @@ function debugConfigFor(document, options) {
     name: `${noDebug ? '运行' : '调试'} ${path.basename(document.uri.fsPath)}`,
     program: document.uri.fsPath,
     trigger: cfg().get('debug.trigger', 'main'),
-    stopOnEntry: noDebug ? false : cfg().get('debug.stopOnEntry', false),
+    stopOnEntry: noDebug ? false : cfg().get('debug.stopOnEntry', true),
     cwd: folder ? folder.uri.fsPath : path.dirname(document.uri.fsPath),
   };
   if (noDebug) {

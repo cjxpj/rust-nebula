@@ -2,7 +2,7 @@
   "name": "n-language",
   "displayName": "Rust Nebula",
   "description": "Nebula 词库语言支持：语法高亮、预编译警告/错误诊断、断点调试、格式化、补全、悬停、跳转、重命名与规则检查",
-  "version": "0.3.15",
+  "version": "0.3.16",
   "publisher": "nebula",
   "license": "MIT",
   "icon": "./icon.png",
@@ -83,8 +83,8 @@
               },
               "stopOnEntry": {
                 "type": "boolean",
-                "description": "在首个可执行行之前暂停。按 F5 想直接跑完时保持 false。",
-                "default": false
+                "description": "在首个可执行行之前暂停；F5 默认停在首行。只想直接跑完请用 Ctrl+F5（不调试）。",
+                "default": true
               },
               "noDebug": {
                 "type": "boolean",
@@ -106,7 +106,7 @@
             "name": "调试当前词库",
             "program": "${file}",
             "trigger": "main",
-            "stopOnEntry": false,
+            "stopOnEntry": true,
             "cwd": "${workspaceFolder}"
           },
           {
@@ -170,8 +170,8 @@
         },
         "nebula.debug.stopOnEntry": {
           "type": "boolean",
-          "default": false,
-          "description": "调试时默认在首个可执行行前暂停；可在 launch.json 里用 stopOnEntry 覆盖。"
+          "default": true,
+          "description": "调试时默认在首个可执行行前暂停；可在 launch.json 里用 stopOnEntry 覆盖。Ctrl+F5 不调试运行不受影响。"
         },
         "nebula.debug.saveBeforeStart": {
           "type": "boolean",

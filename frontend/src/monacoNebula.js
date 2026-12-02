@@ -164,7 +164,8 @@ monaco.languages.setMonarchTokensProvider('nebula-web', buildNebulaWebTokenizer(
 
 // 构建 Monarch 分词器：root 顶部追加自定义正则（优先），其后为内置 tokens 规则
 // 配对支持两档：内容规则（内部各自独立着色，如 """ 文本块里的 %变量% / $调用$）→
-// 内容（兜底统一标记）。注意 Monarch 只有 @push / @pop，没有 switch，别用 #状态。
+// 内容（兜底统一标记）。开标签可用 开始分组 按捕获组分别着色（如 `名:"""` 的变量 / 运算符）。
+// 注意 Monarch 只有 @push / @pop，没有 switch，别用 #状态。
 function buildNebulaTokenizer(customRules, tokens) {
   const toRule = (r) => [new RegExp(r.regex), Array.isArray(r.group) ? r.group : r.token]
   const customRoot = (customRules || []).map((r) => [new RegExp(r.regex), r.token])
@@ -174,14 +175,18 @@ function buildNebulaTokenizer(customRules, tokens) {
   const tokenizer = {
     root: [
       ...customRoot,
-      ...pairs.map((p) => [new RegExp(p.open), p.token, `@${p.state}`]),
+      ...pairs.map((p) => [new RegExp(p.open), p.openGroup || p.token, `@${p.state}`]),
       ...simpleRules,
     ],
   }
   for (const p of pairs) {
     const close = [new RegExp(p.close), p.token, '@pop']
     const inner = [
-      ...(p.contentRules || []).map((c) => [new RegExp(c.regex), c.token]),
+      ...(p.contentRules || []).map((c) => {
+        if (!c.enter) return toRule(c)
+        const target = pairs.find((t) => t.name === c.enter)
+        return [new RegExp(c.regex), c.token || target.token, `@${target.state}`]
+      }),
       ...(p.content || []).map((c) => [new RegExp(c), p.token]),
     ]
     tokenizer[p.state] = [close, ...inner]
@@ -232,7 +237,18 @@ function normalizeTokens(tokens) {
     return { regex, token: tokenName(r['标记']) }
   })
   const pairs = (Array.isArray(src['配对']) ? src['配对'] : []).map((p, i) => {
-    if (!p || typeof p !== 'object' || typeof p['开始'] !== 'string' || !p['开始'] || typeof p['结束'] !== 'string' || !p['结束'] || typeof p['标记'] !== 'string' || !p['标记']) {
+    if (!p || typeof p !== 'object' || typeof p['开始'] !== 'string' || !p['开始'] || typeof p['结束'] !== 'string' || !p['结束']) {
+      throw new Error(`分词规则.配对[${i}] 需包含 开始、结束、标记`)
+    }
+    // 开始分组：开标签按捕获组分别着色（如 `名:"""` 的变量 / 运算符 / 字符串），此时可省 标记
+    let openGroup = null
+    if (Array.isArray(p['开始分组'])) {
+      openGroup = p['开始分组'].map((g) => (typeof g === 'string' ? tokenName(g) : ''))
+      const need = regexGroupCount(p['开始'])
+      if (openGroup.length !== need) {
+        throw new Error(`分词规则.配对[${i}].开始分组 需 ${need} 项（与正则捕获组一一对应），实际 ${openGroup.length} 项`)
+      }
+    } else if (typeof p['标记'] !== 'string' || !p['标记']) {
       throw new Error(`分词规则.配对[${i}] 需包含 开始、结束、标记`)
     }
     try { new RegExp(p['开始']) } catch (e) { throw new Error(`分词规则.配对[${i}].开始 无效: ${e.message}`) }
@@ -243,11 +259,29 @@ function normalizeTokens(tokens) {
         try { new RegExp(c) } catch (e) { throw new Error(`分词规则.配对[${i}].内容 无效: ${e.message}`) }
         return c
       })
-    // 内容规则：配对内部逐条独立着色，排在前面的优先（先于 内容 兜底）
+    // 内容规则：配对内部逐条独立着色，排在前面的优先（先于 内容 兜底）。
+    // 带 进入 的规则匹配到字符串开头后跳进同名的配对状态（如调用参数里的 "文本"），
+    // 这样字符串内部的 %变量% 也能单独着色，和 tmLanguage 的嵌套一致。
     const contentRules = (Array.isArray(p['内容规则']) ? p['内容规则'] : []).map((c, j) => {
       const regex = c && typeof c === 'object' ? ruleRegex(c) : undefined
-      if (typeof regex !== 'string' || !regex || typeof c['标记'] !== 'string' || !c['标记']) {
-        throw new Error(`分词规则.配对[${i}].内容规则[${j}] 需包含 正则 与 标记`)
+      if (typeof regex !== 'string' || !regex) {
+        throw new Error(`分词规则.配对[${i}].内容规则[${j}] 需包含 正则`)
+      }
+      if (typeof c['进入'] === 'string' && c['进入']) {
+        try { new RegExp(regex) } catch (e) { throw new Error(`分词规则.配对[${i}].内容规则[${j}].正则 无效: ${e.message}`) }
+        return { regex, enter: c['进入'] }
+      }
+      // 分组：一条正则按捕获组分别着色，与顶层 规则 的 分组 同语义
+      if (Array.isArray(c['分组'])) {
+        const group = c['分组'].map((g) => (typeof g === 'string' ? tokenName(g) : ''))
+        const need = regexGroupCount(regex)
+        if (group.length !== need) {
+          throw new Error(`分词规则.配对[${i}].内容规则[${j}].分组 需 ${need} 项（与正则捕获组一一对应），实际 ${group.length} 项`)
+        }
+        return { regex, group }
+      }
+      if (typeof c['标记'] !== 'string' || !c['标记']) {
+        throw new Error(`分词规则.配对[${i}].内容规则[${j}] 需包含 正则 与 标记（或 分组）`)
       }
       try { new RegExp(regex) } catch (e) { throw new Error(`分词规则.配对[${i}].内容规则[${j}].正则 无效: ${e.message}`) }
       return { regex, token: tokenName(c['标记']) }
@@ -255,8 +289,25 @@ function normalizeTokens(tokens) {
     if (!content.length && !contentRules.length) {
       throw new Error(`分词规则.配对[${i}] 的 内容 与 内容规则 不能同时为空`)
     }
-    return { open: p['开始'], close: p['结束'], content, contentRules, token: tokenName(p['标记']) }
+    return {
+      name: typeof p['名称'] === 'string' ? p['名称'] : '',
+      open: p['开始'],
+      openGroup,
+      close: p['结束'],
+      content,
+      contentRules,
+      token: tokenName(p['标记'] || ''),
+    }
   })
+  // 进入 必须指向上面声明过的配对，否则运行时拼不出状态名
+  const pairNames = new Set(pairs.map((p) => p.name).filter(Boolean))
+  for (const p of pairs) {
+    for (const c of p.contentRules) {
+      if (c.enter && !pairNames.has(c.enter)) {
+        throw new Error(`分词规则.配对 ${p.name || p.open} 的 内容规则 进入了不存在的配对「${c.enter}」`)
+      }
+    }
+  }
   return { rules, pairs }
 }
 
@@ -336,7 +387,13 @@ export function loadHighlightConfig() {
 try {
   applyHighlightConfig(loadHighlightConfig())
 } catch (e) {
-  applyHighlightConfig(normalizeHighlightConfig(dicHighlight))
+  // 兜底也只失败时不能让模块抛出去：FileManager / DbBrowser 等都 import 本模块，
+  // 顶层抛错会让整个 chunk 加载失败（表现为「数据库浏览器加载失败」），宁可丢高亮。
+  try {
+    applyHighlightConfig(normalizeHighlightConfig(dicHighlight))
+  } catch (e2) {
+    console.error('词库高亮配置无效，已跳过：', e2)
+  }
 }
 
 const DIC_CMDS_FLAT = [

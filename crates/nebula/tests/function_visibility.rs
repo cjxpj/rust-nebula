@@ -43,10 +43,10 @@ fn import_isolates_private_functions() {
         "\n[函数]私有工具\n来自私有\n\n[公开函数]公开入口\n$私有工具$\n",
     );
 
-    let d = NebulaDic::from_text("t.n", "$引入 VisLib$\n\n[f]main\n$公开入口$\n");
+    let d = NebulaDic::from_text("t.n", "*:$引入 VisLib$\n\n[f]main\n$公开入口$\n");
     assert_eq!(dic_run(&d, "main"), "来自私有");
 
-    let d2 = NebulaDic::from_text("t.n", "$引入 VisLib$\n\n[f]main\n$私有工具$\n");
+    let d2 = NebulaDic::from_text("t.n", "*:$引入 VisLib$\n\n[f]main\n$私有工具$\n");
     assert_eq!(dic_run(&d2, "main"), "$私有工具$");
 
     assert!(
@@ -66,7 +66,7 @@ fn import_lib_class_method_calls_private() {
         "VisClass",
         "\n[函数]私有工具\n来自私有\n\n[函数:工具类]调用\n$私有工具$\n",
     );
-    let d = NebulaDic::from_text("t.n", "$引入 VisClass$\n\n[f]main\n$.工具类 调用$\n");
+    let d = NebulaDic::from_text("t.n", "*:$引入 VisClass$\n\n[f]main\n$.工具类 调用$\n");
     assert_eq!(dic_run(&d, "main"), "来自私有");
 }
 
@@ -77,7 +77,7 @@ fn import_lib_init_calls_private() {
         "VisInit",
         "\n[函数]私有工具\n来自私有\n\n[f]初始化\n初始化$私有工具$\n",
     );
-    let d = NebulaDic::from_text("t.n", "$引入 VisInit$\n\n[f]main\n正文\n");
+    let d = NebulaDic::from_text("t.n", "*:$引入 VisInit$\n\n[f]main\n正文\n");
     let out = dic_run(&d, "main");
     assert!(out.contains("初始化来自私有"), "got {out:?}");
     assert!(out.contains("正文"), "got {out:?}");
@@ -90,7 +90,7 @@ fn import_two_libs_same_private_name_isolated() {
     write_lib("LibB", "\n[函数]同名\nB私有\n\n[公开函数]入口B\n$同名$\n");
     let d = NebulaDic::from_text(
         "t.n",
-        "$引入 LibA$\n$引入 LibB$\n\n[f]main\n$入口A$-$入口B$\n",
+        "*:$引入 LibA$\n*:$引入 LibB$\n\n[f]main\n$入口A$-$入口B$\n",
     );
     assert_eq!(dic_run(&d, "main"), "A私有-B私有");
 }
@@ -101,7 +101,7 @@ fn import_warns_on_private_name_conflict() {
     write_lib("VisWarn", "\n[函数]私有工具\n来自库私有\n");
     let d = NebulaDic::from_text(
         "t.n",
-        "$引入 VisWarn$\n\n[函数]私有工具\n来自自身\n\n[f]main\n$私有工具$\n",
+        "*:$引入 VisWarn$\n\n[函数]私有工具\n来自自身\n\n[f]main\n$私有工具$\n",
     );
     assert_eq!(dic_run(&d, "main"), "来自自身");
     let n = d
@@ -122,7 +122,7 @@ fn public_json_struct_is_copyable_across_libs() {
     );
     let d = NebulaDic::from_text(
         "t.n",
-        "$引入 VisJsonPub$\n\n[f]main\n体:@默认项\n%体%\n",
+        "*:$引入 VisJsonPub$\n\n[f]main\n体:@默认项\n%体%\n",
     );
     assert_eq!(
         dic_run(&d, "main"),
@@ -134,7 +134,7 @@ fn public_json_struct_is_copyable_across_libs() {
 #[test]
 fn public_json_struct_has_no_ctor() {
     write_lib("VisJsonNoCtor", "\n[公开JSON]默认项\nid::home\n");
-    let d = NebulaDic::from_text("t.n", "$引入 VisJsonNoCtor$\n\n[f]main\n$默认项$\n");
+    let d = NebulaDic::from_text("t.n", "*:$引入 VisJsonNoCtor$\n\n[f]main\n$默认项$\n");
     assert_eq!(dic_run(&d, "main"), "$默认项$");
 }
 
@@ -142,7 +142,7 @@ fn public_json_struct_has_no_ctor() {
 #[test]
 fn json_struct_is_private_across_libs() {
     write_lib("VisJsonPriv", "\n[JSON]私有项\nid::home\n");
-    let d = NebulaDic::from_text("t.n", "$引入 VisJsonPriv$\n\n[f]main\n$私有项$\n");
+    let d = NebulaDic::from_text("t.n", "*:$引入 VisJsonPriv$\n\n[f]main\n$私有项$\n");
     assert_eq!(dic_run(&d, "main"), "$私有项$");
 }
 
@@ -153,10 +153,10 @@ fn json_struct_copy_works_inside_imported_lib() {
         "VisCopy",
         "\n[JSON]数据\n值:1\n\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n",
     );
-    write_lib("VisCopyUse", "\n$引入 VisCopy$\n\n[公开函数]取\n$包 乙$\n");
+    write_lib("VisCopyUse", "\n*:$引入 VisCopy$\n\n[公开函数]取\n$包 乙$\n");
     let d = NebulaDic::from_text(
         "t.n",
-        "$引入 VisCopy$\n$引入 VisCopyUse$\n\n[f]main\n$取$\n",
+        "*:$引入 VisCopy$\n*:$引入 VisCopyUse$\n\n[f]main\n$取$\n",
     );
     assert_eq!(dic_run(&d, "main"), "{\"值\":1,\"甲\":\"乙\"}");
 }
@@ -168,10 +168,10 @@ fn json_struct_copy_empty_constant_inside_lib() {
         "VisEmpty",
         "\n[JSON]数据\n值:?\n\n[函数]数据 分组\n体:@数据\n体.分组:%分组%\n%体%\n\n[公开函数]取\na:[]\n$数据 %a%$\n",
     );
-    write_lib("VisEmptyUse", "\n$引入 VisEmpty$\n\n[公开函数]调\n$取$\n");
+    write_lib("VisEmptyUse", "\n*:$引入 VisEmpty$\n\n[公开函数]调\n$取$\n");
     let d = NebulaDic::from_text(
         "t.n",
-        "$引入 VisEmpty$\n$引入 VisEmptyUse$\n\n[f]main\n$调$\n",
+        "*:$引入 VisEmpty$\n*:$引入 VisEmptyUse$\n\n[f]main\n$调$\n",
     );
     assert_eq!(dic_run(&d, "main"), "{\"分组\":[]}");
 }
@@ -183,10 +183,10 @@ fn json_struct_copy_declared_after_function() {
         "VisAfter",
         "\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n\n[JSON]数据\n值:?\n",
     );
-    write_lib("VisAfterUse", "\n$引入 VisAfter$\n\n[公开函数]取\n$包 乙$\n");
+    write_lib("VisAfterUse", "\n*:$引入 VisAfter$\n\n[公开函数]取\n$包 乙$\n");
     let d = NebulaDic::from_text(
         "t.n",
-        "$引入 VisAfter$\n$引入 VisAfterUse$\n\n[f]main\n$取$\n",
+        "*:$引入 VisAfter$\n*:$引入 VisAfterUse$\n\n[f]main\n$取$\n",
     );
     assert_eq!(dic_run(&d, "main"), "{\"甲\":\"乙\"}");
 }
@@ -198,10 +198,10 @@ fn json_struct_copy_then_json_store() {
         "VisStore",
         "\n[JSON]数据\n值:?\n\n[公开函数]包 甲\n体:@数据\n体:$JSON设置 %体% 甲 %甲%$\n%体%\n",
     );
-    write_lib("VisStoreUse", "\n$引入 VisStore$\n\n[公开函数]取\n$包 乙$\n");
+    write_lib("VisStoreUse", "\n*:$引入 VisStore$\n\n[公开函数]取\n$包 乙$\n");
     let d = NebulaDic::from_text(
         "t.n",
-        "$引入 VisStore$\n$引入 VisStoreUse$\n\n[f]main\n$取$\n",
+        "*:$引入 VisStore$\n*:$引入 VisStoreUse$\n\n[f]main\n$取$\n",
     );
     assert_eq!(dic_run(&d, "main"), "{\"甲\":\"乙\"}");
 }
@@ -213,7 +213,7 @@ fn multi_name_public_function_stays_public() {
         "VisMulti",
         "\n[公开函数]公开入口|公开别名\n来自公开\n",
     );
-    let d = NebulaDic::from_text("t.n", "$引入 VisMulti$\n\n[f]main\n$公开别名$\n");
+    let d = NebulaDic::from_text("t.n", "*:$引入 VisMulti$\n\n[f]main\n$公开别名$\n");
     assert_eq!(dic_run(&d, "main"), "来自公开");
 }
 
@@ -224,9 +224,9 @@ fn multi_name_private_function_stays_owned() {
         "VisMultiPriv",
         "\n[函数]私有主名|私有别名\n来自私有\n\n[公开函数]取\n$私有别名$\n",
     );
-    let d = NebulaDic::from_text("t.n", "$引入 VisMultiPriv$\n\n[f]main\n$取$\n");
+    let d = NebulaDic::from_text("t.n", "*:$引入 VisMultiPriv$\n\n[f]main\n$取$\n");
     assert_eq!(dic_run(&d, "main"), "来自私有");
 
-    let d2 = NebulaDic::from_text("t.n", "$引入 VisMultiPriv$\n\n[f]main\n$私有别名$\n");
+    let d2 = NebulaDic::from_text("t.n", "*:$引入 VisMultiPriv$\n\n[f]main\n$私有别名$\n");
     assert_eq!(dic_run(&d2, "main"), "$私有别名$");
 }

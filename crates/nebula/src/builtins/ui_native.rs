@@ -1098,11 +1098,18 @@ mod imp {
             let Some(image) = widget.image.as_ref() else {
                 return Size { w: 0, h: 0 };
             };
+            // 实时画面是一整幅图（海龟绘图这类画布窗口）：默认居中，
+            // 窗口比画布大时靠左会留下左右不对称的空白。
+            let align = if ctx.align == Align::Left {
+                Align::Center
+            } else {
+                ctx.align
+            };
             let Some(data) = image.data.as_ref() else {
                 let font = self.font(14, false, false);
                 let text = self.text_size(&image.alt, font, avail_w, true);
                 let width = text.w.min(avail_w);
-                let left = match ctx.align {
+                let left = match align {
                     Align::Center => x + ((avail_w - width).max(0)) / 2,
                     Align::Right => x + (avail_w - width).max(0),
                     Align::Left => x,
@@ -1139,7 +1146,7 @@ mod imp {
                 width = (width as f64 * 640.0 / height as f64).round() as i32;
                 height = 640;
             }
-            let left = match ctx.align {
+            let left = match align {
                 Align::Center => x + ((avail_w - width).max(0)) / 2,
                 Align::Right => x + (avail_w - width).max(0),
                 Align::Left => x,
@@ -2509,7 +2516,7 @@ mod imp {
                 let wide_title = wide(&title);
                 SetWindowTextW(hwnd, wide_title.as_ptr());
                 state.rebuild(hwnd);
-                SetForegroundWindow(hwnd);
+                // 逐帧刷新（$窗口.刷新$）不能抢焦点：这里只重绘，不调用 SetForegroundWindow。
                 0
             }
             WM_CLOSE => {

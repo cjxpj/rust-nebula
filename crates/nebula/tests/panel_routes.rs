@@ -114,7 +114,7 @@ fn panel_serves_frontend_from_library() {
     std::fs::write(
         &start,
         format!(
-            "$引入 管理面板$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:{port}$\n$服务器.启动$\n\n[f]main\n广播 $服务器启动 %服务器%$\n"
+            "*:$引入 管理面板$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:{port}$\n$服务器.启动$\n\n[f]main\n广播 $服务器启动 %服务器%$\n"
         ),
     )
     .unwrap();

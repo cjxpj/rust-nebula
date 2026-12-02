@@ -4,8 +4,9 @@ use crate::value::Value;
 
 use super::super::err;
 use super::{
-    arg_float, arg_int, arg_text, array_arg, axis_arg, concat_axis, flip_axis, lane_count,
-    lane_index, num_text, shape_args, shape_args_signed, shape_text, slice_indices, take_axis, Nd,
+    arg_bool, arg_float, arg_int, arg_text, array_arg, axis_arg, concat_axis, flip_axis,
+    lane_count, lane_index, num_text, shape_args, shape_args_signed, shape_text, slice_indices,
+    take_axis, Nd,
 };
 
 pub(super) fn register() {
@@ -464,14 +465,16 @@ pub(super) fn register() {
         Ok(Value::Int(found.map(|i| i as i64).unwrap_or(-1)))
     });
 
-    reg("数组排序", 2, false, |d| {
+    reg("数组排序", 3, false, |d| {
         let a = array_arg(d, 1)?;
-        Ok(sort_axis(&a, axis_arg(d, 2, a.ndim())?)?.into_value())
+        let ax = axis_arg(d, 2, a.ndim())?;
+        Ok(sort_axis(&a, ax, arg_bool(d, 3))?.into_value())
     });
 
-    reg("数组排序索引", 2, false, |d| {
+    reg("数组排序索引", 3, false, |d| {
         let a = array_arg(d, 1)?;
-        Ok(argsort_axis(&a, axis_arg(d, 2, a.ndim())?)?.into_value())
+        let ax = axis_arg(d, 2, a.ndim())?;
+        Ok(argsort_axis(&a, ax, arg_bool(d, 3))?.into_value())
     });
 
     reg("数组唯一值", 1, false, |d| {
@@ -524,7 +527,7 @@ fn default_axis(a: &Nd, axis: Option<usize>) -> Result<usize> {
     }
 }
 
-fn sort_axis(a: &Nd, axis: Option<usize>) -> Result<Nd> {
+fn sort_axis(a: &Nd, axis: Option<usize>, desc: bool) -> Result<Nd> {
     let ax = default_axis(a, axis)?;
     let lanes = lane_count(&a.shape, ax);
     let dim = a.shape[ax];
@@ -535,7 +538,11 @@ fn sort_axis(a: &Nd, axis: Option<usize>) -> Result<Nd> {
         for k in 0..dim {
             buf.push(a.data[lane_index(&a.shape, ax, lane, k)]);
         }
-        buf.sort_by(f64::total_cmp);
+        if desc {
+            buf.sort_by(|x, y| y.total_cmp(x));
+        } else {
+            buf.sort_by(f64::total_cmp);
+        }
         for (k, &v) in buf.iter().enumerate() {
             data[lane_index(&a.shape, ax, lane, k)] = v;
         }
@@ -546,7 +553,7 @@ fn sort_axis(a: &Nd, axis: Option<usize>) -> Result<Nd> {
     })
 }
 
-fn argsort_axis(a: &Nd, axis: Option<usize>) -> Result<Nd> {
+fn argsort_axis(a: &Nd, axis: Option<usize>, desc: bool) -> Result<Nd> {
     let ax = default_axis(a, axis)?;
     let lanes = lane_count(&a.shape, ax);
     let dim = a.shape[ax];
@@ -558,7 +565,13 @@ fn argsort_axis(a: &Nd, axis: Option<usize>) -> Result<Nd> {
         let vals: Vec<f64> = (0..dim)
             .map(|k| a.data[lane_index(&a.shape, ax, lane, k)])
             .collect();
-        idx.sort_by(|&i, &j| vals[i].total_cmp(&vals[j]).then(i.cmp(&j)));
+        idx.sort_by(|&i, &j| {
+            if desc {
+                vals[j].total_cmp(&vals[i])
+            } else {
+                vals[i].total_cmp(&vals[j])
+            }
+        });
         for (k, &i) in idx.iter().enumerate() {
             data[lane_index(&a.shape, ax, lane, k)] = i as f64;
         }
