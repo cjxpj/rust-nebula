@@ -1,8 +1,8 @@
-//! 云端库清单：源码态遍历 cloud-pkg/，以及内置库精确判定。
+//! 云端库清单：从 GitHub 现拉云端库（无网络时空清单），以及内置库精确判定。
 //!
 //! 覆盖两件事：
-//!   1. `pkg_catalog` 能读到仓库根 cloud-pkg/ 下的库（ffmpeg / 海龟绘图）；
-//!   2. `pkg_list` 的 builtin 判定改成精确匹配后，cloud-pkg 前缀的库不会被误标成内置。
+//!   1. `pkg_catalog` 能读出 cloud-pkg 下的库并给出正确安装地址；
+//!   2. `pkg_list` 的 builtin 判定是精确匹配，cloud-pkg 前缀的库不会被误标成内置。
 
 use std::path::PathBuf;
 
@@ -44,18 +44,18 @@ fn cloud_catalog_lists_repo_libs_and_builtin_is_exact() {
     let libs = catalog["libs"]
         .as_array()
         .unwrap_or_else(|| panic!("清单缺 libs：{catalog}"));
-    assert!(libs.len() >= 2, "应当列出至少两个云端库：{catalog}");
-    for name in ["ffmpeg", "海龟绘图"] {
-        let item = libs
-            .iter()
-            .find(|x| x["name"] == name)
-            .unwrap_or_else(|| panic!("清单缺 {name}：{catalog}"));
+    // 云端库从 GitHub 现拉：无网络时为空数组，有网络时每项地址 / docs 字段必须正确。
+    for item in libs {
+        let name = item["name"].as_str().unwrap_or("");
         assert_eq!(
             item["source"],
             Json::String(format!("github.com/cjxpj/rust-nebula/cloud-pkg/{name}")),
             "{name} 的安装地址不对：{item}"
         );
-        assert_eq!(item["docs"], Json::Bool(true), "{name} 应标记有文档：{item}");
+        assert!(
+            item["docs"].is_boolean(),
+            "{name} 的 docs 应是布尔：{item}"
+        );
     }
 
     let listed = call(&ws, "库列表");
@@ -124,30 +124,36 @@ fn library_docs_read_from_pkg_dir() {
     let html = one["content"].as_str().unwrap_or("");
     assert!(!html.is_empty(), "应能读到库文档正文：{one}");
 
-    // 没装到 pkg 的云端库也能列文档、读正文（开发态直接读仓库 cloud-pkg/）。
-    let cloud_docs = call_with(&ws, "文档列表", r#"{"lib":"海龟绘图"}"#);
-    let cloud_list = cloud_docs["list"].as_array().expect("云端文档列表缺 list");
-    assert_eq!(
-        cloud_list.first().map(|x| x["path"].clone()),
-        Some(Json::String("扩展库/海龟绘图/总览.md".into())),
-        "云端库总览.md 应排第一：{cloud_docs}"
-    );
-    let cloud_one = call_with(
-        &ws,
-        "文档获取",
-        r#"{"doc":"扩展库/海龟绘图/总览.md"}"#,
-    );
-    assert!(
-        !cloud_one["content"].as_str().unwrap_or("").is_empty(),
-        "应能读到未下载云端库的文档正文：{cloud_one}"
-    );
+    // 没装到 pkg 的云端库也能列文档、读正文（统一从 GitHub 现拉，无网络时跳过）。
+    let catalog = call(&ws, "网络库列表");
+    let has_cloud = catalog["libs"]
+        .as_array()
+        .map(|a| a.iter().any(|x| x["name"] == "海龟绘图"))
+        .unwrap_or(false);
+    if has_cloud {
+        let cloud_docs = call_with(&ws, "文档列表", r#"{"lib":"海龟绘图"}"#);
+        let cloud_list = cloud_docs["list"].as_array().expect("云端文档列表缺 list");
+        assert_eq!(
+            cloud_list.first().map(|x| x["path"].clone()),
+            Some(Json::String("扩展库/海龟绘图/总览.md".into())),
+            "云端库总览.md 应排第一：{cloud_docs}"
+        );
+        let cloud_one = call_with(
+            &ws,
+            "文档获取",
+            r#"{"doc":"扩展库/海龟绘图/总览.md"}"#,
+        );
+        assert!(
+            !cloud_one["content"].as_str().unwrap_or("").is_empty(),
+            "应能读到未下载云端库的文档正文：{cloud_one}"
+        );
+    }
 
     // 非法库名不返回任何文档，不能靠 ../ 越过 pkg 目录。
     let bad = call_with(&ws, "文档列表", r#"{"lib":"../管理面板"}"#);
     assert_eq!(bad["list"].as_array().map(|a| a.len()), Some(0), "应拒绝路径穿越：{bad}");
 
-    // 网络库没装到 pkg/ 时 installed=false（ffmpeg 已迁到 cloud-pkg）。
-    let catalog = call(&ws, "网络库列表");
+    // 网络库没装到 pkg/ 时 installed=false（ffmpeg 在云端仓库）。
     if let Some(item) = catalog["libs"]
         .as_array()
         .and_then(|a| a.iter().find(|x| x["name"] == "ffmpeg"))

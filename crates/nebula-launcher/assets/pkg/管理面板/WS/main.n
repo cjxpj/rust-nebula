@@ -1543,15 +1543,19 @@ i:0
         如果:%首%==cloud-pkg
             名:$JSON解析 %段% 1$
             末:$JSON解析 %段% [%段长%-1]$
-            如果:%末%==nebula.ini
-                名表+:%名%
+            如果:%段长%==3
+                如果:%末%==nebula.ini
+                    名表+:%名%
+                如果尾
             如果尾
-            如:$查找字 %路% /文档库/$
-            如果:%如%!=-1
-                低:$小写字母 %末%$
-                尾2:$文件后缀 %低%$
-                如果:%尾2%==.md
-                    档表:$JSON设置值 %档表% 档_%名% true$
+            如果:%段长%==4
+                如:$查找字 %路% /文档库/$
+                如果:%如%!=-1
+                    低:$小写字母 %末%$
+                    尾2:$文件后缀 %低%$
+                    如果:%尾2%==.md
+                        档表:$JSON设置值 %档表% 档_%名% true$
+                    如果尾
                 如果尾
             如果尾
         如果尾
@@ -1635,20 +1639,29 @@ i:0
 结束
 %果%
 
-// 云端文档取：先走 raw（CDN，不计 API 限额）；取不到时回退 GitHub contents 接口的 raw 媒体类型。
+// 云端文档取：先走 raw CDN（不限流、无需自定义头）；raw 不通时改用 contents 接口 JSON 里的 base64 正文。
+// 不依赖 Accept 头：失败过的请求之后自定义头会丢失，JSON + base64 解码最稳。
 [函数]云端文档取 地址
 文:
 try=错:
     文:$访问 %地址%$
 结束
-如果:%文%==
-    址:$替换 %地址% https://raw.githubusercontent.com/cjxpj/rust-nebula/main/ https://api.github.com/repos/cjxpj/rust-nebula/contents/$
-    头:{"Accept":"application/vnd.github.raw","X-GitHub-Api-Version":"2022-11-28"}
-    try=错:
-        文:$访问 %址% %头$
-    结束
+如果:%文%!=
+    %文%
+    返回
 如果尾
-%文%
+址:$替换 %地址% https://raw.githubusercontent.com/cjxpj/rust-nebula/main/ https://api.github.com/repos/cjxpj/rust-nebula/contents/$
+体:
+try=错:
+    体:$访问 %址%$
+结束
+编:$JSON键读 %体% encoding$
+如果:%编%!=base64
+    返回
+如果尾
+字:$JSON键读 %体% content$
+字:$替换 %字% "\n" ""$
+$B64解码 %字%
 
 // 云端文档查找：按 扩展库/<库>/<文件>.md 在云端文档列表里取条目（没有返回空文本）。
 [函数]云端文档查找 名 路
