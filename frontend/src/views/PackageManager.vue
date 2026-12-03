@@ -87,7 +87,7 @@
                   link
                   :icon="Document"
                   :disabled="!lib.docs"
-                  :title="lib.docs ? '打开该库的文档标签页' : '该库没有文档'"
+                  :title="lib.docs ? '在 GitHub 打开该库的文档目录' : '该库没有文档'"
                   @click="openDocs(lib)"
                 >
                   查看文档
@@ -132,11 +132,9 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, inject, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { apiPost } from '@/api.js'
 import { Refresh, Loading, Box, Download, Document } from '@element-plus/icons-vue'
-
-const navigate = inject('navigate', null)
 
 const libs = ref([])
 const cloudLibs = ref([])
@@ -252,14 +250,13 @@ function fmtSize(n) {
   return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`
 }
 
-// 打开该库的文档标签页（doc-lib:<库名>，由 HomeView 映射到文档视图并按库过滤）
+// 打开该库的文档目录：内置库在 crates/nebula-launcher/assets/pkg/，云端库在 cloud-pkg/。
 function openDocs(lib) {
   if (!lib.docs) return
-  if (!navigate) {
-    ElMessage.warning('当前环境无法打开文档标签页')
-    return
-  }
-  navigate('doc-lib:' + lib.name)
+  const base = lib.cloud
+    ? 'https://github.com/cjxpj/rust-nebula/tree/main/cloud-pkg/'
+    : 'https://github.com/cjxpj/rust-nebula/tree/main/crates/nebula-launcher/assets/pkg/'
+  window.open(base + encodeURIComponent(lib.name) + '/%E6%96%87%E6%A1%A3%E5%BA%93', '_blank')
 }
 
 async function load() {
