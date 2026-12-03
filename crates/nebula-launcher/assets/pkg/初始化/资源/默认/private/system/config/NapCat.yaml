@@ -1,0 +1,8 @@
+# NapCat 对接。
+# 包含特殊符号需要放在双引号中
+启用: false
+词库: private/bot/napcat
+访问路径: napcat
+发送消息接口: "http://127.0.0.1:3000"
+# 此处填 HTTP 服务器的 Token，不是 HTTP 客户端的；更换登录账号需要进机器人消息端 webUI 重新获取，每个账号对应一个
+密钥: xxx

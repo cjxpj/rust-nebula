@@ -100,8 +100,8 @@ $读文件 %路% {}$
     agent_id:%入.agent_id%
     context_mode:auto
     permission_mode:auto
-    auto_continue:$读配置 private/system/config.yaml AI.自动继续 true$
-    auto_continue_max:$读配置 private/system/config.yaml AI.自动继续次数 8$
+    auto_continue:$读配置 %配置文件% 自动继续 true$
+    auto_continue_max:$读配置 %配置文件% 自动继续次数 8$
     memory:
     reasoning_mode:inherit
     reasoning_effort:

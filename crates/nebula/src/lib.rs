@@ -17,6 +17,7 @@ pub(crate) mod decorator;
 pub mod decimal;
 pub mod diagnostic;
 pub mod error;
+pub mod fix;
 pub mod expr;
 pub mod grammar;
 pub mod ir;

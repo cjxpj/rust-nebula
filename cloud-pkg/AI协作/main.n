@@ -2,11 +2,15 @@ $引入 openai$
 $引入 文档问答$
 $引入 AI面板$
 
+// 初始化：固定本库配置文件路径（模块级，供各子文件读取）。
+[f]初始化
+配置文件:private/system/config/AI.yaml
+
 // 服务器启动：登记 AI 面板事件（配置、会话、聊天、智能体、技能、审批、文件变更等）。
 [广播函数]服务器启动
 $注册事件$
 
-// 是否启用 AI：优先读库配置的 open，未保存过时回退系统配置 AI.启用。
+// 是否启用 AI：优先读库配置的 open，未保存过时回退配置文件 AI.yaml 的 启用。
 [公开函数]启用
 $已开启$
 
@@ -46,13 +50,13 @@ true
 如果尾
 {}
 
-// 是否开启：优先库配置 open，缺失时回退系统配置 AI.启用。
+// 是否开启：优先库配置 open，缺失时回退配置文件 AI.yaml 的 启用。
 [函数]已开启
 文:$库配置$
 如果:$JSON判断 %文%$
     开:$JSON键读 %文% open$
     如果:%开%==
-        开:$读配置 private/system/config.yaml AI.启用 false$
+        开:$读配置 %配置文件% 启用 false$
     如果尾
     如果:%开%!=true
         false
@@ -61,9 +65,9 @@ true
     true
     返回
 如果尾
-$读配置 private/system/config.yaml AI.启用 false$
+$读配置 %配置文件% 启用 false$
 
-// 原始模型列表：优先读库自带的 private/AI/config.json，未保存过时回退系统配置 AI.模型列表。
+// 原始模型列表：优先读库自带的 private/AI/config.json，未保存过时回退配置文件 AI.yaml 的 模型列表。
 [函数]原始模型列表
 文:$库配置$
 列:%文.models%
@@ -71,7 +75,7 @@ $读配置 private/system/config.yaml AI.启用 false$
     %列%
     返回
 如果尾
-$读配置 private/system/config.yaml AI.模型列表 []$
+$读配置 %配置文件% 模型列表 []$
 
 // 模型列表（脱敏：去掉 api_key，只标记 api_key_set）。
 [公开函数]取模型列表
@@ -97,12 +101,12 @@ $读配置 private/system/config.yaml AI.模型列表 []$
 如果尾
 $脱敏 %模%$
 
-// 当前模型编号：优先库配置，未保存过时回退系统配置 AI.当前模型。
+// 当前模型编号：优先库配置，未保存过时回退配置文件 AI.yaml 的 当前模型。
 [函数]当前模型编号
 文:$库配置$
 值:$JSON键读 %文% current_id$
 如果:%值%==
-    值:$读配置 private/system/config.yaml AI.当前模型$
+    值:$读配置 %配置文件% 当前模型$
 如果尾
 %值%
 
@@ -199,16 +203,16 @@ $JSON解析 %原% 0.id$
     出.auto_continue_max:$配置数值 %文.auto_continue_max% 8 0 100$
     出.default_agent_id:%文.default_agent_id%
 否则
-    出.open:$读配置 private/system/config.yaml AI.启用 false$
+    出.open:$读配置 %配置文件% 启用 false$
     出.current_id:$有效当前编号$
-    时:$读配置 private/system/config.yaml AI.超时 120$
+    时:$读配置 %配置文件% 超时 120$
     出.timeout:$配置数值 %时% 120 1 3600$
-    出.inline_complete:$读配置 private/system/config.yaml AI.代码补全 true$
-    出.approval_mode:$读配置 private/system/config.yaml AI.审批模式 auto$
-    出.auto_continue:$读配置 private/system/config.yaml AI.自动继续 true$
-    次:$读配置 private/system/config.yaml AI.自动继续次数 8$
+    出.inline_complete:$读配置 %配置文件% 代码补全 true$
+    出.approval_mode:$读配置 %配置文件% 审批模式 auto$
+    出.auto_continue:$读配置 %配置文件% 自动继续 true$
+    次:$读配置 %配置文件% 自动继续次数 8$
     出.auto_continue_max:$配置数值 %次% 8 0 100$
-    出.default_agent_id:$读配置 private/system/config.yaml AI.默认智能体$
+    出.default_agent_id:$读配置 %配置文件% 默认智能体$
 如果尾
 出.models:$取模型列表$
 出.reasoning:false
@@ -297,12 +301,12 @@ $JSON解析 %原% 0.id$
 如果尾
 %址%
 
-// 请求超时（秒）：库配置优先，缺失回退系统配置 AI.超时。
+// 请求超时（秒）：库配置优先，缺失回退配置文件 AI.yaml 的 超时。
 [函数]当前超时
 文:$库配置$
 值:$JSON键读 %文% timeout$
 如果:%值%==
-    值:$读配置 private/system/config.yaml AI.超时 120$
+    值:$读配置 %配置文件% 超时 120$
 如果尾
 值:$配置数值 %值% 120 1 3600$
 %值%

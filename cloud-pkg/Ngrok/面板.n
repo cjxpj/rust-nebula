@@ -2,9 +2,9 @@ $引入 协议$
 
 // 取配置：返回 Ngrok 配置与实时状态（面板 get_ngrok）。
 [函数]取配置
-开:$读配置 private/system/config.yaml Ngrok.启用 false$
-令:$读配置 private/system/config.yaml Ngrok.密钥$
-域:$读配置 private/system/config.yaml Ngrok.访问链接$
+开:$读配置 %配置文件% 启用 false$
+令:$读配置 %配置文件% 密钥$
+域:$读配置 %配置文件% 访问链接$
 址:$协议地址$
 连:$协议连接中$
 错:$协议最近错误$
@@ -31,8 +31,8 @@ $引入 协议$
         返回
     如果尾
 如果尾
-$写配置 config.yaml Ngrok.启用 %开%$
-$写配置 config.yaml Ngrok.密钥 %令%$
-$写配置 config.yaml Ngrok.访问链接 %域%$
+$写配置 %配置文件% 启用 %开%$
+$写配置 %配置文件% 密钥 %令%$
+$写配置 %配置文件% 访问链接 %域%$
 $协议停止$
 {"status":"ok"}

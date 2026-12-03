@@ -2,7 +2,7 @@
 
 Secluded 机器人接入：WS 长连接收消息 → 执行用户词库 → 回复。
 
-- 版本：0.5.8
+- 版本：0.5.9
 - 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/Secluded机器人`
 
 ## 引入
@@ -11,18 +11,17 @@ Secluded 机器人接入：WS 长连接收消息 → 执行用户词库 → 回�
 $引入 Secluded机器人$
 ```
 
-`[f]初始化` 声明连接状态；`[广播函数]服务器启动` 在 `Secluded.启用` 为 `true` 时建立 WS 连接，并登记面板事件。
+`[f]初始化` 声明连接状态；`[广播函数]服务器启动` 在 `启用` 为 `true` 时建立 WS 连接，并登记面板事件。
 
 ## 配置
 
-`private/system/config.yaml`：
+`private/system/config/Secluded.yaml`：
 
 ```yaml
-Secluded:
-  启用: true
-  词库: private/bot/secluded
-  对接地址: ws://127.0.0.1:24804
-  令牌: 协议令牌
+启用: true
+词库: private/bot/secluded
+对接地址: ws://127.0.0.1:24804
+令牌: 协议令牌
 ```
 
 | 键 | 含义 |

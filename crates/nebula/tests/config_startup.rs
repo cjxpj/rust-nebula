@@ -22,7 +22,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn write_config(dir: &Path, body: &str) {
-    let path = dir.join(config::CONFIG_PATH);
+    let path = dir.join(config::CONFIG_DIR).join("system.yaml");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, body).unwrap();
 }
@@ -43,7 +43,7 @@ fn missing_config_is_skipped() {
     write_schema(&dir, r#"{"server.port":{"类型":"整数"}}"#);
     for strict in [false, true] {
         let check =
-            config::validate_startup_with(&dir, None, strict).expect("缺少 config.yaml 时应跳过");
+            config::validate_startup_with(&dir, None, strict).expect("缺少配置文件时应跳过");
         assert!(check.skipped, "strict={strict}");
         assert!(check.issues.is_empty());
         assert_eq!(check.schema_path, None);

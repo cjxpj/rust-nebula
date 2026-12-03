@@ -264,15 +264,15 @@ impl Server {
                 "source": "nebula",
                 "message": w.text
             });
-            // 文案里带「`原写法` 可直接写 `新写法`」时附上机器可读的修复，供 codeAction 直接套用。
-            if let Some((orig, target)) = rewrite_suggestion(&w.text) {
-                if let Some(idx) = line.find(orig) {
+            // 警告文案里已经给出等价写法时附上机器可读的修复，供 codeAction 直接套用。
+            if let Some(fix) = crate::fix::suggestion(&w) {
+                if let Some(idx) = line.find(&fix.old) {
                     let char_idx = line[..idx].chars().count();
                     let fix_start = utf16_offset(line, char_idx);
                     item["data"] = json!({
                         "fix": {
-                            "range": range(line_no, fix_start, line_no, fix_start + utf16_len(orig)),
-                            "newText": target
+                            "range": range(line_no, fix_start, line_no, fix_start + utf16_len(&fix.old)),
+                            "newText": fix.new
                         }
                     });
                 }
@@ -522,32 +522,50 @@ impl Server {
         let Some((_start, _end, token)) = token_bounds(line, char_idx) else {
             return json!([]);
         };
-        let token_chars: Vec<char> = token.chars().collect();
-        if token_chars.is_empty() {
-            return json!([]);
-        }
+        let uri = params
+            .get("textDocument")
+            .and_then(|v| v.get("uri"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let mut out = Vec::new();
-        for (line_idx, text_line) in doc.text.lines().enumerate() {
-            let chars: Vec<char> = text_line.chars().collect();
-            if chars.len() < token_chars.len() {
-                continue;
-            }
-            for i in 0..=chars.len() - token_chars.len() {
-                if chars[i..i + token_chars.len()] == token_chars[..] {
-                    out.push(json!({
-                        "uri": params
-                            .get("textDocument")
-                            .and_then(|v| v.get("uri"))
-                            .cloned()
-                            .unwrap_or(Value::Null),
-                        "range": range(
-                            line_idx,
-                            utf16_offset(text_line, i),
-                            line_idx,
-                            utf16_offset(text_line, i + token_chars.len())
-                        )
-                    }));
+        let mut seen = HashSet::new();
+        // 当前文档用内存文本，保证未保存的改动也算进来。
+        collect_reference_hits(&mut out, &mut seen, uri, &doc.text, &token);
+        // 工作区其它 .n / .wn 全量扫一遍：Ctrl+点击引用应当跨文件，而不是只看当前页。
+        // 总读取量设上限，避免大工作区把一次引用查询拖成全盘扫描。
+        if let Some(root) = &self.root {
+            let mut files = BTreeSet::new();
+            crate::lsp_index::collect_dic_files(root, &mut files, 0);
+            let mut budget = 16 * 1024 * 1024usize;
+            for path in files {
+                if budget == 0 {
+                    break;
                 }
+                // 仓库根的 dev/、pkg/、dist/ 是运行期副本（已 gitignore），
+                // 源码在 cloud-pkg/ 与 assets/pkg/；扫进去会让同一处调用列三遍。
+                if path
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(|rel| rel.components().next())
+                    .and_then(|c| c.as_os_str().to_str())
+                    .is_some_and(|first| matches!(first, "dev" | "pkg" | "dist"))
+                {
+                    continue;
+                }
+                let file_uri = file_uri(&path);
+                if file_uri == uri {
+                    continue;
+                }
+                let text = if let Some(open) = self.docs.get(&file_uri) {
+                    open.text.clone()
+                } else {
+                    match std::fs::read_to_string(&path) {
+                        Ok(text) if text.len() <= MAX_DIAGNOSTIC_BYTES => text,
+                        _ => continue,
+                    }
+                };
+                budget = budget.saturating_sub(text.len());
+                collect_reference_hits(&mut out, &mut seen, &file_uri, &text, &token);
             }
         }
         json!(out)
@@ -1091,12 +1109,16 @@ fn workspace_root(params: &Value) -> Option<PathBuf> {
         .map(|uri| PathBuf::from(uri_to_path(uri)))
 }
 
-/// 诊断用的程序目录：从文件目录向上找最近的 `pkg/`，返回它的父目录；找不到返回 None。
+/// 诊断用的程序目录：从文件目录向上找最近的库根（`pkg/` / `cloud-pkg/`），返回它的父目录；找不到返回 None。
 fn program_dir_for(path: &str) -> Option<PathBuf> {
     let mut cur = Path::new(path).parent();
     let mut depth = 0;
     while let Some(dir) = cur {
-        if dir.file_name().map(|n| n == crate::layout::PACKAGE_DIR_NAME) == Some(true) {
+        if dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| crate::layout::LIBRARY_DIR_NAMES.contains(&n))
+        {
             return dir
                 .parent()
                 .map(|p| crate::imports::normalize_abs(p));
@@ -1729,6 +1751,48 @@ fn token_bounds(line: &str, char_idx: usize) -> Option<(usize, usize, String)> {
     Some((start, end, token))
 }
 
+/// 在一段文本里找 `token` 的全词出现，追加到引用列表（按 uri + range 去重）。
+/// 与 `token_bounds` 用同一套词字符规则，避免把「取令牌」匹配进「取令牌缓存」。
+fn collect_reference_hits(
+    out: &mut Vec<Value>,
+    seen: &mut HashSet<String>,
+    uri: &str,
+    text: &str,
+    token: &str,
+) {
+    let needle: Vec<char> = token.chars().collect();
+    if needle.is_empty() {
+        return;
+    }
+    for (line_idx, text_line) in text.lines().enumerate() {
+        let chars: Vec<char> = text_line.chars().collect();
+        if chars.len() < needle.len() {
+            continue;
+        }
+        for i in 0..=chars.len() - needle.len() {
+            if i > 0 && is_word_char(chars[i - 1]) {
+                continue;
+            }
+            let end = i + needle.len();
+            if end < chars.len() && is_word_char(chars[end]) {
+                continue;
+            }
+            if chars[i..end] != needle[..] {
+                continue;
+            }
+            let start_u = utf16_offset(text_line, i);
+            let end_u = utf16_offset(text_line, end);
+            if !seen.insert(format!("{uri}:{line_idx}:{start_u}:{end_u}")) {
+                continue;
+            }
+            out.push(json!({
+                "uri": uri,
+                "range": range(line_idx, start_u, line_idx, end_u)
+            }));
+        }
+    }
+}
+
 fn qualified_token(line: &str, start: usize, token: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
     if start == 0 || chars[start - 1] != '.' {
@@ -1744,24 +1808,6 @@ fn qualified_token(line: &str, start: usize, token: &str) -> String {
     } else {
         format!("{class}.{token}")
     }
-}
-
-/// 诊断文案里的「`原写法` 可直接写 `新写法`」→（原写法, 新写法）。
-/// `$JSON设置` / `$JSON设置值`（NEB0093）与 `$计算` 化简（NEB0091）共用这个句式。
-fn rewrite_suggestion(message: &str) -> Option<(&str, &str)> {
-    let rest = message.strip_prefix('`')?;
-    let (orig, tail) = rest.split_once('`')?;
-    let tail = tail
-        .strip_prefix(" 的键是固定名，可直接写 `")
-        .or_else(|| tail.strip_prefix(" 可直接写 `"))?;
-    let (target, _) = tail.split_once('`')?;
-    let orig = orig.trim();
-    let target = target.trim();
-    // `…` 是占位说明（如 NEB0092 的 `@{ … }`），套用会写出残缺代码。
-    if orig.is_empty() || target.is_empty() || orig == target || target.contains('…') {
-        return None;
-    }
-    Some((orig, target))
 }
 
 /// 请求范围（可缺省）是否覆盖诊断所在行。
@@ -1962,5 +2008,60 @@ mod tests {
         assert_eq!(t, "问候");
         assert_eq!(qualified_token("$工具.问候 1$", s, &t), "工具.问候");
         assert_eq!((s, e), (4, 6));
+    }
+
+    #[test]
+    fn references_span_workspace_files_and_respect_word_boundaries() {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula_references_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let sub = dir.join("子库");
+        std::fs::create_dir_all(&sub).unwrap();
+        let a = dir.join("a.n");
+        let b = sub.join("b.n");
+        std::fs::write(&a, "\n[函数]目标\nA\n").unwrap();
+        std::fs::write(&b, "\n$目标$\n$目标缓存$\n").unwrap();
+        let uri_a = file_uri(&a);
+        let mut server = Server::new();
+        server.root = Some(dir.clone());
+        server.handle_json(json!({
+            "method": "textDocument/didOpen",
+            "params": { "textDocument": {
+                "uri": uri_a, "languageId": "nebula", "version": 1,
+                "text": std::fs::read_to_string(&a).unwrap()
+            }}
+        }));
+        let replies = server.handle_json(json!({
+            "id": 7,
+            "method": "textDocument/references",
+            "params": {
+                "textDocument": { "uri": uri_a },
+                "position": { "line": 1, "character": 5 },
+                "context": { "includeDeclaration": true }
+            }
+        }));
+        let hits = replies[0]["result"].as_array().unwrap();
+        let uris: Vec<&str> = hits.iter().map(|h| h["uri"].as_str().unwrap()).collect();
+        assert!(uris.contains(&uri_a.as_str()), "当前文件的定义应命中：{hits:?}");
+        assert!(
+            uris.iter().any(|u| u.ends_with("b.n")),
+            "跨文件的调用应命中：{hits:?}"
+        );
+        assert_eq!(hits.len(), 2, "目标缓存不是同一个词，不能算引用：{hits:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn program_dir_for_recognizes_both_library_roots() {
+        let builtin = program_dir_for("/app/pkg/测试库/main.n").unwrap();
+        assert_eq!(builtin.file_name().and_then(|n| n.to_str()), Some("app"));
+        let cloud = program_dir_for("/repo/cloud-pkg/Ngrok/main.n").unwrap();
+        assert_eq!(cloud.file_name().and_then(|n| n.to_str()), Some("repo"));
+        assert!(program_dir_for("/repo/notes/main.n").is_none());
     }
 }

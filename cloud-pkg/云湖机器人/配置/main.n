@@ -3,13 +3,13 @@
 [公开函数]根
 private/bot/yunhu
 
-// 系统配置文件（沿用 private/system/config.yaml）。
+// 本库配置文件（private/system/config/<库名>.yaml）。
 [公开函数]配置路径
-private/system/config.yaml
+%配置文件%
 
-// 读系统配置项：<节>.<键> [默认值]。
-[公开函数]配置项 节 键 默认值
-$读配置 private/system/config.yaml %节%.%键% %默认值%$
+// 读本库配置项：<键> [默认值]。
+[公开函数]配置项 键 默认值
+$读配置 %配置文件% %键% %默认值%$
 
 // 本库数据路径：<相对路径>。
 [公开函数]数据 相对

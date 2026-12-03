@@ -3,7 +3,7 @@
 
 // 构造：从配置载入账号（缺项为空串）
 [函数:飞书]new
-.APPID:$读配置 private/system/config.yaml 飞书.APPID$
+.APPID:$读配置 %配置文件% APPID$
 
 // 覆盖账号（多账号 / 临时切换）
 [函数:飞书]设置账号 参数1
@@ -13,7 +13,7 @@
 [函数:飞书]取令牌
 号:%自己.APPID%
 如果:%号%==
-    号:$读配置 private/system/config.yaml 飞书.APPID$
+    号:$读配置 %配置文件% APPID$
 如果尾
 令:$状态取 令牌::%号%$
 期:$状态取 令牌期::%号%$
@@ -26,7 +26,7 @@
 如果尾
 如果:%新%==
     体:$JSON设置 {} app_id %号%$
-    体.app_secret:$读配置 private/system/config.yaml 飞书.密钥$
+    体.app_secret:$读配置 %配置文件% 密钥$
     回:$访问POST https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal %体% {"Content-Type":"application/json"}$
     新:%回.tenant_access_token%
     秒:%回.expire%
@@ -98,8 +98,7 @@ $自己.图片投递 %参数1% %参数2% /im/v1/messages?receive_id_type=open_id
 头:{"Authorization":"Bearer %令%"}
 果:$访问上传 https://open.feishu.cn/open-apis/im/v1/images image image %参数1% %头% {"image_type":"message"}$
 键:%果.data%
-像:%键.image_key%
-%像%
+%键.image_key%
 
 // 图片：按消息 ID + 文件键下载**原始字节**。
 [函数:飞书]图片 参数1 参数2

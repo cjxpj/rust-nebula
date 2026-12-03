@@ -4,6 +4,7 @@
 mod dap;
 mod doc;
 mod files;
+mod fix;
 mod fmt;
 mod lint;
 mod repl;
@@ -20,6 +21,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     };
     match cmd.as_str() {
         "fmt" | "format" => fmt::cmd_fmt(&args[1..]),
+        "fix" => fix::cmd_fix(&args[1..]),
         "lint" => lint::cmd_lint(&args[1..]),
         "doc" => doc::cmd_doc(&args[1..]),
         "test" => test::cmd_test(&args[1..]),
@@ -44,6 +46,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
 fn print_help() {
     println!("Nebula 命令行工具");
     println!("用法：nebula fmt [--check] [--web] <文件或目录>...");
+    println!("      nebula fix [--check] [--json] <文件或目录>...");
     println!("      nebula lint [--json] [--deny CODE[,CODE]] [--max-warnings N] [--web] <文件或目录>...");
     println!("      nebula doc [--check] [--json] [路径...]");
     println!("      nebula doc --index [--json] [路径...]");
@@ -57,7 +60,7 @@ fn print_help() {
     println!("      nebula types [--name 名称] '<类型表达式>'");
     println!("      nebula repl [--history <文件>] [--no-history] [--sandbox]");
     println!("      nebula run <文件.n> [触发词]");
-    println!("  --check        只检查，不写回（fmt）；doc 下发现漂移时退出码为 1");
+    println!("  --check        只检查，不写回（fmt / fix / doc）；fix 发现可修正项、doc 发现漂移时退出码为 1");
     println!("  --web          把所有文件按网页词库（.wn）处理");
     println!("  --json         lint/test/doc 输出 JSON");
     println!("  --index        doc：输出函数名到文档文件/标题的映射");

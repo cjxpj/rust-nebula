@@ -79,12 +79,6 @@ pub enum BlockKind {
     TxRollback,
 }
 
-/// 块正文缺失时的中文诊断（`如果` / `匹配` / `循环` / `遍历` / `try` 等；判断块用 `如果尾`、其它块用 `结束`）。
-const BLOCK_BODY_MSG: &str = "Nebula2：块头后面需要正文，并用闭合行收尾（判断块用 `如果尾`，其它块用 `结束`）";
-
-/// `事务:` 块正文缺失时的中文诊断。
-const TX_BODY_MSG: &str = "Nebula2：`事务:` 块需要正文（事务块不能为空），并用 `结束` 闭合";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssignOp {
     Dec,
@@ -2127,8 +2121,6 @@ fn normalize_indent_if_core(
     let mut explicit_loops: Vec<(usize, i64, &'static str)> = Vec::new();
     let mut frames: Vec<(usize, &'static str)> = Vec::new();
     let mut levels: Vec<usize> = Vec::new();
-    let mut expect_indented = false;
-    let mut header_line = 0i64;
     enum LeafMode {
         Text {
             delim: &'static str,
@@ -2252,14 +2244,6 @@ fn normalize_indent_if_core(
         let json_header = indent_json_header(t);
 
         if let Some(&cur) = levels.last() {
-            if expect_indented && indent <= cur {
-                let msg = if frames.last().is_some_and(|(_, c)| *c == TX_CLOSE) {
-                    TX_BODY_MSG
-                } else {
-                    BLOCK_BODY_MSG
-                };
-                issue(header_line, msg);
-            }
             if indent > cur {
                 levels.push(indent);
             } else if indent < cur {
@@ -2275,7 +2259,6 @@ fn normalize_indent_if_core(
         } else {
             levels.push(indent);
         }
-        expect_indented = false;
 
         // 展开阶段已判定为同名赋值（`匹配:值`）：还原成普通赋值行。
         if let Some(rest) = t.strip_prefix(MATCH_ASSIGN_OPEN) {
@@ -2322,26 +2305,16 @@ fn normalize_indent_if_core(
                 &mut frames,
                 indent + 1,
             );
-            let mut closed_try = false;
             if let Some((fd, closer)) = frames.last().copied() {
                 if closer == TRY_CLOSE && fd == indent {
                     frames.pop();
                     out.push(TRY_CLOSE.to_string());
                     nums.push(line_no);
-                    closed_try = true;
                 }
-            }
-            if !closed_try {
-                issue(
-                    line_no,
-                    "Nebula2：finally 必须紧跟在 `try` 块的 `结束` 之后（缩进写法要求与 try 同缩进）",
-                );
             }
             out.push("finally:".to_string());
             nums.push(line_no);
             frames.push((indent, FINALLY_CLOSE));
-            expect_indented = true;
-            header_line = line_no;
             continue;
         }
 
@@ -2358,8 +2331,6 @@ fn normalize_indent_if_core(
             out.push(t.to_string());
             nums.push(line_no);
             frames.push((indent, TX_CLOSE));
-            expect_indented = true;
-            header_line = line_no;
             continue;
         }
 
@@ -2372,20 +2343,12 @@ fn normalize_indent_if_core(
                 &mut frames,
                 indent + 1,
             );
-            let mut closed_tx = false;
             if let Some((fd, closer)) = frames.last().copied() {
                 if closer == TX_CLOSE && fd == indent {
                     frames.pop();
                     out.push(TX_CLOSE.to_string());
                     nums.push(line_no);
-                    closed_tx = true;
                 }
-            }
-            if !closed_tx {
-                issue(
-                    line_no,
-                    "Nebula2：`提交:` / `回滚 变量:` 必须紧跟在同缩进的 `事务:` 块之后",
-                );
             }
             if t == "提交:" {
                 out.push("提交:".to_string());
@@ -2403,8 +2366,6 @@ fn normalize_indent_if_core(
                 nums.push(line_no);
                 frames.push((indent, TX_ROLLBACK_CLOSE));
             }
-            expect_indented = true;
-            header_line = line_no;
             continue;
         }
 
@@ -2453,15 +2414,8 @@ fn normalize_indent_if_core(
                     indent + 1
                 },
             );
-            let indented_if = stack.last().copied().filter(|d| *d == indent);
-            if indented_if.is_none() && explicit_if.is_none() {
-                match stack.last() {
-                    Some(_) => issue(
-                        line_no,
-                        "Nebula2：`否则如果:` / `否则` 必须与其 `如果:` 同缩进",
-                    ),
-                    None => issue(line_no, "Nebula2：`否则如果:` / `否则` 没有匹配的 `如果:`"),
-                }
+            if explicit_if.is_none() && stack.is_empty() {
+                issue(line_no, "Nebula2：`否则如果:` / `否则` 没有匹配的 `如果:`");
             }
             out.push(match (&py_elif, py_else) {
                 (Some(line), _) => line.clone(),
@@ -2469,10 +2423,6 @@ fn normalize_indent_if_core(
                 (None, None) => t.to_string(),
             });
             nums.push(line_no);
-            if explicit_if.is_none() {
-                expect_indented = true;
-                header_line = line_no;
-            }
             continue;
         }
 
@@ -2506,41 +2456,27 @@ fn normalize_indent_if_core(
         nums.push(line_no);
         if is_match {
             frames.push((indent, MATCH_CLOSE));
-            expect_indented = true;
-            header_line = line_no;
         } else if try_key.is_some() {
             frames.push((indent, TRY_CLOSE));
-            expect_indented = true;
-            header_line = line_no;
         } else if let Some((_, closer)) = loop_header {
             if body_is_explicit(lines, i, indent) {
                 // 旧版写法：正文不缩进，靠 `LOOP_CLOSE` / `EACH_CLOSE` 闭合。
                 explicit_loops.push((indent, line_no, closer));
             } else {
                 frames.push((indent, closer));
-                expect_indented = true;
-                header_line = line_no;
             }
         } else if func_header.is_some() {
             frames.push((indent, FUNC_CLOSE));
-            expect_indented = true;
-            header_line = line_no;
         } else if json_header.is_some() {
             frames.push((indent, JSON_CLOSE));
-            expect_indented = true;
-            header_line = line_no;
         } else if tx_head {
             frames.push((indent, TX_CLOSE));
-            expect_indented = true;
-            header_line = line_no;
         } else if is_if {
             if body_is_explicit(lines, i, indent) {
                 // 旧版写法：正文不缩进，靠 `如果尾` 闭合。
                 explicit.push((indent, line_no));
             } else {
                 stack.push(indent);
-                expect_indented = true;
-                header_line = line_no;
             }
         } else {
             // `匹配:` 已判定为普通赋值时不能再按匹配块开启处理。
@@ -2574,15 +2510,6 @@ fn normalize_indent_if_core(
         if t == MATCH_CLOSE {
             match_depth = match_depth.saturating_sub(1);
         }
-    }
-
-    if expect_indented {
-        let msg = if frames.last().is_some_and(|(_, c)| *c == TX_CLOSE) {
-            TX_BODY_MSG
-        } else {
-            BLOCK_BODY_MSG
-        };
-        issue(header_line, msg);
     }
 
     // 未闭合的去缩进文本块（后续会报错）：按已有正文行做一次收尾，避免丢内容。

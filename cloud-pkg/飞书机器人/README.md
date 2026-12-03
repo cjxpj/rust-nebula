@@ -2,7 +2,7 @@
 
 飞书事件订阅接入：回调 → 签名 / 解密校验 → 执行用户词库 → 回复。
 
-- 版本：0.3.7
+- 版本：0.3.8
 - 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/飞书机器人`
 
 ## 引入
@@ -11,21 +11,20 @@
 $引入 飞书机器人$
 ```
 
-`[广播函数]服务器启动 服务器` 直接从参数取 `%服务器%`，按 `飞书.访问路径` 注册 `POST /<访问路径>`，并登记面板事件。
+`[广播函数]服务器启动 服务器` 直接从参数取 `%服务器%`，按 `访问路径` 注册 `POST /<访问路径>`，并登记面板事件。
 
 ## 配置
 
-`private/system/config.yaml`：
+`private/system/config/飞书.yaml`：
 
 ```yaml
-飞书:
-  启用: true
-  词库: private/bot/feishu
-  访问路径: feishu-bot
-  APPID: cli_xxx
-  密钥: xxx
-  加密密钥: ""    # Encrypt Key，留空表示事件未加密
-  验证令牌: ""    # Verification Token，留空不校验
+启用: true
+词库: private/bot/feishu
+访问路径: feishu-bot
+APPID: cli_xxx
+密钥: xxx
+加密密钥: ""    # Encrypt Key，留空表示事件未加密
+验证令牌: ""    # Verification Token，留空不校验
 ```
 
 后台请求地址填 `http(s)://你的域名/<访问路径>`，订阅「接收消息」事件。
@@ -80,9 +79,9 @@ $飞.获取群成员列表 chat_id$
 ## 数据目录
 
 ```text
-private/bot/feishu/         # 用户词库目录
-private/system/config.yaml  # 飞书 节配置
-资源/飞书默认词库.n          # 默认词库模板：启用后、词库 dic 文件夹不存在时自动释放
+private/bot/feishu/                    # 用户词库目录
+private/system/config/飞书.yaml        # 飞书库配置
+资源/飞书默认词库.n                    # 默认词库模板：启用后、词库 dic 文件夹不存在时自动释放
 ```
 
 ## 子包

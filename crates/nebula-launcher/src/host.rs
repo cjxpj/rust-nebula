@@ -200,18 +200,18 @@ mod tests {
         .unwrap();
         std::fs::write(
             pkg.join("演示库").join("main.n"),
-            "\n[f]初始化\n$写文件 %库目录%/lib_init.txt 1$\n配:$读配置 private/system/config.yaml 演示.值 未读到$\n$写文件 %库目录%/config_seen.txt %配%$\n\n[广播函数]服务器启动 服务器\n$写文件 %库目录%/started.txt 1$\n",
+            "\n[f]初始化\n$写文件 %库目录%/lib_init.txt 1$\n配:$读配置 private/system/config/演示.yaml 值 未读到$\n$写文件 %库目录%/config_seen.txt %配%$\n\n[广播函数]服务器启动 服务器\n$写文件 %库目录%/started.txt 1$\n",
         )
         .unwrap();
-        // 工作目录里已有核心 private/system（缺 config.yaml），默认文件只校验、不再补写。
+        // 工作目录里已有核心 private/system（缺各库配置文件），默认文件只校验、不再补写。
         std::fs::create_dir_all(app.join("private/system")).unwrap();
         std::fs::write(app.join("private/system/router.n"), "用户路由\n").unwrap();
         let defaults = pkg.join("初始化/资源/默认");
-        std::fs::create_dir_all(defaults.join("private/system")).unwrap();
+        std::fs::create_dir_all(defaults.join("private/system/config")).unwrap();
         std::fs::create_dir_all(defaults.join("public")).unwrap();
         std::fs::write(
-            defaults.join("private/system/config.yaml"),
-            "演示:\n  值: 工作目录生效\n",
+            defaults.join("private/system/config/演示.yaml"),
+            "值: 工作目录生效\n",
         )
         .unwrap();
         std::fs::write(defaults.join("public/index.wn"), "首页\n").unwrap();
@@ -276,10 +276,10 @@ mod tests {
 
         // 已初始化但缺默认文件：直接报错，不生成、不覆盖。
         let err = crate::defaults::load_defaults().expect_err("缺默认文件应报错");
-        assert!(err.contains("private/system/config.yaml"), "{err}");
+        assert!(err.contains("private/system/config/演示.yaml"), "{err}");
         assert!(err.contains("public/index.wn"), "{err}");
         assert!(
-            !app.join("private/system/config.yaml").exists(),
+            !app.join("private/system/config/演示.yaml").exists(),
             "缺文件不应被生成：{err}"
         );
         assert!(
@@ -294,7 +294,8 @@ mod tests {
 
         // 补全后再次校验：通过且保留用户内容。
         std::fs::create_dir_all(app.join("public")).unwrap();
-        std::fs::write(app.join("private/system/config.yaml"), "用户配置\n").unwrap();
+        std::fs::create_dir_all(app.join("private/system/config")).unwrap();
+        std::fs::write(app.join("private/system/config/演示.yaml"), "值: 用户配置\n").unwrap();
         std::fs::write(app.join("public/index.wn"), "用户首页\n").unwrap();
         let report = crate::defaults::load_defaults().expect("默认文件校验失败");
         assert_eq!(

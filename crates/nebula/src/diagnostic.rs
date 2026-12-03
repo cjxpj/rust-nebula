@@ -273,7 +273,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::LIB_PRIVATE_CONFLICT, severity: Severity::Warning, title: "库私有成员冲突", hint: "重命名其中一个私有成员，或改用公开函数。" },
     CodeInfo { code: code::IMPORT_WARNING, severity: Severity::Warning, title: "引入警告", hint: "检查库依赖与引入链，必要时清理缓存重建。" },
     CodeInfo { code: code::IMPORT_ERROR, severity: Severity::Error, title: "引入错误", hint: "检查被引入词库的语法与依赖。" },
-    CodeInfo { code: code::INDENT_IF_INDENT, severity: Severity::Error, title: "块结构错误", hint: "如果块用 `如果尾` 闭合，其它块用 `结束`；`如果:` / `否则如果:` 的条件末尾不要再加冒号，块体也不能为空。" },
+    CodeInfo { code: code::INDENT_IF_INDENT, severity: Severity::Error, title: "块结构错误", hint: "如果块用 `如果尾` 闭合，其它块用 `结束`；`如果:` / `否则如果:` 的条件末尾不要再加冒号。" },
     CodeInfo { code: code::UNDEFINED_VAR, severity: Severity::Warning, title: "未定义变量", hint: "先赋值再读取，或检查变量名拼写。" },
     CodeInfo { code: code::UNDEFINED_FUNC, severity: Severity::Warning, title: "未知函数", hint: "检查函数名/库是否引入，或用 $列出内置函数$ 查找。" },
     CodeInfo { code: code::INVALID_FUNC_PARAM, severity: Severity::Error, title: "函数参数不合法", hint: "参数用逗号分隔，默认值写成 名=默认值。" },

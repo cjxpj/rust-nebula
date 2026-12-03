@@ -2,6 +2,7 @@ $引入 协议$
 
 // 初始化：Ngrok 库的会话状态（协议实现在 协议/，状态跨文件共享）。
 [f]初始化
+配置文件:private/system/config/Ngrok.yaml
 套接字:
 运行中:false
 公网地址:

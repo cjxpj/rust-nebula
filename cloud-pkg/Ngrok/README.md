@@ -2,7 +2,7 @@
 
 Ngrok 隧道：**完全由词库实现**——`协议/` 用引擎的通用套接字原语（`创建TLS连接` / `创建TCP连接` + 字节操作）实现 muxado 帧、Auth/Bind JSON RPC 与 HTTP 字节转发，不依赖外部 `ngrok` 可执行，也不需要引擎内置 ngrok 代码。
 
-- 版本：0.1.4
+- 版本：0.1.5
 - 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/Ngrok`
 
 ## 引入
@@ -13,7 +13,7 @@ $引入 Ngrok$
 
 ## 配置
 
-配置写在 `private/system/config.yaml` 的 `Ngrok` 段。面板「设置 → 面板配置 → Ngrok」填密钥与绑定域名；本地目标固定为核心服务器。
+配置写在 `private/system/config/Ngrok.yaml`。面板「设置 → 面板配置 → Ngrok」填密钥与绑定域名；本地目标固定为核心服务器。
 
 | 键 | 说明 |
 | --- | --- |
@@ -22,10 +22,9 @@ $引入 Ngrok$
 | `访问链接` | 绑定域名（填你 ngrok 账号下保留的域名；留空使用随机域名） |
 
 ```yaml
-Ngrok:
-  启用: false
-  密钥: ""
-  访问链接: ""
+启用: false
+密钥: ""
+访问链接: ""
 ```
 
 ## 面板事件

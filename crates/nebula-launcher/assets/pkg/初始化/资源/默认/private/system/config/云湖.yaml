@@ -1,0 +1,5 @@
+# 云湖机器人对接。
+启用: false
+词库: private/bot/yunhu/dic.n
+访问路径: yunhu-bot
+密钥: xxx

@@ -2,7 +2,7 @@
 
 QQ 开放平台机器人接入：Webhook 回调（ed25519 验签 / op=13 回执）+ 可选 WS 长连接，收到消息后执行账号词库并回复。
 
-- 版本：0.6.8
+- 版本：0.6.9
 - 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/QQ官方机器人`
 
 ## 引入
@@ -15,7 +15,7 @@ $引入 QQ官方机器人$
 
 ## 配置
 
-账号节名是 `QQ` / `QQ2` / `QQ3` / …（不是 `QQ官方`），位于 `private/system/config.yaml`：
+账号节名是 `QQ` / `QQ2` / `QQ3` / …（不是 `QQ官方`），位于 `private/system/config/QQ.yaml`：
 
 ```yaml
 QQ:
@@ -85,8 +85,8 @@ $机.撤回 消息ID$
 ## 数据目录
 
 ```text
-private/bot/qq/            # 默认账号词库目录
-private/system/config.yaml # QQ / QQ2 / … 账号配置
+private/bot/qq/                     # 默认账号词库目录
+private/system/config/QQ.yaml       # QQ / QQ2 / … 账号配置
 ```
 
 ## 子包

@@ -1,13 +1,13 @@
 $引入 用户端$
 
 [函数]状态
-开:$读配置 private/system/config.yaml 飞书.启用 false$
-路:$读配置 private/system/config.yaml 飞书.访问路径$
-词:$读配置 private/system/config.yaml 飞书.词库$
-号:$读配置 private/system/config.yaml 飞书.APPID$
-密:$读配置 private/system/config.yaml 飞书.密钥$
-加:$读配置 private/system/config.yaml 飞书.加密密钥$
-验:$读配置 private/system/config.yaml 飞书.验证令牌$
+开:$读配置 %配置文件% 启用 false$
+路:$读配置 %配置文件% 访问路径$
+词:$读配置 %配置文件% 词库$
+号:$读配置 %配置文件% APPID$
+密:$读配置 %配置文件% 密钥$
+加:$读配置 %配置文件% 加密密钥$
+验:$读配置 %配置文件% 验证令牌$
 张:false
 如果:%开%==true
     张:true
@@ -66,10 +66,10 @@ $引入 用户端$
 用:%数.user_id%
 词:%数.dic%
 如果:%词%==
-    词:$读配置 private/system/config.yaml 飞书.词库$
+    词:$读配置 %配置文件% 词库$
 如果尾
 如果:%词%==
-    {"status":"error","error":"词库路径不能为空（请传入 dic 或先在配置中设置 飞书.词库）"}
+    {"status":"error","error":"词库路径不能为空（请传入 dic 或先设置 %配置文件% 的 词库）"}
     返回
 如果尾
 如果:%群%==

@@ -21,10 +21,10 @@ $引入 状态$
     号:$连接取 令牌号::%节%$
     密:$连接取 令牌密::%节%$
     如果:%号%==
-        号:$读配置 private/system/config.yaml %节%.APPID$
+        号:$读配置 %配置文件% %节%.APPID$
     如果尾
     如果:%密%==
-        密:$读配置 private/system/config.yaml %节%.密钥$
+        密:$读配置 %配置文件% %节%.密钥$
     如果尾
     体:$JSON设置值 {} appId %号%$
     体.clientSecret::%密%

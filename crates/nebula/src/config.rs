@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 
 use crate::value::Value;
 
-pub const CONFIG_PATH: &str = "private/system/config.yaml";
+pub const CONFIG_DIR: &str = "private/system/config";
 pub const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_SECRET_BYTES: u64 = 1024 * 1024;
 
@@ -691,33 +691,13 @@ fn dump_ini(map: &IniMap) -> String {
 // 路径、写入、secret、schema
 // ---------------------------------------------------------------------------
 
+/// 解析配置文件名：绝对路径原样返回，其余按数据目录解析。
 pub fn resolve_path(file_name: &str) -> String {
     let base = crate::layout::app_dir_path();
-    match file_name {
-        "system" | "system.ini" | "system.yaml" | "system.yml" | "config" | "config.ini"
-        | "config.yaml" | "config.yml" => base.join(CONFIG_PATH).to_string_lossy().into_owned(),
-        _ => {
-            let ext = Path::new(file_name)
-                .extension()
-                .map(|e| format!(".{}", e.to_string_lossy()))
-                .unwrap_or_default();
-            if ext.is_empty() {
-                for e in [".ini", ".yml", ".yaml"] {
-                    let candidate = base.join(format!("{}{}", file_name, e));
-                    if candidate.exists() {
-                        return candidate.to_string_lossy().into_owned();
-                    }
-                }
-                base.join(format!("{}.ini", file_name))
-                    .to_string_lossy()
-                    .into_owned()
-            } else if Path::new(file_name).is_absolute() {
-                file_name.to_string()
-            } else {
-                base.join(file_name).to_string_lossy().into_owned()
-            }
-        }
+    if Path::new(file_name).is_absolute() {
+        return file_name.to_string();
     }
+    base.join(file_name).to_string_lossy().into_owned()
 }
 
 // ---------------------------------------------------------------------------
@@ -987,7 +967,7 @@ pub struct StartupCheck {
     pub schema_path: Option<PathBuf>,
     /// 校验发现的问题；`skipped` 为 true 时为空。
     pub issues: Vec<SchemaIssue>,
-    /// 没有 config.yaml 或没有 schema 文件，未执行校验。
+    /// 没有配置文件或没有 schema 文件，未执行校验。
     pub skipped: bool,
 }
 
@@ -1136,36 +1116,25 @@ pub fn validate(doc: &ConfigDoc, rules: &serde_json::Value) -> Vec<SchemaIssue> 
 }
 
 /// 启动时的只读配置校验（显式传入 schema，便于测试与调用方复用）：
-/// `<dir>/private/system/config.yaml` 对 schema。
+/// `<dir>/private/system/config/` 下每个配置文件分别对 schema 校验。
 ///
 /// `schema_path` 为 `None` 时使用 `<dir>/config.schema.json`；相对路径按 `dir` 解析。
-/// 配置或 schema 不存在时返回 `skipped = true`；schema 过大、不是合法 JSON 或含未知
-/// 规则/类型时返回 `Err`（fail-closed）。发现配置问题时：`strict = false` 只写一条
-/// 启动警告（最多 5 条明细）并返回 `Ok`；`strict = true` 返回以“启动配置校验失败：”
-/// 开头的错误。
+/// 配置目录不存在 / 没有配置文件 / schema 不存在时返回 `skipped = true`；schema 过大、
+/// 不是合法 JSON 或含未知规则/类型时返回 `Err`（fail-closed）。发现配置问题时：
+/// `strict = false` 只写一条启动警告（最多 5 条明细）并返回 `Ok`；`strict = true`
+/// 返回以“启动配置校验失败：”开头的错误。
 pub fn validate_startup_with(
     dir: &Path,
     schema_path: Option<&Path>,
     strict: bool,
 ) -> Result<StartupCheck, String> {
-    let config_path = dir.join(CONFIG_PATH);
-    match fs::metadata(&config_path) {
-        Ok(meta) if meta.is_file() => {}
-        Ok(_) => return Err(format!("配置文件不是普通文件：{}", config_path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(StartupCheck {
-                schema_path: None,
-                issues: Vec::new(),
-                skipped: true,
-            })
-        }
-        Err(e) => {
-            return Err(format!(
-                "读取配置文件失败：{}（{}）",
-                config_path.display(),
-                e
-            ))
-        }
+    let files = config_files(&dir.join(CONFIG_DIR))?;
+    if files.is_empty() {
+        return Ok(StartupCheck {
+            schema_path: None,
+            issues: Vec::new(),
+            skipped: true,
+        });
     }
 
     let schema_path = resolve_startup_schema(dir, schema_path);
@@ -1214,8 +1183,22 @@ pub fn validate_startup_with(
         .map_err(|e| format!("schema 不是合法 JSON：{}（{}）", schema_path.display(), e))?;
     check_schema_rules(&rules)
         .map_err(|e| format!("schema 规则无效：{}（{}）", schema_path.display(), e))?;
-    let doc = ConfigDoc::load(&config_path)?;
-    let issues = validate(&doc, &rules);
+    let multiple = files.len() > 1;
+    let mut issues = Vec::new();
+    for path in &files {
+        let doc = ConfigDoc::load(path)?;
+        let mut found = validate(&doc, &rules);
+        if multiple {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            for issue in &mut found {
+                issue.path = format!("{name}::{}", issue.path);
+            }
+        }
+        issues.extend(found);
+    }
     let check = StartupCheck {
         schema_path: Some(schema_path),
         issues,
@@ -1243,6 +1226,38 @@ pub fn validate_startup_with(
         );
     }
     Ok(check)
+}
+
+/// 配置目录下的配置文件（按名称排序）；目录不存在时返回空列表。
+fn config_files(config_dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let rd = match fs::read_dir(config_dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(format!(
+                "读取配置目录失败：{}（{}）",
+                config_dir.display(),
+                e
+            ))
+        }
+    };
+    let mut files = Vec::new();
+    for entry in rd {
+        let entry = entry.map_err(|e| {
+            format!("读取配置目录失败：{}（{}）", config_dir.display(), e)
+        })?;
+        let path = entry.path();
+        let meta = fs::metadata(&path)
+            .map_err(|e| format!("读取配置文件失败：{}（{}）", path.display(), e))?;
+        let lower = path.to_string_lossy().to_lowercase();
+        if meta.is_file()
+            && (lower.ends_with(".yaml") || lower.ends_with(".yml") || lower.ends_with(".ini"))
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
 }
 
 /// 生产入口：schema 路径与严格模式来自 `settings.rs`，不读取环境变量。

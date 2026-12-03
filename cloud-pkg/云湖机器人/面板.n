@@ -2,10 +2,10 @@ $引入 用户端$
 
 // 面板事件监听词库：`监听: yunhu_status 面板.n 状态;yunhu_sandbox_run 面板.n 沙箱`（游戏引擎式事件订阅：面板发事件，本词库执行对应函数，输出 JSON 即事件结果）。
 [函数]状态
-开:$读配置 private/system/config.yaml 云湖.启用 false$
-词:$读配置 private/system/config.yaml 云湖.词库$
-钥:$读配置 private/system/config.yaml 云湖.密钥$
-路:$读配置 private/system/config.yaml 云湖.访问路径 yunhu-bot$
+开:$读配置 %配置文件% 启用 false$
+词:$读配置 %配置文件% 词库$
+钥:$读配置 %配置文件% 密钥$
+路:$读配置 %配置文件% 访问路径 yunhu-bot$
 张:false
 如果:%开%==true
     张:true
@@ -22,10 +22,10 @@ $引入 用户端$
 文:%数.msg%
 词:%数.dic%
 如果:%词%==
-    词:$读配置 private/system/config.yaml 云湖.词库$
+    词:$读配置 %配置文件% 词库$
 如果尾
 如果:%词%==
-    {"status":"error","error":"词库路径不能为空（请传入 dic 或先在配置中设置 云湖.词库）"}
+    {"status":"error","error":"词库路径不能为空（请传入 dic 或先设置 %配置文件% 的 词库）"}
     返回
 如果尾
 群:%数.group_id%

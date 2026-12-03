@@ -21,11 +21,11 @@ https://api.sgroup.qq.com
 如果:%私%==true
     果:#私聊#%文%
 否则
-    兼:$读配置 private/system/config.yaml %自己.节%.全量艾特兼容 true$
+    兼:$读配置 %配置文件% %自己.节%.全量艾特兼容 true$
     如果:%兼%==true
         果:$自己.去提及 %果%$
     如果尾
-    斜:$读配置 private/system/config.yaml %自己.节%.过滤开头斜杠 true$
+    斜:$读配置 %配置文件% %自己.节%.过滤开头斜杠 true$
     如果:%斜%==true
         果:$自己.去斜杠 %果%$
     否则
@@ -36,7 +36,7 @@ https://api.sgroup.qq.com
 
 // 读本账号配置项：<键> → 值
 [函数:QQ协议]配 参数1
-$读配置 private/system/config.yaml %自己.节%.%参数1%$
+$读配置 %配置文件% %自己.节%.%参数1%$
 
 // 调试开关：本账号 `调试打印`（缺省 false）。只有开启时才输出收帧 / 连接参数这类明细。
 [函数:QQ协议]调试
@@ -173,7 +173,7 @@ $沙箱记录存 %自己.节% []$
 
 [函数]访问路径 参数1
 节:$去除左右 %参数1%$
-路:$读配置 private/system/config.yaml %节%.访问路径$
+路:$读配置 %配置文件% %节%.访问路径$
 如果:%路%==
     路:$小写字母 %节%$
 如果尾
@@ -194,7 +194,7 @@ $沙箱记录存 %自己.节% []$
     路:$截取 %路% 1$
 如果尾
 果:
-表:$配置节 private/system/config.yaml QQ$
+表:$配置节 %配置文件% QQ$
 长:$JSON长度 %表%$
 上:$计算 %长%$
 循环:i=%上%
@@ -536,27 +536,27 @@ $访问POST %自己.基址%%根%/messages %体% %头%$
 // 启动本账号 WS 长连接：会话词库用库内静态文件 `协议/会话.n`，账号节经 `$WS连接` 的注入变量传给回调（`%节%`），不再为每个账号生成词库。
 [函数:QQ协议]启动WS 节
 .节:%节%
-开:$读配置 private/system/config.yaml %节%.启用 false$
+开:$读配置 %配置文件% %节%.启用 false$
 如果:%开%!=true
     返回
 如果尾
-用:$读配置 private/system/config.yaml %节%.WebSocket false$
+用:$读配置 %配置文件% %节%.WebSocket false$
 如果:%用%!=true
     返回
 如果尾
-路:$读配置 private/system/config.yaml %节%.WS词库 %库目录%/协议/会话.n$
-拍:$读配置 private/system/config.yaml %节%.WS心跳 15000$
-原:$读配置 private/system/config.yaml %节%.调试打印 false$
+路:$读配置 %配置文件% %节%.WS词库 %库目录%/协议/会话.n$
+拍:$读配置 %配置文件% %节%.WS心跳 15000$
+原:$读配置 %配置文件% %节%.调试打印 false$
 调:false
 如果:%原%==true
     调:true
 如果尾
 $连接存 调试::%节% %调%$
-码:$读配置 private/system/config.yaml %节%.监听码 0$
+码:$读配置 %配置文件% %节%.监听码 0$
 $连接存 监听码::%节% %码%$
-号:$读配置 private/system/config.yaml %节%.APPID$
-密:$读配置 private/system/config.yaml %节%.密钥$
-器文:$读配置 private/system/config.yaml %节%.Robot$
+号:$读配置 %配置文件% %节%.APPID$
+密:$读配置 %配置文件% %节%.密钥$
+器文:$读配置 %配置文件% %节%.Robot$
 $连接存 机器人::%节% %器文%$
 $连接存 令牌号::%节% %号%$
 $连接存 令牌密::%节% %密%$
@@ -1174,8 +1174,8 @@ $自己.记事件$
         频:
         私:
         信:%参数1.d.content%
-        兼:$读配置 private/system/config.yaml %自己.节%.全量艾特兼容 true$
-        斜:$读配置 private/system/config.yaml %自己.节%.过滤开头斜杠 true$
+        兼:$读配置 %配置文件% %自己.节%.全量艾特兼容 true$
+        斜:$读配置 %配置文件% %自己.节%.过滤开头斜杠 true$
         如果:%类%==GROUP_AT_MESSAGE_CREATE
             场:group
             号:%参数1.d.group_openid%

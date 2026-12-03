@@ -16,6 +16,7 @@
     "onDebugDynamicConfigurations:nebula",
     "onCommand:nebula.restartServer",
     "onCommand:nebula.formatDocument",
+    "onCommand:nebula.fixDocument",
     "onCommand:nebula.lintDocument",
     "onCommand:nebula.checkDocument",
     "onCommand:nebula.debugCurrentDic",
@@ -163,6 +164,11 @@
           "default": [],
           "description": "要忽略的诊断码，例如 NEB0019。也可在问题面板用快速修复逐个加入。"
         },
+        "nebula.diagnostics.autoFix": {
+          "type": "boolean",
+          "default": false,
+          "description": "预编译检测出现可自动修正的警告时，直接套用引擎给出的等价写法（只改能确定等价的警告）。也可对单条警告使用「Nebula：自动修正文本」快速修复。"
+        },
         "nebula.debug.trigger": {
           "type": "string",
           "default": "main",
@@ -200,6 +206,7 @@
     "commands": [
       { "command": "nebula.restartServer", "title": "Nebula: 重启语言服务器" },
       { "command": "nebula.formatDocument", "title": "Nebula: 格式化当前词库" },
+      { "command": "nebula.fixDocument", "title": "Nebula: 自动修正当前词库（可确定的警告）" },
       { "command": "nebula.lintDocument", "title": "Nebula: 检查当前词库（lint 规则 + 编译错误）" },
       { "command": "nebula.checkDocument", "title": "Nebula: 预编译检测当前词库（编译错误）" },
       { "command": "nebula.debugCurrentDic", "title": "Nebula: 调试当前词库（断点）", "icon": "$(debug-alt)" },
@@ -226,6 +233,7 @@
       ],
       "commandPalette": [
         { "command": "nebula.formatDocument", "when": "editorLangId == 'nebula' || editorLangId == 'nebula-web'" },
+        { "command": "nebula.fixDocument", "when": "editorLangId == 'nebula' || editorLangId == 'nebula-web'" },
         { "command": "nebula.lintDocument", "when": "editorLangId == 'nebula' || editorLangId == 'nebula-web'" },
         { "command": "nebula.checkDocument", "when": "editorLangId == 'nebula' || editorLangId == 'nebula-web'" },
         { "command": "nebula.debugCurrentDic", "when": "editorLangId == 'nebula'" },

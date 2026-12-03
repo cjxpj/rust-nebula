@@ -1828,7 +1828,7 @@ fn match_target_enum(
     var_enum.get(root).cloned()
 }
 
-/// Nebula2归一化，并把缩进诊断并入编译告警。
+/// Nebula2归一化，并把块结构诊断并入编译告警。
 fn normalize_indent_body(
     text: &[String],
     line_nums: &[i64],
@@ -1852,7 +1852,7 @@ fn normalize_indent_body(
         let extra = merged.len() - MAX_INDENT_ISSUES;
         let last_line = merged.last().map(|(l, _)| *l).unwrap_or(fallback_line);
         merged.truncate(MAX_INDENT_ISSUES);
-        merged.push((last_line, format!("另有 {extra} 处缩进问题未逐条列出")));
+        merged.push((last_line, format!("另有 {extra} 处块结构问题未逐条列出")));
     }
     for (line, text) in merged {
         warnings.push(BuildWarning::new(
@@ -2325,17 +2325,9 @@ fn var_refs(line: &str) -> Vec<(usize, String)> {
 
 /// 是否为全局库目录（<程序目录>/pkg/<库名>/...）内的词库：库依赖宿主 / 引擎注入的变量较多， 未定义变量检查只在普通词库启用，避免大量误报。
 fn is_library_path(path: &str) -> bool {
-    let p = path.replace('\\', "/");
-    let segs: Vec<&str> = p
-        .split('/')
-        .filter(|s| !s.is_empty() && *s != ".")
-        .collect();
-    if let Some(pos) = segs.iter().position(|s| *s == "pkg") {
-        if segs.len() > pos + 2 {
-            return true;
-        }
-    }
-    crate::imports::lib_owner_from_path(path).is_some()
+    // 库根目录名统一由 layout 维护（内置 pkg + 可选库 cloud-pkg），
+    // 另外兼容按程序目录解析出的库属主。
+    crate::layout::is_library_path(path) || crate::imports::lib_owner_from_path(path).is_some()
 }
 
 /// 未写值的 `$引入 目标$` 的自动模块名：取目标末段并去掉 `.n`。
@@ -6064,6 +6056,72 @@ $set:{"年龄":19}
             .collect();
         assert_eq!(hits.len(), 1, "只应报告普通词条里的 死变量：{:?}", hits);
         assert!(hits[0].text.contains("死变量"), "{}", hits[0].text);
+    }
+
+    /// 可选库源码放在仓库根 cloud-pkg/<库名>/，与内置 pkg/<库名>/ 一样按库内文件检查。
+    #[test]
+    fn library_checks_apply_to_cloud_pkg_sources() {
+        assert!(super::is_library_path("pkg/测试库/main.n"));
+        assert!(super::is_library_path("E:/repo/cloud-pkg/Ngrok/main.n"));
+        assert!(super::is_library_path("/e:/repo/cloud-pkg/QQ官方机器人/协议/main.n"));
+        assert!(super::is_library_path("cloud-pkg/云湖机器人/子目录/main.n"));
+        assert!(!super::is_library_path("E:/repo/cloud-pkg/main.n"));
+        assert!(!super::is_library_path("E:/repo/notes/main.n"));
+
+        let lines: Vec<String> = ["[f]入口", "未定义:%外部变量%", "只赋不读:1"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        crate::init();
+        let w = build_dic("E:/repo/cloud-pkg/测试库/子文件/main.n", &lines).warnings;
+        assert!(!has_code(&w, crate::diagnostic::code::UNDEFINED_VAR), "{:?}", w);
+        assert!(!has_code(&w, crate::diagnostic::code::UNUSED_VAR), "{:?}", w);
+    }
+
+    /// 迁移到 cloud-pkg 的库不得再报跨文件变量误判（真实文件回归）。
+    #[test]
+    fn cloud_pkg_real_sources_have_no_cross_file_false_positives() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cloud-pkg");
+        for rel in [
+            "Ngrok/main.n",
+            "云湖机器人/面板.n",
+            "QQ官方机器人/令牌/main.n",
+            "QQ官方机器人/协议/main.n",
+            "QQ官方机器人/用户端/main.n",
+        ] {
+            let path = root.join(rel);
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            crate::init();
+            let warnings = crate::runner::check_dic(&path.to_string_lossy(), &text).unwrap();
+            let false_positives: Vec<&BuildWarning> = warnings
+                .iter()
+                .filter(|w| {
+                    w.code == crate::diagnostic::code::UNDEFINED_VAR
+                        || w.code == crate::diagnostic::code::UNUSED_VAR
+                })
+                .collect();
+            assert!(false_positives.is_empty(), "{rel}: {false_positives:?}");
+        }
+    }
+
+    /// 上传图片的 image_key 直接作为输出行，不再经过 `像` 中转。
+    #[test]
+    fn feishu_upload_image_has_no_temp_output_var() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../cloud-pkg/飞书机器人/用户端/main.n");
+        let text = std::fs::read_to_string(&path).unwrap();
+        crate::init();
+        let warnings = crate::runner::check_dic(&path.to_string_lossy(), &text).unwrap();
+        let hits: Vec<&BuildWarning> = warnings
+            .iter()
+            .filter(|w| {
+                w.code == crate::diagnostic::code::REDUNDANT_ASSIGN_OUTPUT
+                    && w.text.contains("%像%")
+            })
+            .collect();
+        assert!(hits.is_empty(), "{hits:?}");
     }
 
     /// `$计算` / `$JSON追加` 可用复合赋值简写；右值不是简单值时不提示。

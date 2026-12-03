@@ -2,7 +2,7 @@
 
 管理面板：提供 `/nebula` 控制面板页面、前端静态资源、面板 WebSocket 与文档接口，并让其他库登记导航菜单与事件。
 
-- 版本：1.4.8
+- 版本：1.5.2
 - 地址：`github.com/cjxpj/rust-nebula/管理面板`
 
 ## 引入
@@ -175,7 +175,7 @@ npm run build:panel
 
 ```text
 private/面板/               # 面板自身数据根
-private/system/config.yaml  # 系统配置
+private/system/config/      # 各库配置文件（<库名>.yaml）
 pkg/管理面板/文档/           # 面板公共文档根
 pkg/<库名>/文档库/            # 各库自带文档（库管理「查看文档」按库现读，一篇一个 .md）
 pkg/管理面板/public/         # 前端构建产物（/nebula 直接读取）

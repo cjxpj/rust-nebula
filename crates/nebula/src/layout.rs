@@ -64,6 +64,28 @@ pub const LIB_DIR_NAME: &str = "lib";
 
 pub const PACKAGE_DIR_NAME: &str = "pkg";
 
+/// 可选库源码目录名：仓库根下随源码分发，不进发布包。
+pub const CLOUD_PACKAGE_DIR_NAME: &str = "cloud-pkg";
+
+/// 静态检查认定的库根目录名：内置库 + 可选库源码。
+/// 新增库源码目录时只改这里，parser / LSP 共同消费。
+pub const LIBRARY_DIR_NAMES: &[&str] = &[PACKAGE_DIR_NAME, CLOUD_PACKAGE_DIR_NAME];
+
+/// 路径是否指向库内文件（`<库根>/<库名>/...`）。
+/// 只按路径段判断，不依赖进程内布局：静态检查据此跳过跨文件模块变量的误报。
+pub fn is_library_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    let segs: Vec<&str> = normalized
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    LIBRARY_DIR_NAMES.iter().any(|name| {
+        segs.iter()
+            .position(|s| s == name)
+            .is_some_and(|pos| segs.len() > pos + 2)
+    })
+}
+
 pub const EXT_DIR_NAME: &str = "扩展";
 
 pub const PKG_MANIFEST_FILE: &str = "nebula.ini";
@@ -328,5 +350,21 @@ pub fn private_root_rel(dic_path: &str) -> String {
     match account_rel_of(dic_path) {
         Some(rel) => format!("{}/{}", rel, name),
         None => name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_paths_cover_both_source_layouts() {
+        assert!(is_library_path("pkg/测试库/main.n"));
+        assert!(is_library_path("E:/app/pkg/测试库/子包/main.n"));
+        assert!(is_library_path("/e:/repo/cloud-pkg/Ngrok/main.n"));
+        assert!(is_library_path("cloud-pkg/云湖机器人/面板.n"));
+        assert!(!is_library_path("E:/repo/cloud-pkg/main.n"));
+        assert!(!is_library_path("E:/repo/notes/main.n"));
+        assert!(LIBRARY_DIR_NAMES.contains(&CLOUD_PACKAGE_DIR_NAME));
     }
 }

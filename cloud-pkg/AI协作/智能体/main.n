@@ -36,7 +36,7 @@ $读文件 private/AI/agents.json []$
         结束
     如果尾
 如果尾
-默:$读配置 private/system/config.yaml AI.默认智能体$
+默:$读配置 %配置文件% 默认智能体$
 有默:false
 数:$JSON长度 %出%$
 如果:%数%>0

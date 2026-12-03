@@ -57,7 +57,7 @@ lf:$自己.换行$
 // 读本账号配置项：<键> → 值
 [函数:QQ官方]配 参数1
 节:$自己.节号$
-$读配置 private/system/config.yaml %节%.%参数1%$
+$读配置 %配置文件% %节%.%参数1%$
 
 // 按 AppID 找账号节（配置里动态枚举：QQ / QQ2 / QQ3 / QQ4 …）
 [函数:QQ官方]按号找节 参数1
@@ -65,12 +65,12 @@ $读配置 private/system/config.yaml %节%.%参数1%$
 如果:%参数1%==
     返回
 如果尾
-节表:$配置节 private/system/config.yaml QQ$
+节表:$配置节 %配置文件% QQ$
 长:$JSON长度 %节表%$
 上:$计算 %长%$
 循环:i=%上%
     节:$JSON解析 %节表% %i%$
-    号:$读配置 private/system/config.yaml %节%.APPID$
+    号:$读配置 %配置文件% %节%.APPID$
     如果:%号%==%参数1%
         果:%节%
     如果尾
@@ -176,16 +176,16 @@ $事件ID取 %节%$
 // 账号列表（已启用账号，按配置节顺序：QQ / QQ2 / QQ3 / QQ4 …）
 [函数:QQ官方]账号列表
 果:[]
-节表:$配置节 private/system/config.yaml QQ$
+节表:$配置节 %配置文件% QQ$
 长:$JSON长度 %节表%$
 上:$计算 %长%$
 循环:i=%上%
     节:$JSON解析 %节表% %i%$
-    开:$读配置 private/system/config.yaml %节%.启用 false$
+    开:$读配置 %配置文件% %节%.启用 false$
     如果:%开%==true
-        号:$读配置 private/system/config.yaml %节%.APPID$
-        路:$读配置 private/system/config.yaml %节%.访问路径$
-        注:$读配置 private/system/config.yaml %节%.备注$
+        号:$读配置 %配置文件% %节%.APPID$
+        路:$读配置 %配置文件% %节%.访问路径$
+        注:$读配置 %配置文件% %节%.备注$
         元:@{
             name::%节%
             appid::%号%
@@ -200,13 +200,13 @@ $事件ID取 %节%$
 // 按 AppID 判断账号是否启用（读配置各账号节的 启用）
 [函数:QQ官方]已启用 参数1
 果:false
-节表:$配置节 private/system/config.yaml QQ$
+节表:$配置节 %配置文件% QQ$
 长:$JSON长度 %节表%$
 上:$计算 %长%$
 循环:i=%上%
     节:$JSON解析 %节表% %i%$
-    开:$读配置 private/system/config.yaml %节%.启用 false$
-    号:$读配置 private/system/config.yaml %节%.APPID$
+    开:$读配置 %配置文件% %节%.启用 false$
+    号:$读配置 %配置文件% %节%.APPID$
     如果:%开%==true
         如果:%号%==%参数1%
             果:true

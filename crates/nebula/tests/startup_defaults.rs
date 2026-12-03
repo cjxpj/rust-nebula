@@ -7,7 +7,9 @@ fn default_template_is_complete() {
     let tpl = repo.join("pkg/初始化/资源/默认");
 
     for rel in [
-        "private/system/config.yaml",
+        "private/system/config/system.yaml",
+        "private/system/config/管理面板.yaml",
+        "private/system/config/飞书.yaml",
         "private/websocket/app.n",
         "private/websocket/server.n",
         "public/404.wn",
@@ -17,6 +19,11 @@ fn default_template_is_complete() {
     ] {
         assert!(tpl.join(rel).is_file(), "默认模板缺少：{rel}");
     }
+
+    assert!(
+        !tpl.join("private/system/config.yaml").exists(),
+        "系统配置已拆到 private/system/config/ 文件夹"
+    );
 
     // 网站路由已内置到 start/main.n 的 [函数]路由处理，模板不再包含 router.n。
 

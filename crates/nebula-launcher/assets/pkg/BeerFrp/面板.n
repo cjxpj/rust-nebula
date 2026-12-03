@@ -3,8 +3,8 @@ $引入 隧道$
 // 状态：返回配置与运行期状态（面板 frp_status）。
 [函数]状态
 空:
-开:$读配置 private/system/config.yaml BeerFrp.启用 false$
-键:$读配置 private/system/config.yaml BeerFrp.密钥$
+开:$读配置 %配置文件% 启用 false$
+键:$读配置 %配置文件% 密钥$
 连文:$临时读 BeerFrp/连接 %空%$
 连:false
 如果:%连文%==true
@@ -21,8 +21,8 @@ $引入 隧道$
 如果:%开%==
     开:false
 如果尾
-$写配置 config.yaml BeerFrp.启用 %开%$
-$写配置 config.yaml BeerFrp.密钥 %令%$
+$写配置 %配置文件% 启用 %开%$
+$写配置 %配置文件% 密钥 %令%$
 如果:%开%==true
     $隧道.隧道重连$
 否则

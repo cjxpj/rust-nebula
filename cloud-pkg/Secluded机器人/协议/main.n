@@ -15,21 +15,21 @@ problems:[]
 
 // 用户词库目录（相对数据目录）。
 [函数]词库目录
-$读配置 private/system/config.yaml Secluded.词库 private/bot/secluded$
+$读配置 %配置文件% 词库 private/bot/secluded$
 
 // 对接地址（ws:// 或 wss://）。
 [函数]对接地址
-$读配置 private/system/config.yaml Secluded.对接地址$
+$读配置 %配置文件% 对接地址$
 
 // 对接令牌（协议令牌，不是前端登录令牌）。
 [函数]对接令牌
-$读配置 private/system/config.yaml Secluded.令牌$
+$读配置 %配置文件% 令牌$
 
 // 调试打印开关。
 [函数]调试开
-$读配置 private/system/config.yaml Secluded.调试打印 false$
+$读配置 %配置文件% 调试打印 false$
 
-// 明细日志：受 Secluded.调试打印 控制。
+// 明细日志：受配置文件中的 `调试打印` 控制。
 [函数]调试日志 参数1 参数2 参数3 参数4 参数5 参数6
 开:$调试开$
 如果:%开%!=true
@@ -631,7 +631,7 @@ $发体 %体%$
 
 // 启动 WS（按配置：启用且配了对接地址时连接；自动重连 + 30s 心跳）。
 [函数]启动WS
-开:$读配置 private/system/config.yaml Secluded.启用 false$
+开:$读配置 %配置文件% 启用 false$
 如果:%开%!=true
     返回
 如果尾
@@ -689,7 +689,7 @@ $跑词库 断开连接 - 内部 [] []$
 // 面板 secluded_status：配置与运行期状态 JSON。
 [函数]状态JSON
 张:false
-开:$读配置 private/system/config.yaml Secluded.启用 false$
+开:$读配置 %配置文件% 启用 false$
 如果:%开%==true
     张:true
 如果尾

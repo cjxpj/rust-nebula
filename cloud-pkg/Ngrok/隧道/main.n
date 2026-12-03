@@ -16,8 +16,8 @@
 
 // 启动：按配置用引擎内置 Ngrok 类建立隧道（域名 + 密钥），本地目标固定为核心服务器。
 [公开函数]启动
-令:$读配置 private/system/config.yaml Ngrok.密钥$
-域:$读配置 private/system/config.yaml Ngrok.访问链接$
+令:$读配置 %配置文件% 密钥$
+域:$读配置 %配置文件% 访问链接$
 N:new $Ngrok$
 $N.设置密钥 %令%$
 $N.设置域名 %域%$

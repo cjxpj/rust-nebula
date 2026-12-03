@@ -631,6 +631,20 @@ fn diagnostics_carry_quick_fix_for_json_shortcut() {
     assert_eq!(diag["data"]["fix"]["range"]["start"]["line"], 3);
 }
 
+/// 循环起点 0 这类文案里带等价写法的警告也应带修复数据。
+#[test]
+fn diagnostics_carry_quick_fix_for_loop_zero_start() {
+    let mut server = nebula::lsp::Server::new();
+    let note = open(&mut server, "\n[f]m\n循环:i=0~3\n结束\n");
+    let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
+    let diag = diagnostics
+        .iter()
+        .find(|d| d["code"] == json!("NEB0096"))
+        .unwrap_or_else(|| panic!("应有 NEB0096：{diagnostics:?}"));
+    assert_eq!(diag["data"]["fix"]["newText"], json!("循环:i=3"));
+    assert_eq!(diag["data"]["fix"]["range"]["start"]["line"], 2);
+}
+
 /// `textDocument/codeAction` 把带修复数据的诊断变成可直接套用的快捷修复。
 #[test]
 fn code_action_offers_quick_fix_for_json_shortcut() {

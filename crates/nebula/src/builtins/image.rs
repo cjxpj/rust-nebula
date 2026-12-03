@@ -329,27 +329,33 @@ fn draw_thick_line(
         draw_line_bresenham(img, x1, y1, x2, y2, c);
         return;
     }
-    let dx = (x2 - x1) as f64;
-    let dy = (y2 - y1) as f64;
-    let len = (dx * dx + dy * dy).sqrt();
-    if len == 0.0 {
-        let half = thickness / 2;
-        for tx in -half..=half {
-            for ty in -half..=half {
-                set_px(img, x1 + tx, y1 + ty, c);
-            }
-        }
+    // 按到线段的距离填充，保证斜线各像素连续、不出现平行细线之间的空隙。
+    let radius = thickness as f64 / 2.0;
+    let (dx, dy) = ((x2 - x1) as f64, (y2 - y1) as f64);
+    let len2 = dx * dx + dy * dy;
+    let pad = radius.ceil() as i64;
+    let min_x = (x1.min(x2) - pad).max(0);
+    let max_x = (x1.max(x2) + pad).min(img.width() as i64 - 1);
+    let min_y = (y1.min(y2) - pad).max(0);
+    let max_y = (y1.max(y2) + pad).min(img.height() as i64 - 1);
+    if min_x > max_x || min_y > max_y {
         return;
     }
-    let px = -dy / len;
-    let py = dx / len;
-    let half = thickness as f64 / 2.0;
-    let mut t = -half;
-    while t <= half {
-        let ox = (px * t).round() as i64;
-        let oy = (py * t).round() as i64;
-        draw_line_bresenham(img, x1 + ox, y1 + oy, x2 + ox, y2 + oy, c);
-        t += 0.5;
+    let r2 = radius * radius;
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            // 投影到线段上取最近点（0~1 之间），两端形成圆头。
+            let t = if len2 == 0.0 {
+                0.0
+            } else {
+                (((x - x1) as f64 * dx + (y - y1) as f64 * dy) / len2).clamp(0.0, 1.0)
+            };
+            let ex = x as f64 - (x1 as f64 + t * dx);
+            let ey = y as f64 - (y1 as f64 + t * dy);
+            if ex * ex + ey * ey <= r2 {
+                set_px(img, x, y, c);
+            }
+        }
     }
 }
 

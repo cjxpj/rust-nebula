@@ -542,11 +542,33 @@ async function runCheck(document) {
     vscode.window.showInformationMessage(
       `Nebula 预编译检测：${descriptors.length} 条（${errors} 个错误）${stderr.trim() ? `；${stderr.trim().slice(0, 120)}` : ''}`
     );
+    // 可选：警告出现时直接套用引擎给出的等价写法，不为每条警告单独思考。
+    if (cfg().get('diagnostics.autoFix', false) && descriptors.some((d) => d.severity === 2)) {
+      const editor = vscode.window.visibleTextEditors.find((e) => e.document === document);
+      if (editor) {
+        const fixed = await fixWithCommand(document);
+        if (await applyFixResult(editor, fixed)) {
+          vscode.window.showInformationMessage(`Nebula 预编译：已自动修正 ${fixed.count} 处警告`);
+        }
+      }
+    }
   } catch (error) {
     vscode.window.showErrorMessage(`Nebula 预编译检测失败：${error.message}（请检查 nebula.cliPath）`);
   } finally {
     cleanupTemporary(target);
   }
+}
+
+/** 把自动修正结果写回编辑器；没有修正时返回 false。 */
+async function applyFixResult(editor, result) {
+  if (!result.edits.length) {
+    return false;
+  }
+  return editor.edit((builder) => {
+    for (const edit of result.edits) {
+      builder.replace(edit.range, edit.newText);
+    }
+  });
 }
 
 function fullRange(document) {
@@ -562,6 +584,28 @@ async function formatWithCommand(document) {
       return [];
     }
     return [vscode.TextEdit.replace(fullRange(document), formatted)];
+  } finally {
+    cleanupTemporary(target);
+  }
+}
+
+/** 调用 `nebula fix` 套用预编译警告里能确定的文本修正；返回全量替换编辑与修正条数。 */
+async function fixWithCommand(document) {
+  const target = tempTargetFor(document);
+  try {
+    const { stdout } = await execFile(findCli(), ['fix', '--json', target.file], { allowedCodes: [0] });
+    const fixed = fs.readFileSync(target.file, 'utf8');
+    if (fixed === document.getText()) {
+      return { edits: [], count: 0 };
+    }
+    let count = 0;
+    try {
+      const items = JSON.parse(String(stdout || '[]'));
+      count = Array.isArray(items) ? items.length : 0;
+    } catch (_) {
+      // 条数只用于提示，解析失败不影响套用修正。
+    }
+    return { edits: [vscode.TextEdit.replace(fullRange(document), fixed)], count };
   } finally {
     cleanupTemporary(target);
   }
@@ -865,6 +909,16 @@ function registerProviders(context) {
             continue;
           }
           const code = codeOf(diagnostic);
+          // 预编译警告：提供整文件的自动修正，省去逐条判断。
+          if (diagnostic.severity === vscode.DiagnosticSeverity.Warning) {
+            const action = new vscode.CodeAction(
+              'Nebula：自动修正文本',
+              vscode.CodeActionKind.QuickFix
+            );
+            action.command = { command: 'nebula.fixDocument', title: '自动修正文本' };
+            action.diagnostics = [diagnostic];
+            actions.push(action);
+          }
           if (diag.FORMAT_CODES.has(code)) {
             const action = new vscode.CodeAction('Nebula：格式化当前词库', vscode.CodeActionKind.QuickFix);
             action.command = { command: 'nebula.formatDocument', title: '格式化当前词库' };
@@ -911,6 +965,24 @@ function registerCommands(context) {
       }
     },
     'nebula.formatDocument': () => vscode.commands.executeCommand('editor.action.formatDocument'),
+    'nebula.fixDocument': async () => {
+      const editor = vscode.window.activeTextEditor;
+      const document = editor && editor.document;
+      if (!isNebula(document)) {
+        vscode.window.showWarningMessage('请先打开一个 .n / .wn 词库文件');
+        return;
+      }
+      try {
+        const result = await fixWithCommand(document);
+        if (!(await applyFixResult(editor, result))) {
+          vscode.window.showInformationMessage('Nebula 自动修正：没有可修正的警告');
+          return;
+        }
+        vscode.window.showInformationMessage(`Nebula 自动修正：${result.count} 处`);
+      } catch (error) {
+        vscode.window.showErrorMessage(`Nebula 自动修正失败：${error.message}（请检查 nebula.cliPath）`);
+      }
+    },
     'nebula.lintDocument': async () => {
       const document = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document;
       if (!isNebula(document)) {

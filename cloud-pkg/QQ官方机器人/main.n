@@ -5,7 +5,8 @@ $引入 配置$
 // 初始化：声明库模块状态并按账号读取配置。
 [f]初始化
 状态表:{}
-qq节表:$配置节 private/system/config.yaml QQ$
+配置文件:private/system/config/QQ.yaml
+qq节表:$配置节 %配置文件% QQ$
 qq节数:$JSON长度 %qq节表%$
 qq上:$计算 %qq节数%$
 qq当前词库:
@@ -28,8 +29,8 @@ $系统变量 面板菜单项 %列%$
 结束
 循环:qqi=%qq上%
     qq节:$JSON解析 %qq节表% %qqi%$
-    qq开:$读配置 private/system/config.yaml %qq节%.启用 false$
-    qq目:$读配置 private/system/config.yaml %qq节%.词库$
+    qq开:$读配置 %配置文件% %qq节%.启用 false$
+    qq目:$读配置 %配置文件% %qq节%.词库$
     如果:%qq开%==true
         如果:%qq目%!=
             qq根有:$存在文件夹 %qq目%$
@@ -68,7 +69,7 @@ qq事:new $事件$
 
 [函数]重载
 机:new $机器人$
-节表:$配置节 private/system/config.yaml QQ$
+节表:$配置节 %配置文件% QQ$
 长:$JSON长度 %节表%$
 上:$计算 %长%$
 循环:i=%上%
@@ -85,7 +86,7 @@ qq事:new $事件$
 结束
 
 [函数]停止
-节表:$配置节 private/system/config.yaml QQ$
+节表:$配置节 %配置文件% QQ$
 长:$JSON长度 %节表%$
 上:$计算 %长%$
 循环:i=%上%

@@ -3,15 +3,15 @@ $引入 配置$
 [函数]处理
 原:%请求体%
 头:%请求头%
-启:$读配置 private/system/config.yaml 飞书.启用 false$
+启:$读配置 %配置文件% 启用 false$
 如果:%启%!=true
     $调试日志 回调被拒：未启用$
     忽:$响应状态 403$
     {"status":"error","error":"disabled"}
     返回
 如果尾
-密:$读配置 private/system/config.yaml 飞书.加密密钥$
-令2:$读配置 private/system/config.yaml 飞书.验证令牌$
+密:$读配置 %配置文件% 加密密钥$
+令2:$读配置 %配置文件% 验证令牌$
 签:%头.x-lark-signature%
 如果:%密%!=
     如果:%签%!=
@@ -87,7 +87,7 @@ ht:%平.header.token%
     如果尾
 如果尾
 fs默:$配置.词库$
-词:$读配置 private/system/config.yaml 飞书.词库 %fs默%$
+词:$读配置 %配置文件% 词库 %fs默%$
 全:%词%
 外:$外部词库 %词%$
 岗:$JSON设置值 {} 事件 %平%$

@@ -256,7 +256,7 @@ pub const ZIP_MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 // 配置校验
 // ---------------------------------------------------------------------------
 
-/// 启动时校验 config.yaml 的 schema 文件；None 表示使用配置目录下的 config.schema.json。
+/// 启动时校验 `private/system/config/` 下各配置文件的 schema 文件；None 表示使用数据目录下的 config.schema.json。
 pub const CONFIG_SCHEMA: Option<&str> = None;
 /// 启动配置校验失败时是否中止启动；false 只记录警告。
 pub const CONFIG_STRICT: bool = false;

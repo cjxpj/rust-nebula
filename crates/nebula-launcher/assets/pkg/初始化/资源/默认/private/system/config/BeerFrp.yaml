@@ -1,0 +1,4 @@
+# BeerFrp 隧道。
+启用: false
+# 服务端固定 wss://frp.cjxpj.com/api/ws，本地目标为核心服务器；密钥可留空（匿名，地址随机）
+密钥: ""

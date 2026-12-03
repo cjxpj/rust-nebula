@@ -8,6 +8,7 @@ $引入 协议$
 已启动:false
 启动群列表:
 最近事件:
+配置文件:private/system/config/Secluded.yaml
 沙箱:0
 沙箱记录:[]
 序号原子:$创建原子 0$
@@ -62,7 +63,7 @@ $打印 已写入默认词库 %录%/dic.n$
 
 // 服务器启动：确保默认词库、建立 WS 并注册面板事件。
 [广播函数]服务器启动
-secluded开:$读配置 private/system/config.yaml Secluded.启用 false$
+secluded开:$读配置 %配置文件% 启用 false$
 如果:%secluded开%==true
     $确保默认词库$
     $启动WS$

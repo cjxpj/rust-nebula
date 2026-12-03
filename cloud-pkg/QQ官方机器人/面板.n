@@ -54,8 +54,8 @@ $引入 协议$
         附+:%项%
     结束
 如果尾
-应:$读配置 private/system/config.yaml QQ.APPID$
-机:$读配置 private/system/config.yaml QQ.Robot$
+应:$读配置 %配置文件% QQ.APPID$
+机:$读配置 %配置文件% QQ.Robot$
 冒:$解码 ASCII 58$
 像:https%冒%//q.qlogo.cn/qqapp/%应%/%用2%/640
 Q:new $QQ协议 %节$
@@ -120,7 +120,7 @@ S:$创建执行$
 如果:%件%!=
     件表+:%件%
 否则
-    目:$读配置 private/system/config.yaml QQ.词库$
+    目:$读配置 %配置文件% QQ.词库$
     拉:$文件列表 %目%/dic$
     长2:$JSON长度 %拉%$
     i:0
@@ -155,17 +155,17 @@ i3:0
 {"status":"ok","msg_id":"%本%","messages":%记%}
 
 [函数]状态
-节表:$配置节 private/system/config.yaml QQ$
+节表:$配置节 %配置文件% QQ$
 长:$JSON长度 %节表%$
 上:$计算 %长%$
 列:[]
 循环:i=%上%
     节:$JSON解析 %节表% %i%$
-    开:$读配置 private/system/config.yaml %节%.启用 false$
-    用:$读配置 private/system/config.yaml %节%.WebSocket false$
+    开:$读配置 %配置文件% %节%.启用 false$
+    用:$读配置 %配置文件% %节%.WebSocket false$
     路:$访问路径 %节%$
-    号:$读配置 private/system/config.yaml %节%.APPID$
-    词:$读配置 private/system/config.yaml %节%.词库$
+    号:$读配置 %配置文件% %节%.APPID$
+    词:$读配置 %配置文件% %节%.词库$
     线:$连接取 在线::%节%$
     连:false
     如果:%线%==1
@@ -213,7 +213,7 @@ i3:0
     词:%数.dic_file%
 如果尾
 如果:%词%==
-    词:$读配置 private/system/config.yaml QQ.词库$
+    词:$读配置 %配置文件% QQ.词库$
 如果尾
 P:new $词库函数$
 $P.列表 %词%$
