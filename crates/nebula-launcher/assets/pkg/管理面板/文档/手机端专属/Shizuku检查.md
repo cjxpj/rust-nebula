@@ -4,9 +4,9 @@
 
 ```n
 s:$Shizuku检查$
-可用:$JSON键读 %s% available$
-已授权:$JSON键读 %s% granted$
-版本:$JSON键读 %s% version$
+可用:$JSON解析 %s% available$
+已授权:$JSON解析 %s% granted$
+版本:$JSON解析 %s% version$
 ```
 
 返回字段：

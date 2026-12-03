@@ -741,23 +741,6 @@ fn json_obj_of(input: Value) -> crate::error::Result<Value> {
     }
 }
 
-/// JSON键读：按**字面键**取顶层字段，不做 `.` 路径拆分。
-///
-/// 路径、域名、邮箱这类键天生含 `.` / `/`，用 `$JSON解析` 会被当成嵌套路径，
-/// 所以单独提供字面键版本，供锁表、按路径索引的表这类结构使用。
-fn json_key_get(d: &mut DicInputs) -> crate::error::Result<Value> {
-    let obj = json_obj_of(d.inputs.get_cloned(1))?;
-    let key = d.inputs.string(2);
-    if key.is_empty() {
-        return Err(err("JSON键读：键不能为空"));
-    }
-    let j = crate::util::value_to_json(&obj);
-    match j.get(&key) {
-        Some(v) => Ok(crate::util::json_to_value(v)),
-        None => Ok(Value::Str(String::new())),
-    }
-}
-
 /// JSON键删：按字面键删顶层字段；键不存在也算成功。
 fn json_key_delete(d: &mut DicInputs) -> crate::error::Result<Value> {
     let obj = json_obj_of(d.inputs.get_cloned(1))?;
@@ -792,7 +775,6 @@ pub fn register() {
     reg("JSON判断", 1, false, is_json_fn);
     reg("JSON设置", 3, true, |d| json_set_impl(d, false));
     reg("JSON设置值", 3, true, |d| json_set_impl(d, true));
-    reg("JSON键读", 2, false, json_key_get);
     reg("JSON键删", 2, false, json_key_delete);
     reg("JSON追加", 3, false, |d| json_add_impl(d, false));
     reg("JSON追加字", 3, false, |d| json_add_impl(d, true));

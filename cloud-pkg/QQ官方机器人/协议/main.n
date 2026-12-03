@@ -776,7 +776,7 @@ $打印 %名%>上线$
 头:{"Authorization":"QQBot %令%"}
 资:$访问 %址% %头%$
 如果:$JSON判断 %资%$
-    像:$JSON键读 %资% avatar$
+    像:$JSON解析 %资% avatar$
 如果尾
 冒:$解码 ASCII 58$
 斜:$解码 ASCII 47$

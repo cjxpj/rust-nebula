@@ -419,15 +419,15 @@ try=错:
 // 库文档不再往面板里登记：库管理按 pkg/<库>/文档库/ 直接读，各库开自己的文档标签页。
 // 参数按 参数0 / 参数1 … 传入，避免把 JSON 数组直接插进 $...$ 命令。
 [函数]SDK调用 请求数据
-sk函:$JSON键读 %请求数据% func$
-sk0:$JSON键读 %请求数据% 参数0$
+sk函:$JSON解析 %请求数据% func$
+sk0:$JSON解析 %请求数据% 参数0$
 如果:%sk函%==
     返回 @错误{
         error::SDK调用：函数名不能为空
     }
 如果尾
 如果:%sk函%==加文档
-    sk1:$JSON键读 %请求数据% 参数1$
+    sk1:$JSON解析 %请求数据% 参数1$
     sd列:$系统变量 面板文档额外$
     sd行:%sk0%~%sk1%
     如果:%sd列%==
@@ -438,7 +438,7 @@ sk0:$JSON键读 %请求数据% 参数0$
     $系统变量 面板文档额外 %sd列%$
     $存文档表$
 否则如果:%sk函%==加文档内容
-    sk1:$JSON键读 %请求数据% 参数1$
+    sk1:$JSON解析 %请求数据% 参数1$
     sk列:$系统变量 面板文档内容$
     sk新:[]
     如果:$JSON判断 %sk列%$
@@ -612,7 +612,7 @@ sk0:$JSON键读 %请求数据% 参数0$
         $调试运行 %请求数据%$
     如果是:dic_debug_session
         // 断点调试桥：命令 JSON 以十六进制放在 data.h，避免 $...$ 按空格拆坏参数。
-        密:$JSON键读 %请求数据% h$
+        密:$JSON解析 %请求数据% h$
         $调试会话 %密%$
     否则
         $转发事件 %类型% %请求数据%$
@@ -1447,7 +1447,7 @@ let _体:@库列表 "%根%" %果%
 // 网络库列表：从 GitHub 读取 cloud-pkg 下的全部库（tree 接口一次列出，逐个 raw 读清单），不再依赖静态清单。
 [函数]网络库列表
 索:$云端库索引$
-果:$JSON键读 %索% libs$
+果:$JSON解析 %索% libs$
 如果:$JSON判断 %果%$!=true
     果:[]
 如果尾
@@ -1475,10 +1475,7 @@ let _体:@网络库列表 %列%
 缓:$系统变量 云端库缓存$
 缓时:$系统变量 云端库缓存时间$
 今:$当前时间戳$
-差:999999
-如果:%缓时%!=
-    差:$计算 %今% - %缓时%$
-如果尾
+差:$计算 %今% - [%缓时%?:0]$
 如果:%缓%!=
     如果:%差%<300
         %缓%
@@ -1495,10 +1492,7 @@ $系统变量 云端库缓存时间 %今%$
 缓:$系统变量 云端树缓存$
 缓时:$系统变量 云端树缓存时间$
 今:$当前时间戳$
-差:999999
-如果:%缓时%!=
-    差:$计算 %今% - %缓时%$
-如果尾
+差:$计算 %今% - [%缓时%?:0]$
 如果:%缓%!=
     如果:%差%<300
         %缓%
@@ -1517,7 +1511,7 @@ $系统变量 云端树缓存时间 %今%$
 // 远程云端库索引：从 tree 里挑出 cloud-pkg/<库>/nebula.ini，逐个读 raw 清单，并按 文档库/ 是否存在标记文档。
 [函数]远程云端库索引
 树文:$云端仓库树$
-树:$JSON键读 %树文% tree$
+树:$JSON解析 %树文% tree$
 如果:$JSON判断 %树%$!=true
     空:@{
         libs:[]
@@ -1560,7 +1554,7 @@ i:0
 列:[]
 遍历:mn序,mn名=%名表%
     文:$云端文档取 https://raw.githubusercontent.com/cjxpj/rust-nebula/main/cloud-pkg/%mn名%/nebula.ini$
-    有档:$JSON键读 %档表% 档_%mn名%$
+    有档:$JSON解析 %档表% 档_%mn名%$
     如果:%有档%==
         有档:false
     如果尾
@@ -1582,7 +1576,7 @@ i:0
 // 返回 [{path,title,rev,remote}]，path 与本地库文档统一成 扩展库/<库>/<文件>.md。
 [函数]云端文档列表 名
 树文:$云端仓库树$
-树:$JSON键读 %树文% tree$
+树:$JSON解析 %树文% tree$
 如果:$JSON判断 %树%$!=true
     []
     返回
@@ -1651,11 +1645,11 @@ try=错:
 try=错:
     体:$访问 %址%$
 结束
-编:$JSON键读 %体% encoding$
+编:$JSON解析 %体% encoding$
 如果:%编%!=base64
     返回
 如果尾
-字:$JSON键读 %体% content$
+字:$JSON解析 %体% content$
 字:$替换 %字% "\n" ""$
 $B64解码 %字%$
 
@@ -2167,7 +2161,7 @@ let _体:@函数清单体 %列%
 
 // 锁清单：只取 files 这一层（键是路径，含 / 与 .，必须用字面键读取）。
 [函数]锁清单 表
-文:$JSON键读 %表% files$
+文:$JSON解析 %表% files$
 如果:$JSON判断 %文%$!=true
     {}
     返回
@@ -2207,7 +2201,7 @@ $写文件 private/system/filelock.json %表%$
 表:$锁表$
 清:$锁清单 %表%$
 键:$锁键 %相对%$
-值:$JSON键读 %清% %键%$
+值:$JSON解析 %清% %键%$
 有:false
 如果:%值%!=
     有:true
@@ -2246,8 +2240,8 @@ true
 
 [函数]设文件锁 请求数据
 空:
-相对:$JSON键读 %请求数据% path$
-密:$JSON键读 %请求数据% password$
+相对:$JSON解析 %请求数据% path$
+密:$JSON解析 %请求数据% password$
 如果:%相对%==
     返回 @错误{
         error::文件路径不合法
@@ -2271,7 +2265,7 @@ $写审计路径 panel.lock.set %相对%$
 {}
 
 [函数]移文件锁 请求数据
-相对:$JSON键读 %请求数据% path$
+相对:$JSON解析 %请求数据% path$
 如果:%相对%==
     返回 @错误{
         error::文件路径不合法
@@ -2293,8 +2287,8 @@ _:$存锁表 %表%$
 {}
 
 [函数]解锁文件 请求数据
-相对:$JSON键读 %请求数据% path$
-密:$JSON键读 %请求数据% password$
+相对:$JSON解析 %请求数据% path$
+密:$JSON解析 %请求数据% password$
 如果:%相对%==
     返回 @错误{
         error::文件路径不合法
@@ -2309,7 +2303,7 @@ _:$存锁表 %表%$
 表:$锁表$
 清:$锁清单 %表%$
 键:$锁键 %相对%$
-期:$JSON键读 %清% %键%$
+期:$JSON解析 %清% %键%$
 如果:%期%==
     {}
     返回
@@ -2331,7 +2325,7 @@ $写审计路径 panel.lock.unlock %相对%$
 // ---------------------------------------------------------------------------
 
 [函数]库表 请求数据
-相对:$JSON键读 %请求数据% path$
+相对:$JSON解析 %请求数据% path$
 如果:%相对%==
     返回 @错误{
         error::路径不能为空
@@ -2354,8 +2348,8 @@ let _体:@库表结果 %列%
 %_体%
 
 [函数]库查询 请求数据
-相对:$JSON键读 %请求数据% path$
-句:$JSON键读 %请求数据% sql$
+相对:$JSON解析 %请求数据% path$
+句:$JSON解析 %请求数据% sql$
 如果:%相对%==
     返回 @错误{
         error::路径不能为空
@@ -2376,11 +2370,11 @@ let _体:@库表结果 %列%
 $数据库查询 %相对% %句%$
 
 [函数]库改格 请求数据
-相对:$JSON键读 %请求数据% path$
-表:$JSON键读 %请求数据% table$
-列:$JSON键读 %请求数据% column$
-值:$JSON键读 %请求数据% value$
-号:$JSON键读 %请求数据% rowid$
+相对:$JSON解析 %请求数据% path$
+表:$JSON解析 %请求数据% table$
+列:$JSON解析 %请求数据% column$
+值:$JSON解析 %请求数据% value$
+号:$JSON解析 %请求数据% rowid$
 如果:%相对%==
     返回 @错误{
         error::路径不能为空
@@ -2470,16 +2464,16 @@ WS:$布尔值 %原% false$
 名:
 图:
 如果:$JSON判断 %状%$
-    在:$JSON键读 %状% online$
-    运:$JSON键读 %状% running$
+    在:$JSON解析 %状% online$
+    运:$JSON解析 %状% running$
     如果:%在%==true
         连:true
     如果尾
     如果:%运%==true
         连:true
     如果尾
-    名:$JSON键读 %状% nickname$
-    图:$JSON键读 %状% avatar$
+    名:$JSON解析 %状% nickname$
+    图:$JSON解析 %状% avatar$
 如果尾
 配:@QQ配置体 %开% "%词%" "%路%" "%号%" "%密%" %艾% %斜% %调% %WS% %码% "%注%" "%器%" "%名%" "%图%" %连%
 let _体:@QQ实例体 "%节%" %配%
@@ -2498,31 +2492,31 @@ let _体:@QQ列表 %果%
 %_体%
 
 [函数]存QQ 请求数据
-节:$JSON键读 %请求数据% section$
+节:$JSON解析 %请求数据% section$
 如果:%节%==
     节:QQ
 如果尾
-配:$JSON键读 %请求数据% config$
+配:$JSON解析 %请求数据% config$
 如果:$JSON判断 %配%$!=true
     配:{}
 如果尾
-原:$JSON键读 %配% open$
+原:$JSON解析 %配% open$
 开:$布尔值 %原% false$
-原:$JSON键读 %配% at_compat$
+原:$JSON解析 %配% at_compat$
 艾:$布尔值 %原% true$
-原:$JSON键读 %配% filter_slash$
+原:$JSON解析 %配% filter_slash$
 斜:$布尔值 %原% true$
-原:$JSON键读 %配% debug$
+原:$JSON解析 %配% debug$
 调:$布尔值 %原% false$
-原:$JSON键读 %配% ws$
+原:$JSON解析 %配% ws$
 WS:$布尔值 %原% false$
-词:$JSON键读 %配% dic$
-路:$JSON键读 %配% path$
-号:$JSON键读 %配% appid$
-密:$JSON键读 %配% secret$
-注:$JSON键读 %配% remark$
-器:$JSON键读 %配% robot$
-码:$JSON键读 %配% ws_intents$
+词:$JSON解析 %配% dic$
+路:$JSON解析 %配% path$
+号:$JSON解析 %配% appid$
+密:$JSON解析 %配% secret$
+注:$JSON解析 %配% remark$
+器:$JSON解析 %配% robot$
+码:$JSON解析 %配% ws_intents$
 如果:%码%==
     码:0
 如果尾
@@ -2585,7 +2579,7 @@ $写审计配置 panel.config.save %节%$
 
 
 [函数]删QQ 请求数据
-节:$JSON键读 %请求数据% section$
+节:$JSON解析 %请求数据% section$
 如果:%节%==
     返回 @错误{
         error::section is empty
@@ -2600,7 +2594,7 @@ $成功$
 // ---------------------------------------------------------------------------
 
 [函数]词库信息列表 请求数据
-列:$JSON键读 %请求数据% paths$
+列:$JSON解析 %请求数据% paths$
 如果:$JSON判断 %列%$!=true
     let _体:@词库信息表 {}
     %_体%
@@ -2616,25 +2610,25 @@ $成功$
     如果:$JSON判断 %信%$!=true
         >跳过
     如果尾
-    名:$JSON键读 %信% 名称$
-    述:$JSON键读 %信% 描述$
-    价:$JSON键读 %信% 价格$
-    版:$JSON键读 %信% 版本$
-    者:$JSON键读 %信% 作者$
-    介1:$JSON键读 %信% 介绍$
-    介2:$JSON键读 %信% 简介$
+    名:$JSON解析 %信% 名称$
+    述:$JSON解析 %信% 描述$
+    价:$JSON解析 %信% 价格$
+    版:$JSON解析 %信% 版本$
+    者:$JSON解析 %信% 作者$
+    介1:$JSON解析 %信% 介绍$
+    介2:$JSON解析 %信% 简介$
     介:%介1%
     如果:%介%==
         介:%介2%
     如果尾
-    背1:$JSON键读 %信% 背景$
-    背2:$JSON键读 %信% 背景图$
+    背1:$JSON解析 %信% 背景$
+    背2:$JSON解析 %信% 背景图$
     背:%背1%
     如果:%背%==
         背:%背2%
     如果尾
-    头1:$JSON键读 %信% 头像$
-    头2:$JSON键读 %信% 头像图$
+    头1:$JSON解析 %信% 头像$
+    头2:$JSON解析 %信% 头像图$
     头:%头1%
     如果:%头%==
         头:%头2%
@@ -2654,12 +2648,12 @@ let _体:@词库信息表 %果%
 // ---------------------------------------------------------------------------
 
 [函数]调试运行 请求数据
-路:$JSON键读 %请求数据% path$
-触:$JSON键读 %请求数据% trigger$
-时:$JSON键读 %请求数据% timeout$
-沙:$JSON键读 %请求数据% docSandbox$
-变:$JSON键读 %请求数据% g$
-内:$JSON键读 %请求数据% content$
+路:$JSON解析 %请求数据% path$
+触:$JSON解析 %请求数据% trigger$
+时:$JSON解析 %请求数据% timeout$
+沙:$JSON解析 %请求数据% docSandbox$
+变:$JSON解析 %请求数据% g$
+内:$JSON解析 %请求数据% content$
 内联:false
 有:$JSON存在 %请求数据% content$
 如果:%有%==true
@@ -2890,21 +2884,22 @@ smk:0
 条件循环:%smk%<%sm根长%
     sm原:$JSON解析 %sm根条% %smk%$
     smk+:1
-    sm名:$JSON键读 %sm原% name$
+    sm名:$JSON解析 %sm原% name$
     如果:%sm原.dir%==true
         sm目列+:%sm名%
     否则
         sm尾:$文件后缀 %sm名%$
         sm尾2:$小写字母 %sm尾%$
         如果:%sm尾2%==.md
-            sm已见:$JSON键读 %sm见% %sm名%$
+            sm名键:$SHA256 %sm名%$
+            sm已见:$JSON解析 %sm见% %sm名键%$
             如果:%sm已见%!=true
                 sm项:@{
                     path::%sm名%
                     file::%sm根%/%sm名%
                     rev:%sm原.mtime%:%sm原.size%
                 }
-                sm见:$JSON设置值 %sm见% %sm名% true$
+                sm见:$JSON设置值 %sm见% %sm名键% true$
                 sm列+:%sm项%
             如果尾
         如果尾
@@ -2923,19 +2918,20 @@ smi:0
         sm原2:$JSON解析 %sm条2% %smk2%$
         smk2+:1
         如果:%sm原2.dir%!=true
-            sm名2:$JSON键读 %sm原2% name$
+            sm名2:$JSON解析 %sm原2% name$
             sm尾3:$文件后缀 %sm名2%$
             sm尾4:$小写字母 %sm尾3%$
             如果:%sm尾4%==.md
                 sm路:%sm次%/%sm名2%
-                sm已见2:$JSON键读 %sm见% %sm路%$
+                sm路键:$SHA256 %sm路%$
+                sm已见2:$JSON解析 %sm见% %sm路键%$
                 如果:%sm已见2%!=true
                     sm项2:@{
                         path::%sm路%
                         file::%sm底%/%sm名2%
                         rev:%sm原2.mtime%:%sm原2.size%
                     }
-                    sm见:$JSON设置值 %sm见% %sm路% true$
+                    sm见:$JSON设置值 %sm见% %sm路键% true$
                     sm列+:%sm项2%
                 如果尾
             如果尾
@@ -2953,14 +2949,15 @@ sm额列:$系统变量 面板文档额外$
         sm额段:$分割 "~" %sm额行%$
         sm注路:$JSON解析 %sm额段% 0$
         如果:%sm注路%!=
-            sm已见4:$JSON键读 %sm见% %sm注路%$
+            sm注路键:$SHA256 %sm注路%$
+            sm已见4:$JSON解析 %sm见% %sm注路键%$
             如果:%sm已见4%!=true
                 sm项4:@{
                     path::%sm注路%
                     file:$JSON解析 %sm额段% 1$
                 }
                 sm列+:%sm项4%
-                sm见:$JSON设置值 %sm见% %sm注路% true$
+                sm见:$JSON设置值 %sm见% %sm注路键% true$
             如果尾
         如果尾
     结束
@@ -3136,7 +3133,7 @@ lk有:$存在文件夹 %lk目%$
         lk原:$JSON解析 %lk表% %lki%$
         lki:[%lki%+1]
         如果:%lk原.dir%!=true
-            lk文:$JSON键读 %lk原% name$
+            lk文:$JSON解析 %lk原% name$
             如果:%lk文%!=总览.md
                 lk尾:$小写字母 %lk文%$
                 lk尾2:$文件后缀 %lk尾%$
@@ -3179,7 +3176,7 @@ lb库:
 // 直接调函数时可能没有请求数据（测试 / 内部调用），此时按公共文档列表处理。
 lb有参:$JSON判断 %请求数据%$
 如果:%lb有参%==true
-    lb库:$JSON键读 %请求数据% lib$
+    lb库:$JSON解析 %请求数据% lib$
 如果尾
 lb全:[]
 如果:%lb库%!=
@@ -3219,7 +3216,7 @@ lb列:$文档排序 %lb列%$
 
 // 单篇文档：返回 {content,path,title,group}；空路径取入门《语言示例》。
 [函数]文档获取 请求数据
-g文:$JSON键读 %请求数据% doc$
+g文:$JSON解析 %请求数据% doc$
 如果:%g文%==
     g文:入门/语言示例.md
 如果尾
@@ -3232,9 +3229,9 @@ g文:$JSON键读 %请求数据% doc$
     返回
 如果尾
 g定:$文档定位 %g文%$
-g内:$JSON键读 %g定% content$
-g路:$JSON键读 %g定% file$
-g远:$JSON键读 %g定% remote$
+g内:$JSON解析 %g定% content$
+g路:$JSON解析 %g定% file$
+g远:$JSON解析 %g定% remote$
 如果:%g远%!=
     try=错:
         g原:$云端文档取 %g远%$
@@ -3244,11 +3241,11 @@ g远:$JSON键读 %g定% remote$
         返回
     如果尾
     g题:$文档首标题 %g原%$
-    g哈:$JSON键读 %g定% rev$
+    g哈:$JSON解析 %g定% rev$
 否则如果:%g内%!=
     g原:%g内%
     g题:$文档首标题 %g原%$
-    g哈:$JSON键读 %g定% rev$
+    g哈:$JSON解析 %g定% rev$
 否则
     如果:%g路%==
         {"status":"error","error":"文档不存在"}
@@ -3264,7 +3261,7 @@ g远:$JSON键读 %g定% remote$
     g哈:$SHA256 %g文%%g指%$
 如果尾
 如果:%g题%==
-    g题:$JSON键读 %g定% title$
+    g题:$JSON解析 %g定% title$
 如果尾
 如果:%g题%==
     g题:$文件名 %g文%$
@@ -3281,14 +3278,14 @@ g组:$文档分组 %g文%$
 
 // 文档搜索：返回 {hits:[{path,title,snippet,index}]}；带 lib 时只搜该库。
 [函数]文档搜索 请求数据
-ss词:$JSON键读 %请求数据% q$
+ss词:$JSON解析 %请求数据% q$
 ss词2:$小写字母 %ss词%$
 ss出:{"hits":[]}
 如果:%ss词2%==
     %ss出%
     返回
 如果尾
-ss库:$JSON键读 %请求数据% lib$
+ss库:$JSON解析 %请求数据% lib$
 ss全:[]
 如果:%ss库%!=
     ss合:$库名合法 %ss库%$
@@ -3366,10 +3363,10 @@ zw出:
 条件循环:%zwi%<%zw长%
     zw条:$JSON解析 %zw列% %zwi%$
     zwi:[%zwi%+1]
-    zw名:$JSON键读 %zw条% name$
+    zw名:$JSON解析 %zw条% name$
     如果:%zw名%==%名%
-        zw时:$JSON键读 %zw条% mtime$
-        zw大:$JSON键读 %zw条% size$
+        zw时:$JSON解析 %zw条% mtime$
+        zw大:$JSON解析 %zw条% size$
         zw出:%zw时%:%zw大%
         >终止循环
     如果尾
@@ -3381,16 +3378,16 @@ zw出:
 // 文件文档的指纹取目录条目的 "mtime:size"，每次轮询只做 stat、不读正文；
 // 注入文档直接用它自己的内容哈希。页面打开时由首次 rev 建立基线，之后只比指纹。
 [函数]文档监视 请求数据
-w旧:$JSON键读 %请求数据% rev$
-w盯:$JSON键读 %请求数据% doc$
+w旧:$JSON解析 %请求数据% rev$
+w盯:$JSON解析 %请求数据% doc$
 w新:
 如果:%w盯%!=
     // 单篇：直接定位 + 指纹，不再每 5 秒全量扫描
     // （全量扫描要解析所有注入正文，会卡住同一连接上排队的其它请求）。
     w定:$文档定位 %w盯%$
-    w新:$JSON键读 %w定% rev$
+    w新:$JSON解析 %w定% rev$
     如果:%w新%==
-        w路:$JSON键读 %w定% file$
+        w路:$JSON解析 %w定% file$
         如果:%w路%!=
             如果:$存在文件 %w路%$
                 w指:$文档文件指纹 %w路%$
@@ -3411,15 +3408,15 @@ w串:
             >跳过
         如果尾
     如果尾
-    w哈:$JSON键读 %w项% rev$
+    w哈:$JSON解析 %w项% rev$
     如果:%w哈%==
-        w内:$JSON键读 %w项% content$
+        w内:$JSON解析 %w项% content$
         如果:%w内%!=
             w哈:$SHA256 %w内%$
         否则
             w目:$取父目录 %w项.file%$
             w键:$SHA256 %w目%$
-            w表:$JSON键读 %w目表% %w键%$
+            w表:$JSON解析 %w目表% %w键%$
             如果:%w表%==
                 如果:$存在文件夹 %w目%$
                     w表:$目录条目 %w目%$
