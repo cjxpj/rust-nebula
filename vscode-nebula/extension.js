@@ -542,12 +542,14 @@ async function runCheck(document) {
     vscode.window.showInformationMessage(
       `Nebula 预编译检测：${descriptors.length} 条（${errors} 个错误）${stderr.trim() ? `；${stderr.trim().slice(0, 120)}` : ''}`
     );
-    // 可选：警告出现时直接套用引擎给出的等价写法，不为每条警告单独思考。
-    if (cfg().get('diagnostics.autoFix', false) && descriptors.some((d) => d.severity === 2)) {
+    // 可选：预编译检测时直接套用引擎给出的等价写法，不为每条警告单独思考。
+    if (cfg().get('diagnostics.autoFix', false)) {
       const editor = vscode.window.visibleTextEditors.find((e) => e.document === document);
       if (editor) {
         const fixed = await fixWithCommand(document);
-        if (await applyFixResult(editor, fixed)) {
+        if (fixed.edits.length && (await applyFixResult(editor, fixed))) {
+          // 旧诊断是按修正前的文本算的，清掉后交给语言服务器按新文本刷新。
+          toolDiagnostics.delete(document.uri);
           vscode.window.showInformationMessage(`Nebula 预编译：已自动修正 ${fixed.count} 处警告`);
         }
       }
@@ -903,19 +905,21 @@ function registerProviders(context) {
           }
           actions.push(action);
         }
+        let autoFixAdded = false;
         for (const diagnostic of context.diagnostics || []) {
           const source = String(diagnostic.source || '');
           if (!source.startsWith('nebula')) {
             continue;
           }
           const code = codeOf(diagnostic);
-          // 预编译警告：提供整文件的自动修正，省去逐条判断。
-          if (diagnostic.severity === vscode.DiagnosticSeverity.Warning) {
+          // 预编译警告：整文件只给一条自动修正入口，避免每个警告重复一个相同动作。
+          if (!autoFixAdded && diag.FIX_CODES.has(code)) {
+            autoFixAdded = true;
             const action = new vscode.CodeAction(
-              'Nebula：自动修正文本',
+              'Nebula：启用自动修正文本',
               vscode.CodeActionKind.QuickFix
             );
-            action.command = { command: 'nebula.fixDocument', title: '自动修正文本' };
+            action.command = { command: 'nebula.fixDocument', title: '启用自动修正文本' };
             action.diagnostics = [diagnostic];
             actions.push(action);
           }
@@ -974,8 +978,12 @@ function registerCommands(context) {
       }
       try {
         const result = await fixWithCommand(document);
-        if (!(await applyFixResult(editor, result))) {
+        if (!result.edits.length) {
           vscode.window.showInformationMessage('Nebula 自动修正：没有可修正的警告');
+          return;
+        }
+        if (!(await applyFixResult(editor, result))) {
+          vscode.window.showErrorMessage('Nebula 自动修正：写回编辑器失败');
           return;
         }
         vscode.window.showInformationMessage(`Nebula 自动修正：${result.count} 处`);

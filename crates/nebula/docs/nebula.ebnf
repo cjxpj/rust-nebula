@@ -211,8 +211,6 @@ cmp_op          = "==" | "!=" | ">=" | "<=" | ">" | "<"
 (* ----------------------------- 类语法 ----------------------------- *)
 
 (* 类由类名归组，实例用 `变量:new $类名 参数$` 创建；构造方法为同类的 `[函数:类名]new ...`。 *)
-class_member        = "[成员:" class "]" name [ separator ] { body_line } ;
-class_private_member= "[私有成员:" class "]" name [ separator ] { body_line } ;
 class_extends       = "[继承:" class "]" class ;
 class_static        = "[静态:" class "]" name [ separator ] { body_line } ;
 class_property      = "[属性:" class "]" name { body_line } ;
@@ -262,10 +260,13 @@ struct_block        = [ variable ( ":" | "+:" ) ] "@" [ name | "%" variable "%" 
 entry_head      = "[" category [ ":" class ] "]" name [ param ] ;
                   (* 多名称 `name|name|…` 仅顶层 [函数] / [公开函数] 支持，第一段为主名。 *)
 category        = "函数" | "装饰器" | "公开函数" | "广播函数" | "JSON" | "公开JSON" | "内部" | "测试"
-                | "成员" | "私有成员" | "继承" | "静态" | "属性" | "接口" | "实现" | "枚举"
-                | "类型函数" | "公开类型函数"
+                | "继承" | "静态" | "属性" | "接口" | "实现" | "枚举"
+                | "类型函数" | "公开类型函数" | "变量" | "公开变量"
                 | "F" | "f" | "G" | "g" | "L" | "l" | identifier ;
-                  (* `new` 是构造方法名，不是类别：写 `[函数:类名]new`。 *)
+                  (* `new` 是构造方法名，不是类别：写 `[函数:类名]new`。
+                     `[变量]名`：读取 `%名%` 且没有同名真实变量时执行正文，输出作为值（仅本库）。
+                     `[公开变量]名`：引入方用 `%库名.名%` 读取。
+                     `[变量:类]名`：读取 `%对象.名%` 时执行正文，等价只读属性。 *)
 class           = identifier ;
 param           = line_text ;                       (* 命名参数：名 / 名=默认值 / 名:类型，空格分隔，末项可 .. *)
 

@@ -98,8 +98,7 @@ pub(super) fn cmd_fix(args: &[String]) -> Result<i32, String> {
 fn fix_one(path: &Path, opts: &FixOptions) -> Result<Vec<serde_json::Value>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("读取失败：{e}"))?;
     let path_text = path.display().to_string();
-    let fixes = nebula::fix::fixes(&path_text, &text)?;
-    let (fixed, applied) = nebula::fix::apply(&text, &fixes);
+    let (fixed, applied) = nebula::fix::fix_text(&path_text, &text)?;
     if applied.is_empty() {
         return Ok(Vec::new());
     }

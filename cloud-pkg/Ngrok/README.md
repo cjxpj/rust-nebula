@@ -39,8 +39,9 @@ $引入 Ngrok$
 | 文件 | 说明 |
 | --- | --- |
 | `main.n` | 模块状态、规范地址、事件登记、常驻守护入口 |
-| `协议/main.n` | TLS 连接、muxado 帧、Auth/Bind RPC、心跳、窗口回补、HTTP 字节双向转发 |
-| `面板.n` | `get_ngrok` / `save_ngrok` |
+| `协议.n` | TLS 连接、muxado 帧、Auth/Bind RPC、心跳、窗口回补、HTTP 字节双向转发 |
+| `隧道.n` | 隧道启动 / 停止 / 重连 |
+| `入口/面板.n` | `get_ngrok` / `save_ngrok`（独立执行入口） |
 | `资源/ngrok.ca.crt` | ngrok 私有根 CA（TLS 校验用） |
 
 隧道把 ngrok 入站连接按字节双向转发到核心服务器，HTTP/1.1 keep-alive 与 WebSocket 升级均可透传。

@@ -21,8 +21,8 @@ pub const MAX_IMPORT_FILE_SIZE: u64 = 64 << 20;
 pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 pub const PRIVATE_DIR_NAME: &str = "private";
-/// 词库缓存格式版本；JSON 结构体字段元数据入缓存后递增（25 → 26）。
-pub const DIC_CACHE_VERSION: i64 = 26;
+/// 词库缓存格式版本；缓存字段结构变化后递增（26 → 27 包目录合并，27 → 28 移除成员类型）。
+pub const DIC_CACHE_VERSION: i64 = 28;
 
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -587,6 +587,85 @@ fn lib_dir_here(dir: &str) -> bool {
     app_file_exists(&path_join(dir, "main.n"))
 }
 
+/// 文件是否为包入口 main.n。
+fn file_name_is_main(path: &str) -> bool {
+    path.rsplit_once(['/', '\\'])
+        .map(|(_, n)| n.eq_ignore_ascii_case("main.n"))
+        .unwrap_or(false)
+}
+
+/// 目录是否按「词库包」整体编译：含 main.n，且是库根（有 nebula.ini）或库内子包目录（无 nebula.ini）。
+/// 库根与子包都按 Go 包语义合并同目录全部顶层 .n；`_` / `.` 开头的文件是独立执行入口，不参与合并。
+pub fn is_package_dir(dir: &str) -> bool {
+    if !lib_dir_here(dir) {
+        return false;
+    }
+    if app_file_exists(&path_join(dir, "nebula.ini")) {
+        return true;
+    }
+    let parent = entry_parent(dir);
+    !parent.is_empty() && app_file_exists(&path_join(&parent, "nebula.ini"))
+}
+
+/// 包目录下参与合并的顶层 .n：跳过 `.` / `_` 开头的文件（对齐 Go 工具链约定），main.n 排最前。
+pub(crate) fn package_entry_files(dir: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let Ok(rd) = fs::read_dir(import_target_abs(dir)) else {
+        return Vec::new();
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p.is_file() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.to_ascii_lowercase().ends_with(".n") {
+            continue;
+        }
+        if name.starts_with('.') || name.starts_with('_') {
+            continue;
+        }
+        names.push(name);
+    }
+    names.sort_by(|a, b| {
+        let am = a.eq_ignore_ascii_case("main.n");
+        let bm = b.eq_ignore_ascii_case("main.n");
+        bm.cmp(&am)
+            .then_with(|| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()))
+    });
+    names.into_iter().map(|n| path_join(dir, &n)).collect()
+}
+
+/// 给定入口文件是 main.n 且所在目录为词库包时，返回该目录；否则 None。
+pub fn package_main_dir(path: &str) -> Option<String> {
+    let dir = entry_parent(path);
+    let name = path
+        .rsplit_once(['/', '\\'])
+        .map(|(_, n)| n)
+        .unwrap_or(path);
+    if !name.eq_ignore_ascii_case("main.n") || !is_package_dir(&dir) {
+        return None;
+    }
+    Some(dir)
+}
+
+/// 词库包的内容指纹：main.n 与同目录其余顶层 .n 的哈希拼接，供编译缓存判定过期。
+pub fn package_hash(path: &str) -> Option<String> {
+    let dir = package_main_dir(path)?;
+    let mut acc = String::new();
+    for f in package_entry_files(&dir) {
+        acc.push_str(&dic_hash_bytes(&read_app_bytes(&f)?));
+        acc.push('|');
+    }
+    Some(dic_hash(&acc))
+}
+
+/// 把 main.n 所在目录按词库包整体编译（Go 包语义）。
+pub fn build_package_from_main(main_path: &str) -> Result<BuildValue> {
+    let dir = import_target_abs(&entry_parent(main_path));
+    build_dic_from_dir(&dir)
+}
+
 /// 当前词库文件所属库根（虚拟路径，如 `pkg/管理面板`）；文件不在含 main.n 的库里时返回 None。
 /// 库内引用先看当前文件目录，未命中再回到库根，因此子包不必写「库名/子包」。
 pub(crate) fn lib_root_of(dic_path: &str) -> Option<String> {
@@ -648,11 +727,17 @@ fn resolve_library(
         }
     }
     // 所属库根：子包 / 深层文件可直接写 `$引入 子包$`，不必带「库名」前缀。
-    // 库根下同名目录没有 main.n 时不算命中，继续按全局 pkg 解析。
+    // 库根下同名目录没有 main.n 时不算命中，继续按库根散装词库 / 全局 pkg 解析。
     if let Some(root) = lib_root_of(dic_path) {
         let cand = path_join(&root, &name);
         if let Some(entry) = dir_entry_file(&cand) {
-            return Some(Ok((name, entry, false)));
+            return Some(Ok((name.clone(), entry, false)));
+        }
+        // 库内散装词库 `<库根>/<名称>.n`：库内文件（含独立入口）可显式 `$引入 名称$` 合并，
+        // 跨库仍只认含 main.n 的目录库，不对全局恢复单文件引入。
+        let file = path_join(&root, &format!("{name}.n"));
+        if app_file_exists(&file) {
+            return Some(Ok((name, file, false)));
         }
     }
     let pkg_base = path_join(crate::layout::PACKAGE_DIR_NAME, &name);
@@ -819,7 +904,6 @@ fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
         "param_rule": d.param_rule,
         "ret_type": d.ret_type.as_ref().map(|t| t.display()),
         "type_params": d.type_params,
-        "member_type": d.member_type.as_ref().map(|t| t.display()),
         "desc": d.desc,
         "trigger_line": d.trigger_line,
         "private": d.private,
@@ -874,10 +958,6 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .and_then(|v| v.as_str())
             .and_then(|s| crate::types::parse_type_in(s, &type_params).ok()),
         type_params,
-        member_type: j
-            .get("member_type")
-            .and_then(|v| v.as_str())
-            .and_then(|s| crate::types::parse_type(s).ok()),
         desc: j
             .get("desc")
             .and_then(|v| v.as_str())
@@ -1375,6 +1455,11 @@ pub fn load_dic_cache(cache_dir: &str, dic_path: &str, main_hash: &str) -> Optio
     let mut v = build_value_from_json(&j)?;
     v.deps = deps;
     Some(v)
+}
+
+/// 删除单个词库的磁盘编译缓存（引入失败的结果不落盘，避免补装库后仍读到旧错误）。
+pub fn remove_dic_cache(cache_dir: &str, dic_path: &str) {
+    let _ = fs::remove_file(dic_cache_path(cache_dir, dic_path));
 }
 
 /// 清空磁盘编译缓存目录。
@@ -2029,6 +2114,20 @@ impl ImportStack {
                 instance_name: String::new(),
             });
         }
+        // 词库包（库根或库内子包）按 Go 包语义并入同目录全部顶层 .n；
+        // 只有入口是 main.n 时才整包合并：显式引入库根某个散装 .n 时只合并那一个文件。
+        // `_` / `.` 开头的是独立执行入口（路由 / 面板 / 会话），不参与合并。
+        {
+            let dir = entry_parent(&files_to_load[0]);
+            if file_name_is_main(&files_to_load[0]) && is_package_dir(&dir) {
+                let entry = files_to_load[0].clone();
+                for f in package_entry_files(&dir) {
+                    if f != entry && !files_to_load.contains(&f) {
+                        files_to_load.push(f);
+                    }
+                }
+            }
+        }
         if files_to_load.len() > MAX_IMPORT_FILE_COUNT {
             self.add_warning(
                 crate::diagnostic::code::IMPORT_WARNING,
@@ -2251,12 +2350,17 @@ pub fn build_dic_from_dir(dir: &Path) -> Result<BuildValue> {
     }
 
     // Go 包是扁平的：一个目录一份包，只收集顶层 .n，不递归子目录。
+    // `.` / `_` 开头的文件按 Go 工具链约定跳过（用于放数据 / 独立入口，避免被并进包）。
     let mut files: Vec<PathBuf> = Vec::new();
     let rd = fs::read_dir(dir).map_err(|e| {
         EngineError::new(format!("读取启动文件夹失败 {}：{}", dir.display(), e))
     })?;
     for entry in rd.flatten() {
         let p = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name.starts_with('_') {
+            continue;
+        }
         if p.is_file()
             && p.extension()
                 .map(|e| e.eq_ignore_ascii_case("n"))
@@ -2304,6 +2408,10 @@ pub fn build_dic_from_dir(dir: &Path) -> Result<BuildValue> {
     pkg.warnings = w;
     pkg.deps = stack.deps.clone();
     pkg.dir = main_path;
+    // 包合并时 merge_import_value 会跳过原生类快照，最后由整包统一补一次注入类
+    // （`new $事件$` / `new $面板$` 等），否则包内文件构造注入类会报「非Class」。
+    merge_injected_classes(&mut pkg.class);
+    pkg.refresh_has_classes();
     Ok(pkg)
 }
 

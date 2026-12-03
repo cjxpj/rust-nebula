@@ -1532,7 +1532,7 @@ fn sqlite_method_delete(d: &mut DicInputs, id: i64) -> Result<Value> {
 
 fn mysql_method_ping(_d: &mut DicInputs, id: i64) -> Result<Value> {
     let ok = with_mysql(id, |st| Ok(st.conn.ping().is_ok())).unwrap_or(false);
-    Ok(Value::Str(ok.to_string()))
+    Ok(Value::Bool(ok))
 }
 
 fn mysql_method_switch_db(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -1732,7 +1732,7 @@ fn mysql_method_delete(d: &mut DicInputs, id: i64) -> Result<Value> {
 
 /// 关闭：释放句柄。
 fn db_method_close(_d: &mut DicInputs, id: i64) -> Result<Value> {
-    Ok(Value::Str(close_handle(id).to_string()))
+    Ok(Value::Bool(close_handle(id)))
 }
 
 /// 构建 sqlite 面对象（方法闭包捕获同一句柄 id）。

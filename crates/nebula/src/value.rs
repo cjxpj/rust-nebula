@@ -530,7 +530,6 @@ pub struct Val {
     class_set: AtomicBool,
     self_class: Mutex<Option<Arc<crate::model::ClassInstance>>>,
     class_name: Mutex<Option<String>>,
-    private_members: Mutex<Vec<String>>,
     props: Mutex<Option<Arc<HashMap<String, PropAccessor>>>>,
     statics: Mutex<Vec<String>>,
     accessor_depth: AtomicUsize,
@@ -567,7 +566,6 @@ impl Val {
             class_set: AtomicBool::new(false),
             self_class: Mutex::new(None),
             class_name: Mutex::new(None),
-            private_members: Mutex::new(Vec::new()),
             props: Mutex::new(None),
             statics: Mutex::new(Vec::new()),
             accessor_depth: AtomicUsize::new(0),
@@ -1202,10 +1200,6 @@ impl Val {
         self.class_set.store(false, Ordering::Relaxed);
         *self.self_class.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.class_name.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.private_members
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
         *self.parent.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.native.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.scopes
@@ -1262,16 +1256,6 @@ impl Val {
     /// 所属类名。
     pub fn class_name(&self) -> Option<String> {
         self.class_name.lock().unwrap().clone()
-    }
-
-    /// 设置私有成员名集合（引擎内部使用；脚本不可读写、也不进 get_all）。
-    pub fn set_private_members(&self, members: Vec<String>) {
-        *self.private_members.lock().unwrap() = members;
-    }
-
-    /// 私有成员名集合。
-    pub fn private_members(&self) -> Vec<String> {
-        self.private_members.lock().unwrap().clone()
     }
 
     /// 设置属性访问器表（引擎内部使用；实例在构造时从类定义继承）。
@@ -1372,7 +1356,6 @@ impl Val {
         nv.class_set.store(self.class_is_set(), Ordering::Relaxed);
         *nv.native.lock().unwrap() = self.native.lock().unwrap().clone();
         *nv.class_name.lock().unwrap() = self.class_name.lock().unwrap().clone();
-        *nv.private_members.lock().unwrap() = self.private_members.lock().unwrap().clone();
         if self.has_scopes.load(Ordering::Relaxed) {
             for s in self.scopes.lock().unwrap().iter() {
                 for (k, v) in s.get_all() {

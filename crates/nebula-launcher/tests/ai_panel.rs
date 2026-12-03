@@ -214,7 +214,8 @@ fn ai_panel_events() {
     let (root, assets) = prepare();
 
     // 预热：加载 AI协作 主模块并注册面板事件（真实宿主由 `[广播函数]服务器启动` 完成）。
-    // AI协作 已移到仓库根 cloud-pkg/（按需下载，不随包发布，openai 客户端是库内子包）。
+    // AI协作 已移到仓库根 cloud-pkg/（按需下载，不随包发布），openai 是独立云库，
+    // 这里按「都装到 pkg/」的布局分别铺进去。
     // 事件监听按 `%库目录%/main.n` 登记，所以先按「装到 pkg/」的样子铺进临时程序目录再加载。
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -223,6 +224,16 @@ fn ai_panel_events() {
     copy_dir(
         &repo.join("cloud-pkg").join("AI协作"),
         &program.join("pkg").join("AI协作"),
+    );
+    copy_dir(
+        &repo.join("cloud-pkg").join("openai"),
+        &program.join("pkg").join("openai"),
+    );
+    // 面板 WS 的库内 `$引入` 按程序目录 pkg/ 解析：同时把内置的管理面板铺进去，
+    // 与真实安装布局一致。
+    copy_dir(
+        &assets.join("pkg").join("管理面板"),
+        &program.join("pkg").join("管理面板"),
     );
     nebula::layout::set_program_dir(&program.to_string_lossy());
     let ai_main = program.join("pkg").join("AI协作").join("main.n");
@@ -248,7 +259,7 @@ fn ai_panel_events() {
     let nebula::Value::Class(cls) = &srv else {
         panic!("服务器应是对象");
     };
-    let ws = assets
+    let ws = program
         .join("pkg")
         .join("管理面板")
         .join("WS")

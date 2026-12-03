@@ -48,7 +48,7 @@
     },
     "entry-head": {
       "name": "meta.entry-head.nebula",
-      "match": "^(\\s*)(\\[)((?:函数|公开函数|广播函数|装饰器|JSON|公开JSON|内部|成员|私有成员|继承|静态|属性|接口|实现|枚举|测试|能力|f|G|L))(?::([^\\]\\n]+))?(\\])(\\s*)([^\\s\\n]+)?(?:(\\s+)([^\\n]*))?$",
+      "match": "^(\\s*)(\\[)((?:函数|公开函数|广播函数|装饰器|JSON|公开JSON|内部|继承|静态|属性|接口|实现|枚举|测试|能力|f|G|L))(?::([^\\]\\n]+))?(\\])(\\s*)([^\\s\\n]+)?(?:(\\s+)([^\\n]*))?$",
       "captures": {
         "2": { "name": "punctuation.definition.entry.nebula" },
         "3": { "name": "storage.type.entry.nebula" },

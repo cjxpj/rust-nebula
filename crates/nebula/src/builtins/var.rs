@@ -43,13 +43,9 @@ pub fn register() {
     reg("存在变量", 1, false, |d| {
         if d.inputs.len_ok(&["2"]) {
             d.v.scope.set(&d.inputs.string(1), d.inputs.get_cloned(2));
-            return Ok(Value::Str("false".to_string()));
+            return Ok(Value::Bool(false));
         }
-        if d.v.get(&d.inputs.string(1)).is_some() {
-            Ok(Value::Str("true".to_string()))
-        } else {
-            Ok(Value::Str("false".to_string()))
-        }
+        Ok(Value::Bool(d.v.get(&d.inputs.string(1)).is_some()))
     });
 
     reg("变量文本", 1, false, |d| {
@@ -86,4 +82,49 @@ pub fn register() {
             None => Ok(d.inputs.get_cloned(2)),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{dic_run, init, NebulaDic};
+
+    fn run(src: &str) -> String {
+        init();
+        let d = NebulaDic::from_text("t.n", src);
+        dic_run(&d, "main")
+    }
+
+    #[test]
+    fn variable_function_runs_body_on_read() {
+        assert_eq!(run("\n[变量]a\n$复读 a$\n\n[f]main\n%a%\n"), "aa");
+    }
+
+    #[test]
+    fn real_variable_shadows_variable_function() {
+        let src = "\n[变量]a\n$复读 a$\n\n[f]main\na:真实\n%a%\n";
+        assert_eq!(run(src), "真实");
+    }
+
+    #[test]
+    fn variable_function_body_reads_module_state() {
+        let src = "前缀:hi\n\n[变量]问候\n$复读 %前缀% 2$\n\n[f]main\n%问候%\n";
+        assert_eq!(run(src), "hihi");
+    }
+
+    #[test]
+    fn variable_function_self_reference_does_not_recurse() {
+        let src = "\n[变量]自\n%自%\n\n[f]main\n%自%\n";
+        assert_eq!(run(src), "%自%");
+    }
+
+    #[test]
+    fn public_variable_function_reads_by_bare_name() {
+        assert_eq!(run("\n[公开变量]a\n$复读 a$\n\n[f]main\n%a%\n"), "aa");
+    }
+
+    #[test]
+    fn class_variable_function_runs_on_member_read() {
+        let src = "\n[函数:玩家]new\n.基础:10\n\n[变量:玩家]生命\n[%字段.基础%+1]\n\n[f]main\np:new $玩家$\n%p.生命%\n";
+        assert_eq!(run(src), "11");
+    }
 }

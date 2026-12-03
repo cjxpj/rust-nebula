@@ -127,7 +127,7 @@ fn build_email_class(cfg: Arc<Mutex<EmailConfig>>) -> Arc<DicClass> {
             "设置昵称".into(),
             Arc::new(move |d: &mut DicInputs| {
                 c.lock().unwrap().nickname = d.inputs.string(1);
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }
@@ -141,7 +141,7 @@ fn build_email_class(cfg: Arc<Mutex<EmailConfig>>) -> Arc<DicClass> {
                 let subject = d.inputs.string(2);
                 let body = d.inputs.string(3);
                 do_send_mail(&g, &to, &subject, &body, false)?;
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }
@@ -155,7 +155,7 @@ fn build_email_class(cfg: Arc<Mutex<EmailConfig>>) -> Arc<DicClass> {
                 let subject = d.inputs.string(2);
                 let body = d.inputs.string(3);
                 do_send_mail(&g, &to, &subject, &body, true)?;
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }

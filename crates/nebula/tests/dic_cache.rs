@@ -110,6 +110,58 @@ fn dic_cache_roundtrip_and_switch() {
 }
 
 #[test]
+fn import_error_build_is_not_cached() {
+    let _serial = SERIAL.lock().unwrap();
+    init();
+
+    let dir = temp_dir("import_err");
+    let prev_cwd = std::env::current_dir().unwrap();
+    std::env::set_current_dir(&dir).unwrap();
+    fs::create_dir_all(dir.join("private")).unwrap();
+    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::layout::set_program_dir(&dir.to_string_lossy());
+
+    let liba = dir.join("pkg").join("liba");
+    fs::create_dir_all(&liba).unwrap();
+    let main = liba.join("main.n");
+    fs::write(&main, "$引入 libb$\n\n[f]main\nok\n").unwrap();
+    let path = main.to_string_lossy().to_string();
+
+    compile_cache::clear();
+    compile_cache::set_config(fast_config());
+    set_disk_cache(Some(false));
+
+    // 缺库时编译出错，但这份结果不能进缓存。
+    let bad = NebulaDic::from_file(&path).unwrap();
+    assert!(
+        bad.data
+            .warnings
+            .iter()
+            .any(|w| w.level == "error" && w.code == "NEB0010"),
+        "应报告缺库：{:?}",
+        bad.data.warnings
+    );
+    assert_eq!(compile_cache::stats().entries(), 0, "引入失败的结果不应缓存");
+
+    // 补装依赖后，同样的 main.n 必须重新编译并恢复干净诊断。
+    let libb = dir.join("pkg").join("libb");
+    fs::create_dir_all(&libb).unwrap();
+    fs::write(libb.join("main.n"), "\n[函数]ping\npong\n").unwrap();
+    let good = NebulaDic::from_file(&path).unwrap();
+    assert!(
+        !good.data.warnings.iter().any(|w| w.level == "error"),
+        "补装库后不应再报引入错误：{:?}",
+        good.data.warnings
+    );
+
+    set_disk_cache(None);
+    compile_cache::clear();
+    compile_cache::set_config(DicCacheConfig::default());
+    let _ = std::env::set_current_dir(prev_cwd);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn memory_cache_promotes_then_persists() {
     let _serial = SERIAL.lock().unwrap();
     init();

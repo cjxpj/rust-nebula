@@ -96,3 +96,29 @@ fn startup_dir_requires_main() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// 引入不存在的库时启动直接失败，不带着残缺的库继续运行。
+#[test]
+fn startup_fails_on_missing_import() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("missing_import");
+    let app = base.join("data");
+    std::fs::create_dir_all(&app).unwrap();
+    let start_dir = base.join("启动");
+    std::fs::create_dir_all(&start_dir).unwrap();
+    std::fs::write(
+        start_dir.join("main.n"),
+        "$引入 不存在的库$\n\n[f]main\nok\n",
+    )
+    .unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    let err = startup::run_start_dir(&start_dir).expect_err("缺少库应报错");
+    let msg = err.to_string();
+    assert!(msg.contains("引入失败"), "错误应说明引入失败：{msg}");
+    assert!(msg.contains("不存在的库"), "错误应点名缺失的库：{msg}");
+
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -145,19 +145,13 @@ fn value_to_json_at(v: &Value, depth: usize) -> serde_json::Value {
     }
 }
 
-/// 类实例 → JSON 对象：按键名排序输出公开成员（私有成员不导出）。
+/// 类实例 → JSON 对象：按键名排序输出全部实例字段。
 fn class_to_json(c: &crate::model::ClassInstance, depth: usize) -> serde_json::Value {
     use serde_json::Value as J;
     if depth >= CLASS_JSON_MAX_DEPTH {
         return J::String("[对象]".to_string());
     }
-    let private = c.local_value.private_members();
-    let mut fields: Vec<(String, Value)> = c
-        .local_value
-        .get_all()
-        .into_iter()
-        .filter(|(key, _)| !private.iter().any(|m| m == key))
-        .collect();
+    let mut fields: Vec<(String, Value)> = c.local_value.get_all().into_iter().collect();
     fields.sort_by(|a, b| a.0.cmp(&b.0));
     let mut o = serde_json::Map::with_capacity(fields.len());
     for (key, val) in fields {

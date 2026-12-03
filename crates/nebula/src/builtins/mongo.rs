@@ -253,7 +253,7 @@ fn build_class(id: i64) -> Value {
     );
     m.insert(
         "关闭".to_string(),
-        Arc::new(move |_d: &mut DicInputs| Ok(Value::Str(close_handle(id).to_string()))),
+        Arc::new(move |_d: &mut DicInputs| Ok(Value::Bool(close_handle(id)))),
     );
     let local = Val::arc();
     local.set(MONGO_HANDLE_KEY, Value::Int(id));
@@ -731,11 +731,7 @@ fn method_rollback(id: i64) -> Result<Value> {
 }
 
 fn method_tx_state(id: i64) -> Result<Value> {
-    with_state(id, |st| {
-        Ok(Value::Str(
-            if st.in_tx { "true" } else { "false" }.to_string(),
-        ))
-    })
+    with_state(id, |st| Ok(Value::Bool(st.in_tx)))
 }
 
 /// 查询选项：投影 / 排序 / 跳过 / 限制（默认 100 条，`限制:0` 表示不限制）。

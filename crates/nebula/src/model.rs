@@ -42,8 +42,6 @@ pub struct BuildDic {
     pub ret_type: Option<crate::types::Type>,
     /// 函数头声明的泛型类型变量（`名称<T, U>`）。
     pub type_params: Vec<String>,
-    /// 类成员的类型标注（`[成员:类]名:类型`）；None 表示不检查。
-    pub member_type: Option<crate::types::Type>,
     pub desc: String,
     pub trigger_line: i64,
     pub owner: Option<Arc<str>>,
@@ -125,7 +123,6 @@ impl BuildDic {
             param_rule: String::new(),
             ret_type: None,
             type_params: Vec::new(),
-            member_type: None,
             desc: String::new(),
             trigger_line: 0,
             owner: None,
@@ -934,48 +931,6 @@ pub fn class_find_method(
                 for e in list {
                     if e.trigger == method && !is_reserved_trigger(&e.trigger) {
                         return Some(e.clone());
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-/// 只取本层（不含父类）的实例成员默认值：(名, 默认正文, 是否私有)。
-pub fn class_own_members(
-    classes: &HashMap<String, Arc<DicClass>>,
-    name: &str,
-) -> Vec<(String, String, bool)> {
-    let Some(c) = classes.get(name) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for (cat, private) in [("成员", false), ("私有成员", true)] {
-        if let Some(list) = c.dic_funcs.get(cat) {
-            for e in list {
-                out.push((e.trigger.clone(), e.text.join("\n"), private));
-            }
-        }
-    }
-    out
-}
-
-/// 查成员声明的类型标注（沿继承链，自身优先）；未标注返回 None。
-pub fn class_member_type(
-    classes: &HashMap<String, Arc<DicClass>>,
-    name: &str,
-    member: &str,
-) -> Option<crate::types::Type> {
-    for cn in class_chain(classes, name) {
-        let Some(c) = classes.get(&cn) else { continue };
-        for cat in ["成员", "私有成员"] {
-            if let Some(list) = c.dic_funcs.get(cat) {
-                for e in list {
-                    if e.trigger == member {
-                        if let Some(t) = &e.member_type {
-                            return Some(t.clone());
-                        }
                     }
                 }
             }

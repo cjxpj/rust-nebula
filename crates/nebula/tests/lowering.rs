@@ -64,11 +64,11 @@ fn lowering_golden_suite() {
     assert_out("\n[f]main\n$计算 [1 + 2] 加 3$\n", "Error");
     assert_out("\n[f]main\n[1+2]\n", "3");
     assert_out(
-        "\n[成员:演示]值\n空\n\n[函数:演示]回显 参数1\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
+        "\n[函数:演示]回显 参数1\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
         "E=3",
     );
     assert_out(
-        "\n[成员:玩家]名字\n无名\n\n[函数:玩家]new\n.名字:%参数1%\n\n[函数:玩家]回声 参数1\nX=%参数1%\n\n[f]main\na:new $玩家 张三$\n$a.回声 [1+2]$\n",
+        "\n[函数:玩家]new\n.名字:%参数1%\n\n[函数:玩家]回声 参数1\nX=%参数1%\n\n[f]main\na:new $玩家 张三$\n$a.回声 [1+2]$\n",
         "X=3",
     );
     assert_out("\n[f]main\nA\n$跳行 [5+1]$\nB\nC\n", "AC");
@@ -133,7 +133,7 @@ fn lowering_actually_engages() {
 
     let dc = NebulaDic::from_text(
         "c.n",
-        "\n[成员:演示]值\n空\n\n[函数:演示]回显 参数1\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
+        "\n[函数:演示]回显 参数1\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",
     );
     let cenv = dc.data.fold_env();
     assert!(

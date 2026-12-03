@@ -132,6 +132,8 @@ pub(crate) fn dic_run_instrs_meta(ctx: &ExecCtx, instrs: &[Instr], skip_line: bo
 }
 
 fn dic_run_instrs_inner(ctx: &ExecCtx, instrs: &[Instr], skip_line: Option<bool>) -> String {
+    // `%名%` 的 `[变量]` / `[公开变量]` 按当前词条所属库判定可见性。
+    let _owner = crate::template::enter_owner(ctx.owner.clone());
     ctx.output.clear();
     if !ctx.dic.has_classes() {
         if ctx.val.scope.class_is_set() {
@@ -2623,41 +2625,14 @@ fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
     }
     let extra: Vec<String> = args.string_after_list(2);
     let chain = crate::model::class_chain(&ctx.dic.class, &class_name);
-    let mut priv_members: Vec<String> = Vec::new();
-    for cn in chain.iter().rev() {
-        for (mname, _body, private) in crate::model::class_own_members(&ctx.dic.class, cn) {
-            if private && !priv_members.contains(&mname) {
-                priv_members.push(mname);
-            }
-        }
-    }
-    new_val.set_private_members(priv_members);
     let instance = Arc::new(ClassInstance {
         local_value: new_val.clone(),
         dic_funcs: class_data.dic_funcs.clone(),
         fn_map: class_data.fn_map.clone(),
     });
-    // 构造顺序：父字段 → 父构造 → … → 子字段 → 子构造（逐层）。
+    // 构造顺序：父构造 → … → 子构造（逐层）。
     let mut scripted = false;
     for cn in chain.iter().rev() {
-        for (mname, body, _private) in crate::model::class_own_members(&ctx.dic.class, cn) {
-            // 带类型标注的成员：正文非空时按类型校验默认值（空正文视为未赋值）。
-            let has_body = !body.trim().is_empty();
-            let v = val_text(&new_val, Some(&ctx.val.root()), &Value::Str(body));
-            if has_body {
-                if let Some(ty) = crate::model::class_member_type(&ctx.dic.class, cn, &mname) {
-                    if let Err(e) = crate::types::check_value(&v, &ty) {
-                        return Ok(Value::Str(handle_func_error(
-                            ctx,
-                            &mname,
-                            &crate::types::encode_error(&format!("成员「{}」默认值{}", mname, e)),
-                            capture_err,
-                        )));
-                    }
-                }
-            }
-            new_val.set(&mname, v);
-        }
         if let Some(entry) = crate::model::class_own_new(&ctx.dic.class, cn) {
             scripted = true;
             let layer = match ctx.dic.class.get(cn) {
@@ -3555,26 +3530,6 @@ fn put_var_typed(ctx: &ExecCtx, decl: Decl, key: &str, val: Value, ty: Option<&s
     true
 }
 
-/// 校验类成员写入：命中类型标注且不符时报可捕获的类型错误，返回 false 表示不写入。
-fn check_member_type(ctx: &ExecCtx, inst: &Arc<ClassInstance>, member: &str, val: &Value) -> bool {
-    let Some(cn) = crate::model::class_name_of(&ctx.dic.class, inst) else {
-        return true;
-    };
-    let Some(ty) = crate::model::class_member_type(&ctx.dic.class, &cn, member) else {
-        return true;
-    };
-    if let Err(e) = crate::types::check_value(val, &ty) {
-        handle_func_error(
-            ctx,
-            member,
-            &crate::types::encode_error(&format!("成员「{}」{}", member, e)),
-            false,
-        );
-        return false;
-    }
-    true
-}
-
 /// 多值解构 `a,b,c:$函数$`：函数返回 JSON 数组时按顺序写入各变量；缺项写空文本。
 fn assign_multi(ctx: &ExecCtx, decl: Decl, keys: &str, call: &str) {
     let names: Vec<&str> = keys
@@ -3732,6 +3687,26 @@ fn struct_copy(ctx: &ExecCtx, name: &str) -> Option<Value> {
         Value::Map(_) | Value::List(_) => Some(v),
         Value::Str(s) if crate::util::is_json(s) => Some(v),
         _ => None,
+    }
+}
+
+/// 裸行 `@结构体名 [参数...]`：直接输出实例（名称必须是当前作用域里的结构体常量）。
+/// 用于 `let 临时:@结构体名 参数...` 紧跟 `%临时%` 的等价简写；普通文本里的 `@名字` 不受影响。
+fn bare_struct_output(ctx: &ExecCtx, text: &str) -> Option<Value> {
+    let rest = text.trim().strip_prefix('@')?;
+    if rest.contains(['{', '}']) {
+        return None;
+    }
+    let parts = split_struct_args(rest);
+    let (name, _) = parts.first()?;
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let template = struct_copy(ctx, name)?;
+    if parts.len() > 1 {
+        Some(fill_json_struct_fields(ctx, template, name, &parts[1..]))
+    } else {
+        Some(template)
     }
 }
 
@@ -4243,6 +4218,14 @@ fn bound_value(text: &str) -> Value {
 
 impl<'a> Runtime for Interp<'a> {
     fn line(&mut self, line: i64, text: &str, lower: Option<&LowerPlan>) -> String {
+        self.ctx.set_line(line);
+        if self.ctx.stop() {
+            return String::new();
+        }
+        // 裸行 `@结构体名 参数...`：等价 `let 临时:@结构体名 参数...` + `%临时%`，直接输出实例。
+        if let Some(v) = bare_struct_output(self.ctx, text) {
+            return any_to_string(&v);
+        }
         run_leaf(self.ctx, line, text, lower)
     }
 
@@ -4250,6 +4233,10 @@ impl<'a> Runtime for Interp<'a> {
         self.ctx.set_line(line);
         if self.ctx.stop() {
             return String::new();
+        }
+        // `@结构体名 参数...` 直接输出 / 返回实例（与裸行输出同一套解析）。
+        if let Some(v) = bare_struct_output(self.ctx, text) {
+            return any_to_string(&v);
         }
         // `返回 @名{}`：空结构块的单行写法，等价 `返回 @名{` 换行 `}`。
         if let Some(name) = empty_struct_literal_name(text) {
@@ -4714,9 +4701,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                 if let Some(class_data) = ctx.val.scope.self_class() {
                     let v = runs_any(ctx, &text[idx + 1..]);
                     let member = &text[1..idx];
-                    if check_member_type(ctx, &class_data, member, &v) {
-                        class_data.local_value.set(member, v);
-                    }
+                    class_data.local_value.set(member, v);
                     return String::new();
                 }
             }
@@ -4744,9 +4729,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                     if let Some(inst) = target {
                         if base == "字段" {
                             let v = runs_any(ctx, &text[idx + 1..]);
-                            if check_member_type(ctx, &inst, member, &v) {
-                                inst.local_value.set_field(member, v);
-                            }
+                            inst.local_value.set_field(member, v);
                             return String::new();
                         }
                         if let Some(acc) = inst.local_value.prop(member) {
@@ -5278,7 +5261,11 @@ fn run_func_box(
 ) -> Value {
     debug_assert!(current_call_depth() > 0, "函数值调用必须经 funcs_impl 计数");
     // 函数体内 `%函数@名%` 应解析到该函数所属词库的函数表。
-    let _func_index = crate::template::enter_func_index(ctx.dic.get_func_index());
+    let _func_index = crate::template::enter_func_index(
+        ctx.dic.get_func_index(),
+        ctx.dic.clone(),
+        ctx.val.root(),
+    );
     let spec = crate::inputs::parse_param_spec(&f.params);
     // 声明了参数时与普通函数一致：多传实参报「参数数量错误」。
     if !f.params.trim().is_empty() {

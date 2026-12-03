@@ -246,6 +246,10 @@ impl Server {
         };
         let mut out = Vec::new();
         for w in warnings {
+            // 引入库的诊断指向被引入文件，行列号与当前文档无关，不能发布或套修复。
+            if !w.file.is_empty() && w.file != path {
+                continue;
+            }
             let line_no = (w.line.max(1) - 1) as usize;
             let line = line_at(text, line_no).unwrap_or("");
             let start = utf16_offset(line, (w.column.max(1) - 1) as usize);
@@ -581,15 +585,7 @@ impl Server {
                 continue;
             };
             let label = entry_display(&head);
-            let kind = if !head.class.is_empty() {
-                if head.category == "成员" {
-                    8
-                } else {
-                    6
-                }
-            } else {
-                12
-            };
+            let kind = if !head.class.is_empty() { 6 } else { 12 };
             let detail = if head.param.is_empty() {
                 format!("[{}]", head.category)
             } else {
@@ -683,15 +679,7 @@ impl Server {
                 if !query.is_empty() && !name.to_lowercase().contains(&query) {
                     continue;
                 }
-                let kind = if !head.class.is_empty() {
-                    if head.category == "成员" {
-                        8
-                    } else {
-                        6
-                    }
-                } else {
-                    12
-                };
+                let kind = if !head.class.is_empty() { 6 } else { 12 };
                 let mut item = json!({
                     "name": name,
                     "kind": kind,

@@ -9,7 +9,7 @@ fn lib_init_runs_once_across_importers() {
     fs::create_dir_all(app.join("pkg/ProbeLib")).unwrap();
     fs::write(
         app.join("pkg/ProbeLib/main.n"),
-        "忽:$写文件 %库目录%/header_count 1$\n\n[函数]词库信息\n名称:Probe\n\n[f]初始化\n计数:0\n忽:$写文件 %库目录%/init_count 1$\n\n[公开函数]自增\n计数:$计算 %计数% + 1$\n%计数%\n\n[公开函数]追加\n计数+:1\n%计数%\n\n[公开函数]取值\n%计数%\n\n[公开函数]取目录\n%库目录%\n\n[成员:Test]值\n\n[函数:Test]new\n计数:$计算 %计数% + 1$\n.值:%计数%\n",
+        "忽:$写文件 %库目录%/header_count 1$\n\n[函数]词库信息\n名称:Probe\n\n[f]初始化\n计数:0\n忽:$写文件 %库目录%/init_count 1$\n\n[公开函数]自增\n计数:$计算 %计数% + 1$\n%计数%\n\n[公开函数]追加\n计数+:1\n%计数%\n\n[公开函数]取值\n%计数%\n\n[公开函数]取目录\n%库目录%\n\n[函数:Test]new\n计数:$计算 %计数% + 1$\n.值:%计数%\n",
     )
     .unwrap();
     fs::create_dir_all(app.join("pkg/DirectLib")).unwrap();

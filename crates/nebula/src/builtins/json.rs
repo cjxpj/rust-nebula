@@ -237,7 +237,7 @@ fn query_json(d: &mut DicInputs) -> crate::error::Result<Value> {
 /// JSON判断
 fn is_json_fn(d: &mut DicInputs) -> crate::error::Result<Value> {
     let ok = json_input_j(d, 1).is_some();
-    Ok(str_value(if ok { "true" } else { "false" }))
+    Ok(Value::Bool(ok))
 }
 
 /// JSON设置 / JSON设置值：参数 2.. 每个参数是一层键（不再按 . 拆分），最后一个参数是值。
@@ -375,7 +375,7 @@ fn json_delete(d: &mut DicInputs) -> crate::error::Result<Value> {
 /// JSON存在
 fn json_is_key(d: &mut DicInputs) -> crate::error::Result<Value> {
     let Some(obj) = json_input(d, 1) else {
-        return Ok(str_value("false"));
+        return Ok(Value::Bool(false));
     };
     let path = d.inputs.string(2);
     let keys: Vec<String> = split_path(d, &path);
@@ -386,28 +386,28 @@ fn json_is_key(d: &mut DicInputs) -> crate::error::Result<Value> {
             Value::Map(m) => match m.get(key.as_str()) {
                 Some(next) => {
                     if last {
-                        return Ok(str_value("true"));
+                        return Ok(Value::Bool(true));
                     }
                     cur = next;
                 }
-                None => return Ok(str_value("false")),
+                None => return Ok(Value::Bool(false)),
             },
             Value::List(a) => {
                 let Ok(idx) = key.parse::<usize>() else {
-                    return Ok(str_value("false"));
+                    return Ok(Value::Bool(false));
                 };
                 if idx >= a.len() {
-                    return Ok(str_value("false"));
+                    return Ok(Value::Bool(false));
                 }
                 if last {
-                    return Ok(str_value("true"));
+                    return Ok(Value::Bool(true));
                 }
                 cur = &a[idx];
             }
-            _ => return Ok(str_value("false")),
+            _ => return Ok(Value::Bool(false)),
         }
     }
-    Ok(str_value("false"))
+    Ok(Value::Bool(false))
 }
 
 /// JSON长度

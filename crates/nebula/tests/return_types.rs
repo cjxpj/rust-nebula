@@ -71,7 +71,7 @@ fn function_value_call_is_checked() {
 
 #[test]
 fn class_method_return_is_checked() {
-    let src = "\n[f]main\nu:new $用户 张三$\n好=$u.读$\ntry=错:\n    $u.坏方法$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[成员:用户]名\n无名\n\n[函数:用户]new 参数1\n.名:%参数1%\n\n[函数:用户]读 => 文本\n%自己.名%\n\n[函数:用户]坏方法 => 整数\n坏\n";
+    let src = "\n[f]main\nu:new $用户 张三$\n好=$u.读$\ntry=错:\n    $u.坏方法$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数:用户]new 参数1\n.名:%参数1%\n\n[函数:用户]读 => 文本\n%自己.名%\n\n[函数:用户]坏方法 => 整数\n坏\n";
     let out = run_src(src);
     assert!(out.contains("好=张三"), "合法方法返回应通过: {out:?}");
     assert!(out.contains("类型=类型"), "方法返回不符应为类型错误: {out:?}");

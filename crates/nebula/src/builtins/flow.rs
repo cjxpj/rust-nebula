@@ -33,10 +33,6 @@ fn is_num_like(v: Option<&Value>) -> bool {
     }
 }
 
-fn bool_text(b: bool) -> String {
-    if b { "true" } else { "false" }.to_string()
-}
-
 pub fn register() {
     reg("判断", 1, true, |d| {
         let raw_after = match &d.raw {
@@ -48,32 +44,17 @@ pub fn register() {
             any_to_string(&crate::template::dic_val_text(&d.v, &c))
         };
         match crate::cond::eval(&raw_after, &resolve) {
-            Ok(true) => Ok(Value::Str("true".to_string())),
-            Ok(false) => Ok(Value::Str("false".to_string())),
+            Ok(v) => Ok(Value::Bool(v)),
             Err(e) => Err(super::err(e)),
         }
     });
 
     reg("判断空值", 1, false, |d| {
-        Ok(Value::Str(
-            if is_null_like(&d.inputs.string(1)) {
-                "true"
-            } else {
-                "false"
-            }
-            .to_string(),
-        ))
+        Ok(Value::Bool(is_null_like(&d.inputs.string(1))))
     });
 
     reg("判断值", 1, false, |d| {
-        Ok(Value::Str(
-            if is_null_like(&d.inputs.string(1)) {
-                "false"
-            } else {
-                "true"
-            }
-            .to_string(),
-        ))
+        Ok(Value::Bool(!is_null_like(&d.inputs.string(1))))
     });
 
     // L4：严格区分 Null 与空文本；旧 判断空值 保留启发式集合。
@@ -90,11 +71,11 @@ pub fn register() {
     });
 
     reg("匹配整数", 1, false, |d| {
-        Ok(Value::Str(bool_text(is_int_like(d.inputs.get(1)))))
+        Ok(Value::Bool(is_int_like(d.inputs.get(1))))
     });
 
     reg("匹配数字", 1, false, |d| {
-        Ok(Value::Str(bool_text(is_num_like(d.inputs.get(1)))))
+        Ok(Value::Bool(is_num_like(d.inputs.get(1))))
     });
 
     reg("STOP", 0, false, |_d| Err(super::err("STOP")));

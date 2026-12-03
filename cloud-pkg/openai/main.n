@@ -1,6 +1,4 @@
 
-[成员:OpenAI]连接
-
 // 初始化客户端：连接对象含 base_url / api_key / model / timeout / max_tokens / reasoning_effort。
 [函数:OpenAI]new 连接
 .连接:%连接%

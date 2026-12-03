@@ -680,7 +680,7 @@ pub fn register() {
                 .is_ok(),
             Err(_) => false,
         };
-        Ok(Value::Str(if ok { "true" } else { "false" }.to_string()))
+        Ok(Value::Bool(ok))
     });
 
     reg("Ed25519公钥转换为Curve25519", 1, false, |d| {

@@ -167,7 +167,7 @@
         "nebula.diagnostics.autoFix": {
           "type": "boolean",
           "default": false,
-          "description": "预编译检测出现可自动修正的警告时，直接套用引擎给出的等价写法（只改能确定等价的警告）。也可对单条警告使用「Nebula：自动修正文本」快速修复。"
+          "description": "运行「Nebula: 预编译检测当前词库」时，自动套用引擎给出的等价写法（只改能确定等价的警告）。也可对单条警告使用「Nebula：启用自动修正文本」快速修复。"
         },
         "nebula.debug.trigger": {
           "type": "string",

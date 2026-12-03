@@ -1,6 +1,6 @@
 use nebula::{dic_run, NebulaDic};
 
-const SRC: &str = "\n[成员:玩家]名字\n无名\n\n[成员:玩家]生命\n100\n\n[私有成员:玩家]密码\n秘密\n\n[函数:玩家]new 参数1\n.名字:%参数1%\n\n[函数:玩家]介绍\n我是%自己.名字%，生命%自己.生命%\n\n[函数:玩家]读密码\n%自己.密码%\n\n[函数:玩家]可选密码\n可选：%自己?.密码%\n\n[函数:玩家]秘密方法\n私有：%自己.名字%\n\n[函数:玩家]调用私有\n$自己.秘密方法$\n\n[继承:勇者]玩家\n\n[函数:勇者]new 参数1\n.名字:%参数1%\n.生命:500\n\n[函数:勇者]介绍\n勇者%自己.名字%（%自己.生命%）\n\n[f]main\na:new $玩家 张三$\n$a.介绍$\nb:new $勇者 李四$\n$b.介绍$\n外读密码[%b.密码%]\n外读可选[%b?.密码%]\n$b.读密码$\n$a.可选密码$\n$a.调用私有$\n$!a.秘密方法$\n捕获=%报错%\n";
+const SRC: &str = "\n[函数:玩家]new 参数1\n.名字:%参数1%\n.生命:100\n.密码:秘密\n\n[函数:玩家]介绍\n我是%自己.名字%，生命%自己.生命%\n\n[函数:玩家]读密码\n%自己.密码%\n\n[函数:玩家]可选密码\n可选：%自己?.密码%\n\n[函数:玩家]秘密方法\n私有：%自己.名字%\n\n[函数:玩家]调用私有\n$自己.秘密方法$\n\n[继承:勇者]玩家\n\n[函数:勇者]new 参数1\n.名字:%参数1%\n.生命:500\n\n[函数:勇者]介绍\n勇者%自己.名字%（%自己.生命%）\n\n[f]main\na:new $玩家 张三$\n$a.介绍$\nb:new $勇者 李四$\n$b.介绍$\n外读密码[%b.密码%]\n外读可选[%b?.密码%]\n$b.读密码$\n$a.可选密码$\n$a.调用私有$\n$!a.秘密方法$\n捕获=%报错%\n";
 
 fn run() -> String {
     let d = NebulaDic::from_text("t.n", SRC);
@@ -11,17 +11,17 @@ fn run() -> String {
 }
 
 #[test]
-fn oo_members_ctor_inheritance_privacy() {
+fn class_ctor_fields_inheritance() {
     let out = run();
     assert!(
         out.contains("我是张三，生命100"),
-        "成员默认值+构造参数: {out}"
+        "构造字段+构造参数: {out}"
     );
     assert!(out.contains("勇者李四（500）"), "继承+覆盖+构造: {out}");
-    assert!(out.contains("外读密码[]"), "私有成员外部不可读: {out}");
-    assert!(out.contains("外读可选[]"), "可选链也不得绕过私有成员: {out}");
-    assert!(out.contains("秘密"), "私有成员内部可读: {out}");
-    assert!(out.contains("可选：秘密"), "可选链在类内部应可读私有成员: {out}");
+    assert!(out.contains("外读密码[秘密]"), "字段外部可读: {out}");
+    assert!(out.contains("外读可选[秘密]"), "可选链读取字段: {out}");
+    assert!(out.contains("秘密"), "字段内部可读: {out}");
+    assert!(out.contains("可选：秘密"), "可选链在类内部可读字段: {out}");
     assert!(out.contains("私有：张三"), "类方法内部可调: {out}");
     assert_eq!(
         out.matches("私有：张三").count(),
@@ -37,7 +37,7 @@ fn oo_members_ctor_inheritance_privacy() {
 /// 类方法 / 构造实参语义与全局函数对齐：[算术] 与 %变量% 均被求值。
 #[test]
 fn class_method_args_are_evaluated() {
-    let src = "\n[成员:演示]值\n空\n\n[函数:演示]new 参数1\n.值:%参数1%\n\n[函数:演示]回显 参数1\nE=%参数1%\n\n[f]main\nn:5\nd:new $演示 %n%$\n值=[%d.值%]\n$d.回显 [1+2]$\n$d.回显 %n%$\n";
+    let src = "\n[函数:演示]new 参数1\n.值:%参数1%\n\n[函数:演示]回显 参数1\nE=%参数1%\n\n[f]main\nn:5\nd:new $演示 %n%$\n值=[%d.值%]\n$d.回显 [1+2]$\n$d.回显 %n%$\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
     assert!(out.contains("值=[5]"), "构造实参 %n% 应被求值: {out}");
@@ -48,7 +48,7 @@ fn class_method_args_are_evaluated() {
 /// 实例方法解析缓存：重复调用 / 继承链 / 未命中（含 ! 捕获错误）语义不变。
 #[test]
 fn method_resolution_cache_keeps_semantics() {
-    let src = "\n[成员:玩家]名字\n无名\n\n[函数:玩家]new 参数1\n.名字:%参数1%\n\n[函数:玩家]介绍\n我是%自己.名字%\n\n[继承:勇者]玩家\n\n[函数:勇者]介绍\n勇者%自己.名字%\n\n[f]main\np:new $玩家 甲$\n循环:i=3\n    $p.介绍$\n结束\nh:new $勇者 乙$\n$h.介绍$\n$!p.不存在$\n错误=%报错%\n";
+    let src = "\n[函数:玩家]new 参数1\n.名字:%参数1%\n\n[函数:玩家]介绍\n我是%自己.名字%\n\n[继承:勇者]玩家\n\n[函数:勇者]介绍\n勇者%自己.名字%\n\n[f]main\np:new $玩家 甲$\n循环:i=3\n    $p.介绍$\n结束\nh:new $勇者 乙$\n$h.介绍$\n$!p.不存在$\n错误=%报错%\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
     assert_eq!(out.matches("我是甲").count(), 3, "重复调用应一致: {out}");
@@ -59,27 +59,10 @@ fn method_resolution_cache_keeps_semantics() {
     );
 }
 
-const FORGE_PREFIX: &str = "\n[成员:玩家]名字\n无名\n\n[私有成员:玩家]密码\n秘密\n\n[函数:玩家]秘密方法\n私有：%自己.名字%\n\n";
-
-fn run_forge(tail: &str) -> String {
-    let src = format!("{FORGE_PREFIX}[f]main\na:new $玩家 张三$\nClass:%a%\n{tail}");
-    let d = NebulaDic::from_text("t.n", &src);
-    dic_run(&d, "main")
-}
-
-#[test]
-fn forged_class_var_cannot_read_private_member() {
-    let out = run_forge("伪装读[%自己.密码%]\n");
-    assert!(
-        out.contains("伪装读[]"),
-        "伪造 Class 仍不应读到私有成员: {out}"
-    );
-}
-
 /// 文档示例（「类内调用自己的方法」）：$自己.方法 参数$ 带参会作用于当前实例， 类内 变量:$自己.方法$ 也能接住方法输出。
 #[test]
 fn self_method_call_with_args_hits_current_instance() {
-    let src = "\n[成员:玩家]生命\n100\n\n[函数:玩家]设为 参数1\n.生命:%参数1%\n\n[函数:玩家]当前\n血量%自己.生命%\n\n[函数:玩家]回满\n$自己.设为 100$\n当前:$自己.当前$\n%当前%\n\n[f]main\na:new $玩家$\n$a.设为 30$\nA%a.生命%A\n$a.回满$\nB%a.生命%B\n";
+    let src = "\n[函数:玩家]new\n.生命:100\n\n[函数:玩家]设为 参数1\n.生命:%参数1%\n\n[函数:玩家]当前\n血量%自己.生命%\n\n[函数:玩家]回满\n$自己.设为 100$\n当前:$自己.当前$\n%当前%\n\n[f]main\na:new $玩家$\n$a.设为 30$\nA%a.生命%A\n$a.回满$\nB%a.生命%B\n";
     let d = NebulaDic::from_text("t.n", &src);
     let out = dic_run(&d, "main");
     assert!(out.contains("A30A"), "外部调用后成员应为 30: {out}");

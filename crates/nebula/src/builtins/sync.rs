@@ -141,27 +141,20 @@ fn acquire_lock(d: &mut DicInputs) -> Result<Value> {
     let handle = lock_handle(d, 1)?;
     let timeout = timeout_arg(d, 2)?;
     let got = handle.acquire(timeout).map_err(|e| err(e))?;
-    Ok(Value::Str(if got { "true" } else { "false" }.to_string()))
+    Ok(Value::Bool(got))
 }
 
 /// 尝试加锁 锁：不等待，返回 "true" / "false"。
 fn try_lock(d: &mut DicInputs) -> Result<Value> {
     let handle = lock_handle(d, 1)?;
-    Ok(Value::Str(
-        if handle.try_acquire() {
-            "true"
-        } else {
-            "false"
-        }
-        .to_string(),
-    ))
+    Ok(Value::Bool(handle.try_acquire()))
 }
 
 /// 解锁 锁：返回 "true"；未持有时报错。
 fn release_lock(d: &mut DicInputs) -> Result<Value> {
     let handle = lock_handle(d, 1)?;
     handle.release().map_err(|e| err(e))?;
-    Ok(Value::Str("true".to_string()))
+    Ok(Value::Bool(true))
 }
 
 /// 创建原子 [初值]：返回 `原子#N`，初值缺省 0。
@@ -182,7 +175,7 @@ fn atomic_write(d: &mut DicInputs) -> Result<Value> {
     let handle = atomic_handle(d, 1)?;
     let value = required_int(d, 2)?;
     handle.store(value);
-    Ok(Value::Str("true".to_string()))
+    Ok(Value::Bool(true))
 }
 
 /// 原子加 原子 [增量]：返回加完后的值，增量缺省 1。
@@ -204,14 +197,7 @@ fn atomic_compare_exchange(d: &mut DicInputs) -> Result<Value> {
     let handle = atomic_handle(d, 1)?;
     let expected = required_int(d, 2)?;
     let new = required_int(d, 3)?;
-    Ok(Value::Str(
-        if handle.compare_exchange(expected, new) {
-            "true"
-        } else {
-            "false"
-        }
-        .to_string(),
-    ))
+    Ok(Value::Bool(handle.compare_exchange(expected, new)))
 }
 
 /// 创建字典：返回 `字典#N`。
@@ -242,7 +228,7 @@ fn dict_write(d: &mut DicInputs) -> Result<Value> {
         return Err(err("字典写：键不能为空"));
     }
     dict.set(key, d.inputs.get_cloned(3));
-    Ok(Value::Str("true".to_string()))
+    Ok(Value::Bool(true))
 }
 
 /// 字典删 字典 键：返回 "true" / "false"。
@@ -252,7 +238,7 @@ fn dict_remove(d: &mut DicInputs) -> Result<Value> {
     if key.is_empty() {
         return Err(err("字典删：键不能为空"));
     }
-    Ok(Value::Str(dict.remove(&key).to_string()))
+    Ok(Value::Bool(dict.remove(&key)))
 }
 
 /// 字典存在 字典 键：返回 "true" / "false"。
@@ -262,7 +248,7 @@ fn dict_contains(d: &mut DicInputs) -> Result<Value> {
     if key.is_empty() {
         return Err(err("字典存在：键不能为空"));
     }
-    Ok(Value::Str(dict.contains(&key).to_string()))
+    Ok(Value::Bool(dict.contains(&key)))
 }
 
 /// 字典键 字典：返回 JSON 数组文本（按插入顺序）。
@@ -283,7 +269,7 @@ fn dict_len(d: &mut DicInputs) -> Result<Value> {
 fn dict_clear(d: &mut DicInputs) -> Result<Value> {
     let dict = dict_handle(d, 1)?;
     dict.clear();
-    Ok(Value::Str("true".to_string()))
+    Ok(Value::Bool(true))
 }
 
 /// 字典全部 字典：返回 JSON 对象文本。
@@ -330,7 +316,7 @@ fn limiter_take(d: &mut DicInputs) -> Result<Value> {
     if !tokens.is_finite() || tokens <= 0.0 {
         return Err(err("限流：令牌数必须大于 0"));
     }
-    Ok(Value::Str(limiter.take(tokens).to_string()))
+    Ok(Value::Bool(limiter.take(tokens)))
 }
 
 /// 限流器状态 限流器：返回 {剩余,容量,速率} JSON 文本。

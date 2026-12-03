@@ -53,54 +53,10 @@ fn typed_compound_value_accepts_json_text() {
 }
 
 #[test]
-fn member_default_value_is_checked() {
-    let src =
-        "\n[成员:玩家]生命:整数\n很多\n\n[f]main\ntry=错:\n    p:new $玩家$\n结束\n信息=%错.信息%\n尾部\n";
-    let out = run_src(src);
-    assert!(
-        out.contains("成员「生命」默认值期望 整数，实际 文本"),
-        "output was {out:?}"
-    );
-    assert!(out.contains("尾部"), "output was {out:?}");
-}
-
-#[test]
-fn member_constructor_write_is_checked() {
-    let src = "\n[成员:玩家]生命:整数\n100\n\n[函数:玩家]new 值\n.生命:%参数1%\n\n[f]main\np:new $玩家 20$\n值=%p.生命%\ntry=错:\n    q:new $玩家 很多$\n结束\n信息=%错.信息%\n";
-    let out = run_src(src);
-    assert!(out.contains("值=20"), "output was {out:?}");
-    assert!(
-        out.contains("信息=成员「生命」期望 整数，实际 文本"),
-        "output was {out:?}"
-    );
-}
-
-#[test]
-fn method_write_is_checked() {
-    let src = "\n[成员:玩家]生命:整数\n100\n\n[函数:玩家]设为 值\n.生命:%参数1%\n\n[f]main\np:new $玩家$\n$p.设为 20$\n值=%p.生命%\ntry=错:\n    $p.设为 很多$\n结束\n信息=%错.信息%\n后=%p.生命%\n";
-    let out = run_src(src);
-    assert!(out.contains("值=20"), "output was {out:?}");
-    assert!(
-        out.contains("信息=成员「生命」期望 整数，实际 文本"),
-        "output was {out:?}"
-    );
-    assert!(out.contains("后=20"), "output was {out:?}");
-}
-
-#[test]
 fn old_typed_decl_form_reports_diagnostic() {
     let w = warnings(&["[f]main", "let a:整数:1", "%a%"]);
     assert!(
         w.iter().any(|t| t.contains("类型标注应写成")),
-        "warnings were {w:?}"
-    );
-}
-
-#[test]
-fn unknown_member_type_reports_diagnostic() {
-    let w = warnings(&["", "[成员:玩家]生命:不存在", "100", "", "[f]main", "%生命%"]);
-    assert!(
-        w.iter().any(|t| t.contains("未知类型")),
         "warnings were {w:?}"
     );
 }

@@ -251,13 +251,7 @@ fn snapshot(
                 Some(class_name) => format!("类 {}", class_name),
                 None => "类实例".to_string(),
             };
-            let private = class.local_value.private_members();
-            let mut members: Vec<(String, Value)> = class
-                .local_value
-                .get_all()
-                .into_iter()
-                .filter(|(key, _)| !private.iter().any(|m| m == key) || is_current(this, class))
-                .collect();
+            let mut members: Vec<(String, Value)> = class.local_value.get_all().into_iter().collect();
             members.sort_by(|a, b| a.0.cmp(&b.0));
             if members.is_empty() {
                 return snap;
@@ -343,13 +337,6 @@ fn limit_note(total: usize) -> String {
         total,
         settings::DAP_VARS_MAX_PER_LEVEL
     )
-}
-
-fn is_current(this: Option<&Arc<ClassInstance>>, class: &Arc<ClassInstance>) -> bool {
-    match this {
-        Some(current) => Arc::ptr_eq(&current.local_value, &class.local_value),
-        None => false,
-    }
 }
 
 /// 参数在函数帧里的名字是 参数1、参数2…（命名参数用括号1、括号2…）。

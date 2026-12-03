@@ -463,22 +463,6 @@ fn split_typed_decl<'a>(decl: Decl, body: &'a str) -> Option<(String, &'a str)> 
     None
 }
 
-/// 拆分成员声明里的类型标注：`生命:整数` → Some((`生命`, `整数`))。
-///
-/// 只在「标识符 + 顶层冒号 + 非空类型」时拆分；结构类型里的冒号由顶层拆分处理。
-pub fn split_member_type(raw: &str) -> Option<(&str, &str)> {
-    let (name, ty) = crate::inputs::split_once_top_level(raw, ':')?;
-    let name = name.trim();
-    let ty = ty.trim();
-    if name.is_empty() || ty.is_empty() {
-        return None;
-    }
-    if !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-        return None;
-    }
-    Some((name, ty))
-}
-
 /// 判断整行是否为一个 $函数 … $ 调用（形如 $执行词库 xxx main$）。
 pub fn is_call_line(line: &str) -> bool {
     line.len() > 2 && line.starts_with('$') && line.ends_with('$')
@@ -534,6 +518,9 @@ pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
             | "私有函数"
             | "广播函数"
             | "装饰器"
+            // `[变量]名`：读取 `%名%` 时执行正文的惰性变量。
+            | "变量"
+            | "公开变量"
             // `[静态函数]` 已移除；保留拆分只为让旧写法被识别并报一条「已移除」错误。
             | "静态函数"
             | "类型函数"
@@ -667,6 +654,8 @@ pub fn parse_entry_head(line: &str) -> Option<EntryHead> {
         || category == "测试"
         || category == "广播函数"
         || category == "装饰器"
+        || category == "变量"
+        || category == "公开变量"
         || category == "JSON"
         || category == "公开JSON"
         // 机器人事件词条：`[系统]启动` / `[群事件]…` / `[按钮事件]…` / `[菜单事件]…`。

@@ -248,7 +248,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
             "启动".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
                 s.start().map_err(EngineError::new)?;
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }
@@ -283,7 +283,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
             "关闭".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
                 s.close();
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }
@@ -302,7 +302,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
                     ))
                 })?;
                 s.set_max_conns_per_ip(limit).map_err(EngineError::new)?;
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }
@@ -330,7 +330,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
                     ))
                 })?;
                 s.set_max_body(bytes).map_err(EngineError::new)?;
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }
@@ -351,7 +351,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
                 let name = d.inputs.string(1);
                 let raw = d.inputs.string(2);
                 s.set_limit(&name, &raw).map_err(EngineError::new)?;
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }
@@ -416,9 +416,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
         fn_map.insert(
             "是否运行".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
-                Ok(Value::Str(
-                    if s.is_running() { "true" } else { "false" }.to_string(),
-                ))
+                Ok(Value::Bool(s.is_running()))
             }) as NasFunc,
         );
     }
@@ -448,7 +446,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
             "启用SSL".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
                 s.enable_tls();
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }
@@ -458,14 +456,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
         fn_map.insert(
             "是否SSL".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
-                Ok(Value::Str(
-                    if s.tls_state().is_some() {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                    .to_string(),
-                ))
+                Ok(Value::Bool(s.tls_state().is_some()))
             }) as NasFunc,
         );
     }
@@ -476,9 +467,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
             "已加载证书".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
                 let loaded = s.tls_state().and_then(|t| t.config()).is_some();
-                Ok(Value::Str(
-                    if loaded { "true" } else { "false" }.to_string(),
-                ))
+                Ok(Value::Bool(loaded))
             }) as NasFunc,
         );
     }
@@ -499,7 +488,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
                 s.enable_tls()
                     .load_cert(&cert, &key)
                     .map_err(EngineError::new)?;
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }
@@ -514,7 +503,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
                 s.enable_tls()
                     .set_protocol(&min, &max)
                     .map_err(EngineError::new)?;
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }
@@ -548,7 +537,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
                         .set_client_auth(&ca, &mode)
                         .map_err(EngineError::new)?;
                 }
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }
@@ -571,7 +560,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
                 s.enable_tls()
                     .load_domain_cert(&domain, &cert, &key)
                     .map_err(EngineError::new)?;
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }
@@ -590,7 +579,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
                         .remove_domain_cert(&domain)
                         .map_err(EngineError::new)?;
                 }
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             }) as NasFunc,
         );
     }

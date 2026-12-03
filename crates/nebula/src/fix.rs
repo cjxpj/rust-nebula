@@ -20,7 +20,7 @@ pub fn suggestion(w: &BuildWarning) -> Option<Fix> {
     let (old, new) = match w.code.as_str() {
         code::CALC_SHORTCUT | code::JSON_MEMBER_SHORTCUT | code::LOOP_ZERO_START
         | code::REDUNDANT_TRUE_COMPARE => pair_after(&w.text, "直接写 ")?,
-        code::COND_BRACKET_GROUP => pair_after(&w.text, "与 ")?,
+        code::COND_BRACKET_GROUP => pair_after(&w.text, "，与 ")?,
         code::BARE_BRACKET_ASSIGN => {
             // 「这两行都能删」要同时动循环上界，不能只替换这一行。
             if w.text.contains("这两行都能删") {
@@ -76,11 +76,35 @@ fn quoted_pair_after(
 /// 收集一个词库里所有可自动套用的修正；只认本文件的警告。
 pub fn fixes(path: &str, text: &str) -> Result<Vec<Fix>, String> {
     let warnings = crate::runner::check_dic(path, text).map_err(|e| e.to_string())?;
-    Ok(warnings
+    let mut fixes: Vec<Fix> = warnings
         .iter()
         .filter(|w| w.file.is_empty() || w.file == path)
         .filter_map(suggestion)
-        .collect())
+        .collect();
+    fixes.sort_by_key(|f| f.line);
+    Ok(fixes)
+}
+
+/// 反复收集并套用修正，直到没有新的可修正项。
+///
+/// 同一行可能先命中「去掉条件方括号」（NEB0099），改完才暴露 `==true`（NEB0098）；
+/// 单次收集只能看到前者，所以按轮重新编译，最多 8 轮防止异常循环。
+pub fn fix_text(path: &str, text: &str) -> Result<(String, Vec<Fix>), String> {
+    let mut current = text.to_string();
+    let mut applied = Vec::new();
+    for _ in 0..8 {
+        let fixes = fixes(path, &current)?;
+        if fixes.is_empty() {
+            break;
+        }
+        let (next, done) = apply(&current, &fixes);
+        if done.is_empty() {
+            break;
+        }
+        current = next;
+        applied.extend(done);
+    }
+    Ok((current, applied))
 }
 
 /// 对源码套用修正；返回修正后的文本与实际生效的修正。
@@ -152,6 +176,17 @@ mod tests {
     }
 
     #[test]
+    fn extracts_condition_bracket() {
+        let w = warn(
+            crate::diagnostic::code::COND_BRACKET_GROUP,
+            "`如果:[%a%==1]` 的方括号不参与逻辑分组：整对 `[]` 会被先剥掉再按普通条件求值，与 `如果:%a%==1` 完全等价；直接去掉方括号即可",
+        );
+        let fix = suggestion(&w).unwrap();
+        assert_eq!(fix.old, "如果:[%a%==1]");
+        assert_eq!(fix.new, "如果:%a%==1");
+    }
+
+    #[test]
     fn extracts_trigger_anchor() {
         let w = warn(
             crate::diagnostic::code::TRIGGER_ANCHOR,
@@ -160,6 +195,14 @@ mod tests {
         let fix = suggestion(&w).unwrap();
         assert_eq!(fix.old, "^开猜$");
         assert_eq!(fix.new, "开猜");
+    }
+
+    #[test]
+    fn applies_cascading_fixes_in_one_pass() {
+        let src = "\n[f]m\n如果:[$检查$==true]\n结束\n";
+        let (fixed, applied) = fix_text("a.n", src).unwrap();
+        assert_eq!(fixed, "\n[f]m\n如果:$检查$\n结束\n");
+        assert_eq!(applied.len(), 2, "应先去掉方括号，再去掉 ==true");
     }
 
     #[test]

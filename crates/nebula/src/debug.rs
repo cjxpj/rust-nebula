@@ -181,7 +181,7 @@ pub struct StopEvent {
 
 /// 一个变量的只读快照。
 ///
-/// 只含字符串：由暂停线程在抓取时完成取值、脱敏与私有成员判定，之后调试
+/// 只含字符串：由暂停线程在抓取时完成取值与脱敏，之后调试
 /// 线程可以安全地跨线程读取，不需要再碰语言状态。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VarSnapshot {

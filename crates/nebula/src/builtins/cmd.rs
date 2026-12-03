@@ -395,9 +395,9 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
                         let ok = ch.kill().is_ok();
                         st.child = None;
                         st.stdin = None;
-                        Ok(Value::Str(if ok { "true" } else { "false" }.to_string()))
+                        Ok(Value::Bool(ok))
                     }
-                    None => Ok(Value::Str("false".to_string())),
+                    None => Ok(Value::Bool(false)),
                 }
             }) as NasFunc,
         );
@@ -926,14 +926,14 @@ fn register_process() {
         let mut sys = System::new();
         sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
         let Some(p) = sys.process(pid) else {
-            return Ok(Value::Str("false".to_string()));
+            return Ok(Value::Bool(false));
         };
         let ok = if force {
             p.kill()
         } else {
             p.kill_with(Signal::Term).unwrap_or_else(|| p.kill())
         };
-        Ok(Value::Str(ok.to_string()))
+        Ok(Value::Bool(ok))
     });
 }
 

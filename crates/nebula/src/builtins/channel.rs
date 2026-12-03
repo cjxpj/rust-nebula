@@ -103,18 +103,18 @@ fn send(d: &mut DicInputs) -> Result<Value> {
         Timeout::Attempt => {
             let sent = channel.try_send(text).map_err(|e| err(e))?;
             if sent {
-                Ok(Value::Str("true".to_string()))
+                Ok(Value::Bool(true))
             } else {
                 Err(err("通道已满"))
             }
         }
         Timeout::Forever => {
             channel.send(text, None).map_err(|e| err(e))?;
-            Ok(Value::Str("true".to_string()))
+            Ok(Value::Bool(true))
         }
         Timeout::Wait(limit) => {
             channel.send(text, Some(limit)).map_err(|e| err(e))?;
-            Ok(Value::Str("true".to_string()))
+            Ok(Value::Bool(true))
         }
     }
 }
@@ -134,7 +134,7 @@ fn recv(d: &mut DicInputs) -> Result<Value> {
 fn close(d: &mut DicInputs) -> Result<Value> {
     let channel = handle(d, 1)?;
     channel.close();
-    Ok(Value::Str("true".to_string()))
+    Ok(Value::Bool(true))
 }
 
 /// 选择通道 通道列表 [超时毫秒]：返回第一个有数据的通道。

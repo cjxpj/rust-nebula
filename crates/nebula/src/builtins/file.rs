@@ -673,17 +673,14 @@ fn file_attr_get(path: &str) -> String {
 }
 
 #[cfg(windows)]
-fn run_attrib(path: &str, flags: &[&str]) -> String {
+fn run_attrib(path: &str, flags: &[&str]) -> bool {
     let mut c = std::process::Command::new("attrib");
     c.args(flags).arg(path);
-    match c.output() {
-        Ok(o) if o.status.success() => "true".to_string(),
-        _ => "false".to_string(),
-    }
+    matches!(c.output(), Ok(o) if o.status.success())
 }
 
 #[cfg(windows)]
-fn file_attr_set(path: &str, spec: &str) -> String {
+fn file_attr_set(path: &str, spec: &str) -> bool {
     let spec = spec.replace('，', ",").replace('、', ",");
     let spec = spec.trim();
     if spec == "正常" {
@@ -697,11 +694,11 @@ fn file_attr_set(path: &str, spec: &str) -> String {
             "隐藏" => flags.push("+H"),
             "系统" => flags.push("+S"),
             "存档" => flags.push("+A"),
-            _ => return "false".to_string(),
+            _ => return false,
         }
     }
     if flags.is_empty() {
-        return "false".to_string();
+        return false;
     }
     run_attrib(path, &flags)
 }
@@ -712,8 +709,8 @@ fn file_attr_get(_path: &str) -> String {
 }
 
 #[cfg(not(windows))]
-fn file_attr_set(_path: &str, _spec: &str) -> String {
-    "false".to_string()
+fn file_attr_set(_path: &str, _spec: &str) -> bool {
+    false
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -934,25 +931,23 @@ pub fn register() {
     });
 
     reg("存在文件", 1, false, |d| {
-        Ok(Value::Str(
+        Ok(Value::Bool(
             fs::metadata(arg_path(d, 1))
                 .map(|m| m.is_file())
-                .unwrap_or(false)
-                .to_string(),
+                .unwrap_or(false),
         ))
     });
 
     reg("存在文件夹", 1, false, |d| {
-        Ok(Value::Str(
+        Ok(Value::Bool(
             fs::metadata(arg_path(d, 1))
                 .map(|m| m.is_dir())
-                .unwrap_or(false)
-                .to_string(),
+                .unwrap_or(false),
         ))
     });
 
     reg("存在文件或文件夹", 1, false, |d| {
-        Ok(Value::Str(fs::metadata(arg_path(d, 1)).is_ok().to_string()))
+        Ok(Value::Bool(fs::metadata(arg_path(d, 1)).is_ok()))
     });
 
     reg("设置工作目录", 1, false, |d| {
@@ -1232,19 +1227,19 @@ pub fn register() {
                 None => PathBuf::from(&new_name),
             }
         };
-        Ok(Value::Str(fs::rename(&src, &dst).is_ok().to_string()))
+        Ok(Value::Bool(fs::rename(&src, &dst).is_ok()))
     });
 
     reg("复制粘贴", 2, false, |d| {
         let src = arg_path(d, 1).to_string_lossy().into_owned();
         let dst = arg_path(d, 2).to_string_lossy().into_owned();
         if src == dst {
-            return Ok(Value::Str("false".to_string()));
+            return Ok(Value::Bool(false));
         }
         match copy_path(&src, &dst) {
-            Ok(()) => Ok(Value::Str("true".to_string())),
+            Ok(()) => Ok(Value::Bool(true)),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Err(err("复制已取消")),
-            Err(_) => Ok(Value::Str("false".to_string())),
+            Err(_) => Ok(Value::Bool(false)),
         }
     });
 
@@ -1267,7 +1262,7 @@ pub fn register() {
     });
 
     reg("设置文件属性", 2, false, |d| {
-        Ok(Value::Str(file_attr_set(
+        Ok(Value::Bool(file_attr_set(
             &input_path(d, &d.inputs.string(1)),
             &d.inputs.string(2),
         )))
@@ -1314,7 +1309,7 @@ pub fn register() {
         reg("清理临时目录", 1, false, |d| {
             let path = input_path(d, &d.inputs.string(1));
             match crate::tempdir::remove(Path::new(&path)) {
-                Ok(true) => Ok(Value::Str("true".to_string())),
+                Ok(true) => Ok(Value::Bool(true)),
                 Ok(false) => Err(err(
                     "清理临时目录：路径不是由创建临时目录创建的目录".to_string()
                 )),
@@ -1369,7 +1364,7 @@ pub fn register() {
             let mut lock = lock;
             lock.release()
                 .map_err(|e| err(format!("释放文件锁失败：{}", e)))?;
-            Ok(Value::Str("true".to_string()))
+            Ok(Value::Bool(true))
         });
     }
 }

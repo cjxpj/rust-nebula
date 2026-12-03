@@ -330,7 +330,7 @@ fn named_arguments_bind_by_declared_name() {
 /// 具名实参同样作用于类方法与构造器。
 #[test]
 fn named_arguments_on_class_method_and_constructor() {
-    let src = "\n[成员:人]名字\n无名\n\n[函数:人]new 名字=无名 年龄=18\n.名字:%名字%\n.年龄:%年龄%\n\n[函数:人]介绍 称呼=同学\n%称呼%:%自己.名字%\n\n[f]main\np:new $人 年龄=20$\n$p.介绍 称呼=老师$\n%p.名字%|%p.年龄%\n";
+    let src = "\n[函数:人]new 名字=无名 年龄=18\n.名字:%名字%\n.年龄:%年龄%\n\n[函数:人]介绍 称呼=同学\n%称呼%:%自己.名字%\n\n[f]main\np:new $人 年龄=20$\n$p.介绍 称呼=老师$\n%p.名字%|%p.年龄%\n";
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "老师:无名无名|20", "got {:?}", out);
 }
@@ -1266,4 +1266,37 @@ fn redundant_assign_output_before_return() {
     let reused = "\n[f]main\n乙:值\na:%乙%\n%a%\n用:%a%\n";
     let d3 = build(reused);
     assert!(!d3.data.warnings.iter().any(|w| w.code == "NEB0092"));
+}
+
+/// 带参数的单行结构体复制 `let x:@名 参数...` 紧跟 `%x%`：建议直接写 `@名 参数...`，告警 NEB0092。
+#[test]
+fn redundant_assign_output_on_struct_ref_with_args() {
+    let src = "\n[JSON]甲\n值:?\n\n[f]main\nlet _体:@甲 \"x\"\n%_体%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0092")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert!(
+        hits[0].text.contains("@甲 \"x\""),
+        "应建议直接写 `@甲 \"x\"`：{}",
+        hits[0].text
+    );
+
+    let direct = "\n[JSON]甲\n值:?\n\n[f]main\n@甲 \"x\"\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(direct), "main"),
+        "裸行结构体实例应与赋值 + 输出等价"
+    );
+
+    // 带 `返回` 的分支同样可合并成裸行（返回不会再清掉上一条输出）。
+    let with_return = "\n[JSON]甲\n值:?\n\n[f]main\nlet _体:@甲 \"x\"\n%_体%\n返回\n";
+    assert_eq!(
+        dic_run(&build(with_return), "main"),
+        dic_run(&build(direct), "main")
+    );
 }

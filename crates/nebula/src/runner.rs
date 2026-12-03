@@ -173,9 +173,14 @@ fn build_dic_cached(
     init_dic_cache();
 
     let norm_path = crate::imports::import_file_path(path, &crate::layout::private_root_rel(path));
+    let package_main = crate::imports::package_main_dir(path).is_some();
     let build = || {
         let mut v = if keep_tests {
             crate::parser::build_dic_with_tests(path, lines)
+        } else if package_main {
+            // main.n 所在目录是词库包：按 Go 包语义并入同目录全部顶层 .n。
+            crate::imports::build_package_from_main(path)
+                .unwrap_or_else(|_| build_dic(path, lines))
         } else {
             build_dic(path, lines)
         };
@@ -205,8 +210,25 @@ fn build_dic_cached(
     }
 
     let data = Arc::new(build());
+    if has_import_error(&data) {
+        // 引入目标缺失/损坏的结果既不复用也不落盘：补装库后同样的源码必须重新诊断。
+        crate::compile_cache::remove(&norm_path, main_hash);
+        crate::imports::remove_dic_cache(&cache_dir, &norm_path);
+        return data;
+    }
     crate::compile_cache::insert(&norm_path, main_hash, &cache_dir, data.clone(), false);
     data
+}
+
+/// 编译结果是否含引入失败（缺库 / 缺入口 / 目标损坏）。
+fn has_import_error(v: &BuildValue) -> bool {
+    v.warnings.iter().any(|w| {
+        w.level == "error"
+            && matches!(
+                w.code.as_str(),
+                crate::diagnostic::code::IMPORT_FAILED | crate::diagnostic::code::IMPORT_ERROR
+            )
+    })
 }
 
 pub struct NebulaDic {
@@ -322,11 +344,25 @@ impl NebulaDic {
         let bytes =
             std::fs::read(path).or_else(|e| crate::imports::read_app_bytes(path).ok_or(e))?;
         let lines = split_lines(&bytes);
+        // 词库包的缓存指纹要覆盖同目录其余 .n，否则改动兄弟文件时内存 / 磁盘缓存不刷新。
+        let mut main_hash = crate::imports::dic_hash_bytes(&bytes);
+        if let Some(extra) = crate::imports::package_hash(path) {
+            main_hash = crate::imports::dic_hash(&format!("{main_hash}{extra}"));
+        }
         let allow_cache = lines.len() != 1 && !keep_tests;
+        // 词库包按目录编译时条目来源是绝对路径；dic.path 也用绝对路径，
+        // 广播查找（prefer_path）才能命中入口文件自己的词条。
+        let dic_path = if crate::imports::package_main_dir(path).is_some() {
+            crate::imports::abs_path_of(path)
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            path.to_string()
+        };
         Ok(NebulaDic::from_lines_hashed(
-            path,
+            &dic_path,
             &lines,
-            &crate::imports::dic_hash_bytes(&bytes),
+            &main_hash,
             allow_cache,
             keep_tests,
         ))
@@ -779,14 +815,30 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
 }
 
 fn run_middleware(ctx: &mut ExecCtx) -> String {
-    let Some(entry) = ctx.dic.lifecycle_func(HEADER_TRIGGER) else {
+    // 词库包（一个目录 = 一个包）里每个 `.n` 都可能带自己的头部；
+    // 按 Go 包语义全部执行，否则只有排序最前的那个文件的顶层声明生效。
+    let entries = ctx.dic.lifecycle_entries(HEADER_TRIGGER);
+    if entries.is_empty() {
         return String::new();
-    };
+    }
     ctx.dic
         .in_header
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    ctx.owner = entry.owner.clone();
-    let out = dic_run_entry(ctx, &entry);
+    let mut out = String::new();
+    // 包内多个文件常带同一份引入头（例如都 `$引入 dto$`）：同 owner + 同文本的纯引入头只执行一次。
+    // 含普通语句的头部不去重，保证每个文件里的顶层声明都按 Go 包语义各执行一次。
+    let mut seen: HashSet<(Option<Arc<str>>, String)> = HashSet::new();
+    for entry in entries {
+        let import_only = entry.text.iter().all(|l| {
+            let t = l.trim();
+            t.is_empty() || t.starts_with("//") || t.contains("$引入")
+        });
+        if import_only && !seen.insert((entry.owner.clone(), entry.text.join("\n"))) {
+            continue;
+        }
+        ctx.owner = entry.owner.clone();
+        out.push_str(&dic_run_entry(ctx, &entry));
+    }
     ctx.dic
         .in_header
         .store(false, std::sync::atomic::Ordering::Relaxed);
@@ -1012,7 +1064,8 @@ fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
     // 顶层执行创建默认配额；嵌套词库/函数/执行器复用同一份预算。
     let _quota = crate::quota::enter_default();
     // `%函数@名%` 取当前词库的函数值；嵌套执行时随栈恢复上一层函数表。
-    let _func_index = crate::template::enter_func_index(d.data.get_func_index());
+    let _func_index =
+        crate::template::enter_func_index(d.data.get_func_index(), d.data.clone(), ctx.val.root());
     // 取消令牌随执行栈叠加：宿主取消后，阻塞等待（延迟/子进程）在下一个检查点返回。
     let _cancel = crate::cancel::enter(ctx.sys.cancel.clone());
     // 沙箱随调用栈继承：父词库或全局沙箱启用时，派生执行的子词库（执行器/网页词库/指针/函数调用）
@@ -1250,7 +1303,8 @@ pub fn dic_run_test(d: &NebulaDic, name: &str) -> Option<TestOutcome> {
     let started = std::time::Instant::now();
     let mut ctx = prepare_ctx(d, name, name, p.clone(), SysState::new()).ctx;
     // 测试正文与普通执行一致：`%函数@名%` 取当前词库的函数值。
-    let _func_index = crate::template::enter_func_index(d.data.get_func_index());
+    let _func_index =
+        crate::template::enter_func_index(d.data.get_func_index(), d.data.clone(), ctx.val.root());
     ctx.cur_line
         .store(entry.trigger_line, std::sync::atomic::Ordering::Relaxed);
     let mut output = run_init_once(&mut ctx, d);

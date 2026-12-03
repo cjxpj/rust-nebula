@@ -1,9 +1,9 @@
 # openai
 
-OpenAI 兼容 API 客户端。只负责协议与网络请求，不读写配置、不依赖具体业务；`AI` 库和需要直接调用模型的其他库都通过本库发起请求。
+OpenAI 兼容 API 客户端。只负责协议与网络请求，不读写配置、不依赖具体业务；`AI协作` 库和需要直接调用模型的其他库都通过本库发起请求。
 
-- 版本：0.3.3
-- 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/AI协作/openai`
+- 版本：0.4.0
+- 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/openai`
 
 ## 引入
 

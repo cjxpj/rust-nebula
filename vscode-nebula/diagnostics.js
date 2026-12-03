@@ -24,6 +24,17 @@ const FORMAT_CODES = new Set([
 
 const UNUSED_CODES = new Set(['NEB0019']);
 
+// 与 crates/nebula/src/fix.rs 对应的整文件自动修正入口：这些警告总能给出单行等价写法。
+// NEB0095 只有部分变体可修（涉及连行删除的保持原样），仍走单条快捷修复。
+const FIX_CODES = new Set([
+  'NEB0042', // 复合赋值
+  'NEB0093', // JSON 点路径
+  'NEB0096', // 循环起点 0
+  'NEB0098', // ==true
+  'NEB0099', // 条件方括号
+  'NEB0100', // 触发词锚点
+]);
+
 function rangeOf(value) {
   const start = (value && value.range && value.range.start) || { line: 0, character: 0 };
   const end = (value && value.range && value.range.end) || start;
@@ -152,6 +163,7 @@ function parseLintJson(stdout) {
 module.exports = {
   CODES,
   ENV_CODES,
+  FIX_CODES,
   FORMAT_CODES,
   normalizeDiagnostics,
   parseLintJson,

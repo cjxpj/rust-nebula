@@ -206,9 +206,7 @@ fn register_zip_class() {
             }
             crate::sandbox::guard_path_arg(&src)?;
             crate::sandbox::guard_path_arg(&dest)?;
-            Ok(Value::Str(
-                if do_zip(&src, &dest) { "true" } else { "false" }.to_string(),
-            ))
+            Ok(Value::Bool(do_zip(&src, &dest)))
         }) as NasFunc,
     );
 
@@ -261,7 +259,7 @@ fn register_zip_class() {
                 &d.inputs.string(2),
                 &d.inputs.string(3),
             )?;
-            Ok(Value::Str("true".to_string()))
+            Ok(Value::Bool(true))
         }) as NasFunc,
     );
 
@@ -286,7 +284,7 @@ fn register_zip_class() {
                 &d.inputs.string(2),
                 &d.inputs.string(3),
             )?;
-            Ok(Value::Str("true".to_string()))
+            Ok(Value::Bool(true))
         }) as NasFunc,
     );
 
@@ -322,7 +320,7 @@ fn register_zip_class() {
         Arc::new(|d: &mut DicInputs| -> Result<Value> {
             crate::sandbox::guard_path_arg(&d.inputs.string(1))?;
             reset_zip(&d.inputs.string(1))?;
-            Ok(Value::Str("true".to_string()))
+            Ok(Value::Bool(true))
         }) as NasFunc,
     );
 

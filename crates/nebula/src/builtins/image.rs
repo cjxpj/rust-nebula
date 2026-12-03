@@ -913,9 +913,9 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                 match g.history.pop() {
                     Some(img) => {
                         g.img = img;
-                        Ok(Value::Str("true".into()))
+                        Ok(Value::Bool(true))
                     }
-                    None => Ok(Value::Str("false".into())),
+                    None => Ok(Value::Bool(false)),
                 }
             }) as NasFunc,
         );

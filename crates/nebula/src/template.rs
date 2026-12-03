@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::model::BuildValue;
 use crate::util::{any_to_string, base64_decode, base64_encode, rand_num};
 use crate::value::{DicVal, Val, Value};
 
@@ -9,20 +10,59 @@ type FuncIndex = Arc<HashMap<String, Vec<Arc<crate::model::BuildDic>>>>;
 thread_local! {
     /// 当前执行词库的函数表；`%函数@名%` 用它取同词库函数值。
     static FUNC_INDEX: std::cell::RefCell<Option<FuncIndex>> = const { std::cell::RefCell::new(None) };
+    /// 当前执行词库；`%名%` 未命中真实变量时用它查找 `[变量]名`。
+    static CURRENT_DIC: std::cell::RefCell<Option<Arc<BuildValue>>> = const { std::cell::RefCell::new(None) };
+    /// 当前词库的作用域根帧；执行 `[变量]` 正文时作为父帧。
+    static CURRENT_ROOT: std::cell::RefCell<Option<Arc<Val>>> = const { std::cell::RefCell::new(None) };
+    /// 当前执行词条所属库（None = 主词库）：区分 `[变量]` 与 `[公开变量]` 的可见性。
+    static CURRENT_OWNER: std::cell::RefCell<Option<Arc<str>>> = const { std::cell::RefCell::new(None) };
+    /// 正在执行的 `[变量]` 键：同名重入直接按未命中处理，避免无限递归。
+    static ACTIVE_GETTERS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// 进入词库执行作用域时切换当前函数表，离开时恢复上一层。
-pub(crate) struct FuncIndexGuard(Option<FuncIndex>);
+/// 进入词库执行作用域时切换当前函数表 / 词库 / 根帧，离开时恢复上一层。
+pub(crate) struct FuncIndexGuard {
+    index: Option<FuncIndex>,
+    dic: Option<Arc<BuildValue>>,
+    root: Option<Arc<Val>>,
+}
 
 impl Drop for FuncIndexGuard {
     fn drop(&mut self) {
-        FUNC_INDEX.with(|c| *c.borrow_mut() = self.0.take());
+        FUNC_INDEX.with(|c| *c.borrow_mut() = self.index.take());
+        CURRENT_DIC.with(|c| *c.borrow_mut() = self.dic.take());
+        CURRENT_ROOT.with(|c| *c.borrow_mut() = self.root.take());
     }
 }
 
-pub(crate) fn enter_func_index(index: FuncIndex) -> FuncIndexGuard {
-    let prev = FUNC_INDEX.with(|c| c.borrow_mut().replace(index));
-    FuncIndexGuard(prev)
+pub(crate) fn enter_func_index(
+    index: FuncIndex,
+    dic: Arc<BuildValue>,
+    root: Arc<Val>,
+) -> FuncIndexGuard {
+    FuncIndexGuard {
+        index: FUNC_INDEX.with(|c| c.borrow_mut().replace(index)),
+        dic: CURRENT_DIC.with(|c| c.borrow_mut().replace(dic)),
+        root: CURRENT_ROOT.with(|c| c.borrow_mut().replace(root)),
+    }
+}
+
+/// 进入词条执行时切换当前库归属，离开时恢复上一层。
+pub(crate) struct OwnerGuard(Option<Arc<str>>);
+
+impl Drop for OwnerGuard {
+    fn drop(&mut self) {
+        CURRENT_OWNER.with(|c| *c.borrow_mut() = self.0.take());
+    }
+}
+
+pub(crate) fn enter_owner(owner: Option<Arc<str>>) -> OwnerGuard {
+    OwnerGuard(CURRENT_OWNER.with(|c| c.replace(owner)))
+}
+
+/// 当前执行的词库（未在词库执行作用域内时返回 None）。
+fn current_dic() -> Option<Arc<BuildValue>> {
+    CURRENT_DIC.with(|c| c.borrow().clone())
 }
 
 #[derive(Clone, Debug)]
@@ -187,10 +227,92 @@ fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
     if let Some(v) = g.and_then(|g| g.get_raw_id(id)) {
         return Some(v);
     }
+    let name = crate::value::name_of_id(id);
     if g.is_some() {
-        return crate::value::name_of_id(id).and_then(|name| crate::value::get_system_var(&name));
+        if let Some(v) = name.as_deref().and_then(crate::value::get_system_var) {
+            return Some(v);
+        }
     }
-    None
+    name.as_deref().and_then(getter_value)
+}
+
+/// `%名%` 未命中真实变量时，执行当前词库 `[变量]名` 的正文，把输出作为值返回。
+///
+/// 真实变量（当前帧 / 根帧 / 系统变量）优先，找不到时才落到变量函数；
+/// 同名 `[变量]` 正在执行时直接返回 None，避免 getter 互相递归。
+fn getter_value(name: &str) -> Option<Value> {
+    let dic = current_dic()?;
+    let owner = CURRENT_OWNER.with(|c| c.borrow().clone());
+    // 裸名只认当前词条所属库自己的变量：`[变量]` 与 `[公开变量]` 都能本库读。
+    let entry = var_entry(&dic, "变量", name, owner.as_deref())
+        .or_else(|| var_entry(&dic, "公开变量", name, owner.as_deref()))?;
+    run_getter(dic, entry, &format!("变量:{}", name), None)
+}
+
+/// 在指定类别里找属于 `owner` 的变量词条（owner 相等才算可见）。
+fn var_entry(
+    dic: &BuildValue,
+    category: &str,
+    name: &str,
+    owner: Option<&str>,
+) -> Option<Arc<crate::model::BuildDic>> {
+    dic.dic_funcs
+        .get(category)?
+        .iter()
+        .find(|e| e.trigger == name && e.owner.as_deref() == owner)
+        .cloned()
+}
+
+/// 执行 `[变量]` 正文：普通变量以库模块 / 根帧为父帧，类成员以实例为 `自己`。
+fn run_getter(
+    dic: Arc<BuildValue>,
+    entry: Arc<crate::model::BuildDic>,
+    active_key: &str,
+    inst: Option<Arc<crate::model::ClassInstance>>,
+) -> Option<Value> {
+    let _active = enter_active(active_key)?;
+    let frame = Val::arc();
+    frame.set_call_frame(true);
+    if let Some(ci) = &inst {
+        frame.set("Class", Value::Class(ci.clone()));
+        frame.set_self_class(Some(ci.clone()));
+    }
+    let parent = match entry.owner.as_deref() {
+        Some(owner) => Some(crate::runner::lib_module(owner)),
+        None => CURRENT_ROOT.with(|c| c.borrow().clone()),
+    };
+    if let Some(p) = parent {
+        frame.set_parent(Some(p));
+    }
+    let mut ctx = crate::model::ExecCtx::new(dic);
+    ctx.trigger = false;
+    ctx.owner = entry.owner.clone();
+    ctx.val.scope = frame;
+    Some(Value::Str(crate::interp::dic_run_entry(&ctx, &entry)))
+}
+
+/// 正在执行的变量 getter 守卫；Drop 时从活动表弹出。
+struct ActiveGuard;
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        ACTIVE_GETTERS.with(|s| {
+            s.borrow_mut().pop();
+        });
+    }
+}
+
+/// 登记正在执行的变量键；同名重入返回 None（调用方按未命中处理）。
+fn enter_active(key: &str) -> Option<ActiveGuard> {
+    let entered = ACTIVE_GETTERS.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.iter().any(|n| n == key) {
+            return false;
+        }
+        s.push(key.to_string());
+        true
+    });
+    entered.then_some(ActiveGuard)
 }
 
 fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
@@ -421,9 +543,6 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
                 }
             }
             if let Some(cv) = cv {
-                if class_member_is_private(&cv, key) && !is_current_instance(v, &cv) {
-                    return Value::Str(String::new());
-                }
                 // 属性访问器：外部 对象.名 读取触发读块；只写属性读取报错。
                 if !is_field {
                     if let Some(ci) = &inst {
@@ -452,6 +571,21 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
                 if let Some(value) = resolve(&cv, None, key) {
                     return value;
                 }
+                // 类成员变量函数：`%对象.名%` 命中 `[变量:类]名`，按实例执行正文。
+                if !is_field {
+                    if let Some(ci) = &inst {
+                        let entry = ci
+                            .dic_funcs
+                            .get("变量")
+                            .and_then(|list| list.iter().find(|e| e.trigger == key).cloned());
+                        if let (Some(entry), Some(dic)) = (entry, current_dic()) {
+                            let active = format!("类{:p}:{}", Arc::as_ptr(ci), key);
+                            if let Some(value) = run_getter(dic, entry, &active, Some(ci.clone())) {
+                                return value;
+                            }
+                        }
+                    }
+                }
             }
             // 库命名空间：`%库名.变量%` 显式读引入库的模块变量（裸名不会回退到库模块）。
             // 同名文本 / 映射 / 列表（JSON）优先，命名空间只在基名不是这些值时才生效。
@@ -464,6 +598,16 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
                     if let Some(value) = resolve(&m, None, key) {
                         return value;
                     }
+                    // 引入库的公开变量函数：`%库名.名%` 执行该库 `[公开变量]名` 的正文。
+                    if let Some(dic) = current_dic() {
+                        if let Some(entry) = var_entry(&dic, "公开变量", key, Some(class_name))
+                        {
+                            let active = format!("公开变量:{}:{}", class_name, key);
+                            if let Some(value) = run_getter(dic, entry, &active, None) {
+                                return value;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -471,6 +615,10 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
 
     if val.contains('.') {
         return json_path_value(v, vv, val).unwrap_or_else(|| Value::Str(String::new()));
+    }
+
+    if let Some(value) = getter_value(val) {
+        return value;
     }
 
     Value::Str(format!("%{}%", val))
@@ -521,14 +669,7 @@ fn optional_path_value(v: &Val, vv: Option<&Val>, base: &str, path: &str) -> Opt
         cur = match cur {
             Value::Map(m) => m.get(key).cloned()?,
             Value::List(l) => l.get(key.parse::<usize>().ok()?).cloned()?,
-            Value::Class(c) => {
-                if class_member_is_private(&c.local_value, key)
-                    && !is_current_instance(v, &c.local_value)
-                {
-                    return None;
-                }
-                resolve(&c.local_value, None, key)?
-            }
+            Value::Class(c) => resolve(&c.local_value, None, key)?,
             Value::Str(s) => {
                 let parsed = crate::util::is_json_result(&s)?;
                 nav_json(&parsed, key)?
@@ -537,19 +678,6 @@ fn optional_path_value(v: &Val, vv: Option<&Val>, base: &str, path: &str) -> Opt
         };
     }
     Some(cur)
-}
-
-/// 目标实例的成员是否私有（读实例上引擎内部维护的私有成员名单）。
-fn class_member_is_private(cv: &Arc<Val>, key: &str) -> bool {
-    cv.private_members().iter().any(|m| m == key)
-}
-
-/// 目标实例是否就是当前实例（v 的 自己）。依据脚本不可写的 self_class。
-fn is_current_instance(v: &Val, cv: &Arc<Val>) -> bool {
-    match v.self_class() {
-        Some(c) => Arc::ptr_eq(&c.local_value, cv),
-        None => false,
-    }
 }
 
 fn nav_json(v: &Value, key: &str) -> Option<Value> {

@@ -528,11 +528,7 @@ pub fn register() {
     reg("分割匹配", 3, false, |d| {
         let parts = go_split(&d.inputs.string(2), &d.inputs.string(1));
         let is_str = d.inputs.string(3);
-        if parts.iter().any(|p| p == &is_str) {
-            Ok(Value::Str("true".to_string()))
-        } else {
-            Ok(Value::Str("false".to_string()))
-        }
+        Ok(Value::Bool(parts.iter().any(|p| p == &is_str)))
     });
 
     reg("字符切片", 1, false, |d| {

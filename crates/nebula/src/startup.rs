@@ -24,6 +24,7 @@ pub fn run_start_dir(dir: &Path) -> Result<String> {
 
 /// 启动词库公共收尾：校验配置、清空并登记广播、写入版本，然后执行 `main`。
 fn run_prepared(dic: &crate::runner::NebulaDic) -> Result<String> {
+    ensure_imports_ok(dic)?;
     check_startup_config()?;
     crate::broadcast::clear();
     crate::broadcast::register_from_dic(dic);
@@ -32,6 +33,29 @@ fn run_prepared(dic: &crate::runner::NebulaDic) -> Result<String> {
         .set("版本", Value::Str(crate::VERSION.to_string()));
     crate::value::system_var().set_raw("版本", Value::Str(crate::VERSION.to_string()));
     Ok(crate::runner::dic_run(dic, "main"))
+}
+
+/// 引入错误直接终止启动：缺库（含库内嵌套引入）不能静默跳过，否则运行期才炸。
+fn ensure_imports_ok(dic: &crate::runner::NebulaDic) -> Result<()> {
+    let hit = dic.data.warnings.iter().find(|w| {
+        w.level == "error"
+            && matches!(
+                w.code.as_str(),
+                crate::diagnostic::code::IMPORT_FAILED | crate::diagnostic::code::IMPORT_ERROR
+            )
+    });
+    let Some(w) = hit else {
+        return Ok(());
+    };
+    let at = if w.file.is_empty() {
+        String::new()
+    } else {
+        format!("（{}:{}）", w.file, w.line)
+    };
+    Err(EngineError::new(format!(
+        "启动词库引入失败：{}{}",
+        w.text, at
+    )))
 }
 
 /// 启动配置校验：schema 路径与严格模式均来自 `settings.rs`，默认只告警。

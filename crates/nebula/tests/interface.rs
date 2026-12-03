@@ -28,8 +28,6 @@ fn satisfied_interface_passes() {
 序列化 用户 => 文本
 存入 => 整数
 
-[成员:玩家]名
-
 [函数:玩家]new 参数1
 .名:%参数1%
 
@@ -61,8 +59,6 @@ fn missing_method_reports_neb0075() {
 
 [实现:玩家]可打印
 
-[成员:玩家]名
-
 [函数:玩家]new
 .名=无
 ";
@@ -80,8 +76,6 @@ fn param_count_mismatch_reports_neb0076() {
 序列化 用户 编号
 
 [实现:玩家]序列化
-
-[成员:玩家]名
 
 [函数:玩家]new
 .名=无
@@ -103,8 +97,6 @@ fn return_type_mismatch_reports_neb0076() {
 读取 => 文本
 
 [实现:玩家]读取
-
-[成员:玩家]名
 
 [函数:玩家]new
 .名=无
@@ -129,15 +121,11 @@ fn parent_method_satisfies_interface() {
 
 [继承:子]父
 
-[成员:父]名
-
 [函数:父]new
 .名=无
 
 [函数:父]打印
 父类打印
-
-[成员:子]名
 
 [函数:子]new
 .名=无
@@ -150,8 +138,6 @@ fn parent_method_satisfies_interface() {
 fn unknown_interface_reports_neb0077() {
     let src = "
 [实现:玩家]不存在
-
-[成员:玩家]名
 
 [函数:玩家]new
 .名=无
@@ -166,14 +152,10 @@ fn unknown_interface_reports_neb0077() {
 #[test]
 fn class_as_interface_reports_neb0077() {
     let src = "
-[成员:用户]名
-
 [函数:用户]new
 .名=无
 
 [实现:玩家]用户
-
-[成员:玩家]名
 
 [函数:玩家]new
 .名=无
@@ -196,8 +178,6 @@ fn interface_cannot_be_instantiated() {
 #[test]
 fn class_without_interface_is_unchanged() {
     let src = "
-[成员:玩家]名
-
 [函数:玩家]new 参数1
 .名:%参数1%
 

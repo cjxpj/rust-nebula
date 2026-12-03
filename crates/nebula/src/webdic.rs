@@ -453,7 +453,8 @@ fn run_block(
         caller_p: None,
     };
     let (body, line_nums, _) = crate::syntax::normalize_indent_if(lines, &[], 1);
-    let _func_index = crate::template::enter_func_index(dic.get_func_index());
+    let _func_index =
+        crate::template::enter_func_index(dic.get_func_index(), dic.clone(), ctx.val.root());
     let out = dic_run_line(&ctx, &body, &line_nums);
     (out, ctx.val.scope.get_all())
 }

@@ -73,3 +73,16 @@ fn json_lists_applied_fixes() {
     assert_eq!(items[0]["new"], "体.cmd::发送");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cascading_warnings_fix_in_one_run() {
+    let dir = temp_dir("cascade");
+    let path = dir.join("a.n");
+    write(&path, "\n[f]m\n如果:[$检查$==true]\n结束\n");
+    let out = run(&[path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("如果:$检查$"), "两轮修正应一次完成：{text:?}");
+    assert!(!text.contains("==true"), "多余比较应已去掉：{text:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

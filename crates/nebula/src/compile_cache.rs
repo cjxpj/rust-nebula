@@ -331,6 +331,11 @@ pub fn lookup(path: &str, main_hash: &str) -> Option<Arc<BuildValue>> {
     Some(data)
 }
 
+/// 按主词库路径与内容指纹淘汰单个缓存条目（引入失败的结果不保留，补装库后要重新诊断）。
+pub fn remove(path: &str, main_hash: &str) {
+    inner().lock().unwrap().entries.remove(&cache_key(path, main_hash));
+}
+
 /// 写入内存层（新编译产物 `persisted=false`，磁盘命中产物 `persisted=true`）。
 pub fn insert(
     path: &str,

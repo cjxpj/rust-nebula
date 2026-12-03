@@ -12,11 +12,7 @@ pub fn register() {
             Ok(t) => t,
             Err(e) => return Err(super::err(encode_error(&e))),
         };
-        Ok(Value::Str(if check_value(&value, &ty).is_ok() {
-            "true".to_string()
-        } else {
-            "false".to_string()
-        }))
+        Ok(Value::Bool(check_value(&value, &ty).is_ok()))
     });
 
     reg("类型断言", 2, false, |d| {
@@ -27,7 +23,7 @@ pub fn register() {
             Err(e) => return Err(super::err(encode_error(&e))),
         };
         match check_value(&value, &ty) {
-            Ok(()) => Ok(Value::Str("true".to_string())),
+            Ok(()) => Ok(Value::Bool(true)),
             Err(e) => Err(super::err(encode_error(&format!("类型断言失败：{}", e)))),
         }
     });

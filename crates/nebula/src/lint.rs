@@ -613,13 +613,14 @@ fn check_swallowed_errors(lines: &[Line<'_>], out: &mut Vec<Finding>) {
         }
         let needle = format!("%{}", var);
         let used = body.iter().any(|l| l.code.contains(&needle));
-        let mut next_idx = end;
-        while lines.get(next_idx).is_some_and(|l| l.raw.trim() == "结束") {
-            next_idx += 1;
-        }
-        let next = lines.get(next_idx).map(|l| l.code).unwrap_or("");
-        let handled_after =
-            next.contains(&format!("%{}", var)) || next.trim_start().starts_with("否则");
+        // 结束 之后常见「先搭结果对象、再判断错误」的写法：向后略过几行继续找错误变量，
+        // 遇到空行（词条 / 块边界）即停止，避免把远处的无关引用当成已处理。
+        let handled_after = lines
+            .iter()
+            .skip(end)
+            .take(12)
+            .take_while(|l| !l.code.trim().is_empty())
+            .any(|l| l.code.contains(&needle) || l.code.trim_start().starts_with("否则"));
         if !used && !handled_after {
             add(
                 out,
@@ -865,6 +866,13 @@ mod tests {
     fn try_error_checked_after_block_is_not_swallowed() {
         let text =
             "[f]main\n    try=错:\n        $下载文件 %a% %b%\n    结束\n    如果:%错%==\n        a:1\n    结束\n";
+        assert!(!codes(text).contains(&"T3-006"));
+    }
+
+    /// `结束` 后先搭结果对象、再判断错误变量，也是已处理；不要误报吞错。
+    #[test]
+    fn try_error_checked_after_setup_lines_is_not_swallowed() {
+        let text = "[f]main\n    try=错:\n        $启动进程 %a% %b%\n    结束\n    果:@{\n        command:%a%\n    }\n    如果:%错%!=\n        果.status:error\n    否则\n        果.status:ok\n    如果尾\n";
         assert!(!codes(text).contains(&"T3-006"));
     }
 

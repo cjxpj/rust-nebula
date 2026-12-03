@@ -44,7 +44,7 @@ fn percent_path_still_reads_obj_key() {
 /// 类实例方法优先于类型方法（既有分派顺序不变）。
 #[test]
 fn class_method_still_wins() {
-    let src = "\n[成员:演示]名\n无名\n\n[函数:演示]new 参数1\n.名:%参数1%\n\n[函数:演示]长度\n类方法=%自己.名%\n\n[f]main\nd:new $演示 甲$\n$d.长度$\n";
+    let src = "\n[函数:演示]new 参数1\n.名:%参数1%\n\n[函数:演示]长度\n类方法=%自己.名%\n\n[f]main\nd:new $演示 甲$\n$d.长度$\n";
     let out = run(src);
     assert!(out.contains("类方法=甲"), "类实例方法应先于类型方法: {out}");
 }

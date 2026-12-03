@@ -130,25 +130,11 @@ fn csrf_token(d: &mut DicInputs) -> crate::Result<Value> {
 
 fn csrf_check(d: &mut DicInputs) -> crate::Result<Value> {
     let token = d.inputs.string(1);
-    Ok(Value::Str(
-        if session::verify_csrf(token.trim()) {
-            "true"
-        } else {
-            "false"
-        }
-        .to_string(),
-    ))
+    Ok(Value::Bool(session::verify_csrf(token.trim())))
 }
 
 fn csrf_check_request(_d: &mut DicInputs) -> crate::Result<Value> {
-    Ok(Value::Str(
-        if session::verify_csrf_request() {
-            "true"
-        } else {
-            "false"
-        }
-        .to_string(),
-    ))
+    Ok(Value::Bool(session::verify_csrf_request()))
 }
 
 fn login_check(d: &mut DicInputs) -> crate::Result<Value> {

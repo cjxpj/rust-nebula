@@ -61,11 +61,7 @@ pub fn register() {
             Ok(r) => r,
             Err(e) => return Err(super::err(e)),
         };
-        if re.is_match(&text) {
-            Ok(Value::Str("true".to_string()))
-        } else {
-            Ok(Value::Str("false".to_string()))
-        }
+        Ok(Value::Bool(re.is_match(&text)))
     });
 
     reg("正则替换", 4, false, |d| {

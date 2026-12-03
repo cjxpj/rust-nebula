@@ -445,14 +445,7 @@ fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
             "已关闭".to_string(),
             method(move |_d| {
                 let s = st.lock().unwrap();
-                Ok(Value::Str(
-                    if s.closed || s.inner.is_none() {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                    .to_string(),
-                ))
+                Ok(Value::Bool(s.closed || s.inner.is_none()))
             }),
         );
     }
@@ -565,14 +558,7 @@ fn server_class(state: Arc<Mutex<SrvState>>, port: u16) -> Value {
             "已关闭".to_string(),
             method(move |_d| {
                 let s = st.lock().unwrap();
-                Ok(Value::Str(
-                    if s.closed || s.listener.is_none() {
-                        "true"
-                    } else {
-                        "false"
-                    }
-                    .to_string(),
-                ))
+                Ok(Value::Bool(s.closed || s.listener.is_none()))
             }),
         );
     }

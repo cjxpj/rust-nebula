@@ -507,7 +507,7 @@ pub fn register() {
     reg("是文本字节", 1, false, |d| {
         let b = arg_bytes(d, 1);
         let text = !b.contains(&0) && std::str::from_utf8(&b).is_ok();
-        Ok(Value::Str(if text { "true" } else { "false" }.to_string()))
+        Ok(Value::Bool(text))
     });
 
     reg("字节截取", 3, false, |d| {
@@ -652,7 +652,7 @@ pub fn register() {
         let raw = d.inputs.string(1);
         let base = dic_base_dir(d);
         let Some(in_path) = resolve_under(&base, &raw) else {
-            return Ok(Value::Str("false".to_string()));
+            return Ok(Value::Bool(false));
         };
         let is_n = in_path
             .extension()
@@ -660,28 +660,28 @@ pub fn register() {
             .map(|e| e.eq_ignore_ascii_case("n"))
             .unwrap_or(false);
         if !is_n {
-            return Ok(Value::Str("false".to_string()));
+            return Ok(Value::Bool(false));
         }
         let Ok(filedata) = std::fs::read(&in_path) else {
-            return Ok(Value::Str("false".to_string()));
+            return Ok(Value::Bool(false));
         };
         let out_rel = std::path::Path::new("encode").join(&raw);
         let Some(out_path) = resolve_under(&base, &out_rel.to_string_lossy()) else {
-            return Ok(Value::Str("false".to_string()));
+            return Ok(Value::Bool(false));
         };
         let key = crate::imports::dic_key();
         let Ok(cipher) = crate::imports::encrypt_dic(&String::from_utf8_lossy(&filedata), &key)
         else {
-            return Ok(Value::Str("false".to_string()));
+            return Ok(Value::Bool(false));
         };
         let content = format!("// {}\n{}", crate::VERSION, cipher);
         if let Some(parent) = out_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         if std::fs::write(&out_path, content).is_err() {
-            return Ok(Value::Str("false".to_string()));
+            return Ok(Value::Bool(false));
         }
-        Ok(Value::Str("true".to_string()))
+        Ok(Value::Bool(true))
     });
 }
 

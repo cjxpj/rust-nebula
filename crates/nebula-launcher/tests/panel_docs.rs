@@ -105,6 +105,7 @@ fn docs_page_follows_public_document_switch() {
     let static_dic = assets
         .join("pkg")
         .join("管理面板")
+        .join("入口")
         .join("静态.n")
         .to_string_lossy()
         .to_string();

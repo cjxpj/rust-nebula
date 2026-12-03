@@ -63,7 +63,6 @@ pub fn check_build(
             }
         }
     }
-    checker.check_members();
     warnings.extend(checker.out);
 }
 
@@ -145,46 +144,10 @@ impl Checker<'_> {
         self.check_returns(e);
     }
 
-    fn check_typed_decl(&mut self, raw: &str, line: i64, class: Option<&str>) {
+    fn check_typed_decl(&mut self, raw: &str, line: i64, _class: Option<&str>) {
         let t = raw.trim();
         if t.is_empty() || t.starts_with("//") {
             return;
-        }
-        if let Some(cname) = class {
-            if let Some(rest) = t.strip_prefix('.') {
-                if !rest.starts_with("::") {
-                    if let Some((member, value)) = rest.split_once(':') {
-                        let member = member.trim();
-                        let value = value.trim();
-                        if !member.is_empty()
-                            && !member.contains(['.', '-', '>'])
-                            && !value.is_empty()
-                            && !value.starts_with(':')
-                        {
-                            if let Some(ty) =
-                                crate::model::class_member_type(self.classes, cname, member)
-                            {
-                                if let Some(text) = static_text(value) {
-                                    if let Err(e) = check_static(&text, &ty) {
-                                        self.warn(
-                                            code_for_error(&e),
-                                            line,
-                                            format!(
-                                                "成员「{}.{}」赋值类型不符：{}；实际值「{}」",
-                                                cname,
-                                                member,
-                                                e,
-                                                truncate(&text, 30)
-                                            ),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        return;
-                    }
-                }
-            }
         }
         let Some(a) = crate::syntax::lex_assign(t) else {
             return;
@@ -458,45 +421,6 @@ impl Checker<'_> {
                                 truncate(&text, 30)
                             ),
                         );
-                    }
-                }
-            }
-        }
-    }
-
-    fn check_members(&mut self) {
-        let mut classes: Vec<(&String, &Arc<DicClass>)> = self.classes.iter().collect();
-        classes.sort_by(|a, b| a.0.cmp(b.0));
-        for (cname, cls) in classes {
-            for cat in ["成员", "私有成员"] {
-                let Some(list) = cls.dic_funcs.get(cat) else {
-                    continue;
-                };
-                for m in list {
-                    if m.source_path.as_ref() != self.file {
-                        continue;
-                    }
-                    let Some(ty) = &m.member_type else {
-                        continue;
-                    };
-                    let body = m.text.join("\n");
-                    if body.trim().is_empty() {
-                        continue;
-                    }
-                    if let Some(text) = static_text(&body) {
-                        if let Err(e) = check_static(&text, ty) {
-                            self.warn(
-                                code_for_error(&e),
-                                m.trigger_line,
-                                format!(
-                                    "成员「{}.{}」默认值类型不符：{}；实际值「{}」",
-                                    cname,
-                                    m.trigger,
-                                    e,
-                                    truncate(&text, 30)
-                                ),
-                            );
-                        }
                     }
                 }
             }

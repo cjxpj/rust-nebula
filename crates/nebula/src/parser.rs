@@ -1927,7 +1927,7 @@ fn check_tail_empty_return(
 ) {
     if !matches!(
         category,
-        "函数" | "公开函数" | "广播函数" | "装饰器" | "内部" | "测试"
+        "函数" | "公开函数" | "广播函数" | "装饰器" | "内部" | "测试" | "变量" | "公开变量"
     ) && !category.starts_with("类型函数::")
         && !category.starts_with("公开类型函数::")
     {
@@ -2149,8 +2149,12 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
             }
         }
         if t.starts_with('[') {
-            let (category, _, param, rest) = parse_trigger_prefix(t);
+            let (category, class, param, rest) = parse_trigger_prefix(t);
             if matches!(category.as_str(), "JSON" | "公开JSON") {
+                s.declare(&rest);
+            }
+            // `[变量]名` / `[公开变量]名`（顶层）：`%名%` 读到的是变量函数，不算未声明。
+            if matches!(category.as_str(), "变量" | "公开变量") && class.is_empty() {
                 s.declare(&rest);
             }
             if !param.is_empty() {
@@ -2372,10 +2376,10 @@ fn is_code_entry(head: &crate::syntax::EntryHead) -> bool {
             | "内部"
             | "装饰器"
             | "测试"
-            | "成员"
-            | "私有成员"
             | "JSON"
             | "公开JSON"
+            | "变量"
+            | "公开变量"
     )
 }
 
@@ -3223,6 +3227,26 @@ fn is_plain_struct_ref(s: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
+/// `@结构体名 参数...`：首段是当前可见的结构体名，且后面还有参数。
+fn struct_ref_with_args(
+    s: &str,
+    structs: &HashMap<String, Vec<(String, crate::types::Type)>>,
+) -> bool {
+    let Some(rest) = s.trim().strip_prefix('@') else {
+        return false;
+    };
+    if rest.contains(['{', '}']) {
+        return false;
+    }
+    let Some(name) = rest.split_whitespace().next() else {
+        return false;
+    };
+    !name.is_empty()
+        && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        && rest.split_whitespace().nth(1).is_some()
+        && structs.contains_key(name)
+}
+
 /// 是否是终止当前分支的 `返回` / `return`（含带值写法 `返回 @{ … }`）。
 fn is_terminal_return(line: &str) -> bool {
     let t = line.trim();
@@ -3240,6 +3264,7 @@ fn is_terminal_return(line: &str) -> bool {
 fn check_redundant_assign_output(
     lines: &[String],
     dic_path: &str,
+    structs: &HashMap<String, Vec<(String, crate::types::Type)>>,
     warnings: &mut Vec<BuildWarning>,
 ) {
     let mut code: Vec<usize> = Vec::new();
@@ -3257,7 +3282,7 @@ fn check_redundant_assign_output(
             entry_start = idx;
         }
         // 三种写法：整行 `键:$函数$`、整行 `键:%变量%`；或结构块 `键:@名{ … }` / `键:@{ … }`。
-        let (key, value, out_idx, is_block, is_var, is_struct) =
+        let (key, value, out_idx, is_block, is_var, is_struct, struct_args) =
             if let Some(close) = struct_block_close(lines, idx) {
                 let Ok(cpos) = code.binary_search(&close) else {
                     continue;
@@ -3273,12 +3298,14 @@ fn check_redundant_assign_output(
                         true,
                         false,
                         false,
+                        false,
                     ),
                     Some(crate::syntax::StructHead::Object { target }) => (
                         target.trim().to_string(),
                         "@{ … }".to_string(),
                         out,
                         true,
+                        false,
                         false,
                         false,
                     ),
@@ -3298,7 +3325,8 @@ fn check_redundant_assign_output(
                 let is_call = crate::syntax::is_call_line(value);
                 let is_var = is_plain_var_ref(value);
                 let is_struct = is_plain_struct_ref(value);
-                if !is_call && !is_var && !is_struct {
+                let struct_args = !is_struct && struct_ref_with_args(value, structs);
+                if !is_call && !is_var && !is_struct && !struct_args {
                     continue;
                 }
                 (
@@ -3308,6 +3336,7 @@ fn check_redundant_assign_output(
                     false,
                     is_var,
                     is_struct,
+                    struct_args,
                 )
             };
         let key = key.as_str();
@@ -3346,6 +3375,11 @@ fn check_redundant_assign_output(
                     "`{}` 结构块赋值后只用于下一行 `%{}%` 输出，且该分支随后 `返回`：可直接写 `返回 @{{ … }}`",
                     key, key
                 )
+            } else if struct_args {
+                format!(
+                    "`{}` 赋值后只用于下一行 `%{}%` 输出：可直接写 `{}`（裸行结构体实例会直接输出），后面的 `返回` 可删",
+                    key, key, value
+                )
             } else if is_struct {
                 format!(
                     "`{}` 赋值后只用于下一行 `%{}%` 输出，且该分支随后 `返回`：可直接写 `返回 {}{{}}`",
@@ -3360,6 +3394,11 @@ fn check_redundant_assign_output(
         } else if is_struct {
             // 单行 `@名` 没有「省略变量名就会输出实例」的等价写法，只有紧跟 `返回` 时才能合并。
             continue;
+        } else if struct_args {
+            format!(
+                "`{}` 赋值后只用于下一行 `%{}%` 输出：可直接写 `{}`（裸行结构体实例会直接输出）",
+                key, key, value
+            )
         } else if is_block {
             format!(
                 "`{}` 赋值后只用于下一行 `%{}%` 输出：可直接写 `{}`（省略变量名的结构块会在 `}}` 处输出实例），要复用这个值时才保留赋值",
@@ -4046,71 +4085,6 @@ fn valid_enum_ident(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// NEB0074：类名限定形态访问私有成员（外部形态编译期拦截；实例变量形态仍走运行时旧行为）。
-fn check_private_access(
-    lines: &[String],
-    class: &HashMap<String, Arc<DicClass>>,
-    dic_path: &str,
-    warnings: &mut Vec<BuildWarning>,
-) {
-    // 类自己的方法体里允许用「类名.私有成员」形态；导入类的行号来自别的文件，不能按行号放行。
-    let mut own_lines: HashMap<&str, HashSet<i64>> = HashMap::new();
-    for (cn, c) in class {
-        let set = own_lines.entry(cn.as_str()).or_default();
-        for list in c.dic_funcs.values() {
-            for e in list {
-                if e.source_path.as_ref() == dic_path {
-                    set.extend(e.line_nums.iter().copied());
-                    if e.trigger_line > 0 {
-                        set.insert(e.trigger_line);
-                    }
-                }
-            }
-        }
-    }
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim_start();
-        if t.starts_with('#') {
-            continue;
-        }
-        let line_no = i as i64 + 1;
-        for (cn, c) in class {
-            let inside_own = own_lines
-                .get(cn.as_str())
-                .is_some_and(|s| s.contains(&line_no));
-            if inside_own {
-                continue;
-            }
-            let mut names: Vec<&str> = Vec::new();
-            for cat in ["私有成员"] {
-                if let Some(list) = c.dic_funcs.get(cat) {
-                    for e in list {
-                        names.push(e.trigger.as_str());
-                    }
-                }
-            }
-            for m in names {
-                let needle = format!("{}.{}", cn, m);
-                let hit = line.match_indices(&needle).any(|(pos, _)| {
-                    let before = line[..pos].chars().next_back();
-                    let after = line[pos + needle.len()..].chars().next();
-                    !before.is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
-                        && !after.is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
-                });
-                if hit {
-                    warnings.push(BuildWarning::new(
-                        crate::diagnostic::code::PRIVATE_ACCESS,
-                        "error",
-                        dic_path,
-                        line_no,
-                        1,
-                        format!("私有成员不可外部访问：{}.{}", cn, m),
-                    ));
-                }
-            }
-        }
-    }
-}
 
 /// 编译期校验 `[实现:类]接口`：方法存在、参数个数与返回类型一致。
 fn check_interface_impls(
@@ -4307,6 +4281,8 @@ fn build_dic_opts(
 
     let mut neibu = false;
     let mut special = String::new();
+    // 已移除的旧词条（如 `[成员]`）：正文照常吞掉，但不注册任何条目。
+    let mut dropped_entry = false;
     let mut build_category = String::new();
 
     let mut chajian = false;
@@ -4319,7 +4295,6 @@ fn build_dic_opts(
     let mut f_param_rule = String::new();
     let mut f_ret_type: Option<crate::types::Type> = None;
     let mut f_type_params: Vec<String> = Vec::new();
-    let mut f_member_type: Option<crate::types::Type> = None;
     let mut json_const = false;
     let mut json_public = false;
     let mut json_fields: HashMap<String, Vec<(String, crate::types::Type)>> = HashMap::new();
@@ -5120,40 +5095,31 @@ fn build_dic_opts(
                             ));
                         }
                     }
+                    "成员" | "私有成员" => {
+                        // 成员声明已移除：字段在实例上动态存在，直接在构造里 `.名:值` 赋值即可。
+                        class_n = class;
+                        special = category.clone();
+                        build_category = category.clone();
+                        dic_trigger = rest;
+                        dropped_entry = true;
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::GENERIC,
+                            "error",
+                            dic_path,
+                            dic_trigger_line,
+                            crate::diagnostic::indent_column(&lines[dic_i]),
+                            format!(
+                                "`[{}]` 已移除：字段直接在 `[函数:类]new` 里用 `.名:值` 赋值",
+                                category
+                            ),
+                        ));
+                    }
                     "" => {}
                     _ => {
                         special = category.clone();
                         class_n = class;
                         build_category = category;
                         dic_trigger = rest;
-                        // 类成员声明可带类型：`[成员:类]生命:整数`。
-                        if build_category == "成员" || build_category == "私有成员" {
-                            if let Some((name, raw_ty)) =
-                                crate::syntax::split_member_type(&dic_trigger)
-                            {
-                                let name = name.to_string();
-                                let raw_ty = raw_ty.to_string();
-                                match crate::types::parse_type(&raw_ty) {
-                                    Ok(t) => {
-                                        dic_trigger = name;
-                                        f_member_type = Some(t);
-                                    }
-                                    Err(e) => warnings.push(BuildWarning::new(
-                                        crate::diagnostic::code::UNKNOWN_TYPE,
-                                        "error",
-                                        dic_path,
-                                        dic_trigger_line,
-                                        crate::diagnostic::indent_column(
-                                            lines
-                                                .get(dic_trigger_line.saturating_sub(1) as usize)
-                                                .map(String::as_str)
-                                                .unwrap_or(""),
-                                        ),
-                                        format!("成员「{}」类型标注：{}", name, e),
-                                    )),
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -5164,7 +5130,7 @@ fn build_dic_opts(
                 if empty_body
                     && (matches!(
                         build_category.as_str(),
-                        "函数" | "公开函数" | "广播函数" | "装饰器"
+                        "函数" | "公开函数" | "广播函数" | "装饰器" | "变量" | "公开变量"
                     ) || build_category.starts_with("类型函数::")
                         || build_category.starts_with("公开类型函数::"))
                 {
@@ -5343,7 +5309,6 @@ fn build_dic_opts(
                         param_rule: f_param_rule.clone(),
                         ret_type: f_ret_type.clone(),
                         type_params: f_type_params.clone(),
-                        member_type: f_member_type.clone(),
                         desc: current_func_desc.clone(),
                         trigger_line: dic_trigger_line,
                         owner: None,
@@ -5369,7 +5334,11 @@ fn build_dic_opts(
                         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                         jit: Arc::new(Default::default()),
                     });
-                    if neibu {
+                    if dropped_entry {
+                        // 旧语法已被移除：正文仍被吞掉，但不注册任何条目。
+                        dropped_entry = false;
+                        special.clear();
+                    } else if neibu {
                         neibu = false;
                         push_func(
                             &mut chajian_text,
@@ -5445,7 +5414,6 @@ fn build_dic_opts(
                 f_param_rule.clear();
                 f_ret_type = None;
                 f_type_params.clear();
-                f_member_type = None;
                 f_extra_names.clear();
                 json_const = false;
                 json_public = false;
@@ -5496,7 +5464,6 @@ fn build_dic_opts(
             param_rule: String::new(),
             ret_type: None,
             type_params: Vec::new(),
-            member_type: None,
             desc: String::new(),
             trigger_line: 0,
             owner: None,
@@ -5619,7 +5586,7 @@ fn build_dic_opts(
     // 点路径提示：按原始源码行判断，块展开会把结构块的整段正文折叠掉，行号会对不上。
     check_json_member_shortcut(&raw_lines, dic_path, &mut warnings);
     // 赋值只为输出：按原始源码行判断，块展开会把 `如果尾` 改写成注释，邻接会跨过块边界。
-    check_redundant_assign_output(&raw_lines, dic_path, &mut warnings);
+    check_redundant_assign_output(&raw_lines, dic_path, &json_fields, &mut warnings);
     // 块后紧跟字段写入：同样按原始源码行判断，展开后结构块正文已被折叠成 `变量:{…}`。
     check_member_after_struct_block(&raw_lines, dic_path, &mut warnings);
     // 方括号里只有一个变量：文本行不求值、赋值求值，两套行为；只当循环上界时整行可删。
@@ -5654,7 +5621,6 @@ fn build_dic_opts(
     }
 
     crate::model::apply_class_metadata(&class);
-    check_private_access(lines, &class, dic_path, &mut warnings);
 
     // 本文件声明的枚举至少要有变体，且不能与类同名。
     for name in local_enums.iter() {
@@ -6084,10 +6050,11 @@ $set:{"年龄":19}
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cloud-pkg");
         for rel in [
             "Ngrok/main.n",
-            "云湖机器人/面板.n",
-            "QQ官方机器人/令牌/main.n",
+            "云湖机器人/入口/面板.n",
+            "QQ官方机器人/令牌.n",
             "QQ官方机器人/协议/main.n",
             "QQ官方机器人/用户端/main.n",
+            "Secluded机器人/协议/main.n",
         ] {
             let path = root.join(rel);
             let Ok(text) = std::fs::read_to_string(&path) else {

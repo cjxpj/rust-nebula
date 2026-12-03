@@ -1,4 +1,4 @@
-//! 子命令分类入口：语言工具（fmt / lint / doc / types）、测试、调试器（lsp / dap / repl）、
+//! 子命令分类入口：语言工具（fmt / fix / lint / doc / types）、测试、调试器（lsp / dap / repl）、
 //! 扩展签名。`run` 只做参数分发，各子命令实现放在同名模块。
 
 mod dap;

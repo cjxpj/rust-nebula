@@ -59,11 +59,15 @@ fn dispatch_exposes_context_to_user_dic() {
     let data = r#"[{"Group":"Group","GroupId":"123456","Uin":"10002","UinName":"tester","MsgId":"m1","Account":"10001"},{"Text":"你好"}]"#;
     let head = r#"{"Group":"Group","GroupId":"123456","Uin":"10002","UinName":"tester","MsgId":"m1","Account":"10001"}"#;
     // JSON 里必然有逗号 / 分号，不能直接当 `$...$` 实参，先落变量。
-    // 入口放在库外 `*:$引入 库名$`：库入口的 [f]初始化 才会执行，上下文变量才声明到模块上。
+    // `派发` 是库内部函数（[函数]），用 执行词库函数 调用；加载入口会先执行库的 [f]初始化。
+    let lib_main = dir
+        .join("pkg/Secluded机器人/main.n")
+        .to_string_lossy()
+        .replace('\\', "/");
     fs::write(
         &entry,
         format!(
-            "*:$引入 Secluded机器人$\n\n[f]main\n数:{data}\n头:{head}\nP:new $Secluded协议$\n$P.派发 %数% %头%$\n"
+            "$引入 Secluded机器人$\n\n[f]main\n数:{data}\n头:{head}\n_:$执行词库函数 {lib_main} 派发 %数% %头%$\n"
         ),
     )
     .unwrap();

@@ -883,12 +883,7 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "函数沙箱状态".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
-                let state = if function_sandbox_on(&local) {
-                    "true"
-                } else {
-                    "false"
-                };
-                Ok(Value::Str(state.to_string()))
+                Ok(Value::Bool(function_sandbox_on(&local)))
             }) as NasFunc,
         );
     }
@@ -908,11 +903,7 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "路径沙箱状态".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
-                Ok(Value::Str(if path_sandbox_on(&local) {
-                    "true".to_string()
-                } else {
-                    "false".to_string()
-                }))
+                Ok(Value::Bool(path_sandbox_on(&local)))
             }) as NasFunc,
         );
     }
@@ -932,11 +923,7 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "进程执行状态".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
-                Ok(Value::Str(if exec_flag_on(&local, "进程执行") {
-                    "true".to_string()
-                } else {
-                    "false".to_string()
-                }))
+                Ok(Value::Bool(exec_flag_on(&local, "进程执行")))
             }) as NasFunc,
         );
     }
@@ -956,11 +943,7 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "高危能力状态".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
-                Ok(Value::Str(if exec_flag_on(&local, "高危能力") {
-                    "true".to_string()
-                } else {
-                    "false".to_string()
-                }))
+                Ok(Value::Bool(exec_flag_on(&local, "高危能力")))
             }) as NasFunc,
         );
     }
@@ -984,8 +967,7 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "隔离状态".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
-                let state = local.get_str("隔离");
-                Ok(Value::Str(state))
+                Ok(Value::Bool(exec_flag_on(&local, "隔离")))
             }) as NasFunc,
         );
     }

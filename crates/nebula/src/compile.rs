@@ -169,7 +169,10 @@ pub fn decode_instrs(s: &str) -> Option<Vec<Instr>> {
 impl Instr {
     /// 递归按 text 重建 Op::Line 的 lowering 计划与静态槽 ID（预编译产物解码后调用）。
     pub fn restore_lower(&mut self) {
-        if matches!(self.op, Op::Line | Op::OutLower) && self.lower.is_none() {
+        if matches!(self.op, Op::Line | Op::OutLower)
+            && self.lower.is_none()
+            && !self.text.trim_start().starts_with('@')
+        {
             self.lower = crate::lower::lower_leaf(&self.text);
         }
         self.prepare_runtime();
@@ -723,6 +726,8 @@ impl Compiler {
                     && !final_text.starts_with("#:")
                     && !final_text.starts_with("http://")
                     && !final_text.starts_with("https://")
+                    // 裸行结构体实例要交给运行期按字段填值，不能走纯插值的 lower 快路径。
+                    && !final_text.trim_start().starts_with('@')
                 {
                     in_.op = Op::OutLower;
                 }

@@ -24,6 +24,37 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
+/// 变量函数可见性：`[变量]` 仅本库可读，`[公开变量]` 引入方用 `%库名.名%` 读取。
+#[test]
+fn variable_function_visibility_across_libraries() {
+    let _g = serial();
+    init();
+    let base = temp_dir("varvis");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    let lib = pkg.join("变量库");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&lib).unwrap();
+    fs::write(
+        lib.join("main.n"),
+        "\n[变量]私有\n私有值\n\n[公开变量]公开\n公开值\n",
+    )
+    .unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+
+    let dic = NebulaDic::from_text(
+        "app.n",
+        "*:$引入 变量库$\n\n[f]main\n公开=%变量库.公开%\n私有=[%变量库.私有%]\n",
+    );
+    let out = dic_run(&dic, "main");
+    assert!(out.contains("公开=公开值"), "{out:?}");
+    assert!(out.contains("私有=[]"), "{out:?}");
+
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// 旧式作者目录不再解析：嵌套目录既不能按 `作者/库名` 引入，也不能按裸名回退。
 #[test]
 fn legacy_author_directory_is_not_resolved() {

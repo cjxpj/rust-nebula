@@ -83,7 +83,6 @@ pub mod code {
     pub const COND_BRACKET_GROUP: &str = "NEB0099";
     /// 触发词手写 `^` 开头 / `$` 结尾：匹配时引擎已经按整条消息包成 `^…$`，锚点冗余。
     pub const TRIGGER_ANCHOR: &str = "NEB0100";
-    pub const PRIVATE_ACCESS: &str = "NEB0074";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -153,7 +152,6 @@ pub mod code {
         REDUNDANT_TRUE_COMPARE,
         COND_BRACKET_GROUP,
         TRIGGER_ANCHOR,
-        PRIVATE_ACCESS,
     ];
 }
 
@@ -308,7 +306,6 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::INTERFACE_METHOD_MISSING, severity: Severity::Error, title: "接口方法缺失", hint: "实现接口的类必须提供接口声明的每个方法，或在父类链上继承该方法。" },
     CodeInfo { code: code::INTERFACE_SIGNATURE_MISMATCH, severity: Severity::Error, title: "接口签名不匹配", hint: "实现方法的参数个数与返回类型必须与接口成员签名一致；不需要约束时省略括号或 => 类型。" },
     CodeInfo { code: code::INTERFACE_UNKNOWN, severity: Severity::Error, title: "未知接口", hint: "[实现:类]接口 只能引用 [接口:名] 声明过的接口；检查接口名拼写。" },
-    CodeInfo { code: code::PRIVATE_ACCESS, severity: Severity::Error, title: "私有成员不可外部访问", hint: "私有成员只在类内通过 自己 或实例方法访问；外部改用公开成员。" },
     CodeInfo { code: code::ENUM_INVALID, severity: Severity::Error, title: "枚举声明无效", hint: "[枚举:名] 后每个变体另起一行，写 `变体` 或 `变体 载荷字段1 载荷字段2`；枚举至少一个变体，名字不能与类同名，变体与字段不能重复。" },
     CodeInfo { code: code::ENUM_MATCH_INCOMPLETE, severity: Severity::Warning, title: "枚举匹配未覆盖全部变体", hint: "匹配 :%值.变体% 时补齐所有变体分支，或末尾写 `否则` / `如果是:_` 兜底；枚举新增变体后，这里的缺项会随之增加。" },
     CodeInfo { code: code::DECORATOR_UNKNOWN, severity: Severity::Error, title: "装饰器未声明", hint: "先写 `[装饰器]名称 参数...`；`@$名称 参数...$` 必须能解析到同文件或已引入库的装饰器。" },
@@ -321,7 +318,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::ENTRY_IN_BLOCK, severity: Severity::Warning, title: "块未闭合就遇到词条头", hint: "块里的 `[f]` / `[函数]` / `[测试]` 等词条头会被整段并进块内，运行期这些词条不存在；请在词条头之前补上 `如果尾` 或 `结束`。缩进不会自动收尾整个块，判断块必须写 `如果尾`。" },
     CodeInfo { code: code::TAIL_EMPTY_RETURN, severity: Severity::Warning, title: "函数结尾空返回", hint: "函数正文最后一行写无值的 `返回` / `return` 是多余收尾：上方输出在走到正文末尾时会自动作为返回值带出，这条语句既不清空输出、也不阻断调用方；删除这一行，或补上要返回的值（`返回 值`）。若正文只有这一行，它等价于空函数，应删除整个函数或写一行注释占位。正文只有 `{}` / `[]` 加一条裸 `返回` 时，提示把输出并进返回：删掉 `{}` 那一行、直接写 `返回 {}`（`[]` 同理），结果一致。带值返回（`返回 值`）、后面还有语句的返回、块内提前返回都不报。" },
     CodeInfo { code: code::LOOP_RANGE_MISSING_BOUND, severity: Severity::Error, title: "范围循环缺少边界", hint: "范围循环要写全 `循环:i=起始~终止`（含起点、不含终点），`~` 两边都不能空着；只写 `0~` 时终点缺省，运行时按 1 补成 `0~1`，实际只跑一轮（i=0），和预期区间完全不同。补全端点即可（如 `循环:i=0~%上%`）；范围写法与次数写法等价：`循环:i=0~%上%` 等同于 `循环:i=%上%`。" },
-    CodeInfo { code: code::REDUNDANT_ASSIGN_OUTPUT, severity: Severity::Warning, title: "赋值只为输出", hint: "`$函数$` 单写一行就会输出返回值，省略变量名的结构块（`@名{ … }` / `@{ … }`）也会在块结束处输出实例：`a:$函数$` 或 `a:@名{ … }` 紧跟一行 `%a%` 时，可直接删掉变量名与这行输出；`a:%变量%` 紧跟 `%a%` 时只提示输出行可直接写 `%变量%`（赋值可能同时在写库状态，保留）。单行结构体复制 `a:@名` 没有等价输出写法，只有 `%a%` 后紧跟 `返回` 时提示合并成 `返回 @名{}`。本词条前面已读过 `%a%`、或这个值在后面重新赋值前还会被读取（含复合赋值 `a+:值`、`a.字段:值`）时确实需要中转，不报；`%a%` 后紧跟 `返回` 时该分支已结束，可合并成 `返回 @{ … }` / `返回 @名{}` / `返回 $函数$` / `返回 %变量%`。" },
+    CodeInfo { code: code::REDUNDANT_ASSIGN_OUTPUT, severity: Severity::Warning, title: "赋值只为输出", hint: "`$函数$` 单写一行就会输出返回值，省略变量名的结构块（`@名{ … }` / `@{ … }`）也会在块结束处输出实例：`a:$函数$` 或 `a:@名{ … }` 紧跟一行 `%a%` 时，可直接删掉变量名与这行输出；`a:%变量%` 紧跟 `%a%` 时只提示输出行可直接写 `%变量%`（赋值可能同时在写库状态，保留）。单行结构体复制 `a:@名` 没有等价输出写法，只有 `%a%` 后紧跟 `返回` 时提示合并成 `返回 @名{}`；带参数的 `a:@名 参数...` 可直接写 `@名 参数...`（裸行结构体实例会输出）。本词条前面已读过 `%a%`、或这个值在后面重新赋值前还会被读取（含复合赋值 `a+:值`、`a.字段:值`）时确实需要中转，不报；`%a%` 后紧跟 `返回` 时该分支已结束，可合并成 `返回 @{ … }` / `返回 @名{}` / `返回 $函数$` / `返回 %变量%`。" },
     CodeInfo { code: code::JSON_MEMBER_SHORTCUT, severity: Severity::Warning, title: "可用点路径赋值", hint: "`变量:$JSON设置 %变量% 键 值$` 可写成 `变量.键:值`；`$JSON设置值` 对应 `变量.键::值`（按字符串写）。键是字面名时才提示，键来自 `%变量%` 的动态写法保持原样。" },
     CodeInfo { code: code::MEMBER_AFTER_STRUCT_BLOCK, severity: Severity::Warning, title: "字段可并入结构块", hint: "结构块 `变量:@名{ … }` / `变量:@{ … }` 的直接子行会展开成 `变量.键:值`，所以块闭合后再写 `变量.键:值` / `变量.键::值` 与写在块内完全等价：把 `键:值` / `键::值` 挪进块里即可，块内省略变量名，也少一次 JSON 读写。" },
     CodeInfo { code: code::BARE_BRACKET_ASSIGN, severity: Severity::Warning, title: "方括号里只有一个变量", hint: "`变量:[%原变量%]` 的方括号不是算术表达式：文本行里 `[...]` 不求值、原样保留方括号，赋值路径却会算一遍，同一写法两种结果。去掉方括号写 `变量:%原变量%`；确实要算就把运算写全（`[%原变量%+0]`）。这个中间变量若只当循环上界，直接写 `循环:i=%原变量%`，整行都可删。" },

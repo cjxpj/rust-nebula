@@ -362,7 +362,7 @@ mod tests {
         assert!(is_library_path("pkg/测试库/main.n"));
         assert!(is_library_path("E:/app/pkg/测试库/子包/main.n"));
         assert!(is_library_path("/e:/repo/cloud-pkg/Ngrok/main.n"));
-        assert!(is_library_path("cloud-pkg/云湖机器人/面板.n"));
+        assert!(is_library_path("cloud-pkg/云湖机器人/入口/面板.n"));
         assert!(!is_library_path("E:/repo/cloud-pkg/main.n"));
         assert!(!is_library_path("E:/repo/notes/main.n"));
         assert!(LIBRARY_DIR_NAMES.contains(&CLOUD_PACKAGE_DIR_NAME));

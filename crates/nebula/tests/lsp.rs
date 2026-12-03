@@ -356,6 +356,42 @@ fn definition_from_non_library_dir_finds_pkg_library() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 引入库里的警告行列号属于库文件，不能发布到当前文档或套成当前文档的快捷修复。
+#[test]
+fn diagnostics_ignore_warnings_from_imported_libraries() {
+    let root = std::env::temp_dir().join(format!("nebula-lsp-import-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let lib = root.join("pkg").join("库C");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("nebula.ini"), "名称 = 库C\n").unwrap();
+    std::fs::write(
+        lib.join("main.n"),
+        "\n[公开函数]坏\n体:{}\n体:$JSON设置值 %体% cmd \"发送\"$\n",
+    )
+    .unwrap();
+    let start = root.join("start");
+    std::fs::create_dir_all(&start).unwrap();
+    let main = start.join("main.n");
+    let main_text = "$引入 库C$\n\n[f]main\n$坏$\n";
+    std::fs::write(&main, main_text).unwrap();
+
+    let mut server = nebula::lsp::Server::new();
+    initialize(&mut server, &root);
+    let main_uri = file_url(&main);
+    let note = open_at(&mut server, &main_uri, main_text);
+    let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
+    assert!(
+        diagnostics.iter().all(|d| d["code"] != json!("NEB0093")),
+        "库文件里的 NEB0093 不应出现在当前文档：{diagnostics:?}"
+    );
+    assert!(
+        diagnostics.iter().all(|d| d["data"].get("fix").is_none()),
+        "当前文档没有对应警告，不应带快捷修复：{diagnostics:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 从启动词库开始索引，并写入 `.nebula/index.json` 缓存。
 #[test]
 fn index_builds_from_start_and_writes_cache() {

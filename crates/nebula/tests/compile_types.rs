@@ -46,15 +46,6 @@ fn return_literal_mismatch_is_warned() {
 }
 
 #[test]
-fn member_default_mismatch_is_warned() {
-    let warns = warnings("\n[成员:玩家]生命:整数\n很多\n");
-    assert!(
-        has(&warns, "NEB0051", "成员「玩家.生命」"),
-        "warnings: {warns:?}"
-    );
-}
-
-#[test]
 fn extra_record_field_is_warned() {
     let warns = warnings(
         "\n[f]main\n$显示 {\"名\":\"甲\",\"年龄\":2}$\n\n[函数]显示 用户:{名:文本}\n%用户.名%\n",
@@ -68,20 +59,9 @@ fn extra_record_field_is_warned() {
 #[test]
 fn constructor_typed_arg_mismatch_is_warned() {
     let warns = warnings(
-        "\n[f]main\n_:new $用户 很多$\n\n[成员:用户]名\n无名\n\n[函数:用户]new 年龄:整数\n.名:%年龄%\n",
+        "\n[f]main\n_:new $用户 很多$\n\n[函数:用户]new 年龄:整数\n.名:%年龄%\n",
     );
     assert!(has(&warns, "NEB0051", "new 用户"), "warnings: {warns:?}");
-}
-
-#[test]
-fn member_assignment_literal_mismatch_is_warned() {
-    let warns = warnings(
-        "\n[f]main\n玩家:new $玩家$\n\n[成员:玩家]生命:整数\n100\n\n[函数:玩家]初始化\n.生命:很多\n",
-    );
-    assert!(
-        has(&warns, "NEB0051", "成员「玩家.生命」赋值"),
-        "warnings: {warns:?}"
-    );
 }
 
 #[test]
