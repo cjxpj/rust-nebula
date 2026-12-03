@@ -39,8 +39,7 @@ fn dispatch_exposes_context_to_user_dic() {
     nebula::layout::set_program_dir(&dir.to_string_lossy());
     init();
 
-    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../nebula-launcher/assets/pkg/Secluded机器人");
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../cloud-pkg/Secluded机器人");
     copy_dir(&src, &dir.join("pkg/Secluded机器人"));
 
     let echo = dir.join("_echo.txt");

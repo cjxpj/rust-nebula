@@ -1,0 +1,110 @@
+$引入 协议$
+$引入 用户端$
+$引入 配置$
+
+// 初始化：声明库模块状态并按账号读取配置。
+[f]初始化
+状态表:{}
+qq节表:$配置节 private/system/config.yaml QQ$
+qq节数:$JSON长度 %qq节表%$
+qq上:$计算 %qq节数%$
+qq当前词库:
+qq当前节:
+qq场景:
+qq目标:
+列:$系统变量 面板菜单项$
+如果:%列%==
+    列:[]
+如果尾
+列:$JSON追加 %列% {"id":"adapter-qq","title":"QQ官方机器人","icon":"Robot","order":4,"group":"设置","parent":"对接机器人"}$
+$系统变量 面板菜单项 %列%$
+
+// 服务器启动：从广播参数取服务器对象注入 Webhook 路由，启动 WS 并登记面板事件。
+[广播函数]服务器启动 服务器
+循环:qqi=%qq上%
+    qq节:$JSON解析 %qq节表% %qqi%$
+    qq路:$访问路径 %qq节%$
+    qq忽:$服务器.注册路由 POST /%qq路% %库目录%/网络回调.n 事件$
+结束
+循环:qqi=%qq上%
+    qq节:$JSON解析 %qq节表% %qqi%$
+    qq开:$读配置 private/system/config.yaml %qq节%.启用 false$
+    qq目:$读配置 private/system/config.yaml %qq节%.词库$
+    如果:%qq开%==true
+        如果:%qq目%!=
+            qq根有:$存在文件夹 %qq目%$
+            qq录:%qq目%/dic
+            qq有:$存在文件夹 %qq录%$
+            如果:%qq有%!=true
+                $创建文件夹 %qq录%$
+                qq文:$读文件 %库目录%/资源/QQ默认词库.n$
+                如果:%qq文%!=
+                    qq忽:$写文件 %qq录%/dic.n %qq文%$
+                如果尾
+            如果尾
+            如果:%qq根有%!=true
+                qq忽:$写文件 %qq目%/admin.txt $
+            如果尾
+        如果尾
+    如果尾
+结束
+循环:qqi=%qq上%
+    qq节:$JSON解析 %qq节表% %qqi%$
+    qqQ:new $QQ协议 %qq节%$
+    qq忽:$qqQ.启动WS %qq节%$
+结束
+qq机:new $机器人$
+循环:qqi=%qq上%
+    qq节:$JSON解析 %qq节表% %qqi%$
+    $qq机.注册 qq %qq节% false %库目录%/main.n$
+结束
+qq事:new $事件$
+如果:%qq事%!=
+    $qq事.监听 qq_sandbox_run %库目录%/面板.n 沙箱$
+    $qq事.监听 qq_status %库目录%/面板.n 状态$
+    $qq事.监听 qq_reload %库目录%/面板.n 重载$
+    $qq事.监听 qq_funcs %库目录%/面板.n 函数列表$
+如果尾
+
+[函数]重载
+机:new $机器人$
+节表:$配置节 private/system/config.yaml QQ$
+长:$JSON长度 %节表%$
+上:$计算 %长%$
+循环:i=%上%
+    节:$JSON解析 %节表% %i%$
+    路:$访问路径 %节%$
+    忽:$注册路由 POST /%路% %库目录%/网络回调.n 事件$
+    线:$连接取 在线::%节%$
+    连:false
+    如果:%线%==1
+        连:true
+    如果尾
+    $机.状态 qq %节% %连%$
+
+结束
+
+[函数]停止
+节表:$配置节 private/system/config.yaml QQ$
+长:$JSON长度 %节表%$
+上:$计算 %长%$
+循环:i=%上%
+    节:$JSON解析 %节表% %i%$
+    忽:$WS断开 qq:%节%$
+    $连接存 在线::%节% 0$
+结束
+机:new $机器人$
+循环:i=%上%
+    节:$JSON解析 %节表% %i%$
+    $机.状态 qq %节% false$
+
+结束
+
+[函数]沙箱
+// lint-disable-next-line T3-001 固定内部词库路径
+$执行词库函数 %库目录%/面板.n 沙箱$
+
+// QQ 官方：应答文本 / 图文
+[函数]QQ回复
+机:new $QQ官方$
+$机.发送文本 %文本% %图片% %引用%$

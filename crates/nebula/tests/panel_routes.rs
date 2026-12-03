@@ -88,12 +88,12 @@ fn panel_serves_frontend_from_library() {
     std::fs::create_dir_all(&app).unwrap();
     std::fs::create_dir_all(&pkg).unwrap();
 
-    // 真实的面板库 + 机器人依赖库（复制到临时 pkg 才能完成编译）。
-    // 词库源码在仓库根的 `dev/pkg`（开发运行时目录）。
-    let repo_pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../nebula-launcher/assets/pkg");
-    copy_dir(&repo_pkg.join("管理面板"), &pkg.join("管理面板"));
+    // 真实的面板库（内置 assets/pkg）+ 机器人依赖库（仓库根 cloud-pkg，按需下载）复制到临时 pkg 才能完成编译。
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let builtin_pkg = repo.join("crates/nebula-launcher/assets/pkg");
+    copy_dir(&builtin_pkg.join("管理面板"), &pkg.join("管理面板"));
     for lib in ["QQ官方机器人", "云湖机器人", "飞书机器人", "Secluded机器人"] {
-        copy_dir(&repo_pkg.join(lib), &pkg.join(lib));
+        copy_dir(&repo.join("cloud-pkg").join(lib), &pkg.join(lib));
     }
 
     // 模拟 vite 产物（库内 public/），覆盖真实构建产物，保证断言稳定。

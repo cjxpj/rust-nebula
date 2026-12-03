@@ -221,28 +221,45 @@ fn docs_registry_injects_library_docs_and_watches_updates() {
         .iter()
         .filter_map(|x| x["path"].as_str())
         .collect();
+    // 库文档不再并进公共文档树（库管理给每个库开自己的文档标签页）。
     assert!(
-        paths.iter().any(|p| *p == "扩展库/管理面板/总览.md"),
-        "缺少面板自身注入的文档：{list}"
-    );
-    assert!(
-        paths.iter().any(|p| *p == "扩展库/QQ官方机器人/总览.md"),
-        "缺少机器人库注入的文档：{list}"
+        !paths.iter().any(|p| p.starts_with("扩展库/")),
+        "库文档不应出现在公共文档列表：{list}"
     );
     assert!(
         !paths.iter().any(|p| p.starts_with("skills/")),
         "AI 技能不应出现在面板文档列表：{list}"
     );
 
+    // 单库列表：按库现读 pkg/<库>/文档库/，不需要任何登记，总览.md 固定第一。
+    let lib_raw = nebula::runner::call_func(
+        &ws,
+        "文档列表",
+        &[r#"{"lib":"BeerFrp"}"#.to_string()],
+    );
+    let lib_list: serde_json::Value = serde_json::from_str(&lib_raw)
+        .unwrap_or_else(|e| panic!("单库文档列表不是合法 JSON（{e}）：{lib_raw}"));
+    let lib_paths: Vec<&str> = lib_list["list"]
+        .as_array()
+        .unwrap_or_else(|| panic!("单库文档列表缺少 list：{lib_list}"))
+        .iter()
+        .filter_map(|x| x["path"].as_str())
+        .collect();
+    assert_eq!(
+        lib_paths.first().copied(),
+        Some("扩展库/BeerFrp/总览.md"),
+        "总览.md 应排第一：{lib_list}"
+    );
+
     // 注入项读取的是各自库目录里的文件，内容应可正常返回。
     let got = nebula::runner::call_func(
         &ws,
         "文档获取",
-        &[r#"{"doc":"扩展库/QQ官方机器人/总览.md"}"#.to_string()],
+        &[r#"{"doc":"扩展库/BeerFrp/总览.md"}"#.to_string()],
     );
     let got: serde_json::Value =
         serde_json::from_str(&got).unwrap_or_else(|e| panic!("文档获取不是合法 JSON（{e}）"));
-    assert_eq!(got["path"], serde_json::json!("扩展库/QQ官方机器人/总览.md"));
+    assert_eq!(got["path"], serde_json::json!("扩展库/BeerFrp/总览.md"));
     assert!(
         !got["content"].as_str().unwrap_or("").is_empty(),
         "注入文档内容为空：{got}"

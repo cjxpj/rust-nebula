@@ -87,9 +87,22 @@ desc:?
 builtin:false
 count:0
 size:0
+docs:false
 
 [JSON]库列表
 root:?
+libs:?
+
+[JSON]网络库项
+name:?
+title:?
+version:?
+desc:?
+source:?
+installed:false
+docs:false
+
+[JSON]网络库列表
 libs:?
 
 [JSON]目录结果

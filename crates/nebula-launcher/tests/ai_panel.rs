@@ -184,6 +184,20 @@ impl Client {
     }
 }
 
+/// 递归复制目录：把 cloud-pkg 里的库按「已安装到 pkg/」的布局铺进临时程序目录。
+fn copy_dir(src: &std::path::Path, dst: &std::path::Path) {
+    fs::create_dir_all(dst).unwrap();
+    for ent in fs::read_dir(src).unwrap() {
+        let ent = ent.unwrap();
+        let to = dst.join(ent.file_name());
+        if ent.file_type().unwrap().is_dir() {
+            copy_dir(&ent.path(), &to);
+        } else {
+            fs::copy(ent.path(), &to).unwrap();
+        }
+    }
+}
+
 fn prepare() -> (PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("nebula-ai-panel-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -200,7 +214,18 @@ fn ai_panel_events() {
     let (root, assets) = prepare();
 
     // 预热：加载 AI协作 主模块并注册面板事件（真实宿主由 `[广播函数]服务器启动` 完成）。
-    let ai_main = assets.join("pkg").join("AI协作").join("main.n");
+    // AI协作 已移到仓库根 cloud-pkg/（按需下载，不随包发布，openai 客户端是库内子包）。
+    // 事件监听按 `%库目录%/main.n` 登记，所以先按「装到 pkg/」的样子铺进临时程序目录再加载。
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..");
+    let program = root.join("program");
+    copy_dir(
+        &repo.join("cloud-pkg").join("AI协作"),
+        &program.join("pkg").join("AI协作"),
+    );
+    nebula::layout::set_program_dir(&program.to_string_lossy());
+    let ai_main = program.join("pkg").join("AI协作").join("main.n");
     let dic = nebula::NebulaDic::from_file(&ai_main.to_string_lossy()).expect("加载 AI协作 失败");
     nebula::runner::dic_run(&dic, "main");
     let reg = nebula::runner::call_func(&dic, "注册事件", &[]);

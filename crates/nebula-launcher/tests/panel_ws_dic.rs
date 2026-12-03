@@ -317,16 +317,27 @@ fn dic_ws_panel_basic_protocol() {
     )
     .unwrap();
 
+    // 库文档不再注入面板公共文档树（库管理按 pkg/<库>/文档库/ 现读），
+    // 这里验证仍然保留的两种外部登记方式：加文档（本地文件）/ 加文档内容（内存正文）。
+    let srv_doc = root.join("注入").join("服务端.md");
+    fs::create_dir_all(srv_doc.parent().unwrap()).unwrap();
+    fs::write(&srv_doc, "# 服务端\n正文\n").unwrap();
     let sdk_call = c.call(
         "sdk_call",
-        json!({ "func": "加库文档", "参数0": "服务端注入库" }),
+        json!({ "func": "加文档", "参数0": "外部/服务端.md", "参数1": srv_doc.to_string_lossy() }),
     );
     assert_eq!(sdk_call["output"], json!(""), "sdk_call 应返回空输出：{sdk_call}");
 
     // DLL 侧：NebulaCallRunning 读取发现文件后连接同一进程执行。
     let empty = CString::new("").unwrap();
-    let func = CString::new("加库文档").unwrap();
-    let args = CString::new("[\"客户端注入库\"]").unwrap();
+    let cli_doc = root.join("注入").join("客户端.md");
+    fs::write(&cli_doc, "# 客户端\n正文\n").unwrap();
+    let func = CString::new("加文档").unwrap();
+    let args = CString::new(format!(
+        "[\"外部/客户端.md\",{}]",
+        serde_json::to_string(&cli_doc.to_string_lossy()).unwrap()
+    ))
+    .unwrap();
     let raw = nebula::sdk::NebulaCallRunning(empty.as_ptr(), func.as_ptr(), args.as_ptr());
     let out = unsafe { CStr::from_ptr(raw) }
         .to_string_lossy()
@@ -342,12 +353,12 @@ fn dic_ws_panel_basic_protocol() {
         .filter_map(|d| d["path"].as_str())
         .collect();
     assert!(
-        paths.iter().any(|p| *p == "扩展库/服务端注入库.md"),
-        "sdk_call 没有注入服务端文档：{docs}"
+        paths.iter().any(|p| *p == "外部/服务端.md"),
+        "sdk_call 没有登记服务端文档：{docs}"
     );
     assert!(
-        paths.iter().any(|p| *p == "扩展库/客户端注入库.md"),
-        "NebulaCallRunning 没有注入客户端文档：{docs}"
+        paths.iter().any(|p| *p == "外部/客户端.md"),
+        "NebulaCallRunning 没有登记客户端文档：{docs}"
     );
 
     // 内存注入：正文直接进面板内存（不落盘），文档接口立即可读。
@@ -393,13 +404,22 @@ fn dic_ws_panel_basic_protocol() {
         docs["list"].is_array(),
         "公开文档开启时未登录应能读取文档列表：{docs}"
     );
+    // 库文档不再并进公共文档树，但带 lib 的单库列表要能读到（库管理「查看文档」用）。
+    let lib_docs = c2.call("doc_list", json!({ "lib": "管理面板" }));
     assert!(
-        docs["list"]
+        lib_docs["list"]
+            .as_array()
+            .map(|a| a.iter().any(|d| d["path"] == json!("扩展库/管理面板/总览.md")))
+            .unwrap_or(false),
+        "单库文档列表缺少 总览.md：{lib_docs}"
+    );
+    assert!(
+        !docs["list"]
             .as_array()
             .unwrap()
             .iter()
             .any(|d| d["path"] == json!("扩展库/管理面板/总览.md")),
-        "文档列表缺少各库注入的文档：{docs}"
+        "库文档不应再注入公共文档树：{docs}"
     );
     assert_eq!(
         c2.call("check_opui_key", json!({ "key": "wrong" }))["valid"],

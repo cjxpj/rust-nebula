@@ -1830,6 +1830,8 @@ function tabIcon(id) {
   if (tab && tab.type === 'output') return Monitor
   // 临时词库按文件标签展示图标
   if (isTempDicPage(id)) return Document
+  // 单库文档标签也用文档图标
+  if (isDocLibPage(id)) return Document
   return pageIcon(id)
 }
 
@@ -1921,6 +1923,7 @@ const paneTick = ref(0)
 // 而且菜单本来每次都要从服务端取。窗口里只留 pageId，渲染时按 id 反查菜单项。
 function panePageCacheKey(t) {
   if (isTempDicPage(t.pageId)) return 'temp-dic'
+  if (isDocLibPage(t.pageId)) return 'doc-view'
   return t.customUrl || findCustomPage(t.pageId) ? CUSTOM_PAGE_KEY : t.pageId || DEFAULT_PAGE
 }
 
@@ -1977,6 +1980,7 @@ function panePageView(t) {
 
 function panePageProps(t) {
   if (isTempDicPage(t.pageId)) return { tempId: t.pageId }
+  if (isDocLibPage(t.pageId)) return { lib: docLibName(t.pageId) }
   const custom = findCustomPage(t.pageId)
   if (custom) return customPageProps(custom)
   // 兼容旧持久化：菜单项已被移除时，退回存下来的 url（至少还能看到外链）
@@ -2927,6 +2931,13 @@ const DEFAULT_PAGE = 'sys-status'
 const DEFAULT_LOAD_PAGE = 'load-page'
 const CUSTOM_PAGE_KEY = '__custom'
 
+// 单库文档标签页：id 形如 doc-lib:<库名>，复用文档视图并按库过滤。
+// 库管理卡片上的「查看文档」用 navigate('doc-lib:<库名>') 打开，一个库一个标签。
+const DOC_LIB_PREFIX = 'doc-lib:'
+const isDocLibPage = (id) => typeof id === 'string' && id.startsWith(DOC_LIB_PREFIX)
+const docLibName = (id) => id.slice(DOC_LIB_PREFIX.length)
+const docLibTitle = (id) => '文档 · ' + docLibName(id)
+
 const pageCache = new Map()
 
 async function loadPageComponent(page) {
@@ -3004,17 +3015,25 @@ async function applyPage(page) {
   // 旧链接里的 temp-dic 新建一份；刷新后只剩 id 的临时词库按原编号补回内存文档
   if (page === 'temp-dic') page = createTempDic()
   else if (isTempDicPage(page)) ensureTempDic(page)
+  const docLib = isDocLibPage(page)
   const custom = findCustomPage(page)
   const tempDic = isTempDicPage(page)
   let target = page
-  if (!pageLoaders[page] && !custom && !tempDic) {
+  if (docLib) target = 'doc-view'
+  else if (!pageLoaders[page] && !custom && !tempDic) {
     target = isMobile.value ? 'file-manager' : DEFAULT_PAGE
   }
   const seq = ++applyPageSeq
   activePage.value = target
-  updateUrl(target)
+  updateUrl(docLib ? page : target)
 
-  const cacheKey = custom && target === page ? CUSTOM_PAGE_KEY : tempDic ? 'temp-dic' : target
+  const cacheKey = docLib
+    ? 'doc-view'
+    : custom && target === page
+      ? CUSTOM_PAGE_KEY
+      : tempDic
+        ? 'temp-dic'
+        : target
   if (!pageCache.has(cacheKey)) {
     // 没缓存就先显示加载页，避免出现「空编辑器」再突然跳变。
     currentView.value = LoadPage
@@ -3023,8 +3042,13 @@ async function applyPage(page) {
 
   const comp = await loadPageComponent(cacheKey)
   if (seq !== applyPageSeq) return
-  currentViewProps.value =
-    custom && target === page ? customPageProps(custom) : tempDic ? { tempId: target } : {}
+  currentViewProps.value = docLib
+    ? { lib: docLibName(page) }
+    : custom && target === page
+      ? customPageProps(custom)
+      : tempDic
+        ? { tempId: target }
+        : {}
   currentView.value = comp || LoadPage
 }
 
@@ -3038,7 +3062,8 @@ function openPage(page) {
     return
   }
   const tempDic = isTempDicPage(page)
-  if (!pageLoaders[page] && !findCustomPage(page) && !tempDic) {
+  const docLib = isDocLibPage(page)
+  if (!pageLoaders[page] && !findCustomPage(page) && !tempDic && !docLib) {
     return
   }
   // 文件编辑页只给手机端浏览文件用；桌面端文件都走顶部文件标签
@@ -3049,7 +3074,7 @@ function openPage(page) {
     openTabs.value.push({
       id: page,
       type: 'page',
-      name: tempDic ? tempDicTitle(page) : '',
+      name: docLib ? docLibTitle(page) : tempDic ? tempDicTitle(page) : '',
     })
   }
   activateTab(page)

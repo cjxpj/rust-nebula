@@ -74,7 +74,7 @@ typedef char* (*NebulaHostFunc)(const char* name, const char* args_json);
 
 - 先 `NebulaSetAppDir` 指向运行中进程的数据目录；发现文件固定为 `<应用目录>/private/面板/sdk.json`（含 `url`、`key`、`dic`）。
 - `args_json` 必须是 JSON 数组，元素按文本传给目标函数；`dic` 目前仅预留，面板公开函数按 `func` 名分派，传空即可。
-- 当前可调用 `加库文档`、`加文档 路径 文件`、`加文档内容 路径 正文`；快捷登录码每次启动都会变，由发现文件自动携带。
+- 当前可调用 `加文档 路径 文件`、`加文档内容 路径 正文`；快捷登录码每次启动都会变，由发现文件自动携带。
 
 ## 账号与事件
 

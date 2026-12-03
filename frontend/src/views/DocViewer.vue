@@ -47,8 +47,22 @@
     </div>
 
     <div class="doc-body">
-      <aside v-if="!isMobile" class="doc-tree">
-        <div class="doc-tree-scroll">
+      <aside v-if="!isMobile" class="doc-tree" :class="{ 'is-collapsed': leftCollapsed }">
+        <div class="pane-head">
+          <button
+            type="button"
+            class="pane-toggle"
+            :title="leftCollapsed ? '展开文档目录' : '收起文档目录'"
+            :aria-label="leftCollapsed ? '展开文档目录' : '收起文档目录'"
+            @click="togglePane('left')"
+          >
+            <ElIcon>
+              <ArrowRight v-if="leftCollapsed" />
+              <ArrowLeft v-else />
+            </ElIcon>
+          </button>
+        </div>
+        <div class="doc-tree-scroll" :inert="leftCollapsed">
           <div v-for="g in orderedDocGroups" :key="g.name" class="doc-tree-group">
             <div
               v-if="g.name !== ROOT_GROUP"
@@ -134,19 +148,35 @@
           </div>
         </div>
       </div>
-      <aside v-if="!isMobile" class="toc-sidebar">
-        <div class="toc-title">目录</div>
-        <nav class="toc-nav">
-          <a
-            v-for="(item, idx) in tocItems"
-            :key="item.id"
-            :class="['toc-item', 'toc-' + item.level, { active: idx === activeTocIdx }]"
-            :href="'#' + item.id"
-            @click.prevent="scrollToHeading(item.id)"
+      <aside v-if="!isMobile" class="toc-sidebar" :class="{ 'is-collapsed': rightCollapsed }">
+        <div class="pane-head pane-head-right">
+          <button
+            type="button"
+            class="pane-toggle"
+            :title="rightCollapsed ? '展开目录' : '收起目录'"
+            :aria-label="rightCollapsed ? '展开目录' : '收起目录'"
+            @click="togglePane('right')"
           >
-            {{ item.text }}
-          </a>
-        </nav>
+            <ElIcon>
+              <ArrowLeft v-if="rightCollapsed" />
+              <ArrowRight v-else />
+            </ElIcon>
+          </button>
+        </div>
+        <div class="toc-inner" :inert="rightCollapsed">
+          <div class="toc-title">目录</div>
+          <nav class="toc-nav">
+            <a
+              v-for="(item, idx) in tocItems"
+              :key="item.id"
+              :class="['toc-item', 'toc-' + item.level, { active: idx === activeTocIdx }]"
+              :href="'#' + item.id"
+              @click.prevent="scrollToHeading(item.id)"
+            >
+              {{ item.text }}
+            </a>
+          </nav>
+        </div>
       </aside>
       <button
         v-if="isMobile && (docList.length || tocItems.length)"
@@ -280,8 +310,46 @@ async function docApi(action, params = {}) {
 const navigate = inject('navigate', null)
 
 // 公开文档模式（/docs）：不显示「试一试」，避免未登录时跳到需要认证的临时测试词库。
+// lib：单库文档模式（库管理「查看文档」打开的 doc-lib:<库名> 标签），只列该库的文档。
 const props = defineProps({
   publicMode: { type: Boolean, default: false },
+  lib: { type: String, default: '' },
+})
+
+const libScope = computed(() => (props.lib || '').trim())
+
+// 左右两栏默认展开，可以各自收起到本侧边缘（收成一个细条 + 展开按钮）。
+// 折叠状态是纯布局偏好，按浏览器记一份，不跟具体文档走。
+const PANE_STATE_KEY = 'nebula_doc_panes'
+
+function readPaneState() {
+  try {
+    const raw = localStorage.getItem(PANE_STATE_KEY)
+    const state = raw ? JSON.parse(raw) : null
+    return state && typeof state === 'object' ? state : {}
+  } catch {
+    return {}
+  }
+}
+
+const savedPanes = readPaneState()
+const leftCollapsed = ref(savedPanes.left === true)
+const rightCollapsed = ref(savedPanes.right === true)
+
+function togglePane(side) {
+  if (side === 'left') leftCollapsed.value = !leftCollapsed.value
+  else rightCollapsed.value = !rightCollapsed.value
+}
+
+watch([leftCollapsed, rightCollapsed], () => {
+  try {
+    localStorage.setItem(
+      PANE_STATE_KEY,
+      JSON.stringify({ left: leftCollapsed.value, right: rightCollapsed.value })
+    )
+  } catch {
+    // 隐私模式 / 配额满时忽略
+  }
 })
 
 const docHtml = ref('')
@@ -694,7 +762,8 @@ watch(searchText, (val) => {
 async function runSearch(keyword) {
   searching.value = true
   try {
-    const data = await docApi('search', { q: keyword })
+    // 单库标签页只搜这个库的文档，避免命中别处却跳不过去。
+    const data = await docApi('search', libScope.value ? { q: keyword, lib: libScope.value } : { q: keyword })
     if (searchText.value.trim() !== keyword) return
     hits.value = data.hits || []
     const localIdx = hits.value.findIndex((h) => h.path === currentPath.value)
@@ -886,14 +955,16 @@ let autoOpenedGroup = ''
 
 // 阅读状态持久化：文档页在面板里是动态 import，切走再回来会重新 mount。
 // 折叠状态和当前文档只放内存的话，每次打开都得重新找。
-// 公开文档页与面板内分开存，避免两处的阅读进度互相串。
-const VIEW_STATE_KEY = props.publicMode
-  ? 'nebula_doc_view_state_public'
-  : 'nebula_doc_view_state'
+// 公开文档页 / 面板文档页 / 每个库的文档标签各存一份，避免阅读进度互相串。
+const viewStateKey = computed(() => {
+  if (props.publicMode) return 'nebula_doc_view_state_public'
+  if (libScope.value) return 'nebula_doc_view_state_lib_' + libScope.value
+  return 'nebula_doc_view_state'
+})
 
 function readViewState() {
   try {
-    const raw = localStorage.getItem(VIEW_STATE_KEY)
+    const raw = localStorage.getItem(viewStateKey.value)
     if (!raw) return null
     const state = JSON.parse(raw)
     return state && typeof state === 'object' ? state : null
@@ -907,7 +978,7 @@ function saveViewState() {
     const open = {}
     for (const key of Object.keys(groupOpen)) open[key] = !!groupOpen[key]
     localStorage.setItem(
-      VIEW_STATE_KEY,
+      viewStateKey.value,
       JSON.stringify({ path: currentPath.value, open })
     )
   } catch {
@@ -964,15 +1035,23 @@ function docLabel(d) {
   return name.replace(/\.md$/, '').replace(/^\d+[-.]/, '')
 }
 
+// 单库模式下列表只有一个库，不再需要「扩展库 → 库名」两级折叠，直接归到根组平铺。
+function scopeDocList(list) {
+  if (!libScope.value) return list
+  return list.map((d) => ({ ...d, group: ROOT_GROUP }))
+}
+
 async function fetchDocList(force = false) {
-  if (!force && getCachedDocList() !== null) {
-    docList.value = getCachedDocList()
+  const key = libScope.value ? 'lib:' + libScope.value : ''
+  if (!force && getCachedDocList(key) !== null) {
+    docList.value = scopeDocList(getCachedDocList(key))
     return
   }
   try {
-    const data = await docApi('list')
-    docList.value = data.list || []
-    setCachedDocList(docList.value)
+    const data = await docApi('list', libScope.value ? { lib: libScope.value } : {})
+    const list = data.list || []
+    setCachedDocList(list, key)
+    docList.value = scopeDocList(list)
   } catch (e) {
     ElMessage.error('加载文档目录失败: ' + e.message)
   }
@@ -982,7 +1061,8 @@ async function fetchDocList(force = false) {
 function applyDoc(entry) {
   currentPath.value = entry.path || ''
   currentTitle.value = entry.title || ''
-  currentGroup.value = entry.group || ''
+  // 单库标签页里不显示「扩展库/<库>」分组名，正文自带库名标题就够。
+  currentGroup.value = libScope.value ? ROOT_GROUP : entry.group || ''
   docHtml.value = entry.html
   loading.value = false
   const jump = pendingJump
@@ -1067,7 +1147,7 @@ async function refreshCurrentDoc() {
     if (!path && entry.path) setCachedDoc(entry.path, entry)
     currentPath.value = entry.path || ''
     currentTitle.value = entry.title || ''
-    currentGroup.value = entry.group || ''
+    currentGroup.value = libScope.value ? ROOT_GROUP : entry.group || ''
     error.value = ''
     docHtml.value = entry.html
     loading.value = false
@@ -1109,11 +1189,24 @@ watch(currentPath, () => {
   watchRev = ''
 })
 
-onMounted(async () => {
+// 单库标签页共用同一个 DocViewer 实例（切换标签只换 props），
+// 因此首屏与切库都走这里：重置阅读状态 → 拉该库目录 → 打开上次读的那篇或总览。
+async function initViewer() {
   const saved = readViewState()
   const savedOpen = saved && saved.open && typeof saved.open === 'object' ? saved.open : {}
-  const savedPath = saved && typeof saved.path === 'string' ? saved.path : ''
+  let savedPath = saved && typeof saved.path === 'string' ? saved.path : ''
   await fetchDocList()
+  if (libScope.value) {
+    // 保存的路径不属于这个库（或库刚下载、文档改了名）时回到第一篇（总览.md）。
+    if (!docList.value.some((d) => d.path === savedPath)) {
+      savedPath = docList.value[0]?.path || ''
+    }
+    if (!docList.value.length) {
+      loading.value = false
+      error.value = `「${libScope.value}」还没有文档`
+      return
+    }
+  }
   await loadDoc(savedPath)
   // 目录加载完会按当前文档自动展开分组链，这里把上次手选的折叠状态盖回去。
   // 等一拍再写，确保上面那次自动展开的 watch 已经跑完。
@@ -1122,8 +1215,27 @@ onMounted(async () => {
     if (typeof savedOpen[key] === 'boolean') groupOpen[key] = savedOpen[key]
   }
   autoOpenedGroup = activeDocGroup.value
+}
+
+onMounted(async () => {
+  await initViewer()
   checkDocChanges()
   watchTimer = setInterval(checkDocChanges, 5000)
+})
+
+// 从普通文档页切到某个库的文档标签（或反过来）：先清场，再按新范围重新加载。
+watch(libScope, async () => {
+  docHtml.value = ''
+  currentPath.value = ''
+  currentTitle.value = ''
+  currentGroup.value = ''
+  hits.value = []
+  searchText.value = ''
+  error.value = ''
+  loading.value = true
+  watchPrimed = false
+  watchRev = ''
+  await initViewer()
 })
 
 onBeforeUnmount(() => {
@@ -1348,6 +1460,8 @@ onBeforeUnmount(() => {
 .doc-content :deep(th) { background: #f5f5f5; }
 
 .doc-tree {
+  position: relative;
+  box-sizing: border-box;
   width: 200px;
   flex-shrink: 0;
   display: flex;
@@ -1355,10 +1469,75 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border-right: 1px solid var(--el-border-color-light, #e4e7ed);
   padding-right: 12px;
+  transition:
+    width 0.18s ease,
+    padding 0.18s ease;
+}
+
+/* 向左收起：只剩一条细栏，展开按钮贴在栏里 */
+.doc-tree.is-collapsed {
+  width: 26px;
+  padding-right: 0;
+}
+
+.doc-tree.is-collapsed .doc-tree-scroll,
+.toc-sidebar.is-collapsed .toc-inner {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.doc-tree-scroll,
+.toc-inner {
+  transition: opacity 0.12s ease;
+}
+
+/* 栏顶控制行：展开时按钮靠内容一侧，收起后居中显示在细栏里 */
+.pane-head {
+  flex: 0 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-bottom: 4px;
+}
+
+.pane-head-right {
+  justify-content: flex-start;
+}
+
+.doc-tree.is-collapsed .pane-head,
+.toc-sidebar.is-collapsed .pane-head {
+  justify-content: center;
+}
+
+/* 折叠把手 */
+.pane-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  font-size: 11px;
+  color: var(--el-text-color-secondary, #909399);
+  background: transparent;
+  border: 1px solid var(--el-border-color-light, #e4e7ed);
+  border-radius: 4px;
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    border-color 0.15s,
+    background 0.15s;
+}
+
+.pane-toggle:hover {
+  color: var(--el-color-primary, #409eff);
+  border-color: var(--el-color-primary, #409eff);
+  background: var(--el-fill-color-light, #f5f7fa);
 }
 
 .doc-tree-scroll {
   flex: 1;
+  min-width: 168px;
   overflow-y: auto;
 }
 
@@ -1433,11 +1612,32 @@ onBeforeUnmount(() => {
 }
 
 .toc-sidebar {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
   width: 200px;
   flex-shrink: 0;
-  overflow-y: auto;
+  overflow: hidden;
   border-left: 1px solid var(--el-border-color-light, #e4e7ed);
   padding-left: 16px;
+  transition:
+    width 0.18s ease,
+    padding 0.18s ease;
+}
+
+/* 向右收起：同样只剩细栏 */
+.toc-sidebar.is-collapsed {
+  width: 26px;
+  padding-left: 0;
+}
+
+/* 目录本身滚动 */
+.toc-inner {
+  flex: 1;
+  min-width: 168px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .toc-title {

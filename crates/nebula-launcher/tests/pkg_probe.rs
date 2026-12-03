@@ -18,9 +18,9 @@ fn pkg_manager_functions_probe() {
     eprintln!("DIR={dir_out}");
     let out = nebula::runner::call_func(&d, "库列表", &[]);
     eprintln!("LIST={out}");
-    assert!(out.contains("Ngrok"), "库列表缺少 Ngrok：{out}");
+    assert!(out.contains("BeerFrp"), "库列表缺少 BeerFrp：{out}");
     assert!(out.contains("管理面板"), "库列表缺少管理面板：{out}");
-    assert!(out.contains("隧道客户端"), "库列表未读到描述：{out}");
+    assert!(!out.contains("Ngrok"), "Ngrok 已迁到云端，不应出现在内置库列表：{out}");
 
     let lib = assets.join("pkg").join("_pkgtest");
     let _ = std::fs::remove_dir_all(&lib);
