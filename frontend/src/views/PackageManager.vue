@@ -502,7 +502,7 @@ async function openProxy() {
   proxyVisible.value = true
   proxyLoading.value = true
   try {
-    const d = await apiPost({ type: 'pkg_proxy_get' })
+    const d = await apiPost({ type: 'pkg_proxy_get' }, { timeout: 20000, noRetry: true })
     proxyPrefix.value = d?.prefix || ''
   } catch (e) {
     console.error('读取加速设置失败:', e)
@@ -517,7 +517,7 @@ async function saveProxy() {
     const d = await apiPost({
       type: 'pkg_proxy_set',
       data: { prefix: proxyPrefix.value.trim() },
-    })
+    }, { timeout: 20000, noRetry: true })
     proxyPrefix.value = d?.prefix || ''
     ElMessage.success(d?.enabled ? '已启用 GitHub 加速' : '已改为直连 GitHub')
     proxyVisible.value = false
@@ -611,7 +611,8 @@ async function loadCloudLibs() {
   const id = ++cloudReqId
   cloudLoading.value = true
   try {
-    const c = await apiPost({ type: 'pkg_catalog' })
+    // 云端索引要经镜像访问 GitHub，最慢可能几十秒；不重试，避免多轮超时叠加。
+    const c = await apiPost({ type: 'pkg_catalog' }, { timeout: 90000, noRetry: true })
     if (id !== cloudReqId) return
     cloudLibs.value = Array.isArray(c?.libs) ? c.libs : []
   } catch (e) {
@@ -619,6 +620,7 @@ async function loadCloudLibs() {
     // 老版面板词库没有 pkg_catalog，云端库区留空即可，不影响本地库管理。
     console.error('加载云端库列表失败:', e)
     cloudLibs.value = []
+    ElMessage.warning('云端库列表获取失败，可检查网络或在「加速设置」里更换镜像')
   } finally {
     if (id === cloudReqId) {
       cloudLoading.value = false

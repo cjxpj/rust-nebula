@@ -21,6 +21,7 @@ target*
 
 # 管理面板前端构建产物（frontend 下 npm run build:panel 生成，不入库）
 /crates/nebula-launcher/assets/pkg/管理面板/public
+/crates/nebula-launcher/database
 /pkg
 /start
 /lib
