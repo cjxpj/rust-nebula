@@ -17,7 +17,14 @@ qq目标:
 如果:%列%==
     列:[]
 如果尾
-列:$JSON追加 %列% {"id":"adapter-qq","title":"QQ官方机器人","icon":"Robot","order":4,"group":"设置","parent":"对接机器人"}$
+列+:@{
+    id::adapter-qq
+    title::QQ官方机器人
+    icon::Robot
+    order:4
+    group::设置
+    parent::对接机器人
+}
 $系统变量 面板菜单项 %列%$
 
 // 服务器启动：从广播参数取服务器对象注入 Webhook 路由，启动 WS 并登记面板事件。

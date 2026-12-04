@@ -13,7 +13,14 @@ $引入 配置$
 如果:%列%==
     列:[]
 如果尾
-列:$JSON追加 %列% {"id":"adapter-feishu","title":"飞书","icon":"Robot","order":6,"group":"设置","parent":"对接机器人"}$
+列+:@{
+    id::adapter-feishu
+    title::飞书
+    icon::Robot
+    order:6
+    group::设置
+    parent::对接机器人
+}
 $系统变量 面板菜单项 %列%$
 
 // 首次运行：词库 dic 文件夹不存在时才创建并释放随库分发的默认词库（已存在则完全不碰）。

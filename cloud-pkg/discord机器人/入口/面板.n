@@ -1,0 +1,127 @@
+$引入 状态$
+$引入 用户端$
+
+// 面板 discord_status：配置与运行期状态 JSON。
+[函数]状态
+开:$读配置 private/system/config/discord.yaml 启用 false$
+词:$读配置 private/system/config/discord.yaml 词库 private/bot/discord$
+牌:$读配置 private/system/config/discord.yaml 令牌$
+调:$读配置 private/system/config/discord.yaml 调试打印 false$
+连:$系统变量 discord连接$
+名:$系统变量 discord机器人名$
+号:$系统变量 discord机器人号$
+记:$系统变量 discord最近事件$
+在:false
+如果:%连%==1
+    在:true
+如果尾
+凭:false
+如果:%牌%!=
+    凭:true
+如果尾
+张:false
+如果:%开%==true
+    张:true
+如果尾
+{"open":%张%,"dic":"%词%","token":%凭%,"name":"%名%","id":"%号%","debug":%调%,"connected":%在%,"lastEventAt":"%记%","lastError":"","problems":[]}
+
+// 面板 discord_bot_send：主动发一条文本。
+[函数]发送 数
+道:%数.channel%
+文:%数.text%
+如果:%道%==
+    {"status":"error","error":"channel 不能为空"}
+    返回
+如果尾
+如果:%文%==
+    {"status":"error","error":"text 不能为空"}
+    返回
+如果尾
+沙:0
+D:new $Discord$
+$D.发送 %道% %文%$
+{"status":"ok"}
+
+// 面板 discord_sandbox_run：合成一条消息跑用户词库，只记录要发出去的内容。
+[函数]沙箱 数
+件:%数.dic_file%
+文:%数.msg%
+私:%数.private%
+会:%数.group_id%
+用:%数.user_id%
+词:%数.dic%
+如果:%词%==
+    词:$读配置 private/system/config/discord.yaml 词库 private/bot/discord$
+如果尾
+如果:%词%==
+    {"status":"error","error":"词库路径不能为空（请传入 dic 或先设置 discord.yaml 的 词库）"}
+    返回
+如果尾
+如果:%会%==
+    会:100000000000000001
+如果尾
+如果:%用%==
+    用:100000000000000002
+如果尾
+来:群聊
+群:%会%
+如果:%私%==true
+    来:私聊
+    群:0
+如果尾
+沙箱:1
+沙箱记录:[]
+来源:%来%
+群号:%群%
+QQ:%用%
+qq:%用%
+昵称:测试用户
+主人:null
+MsgId:100000000000000003
+Op:MESSAGE_CREATE
+robot:100000000000000000
+Robot:%robot%
+data:{}
+discord当前频道:%会%
+discord当前服务器:%会%
+discord当前消息:%MsgId%
+discord当前用户:%用%
+件表:[]
+如果:%件%!=
+    件表+:%件%
+否则
+    目:%词%/dic
+    拉:$文件列表 %目%$
+    长:$JSON长度 %拉%$
+    i:0
+    条件循环:%i%<%长%
+        件2:$JSON解析 %拉% %i%$
+        i+:1
+        尾:$文件后缀 %件2%$
+        如果:%尾%==.n
+            件表+:%目%/%件2%
+        如果尾
+    结束
+如果尾
+长3:$JSON长度 %件表%$
+i3:0
+条件循环:%i3%<%长3%
+    路2:$JSON解析 %件表% %i3%$
+    i3+:1
+    try=错:
+        返:$执行词库文件 %路2% %文% 继承$
+        出2:$替换 %返% \\r "\n"$
+        如果:%出2%!=
+            $沙箱记文本 %出2%$
+        如果尾
+    结束
+    如果:%错%!=
+        $沙箱记文本 执行失败：%错.信息%$
+    如果尾
+结束
+沙箱:0
+记:%沙箱记录%
+如果:%记%==
+    记:[]
+如果尾
+{"status":"ok","messages":%记%}

@@ -83,6 +83,8 @@ pub mod code {
     pub const COND_BRACKET_GROUP: &str = "NEB0099";
     /// 触发词手写 `^` 开头 / `$` 结尾：匹配时引擎已经按整条消息包成 `^…$`，锚点冗余。
     pub const TRIGGER_ANCHOR: &str = "NEB0100";
+    /// 库的 `适配版本` 与当前引擎适配号不一致：库落后要更新库，库超前要更新引擎。
+    pub const LIB_ADAPTER_MISMATCH: &str = "NEB0101";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -152,6 +154,7 @@ pub mod code {
         REDUNDANT_TRUE_COMPARE,
         COND_BRACKET_GROUP,
         TRIGGER_ANCHOR,
+        LIB_ADAPTER_MISMATCH,
     ];
 }
 
@@ -293,7 +296,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::MODULE_ALIAS, severity: Severity::Error, title: "模块引入写法无效", hint: "绑定模块名统一写 `变量:$引入 目标$`；注入函数不支持赋予值。" },
     CodeInfo { code: code::UNREACHABLE_PATTERN, severity: Severity::Warning, title: "模式分支不可达", hint: "删除重复模式；通配 _ / 绑定 / 否则 之后不要再写分支。" },
     CodeInfo { code: code::LOOP_RANGE_REVERSED, severity: Severity::Error, title: "范围循环不会执行", hint: "循环:i=起始~终止 含起点、不含终点；起点大于等于终点时循环体一次都不执行，需要倒序请改写起点/终点或用 条件循环:。" },
-    CodeInfo { code: code::CALC_SHORTCUT, severity: Severity::Warning, title: "可用复合赋值", hint: "自增 / 自减 / 追加直接写 `变量+:值`、`变量-:值`、`变量*:值`、`变量/:值`；`$JSON追加` 同样可写 `变量+:值`。" },
+    CodeInfo { code: code::CALC_SHORTCUT, severity: Severity::Warning, title: "可用复合赋值", hint: "自增 / 自减 / 追加直接写 `变量+:值`、`变量-:值`、`变量*:值`、`变量/:值`；`$JSON追加` 同样可写 `变量+:值`；值是完整 JSON 对象时写成 `变量+:@{}` 块更易读。" },
     CodeInfo { code: code::IF_CONDITION_SPACE, severity: Severity::Warning, title: "如果条件包含空格", hint: "`如果:` / `否则如果:` 的条件里不要写空格：空格会参与文本判断，可能把条件拆成多段；`$...$` 内的空格不受影响。请写成 `如果:%a%==1`。" },
     CodeInfo { code: code::BRACKET_SPACE, severity: Severity::Warning, title: "方括号表达式包含空格", hint: "`[...]` 作为表达式时不要写空格：写成 `[1000*%秒%]`，不要写 `[1000 * %秒%]`；字符串与原始字面量内的空格不受影响。" },
     CodeInfo { code: code::LOOP_COUNT_ZERO, severity: Severity::Warning, title: "循环次数为 0", hint: "次数默认就是 0，循环体不会执行；请填写实际次数，需要无限循环请改用 `条件循环:`。" },
@@ -327,6 +330,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::REDUNDANT_TRUE_COMPARE, severity: Severity::Warning, title: "`==true` 可省略", hint: "条件以 `$函数$` / 比较式收尾时结果本来就是 `true` / `false`，`如果:X` 与 `如果:X==true` 完全等价，去掉 `==true` 即可。`%变量%==true` 不报：裸条件 `如果:%变量%` 只把 `true` / `1` 当真（`abc`、`2` 之类都是假），和 `==true` 的字符串比较不是一回事，去掉会改语义。`!=true` 也不报（没有对应的单目写法）。" },
     CodeInfo { code: code::COND_BRACKET_GROUP, severity: Severity::Warning, title: "条件不必用方括号", hint: "条件本身就是逻辑表达式，不需要再用 `[]` 分组：引擎会先剥掉最外层这对括号，所以 `如果:[%a%==1]` 与 `如果:%a%==1` 完全等价，直接去掉方括号即可；`否则如果:` / `条件循环:` 同理。括号里写三目（`?` / `:`）、按位 `&` / `|`、或逻辑 `&&` / `||` / `!` 时不报：那一路交给算术表达式求值器，真值与按位规则和条件解析不完全等价，去掉括号可能改语义。" },
     CodeInfo { code: code::TRIGGER_ANCHOR, severity: Severity::Warning, title: "触发词不必写 `^` / `$`", hint: "触发词匹配的是整条消息：正则分支由引擎自己包成 `^…$`，纯文本触发词直接全等比较。所以 `^开猜$` 与 `开猜` 命中范围完全相同，手写的锚点是冗余的；触发词里带 `|` 交替时还会被拆成各自贴边的分支（`^甲|乙$` 变成前缀 / 后缀都能命中），去掉锚点即可。" },
+    CodeInfo { code: code::LIB_ADAPTER_MISMATCH, severity: Severity::Warning, title: "库适配版本与引擎不一致", hint: "库根 nebula.ini 的 `适配版本 = N` 声明它按哪一代引擎能力编写，当前引擎适配号见 `%适配版本%`。N 小于引擎适配号说明库没跟上引擎更新，请更新库；N 大于引擎适配号说明库要求更新的引擎，请升级引擎。只在破坏性变更时递增适配号，与产品版本号无关。" },
 ];
 
 /// 按诊断码查静态元信息。

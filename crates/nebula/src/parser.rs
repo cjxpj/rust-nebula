@@ -2252,6 +2252,7 @@ fn is_system_var(name: &str) -> bool {
             | "标题"
             | "描述"
             | "版本"
+            | "适配版本"
             | "菜单"
             | "路由"
             | "接口"
@@ -3080,13 +3081,21 @@ fn check_compound_shortcut(lines: &[String], dic_path: &str, warnings: &mut Vec<
         if name != key {
             return;
         }
+        let msg = if is_json_object_literal(&operand) {
+            format!(
+                "`{}` 是固定结构，可写成 `{}+:@{{ … }}` 块：字段一行一个，比单行 JSON 好读，也不受 `$...$` 实参切分影响",
+                t, key
+            )
+        } else {
+            format!("`{}` 可直接写 `{}{}{}`", t, key, op, operand)
+        };
         warnings.push(BuildWarning::new(
             crate::diagnostic::code::CALC_SHORTCUT,
             "warning",
             dic_path,
             (idx + 1) as i64,
             crate::diagnostic::indent_column(&lines[idx]),
-            format!("`{}` 可直接写 `{}{}{}`", t, key, op, operand),
+            msg,
         ));
     });
 }
@@ -3213,10 +3222,23 @@ fn parse_shortcut_value(v: &str) -> Option<(String, &'static str, String)> {
         return None;
     }
     let operand = rest[end + 1..].trim();
-    if operand.is_empty() || operand.contains(|c: char| c.is_whitespace() || c == '$' || c == '"') {
+    if operand.is_empty() || operand.contains(|c: char| c.is_whitespace() || c == '$') {
+        return None;
+    }
+    // 含双引号的值只在「完整 JSON 对象」时放行：这种固定结构推荐改写成 `+:@{}` 块。
+    // 其余带引号的片段（半截 JSON、带引号的纯文本）改写成 `+:` 后语义可能变，保持沉默。
+    if operand.contains('"') && !is_json_object_literal(operand) {
         return None;
     }
     Some((name.to_string(), op, operand.to_string()))
+}
+
+/// 是否是完整的 JSON 对象字面量：以 `{` 开头且能解析成对象。
+fn is_json_object_literal(s: &str) -> bool {
+    s.starts_with('{')
+        && serde_json::from_str::<serde_json::Value>(s)
+            .map(|v| v.is_object())
+            .unwrap_or(false)
 }
 
 /// 右值是否是单个变量引用：`%名%`（中间不再有 `%`，名非空）。

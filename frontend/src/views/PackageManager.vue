@@ -57,6 +57,15 @@
                   云端
                 </ElTag>
                 <ElTag v-if="lib.version" size="small" type="info">v{{ lib.version }}</ElTag>
+                <ElTag
+                  v-if="lib.warn"
+                  size="small"
+                  type="danger"
+                  effect="plain"
+                  :title="lib.warn"
+                >
+                  适配警告
+                </ElTag>
               </div>
             </div>
 
@@ -69,6 +78,7 @@
             >
               {{ lib.desc || '暂无描述' }}
             </p>
+            <p v-if="lib.warn" class="lib-warn">{{ lib.warn }}</p>
             <button
               v-if="overflowing[lib.name]"
               type="button"
@@ -184,6 +194,8 @@ const mergedLibs = computed(() => {
       local: false,
       cloud: true,
       docs: !!cloud.docs,
+      adapt: cloud.adapt || '',
+      warn: cloud.warn || '',
       size: 0,
     })
   }
@@ -519,6 +531,13 @@ onUnmounted(() => {
   display: block;
   overflow: visible;
   -webkit-line-clamp: unset;
+}
+
+.lib-warn {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-color-danger);
 }
 
 .lib-desc-toggle {

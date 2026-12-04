@@ -185,6 +185,14 @@ fn default_scans_startup_dependency_tree() {
     std::fs::create_dir_all(dir.join("pkg").join("demo")).unwrap();
     std::fs::create_dir_all(dir.join("pkg").join("unused")).unwrap();
     write(
+        &dir.join("pkg").join("demo").join("nebula.ini"),
+        "名称 = demo\n版本 = 1.0.0\n",
+    );
+    write(
+        &dir.join("pkg").join("unused").join("nebula.ini"),
+        "名称 = unused\n版本 = 1.0.0\n",
+    );
+    write(
         &dir.join("start").join("main.n"),
         "$引入 demo$\n\n[f]main\n$创建Shell终端 echo hi$\n",
     );
@@ -216,11 +224,177 @@ fn default_scans_startup_dependency_tree() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 云端库（`cloud-pkg/`）与 `pkg/` 同为库根：预检必须能沿 `$引入` 解析到它的源码，
+/// 否则运行时装得上的库在预检里会变成「库不存在」。
+#[test]
+fn cloud_pkg_library_resolves() {
+    let dir = temp_dir("cloudpkg");
+    std::fs::create_dir_all(dir.join("start")).unwrap();
+    std::fs::create_dir_all(dir.join("cloud-pkg").join("demo")).unwrap();
+    write(
+        &dir.join("cloud-pkg").join("demo").join("nebula.ini"),
+        "名称 = demo\n版本 = 1.0.0\n",
+    );
+    write(
+        &dir.join("start").join("main.n"),
+        "$引入 demo$\n\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+    write(
+        &dir.join("cloud-pkg").join("demo").join("main.n"),
+        "\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+
+    let out = run_in(Some(&dir), &["--json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let value: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&out.stdout)).unwrap();
+    let files: Vec<&str> = value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["file"].as_str().unwrap())
+        .collect();
+    assert!(
+        files
+            .iter()
+            .any(|f| f.contains("cloud-pkg") && f.ends_with("main.n")),
+        "cloud-pkg 下的库应参与预检：{files:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn library_requires_manifest() {
+    let dir = temp_dir("manifest");
+    std::fs::create_dir_all(dir.join("start")).unwrap();
+    std::fs::create_dir_all(dir.join("pkg").join("reallib")).unwrap();
+    std::fs::create_dir_all(dir.join("pkg").join("plain")).unwrap();
+    write(
+        &dir.join("start").join("main.n"),
+        "$引入 reallib$\n$引入 plain$\n\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+    write(
+        &dir.join("pkg").join("reallib").join("nebula.ini"),
+        "名称 = reallib\n版本 = 1.0.0\n",
+    );
+    write(
+        &dir.join("pkg").join("reallib").join("main.n"),
+        "\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+    // 普通目录（没有 nebula.ini）即使有 main.n 也不算库。
+    write(
+        &dir.join("pkg").join("plain").join("main.n"),
+        "\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+
+    let out = run_in(Some(&dir), &["--json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let value: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&out.stdout)).unwrap();
+    let files: Vec<&str> = value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["file"].as_str().unwrap())
+        .collect();
+    assert!(
+        files.iter().any(|f| f.contains("reallib")),
+        "带 nebula.ini 的库应参与预检：{files:?}"
+    );
+    assert!(
+        !files.iter().any(|f| f.contains("plain")),
+        "没有 nebula.ini 的普通目录不应被当成库：{files:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn single_file_skips_imported_library() {
+    let dir = temp_dir("single");
+    std::fs::create_dir_all(dir.join("pkg").join("demo")).unwrap();
+    write(
+        &dir.join("pkg").join("demo").join("nebula.ini"),
+        "名称 = demo\n版本 = 1.0.0\n",
+    );
+    write(
+        &dir.join("pkg").join("demo").join("main.n"),
+        "\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+    let file = dir.join("a.n");
+    write(
+        &file,
+        "$引入 ./pkg/demo$\n\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+
+    let out = run(&["--json", file.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0));
+    let value: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&out.stdout)).unwrap();
+    let files: Vec<&str> = value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["file"].as_str().unwrap())
+        .collect();
+    assert!(
+        files.iter().all(|f| f.ends_with("a.n")),
+        "单文件预检不应带出被引入库的诊断：{files:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn single_file_import_does_not_pull_siblings() {
+    let dir = temp_dir("siblings");
+    std::fs::create_dir_all(dir.join("start")).unwrap();
+    std::fs::create_dir_all(dir.join("pkg").join("demo")).unwrap();
+    write(
+        &dir.join("start").join("main.n"),
+        "$引入 ../pkg/demo/util.n$\n\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+    write(
+        &dir.join("pkg").join("demo").join("util.n"),
+        "\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+    write(
+        &dir.join("pkg").join("demo").join("sibling.n"),
+        "\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+
+    let out = run_in(Some(&dir), &["--json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let value: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&out.stdout)).unwrap();
+    let files: Vec<&str> = value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["file"].as_str().unwrap())
+        .collect();
+    assert!(
+        files.iter().any(|f| f.ends_with("util.n")),
+        "单文件引入应包含该文件：{files:?}"
+    );
+    assert!(
+        !files.iter().any(|f| f.ends_with("sibling.n")),
+        "单文件引入不应展开父目录的兄弟词库：{files:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn n_and_wn_filter_extension() {
     let dir = temp_dir("filter");
     std::fs::create_dir_all(dir.join("start")).unwrap();
     std::fs::create_dir_all(dir.join("pkg").join("demo")).unwrap();
+    write(
+        &dir.join("pkg").join("demo").join("nebula.ini"),
+        "名称 = demo\n版本 = 1.0.0\n",
+    );
     write(
         &dir.join("start").join("main.n"),
         "$引入 demo$\n\n[f]main\n$创建Shell终端 echo hi$\n",

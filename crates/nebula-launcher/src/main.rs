@@ -27,15 +27,6 @@ const NATIVE_LIB_NAME: &str = "nebula.dll";
 const NATIVE_LIB_NAME: &str = "libnebula.so";
 #[cfg(target_os = "macos")]
 const NATIVE_LIB_NAME: &str = "libnebula.dylib";
-/// 启动文件夹缺失时写入运行目录的默认模板（源文件在 `crates/nebula-launcher/assets/start/`）。
-const DEFAULT_START_MAIN: &str = include_str!("../assets/start/main.n");
-/// 终端模板（与 `main.n` 同属一个启动词库，提供常驻 Shell 的启动 / 输入 / 断开）。
-const DEFAULT_START_TERMINAL: &str = include_str!("../assets/start/终端.n");
-/// 终端词库模板（与 `main.n` 同属一个启动词库，常驻 Shell 的每行输出作为触发词执行它）。
-const DEFAULT_START_TERMINAL_DIC: &str = include_str!("../assets/start/终端词库.n");
-/// 路由模板（与 `main.n` 同属一个启动词库，提供兜底 [函数]路由处理）。
-const DEFAULT_START_ROUTER: &str = include_str!("../assets/start/路由.n");
-
 fn main() {
     // 隐藏入口：面板调试桥会 spawn 当前可执行文件并带此参数，
     // 让 DAP 适配器跑在独立进程里（debug::enable 是进程级全局开关）。
@@ -238,7 +229,7 @@ fn run() -> Result<i32, String> {
     // 程序目录就是运行目录；引擎的 pkg 根与默认启动文件夹都以它为基准。
     let program_dir = runpath;
 
-    // 启动入口由启动器显式加载：位置参数（文件或文件夹）或 <运行目录>/start/，缺失时生成启动文件夹模板。
+    // 启动入口由启动器显式加载：位置参数（文件或文件夹）或 <运行目录>/start/，缺失时报错。
     let startup = resolve_startup(&program_dir, explicit_start)?;
 
     // 启动器已静态链接宿主：不再加载外部 DLL，直接进入引擎。
@@ -510,8 +501,8 @@ fn sync_pkg(entries: &[bundle::Entry], dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 解析启动入口：显式路径可以是词库文件或文件夹；默认用 `<base>/start/`，
-/// 缺失时生成启动文件夹模板。
+/// 解析启动入口：显式路径可以是词库文件或文件夹；默认用 `<base>/start/`，缺失时报错
+///（发布物应由 nebula-pack 把 `start/` 打进尾部包后释放）。
 fn resolve_startup(base: &Path, explicit: Option<PathBuf>) -> Result<PathBuf, String> {
     if let Some(p) = explicit {
         if p.is_file() || p.is_dir() {
@@ -523,32 +514,10 @@ fn resolve_startup(base: &Path, explicit: Option<PathBuf>) -> Result<PathBuf, St
     if dir.is_dir() {
         return Ok(dir);
     }
-    ensure_start_dir(base)
-}
-
-/// 启动文件夹独立放在运行目录：不存在时写内置模板（main.n + 终端.n + 终端词库.n + 路由.n），已存在不覆盖。
-fn ensure_start_dir(dir: &Path) -> Result<PathBuf, String> {
-    let root = dir.join(START_DIR_NAME);
-    if root.is_dir() {
-        return Ok(root);
-    }
-    fs::create_dir_all(&root)
-        .map_err(|e| format!("创建启动文件夹失败：{}：{e}", root.display()))?;
-    fs::write(root.join("main.n"), DEFAULT_START_MAIN)
-        .map_err(|e| format!("生成启动词库失败：{}：{e}", root.join("main.n").display()))?;
-    fs::write(root.join("终端.n"), DEFAULT_START_TERMINAL)
-        .map_err(|e| format!("生成启动词库失败：{}：{e}", root.join("终端.n").display()))?;
-    fs::write(root.join("终端词库.n"), DEFAULT_START_TERMINAL_DIC)
-        .map_err(|e| {
-            format!(
-                "生成启动词库失败：{}：{e}",
-                root.join("终端词库.n").display()
-            )
-        })?;
-    fs::write(root.join("路由.n"), DEFAULT_START_ROUTER)
-        .map_err(|e| format!("生成启动词库失败：{}：{e}", root.join("路由.n").display()))?;
-    println!("已生成启动文件夹：{}", root.display());
-    Ok(root)
+    Err(format!(
+        "启动词库不存在：{}（发布物需用 nebula-pack 打包，或手动放置 start/ 目录）",
+        dir.display()
+    ))
 }
 
 /// 目录可创建且可写（用探针文件验证）。
@@ -590,43 +559,7 @@ fn absolutize(path: &Path) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
 
-    /// 启动文件夹缺失时生成默认模板（main.n + 终端.n + 终端词库.n + 路由.n），已存在不覆盖。
-    #[test]
-    fn ensures_start_dir_without_overwrite() {
-        let dir = std::env::temp_dir().join(format!(
-            "nebula_launcher_start_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let root = ensure_start_dir(&dir).expect("create start/");
-        assert_eq!(
-            fs::read_to_string(root.join("main.n")).unwrap(),
-            DEFAULT_START_MAIN
-        );
-        assert_eq!(
-            fs::read_to_string(root.join("终端.n")).unwrap(),
-            DEFAULT_START_TERMINAL
-        );
-        assert_eq!(
-            fs::read_to_string(root.join("终端词库.n")).unwrap(),
-            DEFAULT_START_TERMINAL_DIC
-        );
-        assert_eq!(
-            fs::read_to_string(root.join("路由.n")).unwrap(),
-            DEFAULT_START_ROUTER
-        );
-        // 已存在不覆盖。
-        fs::write(root.join("main.n"), "自定义").unwrap();
-        let again = ensure_start_dir(&dir).expect("keep start/");
-        assert_eq!(fs::read_to_string(again.join("main.n")).unwrap(), "自定义");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    /// 解析：默认用 start/（缺失时生成）；显式路径接受词库文件或文件夹。
+    /// 解析：默认用 start/（缺失时报错）；显式路径接受词库文件或文件夹。
     #[test]
     fn resolve_startup_accepts_file_or_dir() {
         let dir = std::env::temp_dir().join(format!(
@@ -638,14 +571,15 @@ mod tests {
                 .unwrap_or(0)
         ));
         fs::create_dir_all(&dir).unwrap();
-        // 没有 start/ 时自动生成，且返回文件夹。
-        let got = resolve_startup(&dir, None).unwrap();
-        assert_eq!(got, dir.join("start"));
-        assert!(got.is_dir());
-        // 已存在时直接使用。
-        assert_eq!(resolve_startup(&dir, None).unwrap(), got);
+        // 没有 start/ 时直接报错，不再生成模板。
+        let err = resolve_startup(&dir, None).unwrap_err();
+        assert!(err.contains("启动词库不存在"), "{err}");
+        // 手动放置 start/ 后直接使用。
+        let start = dir.join("start");
+        fs::create_dir_all(&start).unwrap();
+        assert_eq!(resolve_startup(&dir, None).unwrap(), start);
         // 显式路径指向存在的文件夹。
-        assert_eq!(resolve_startup(&dir, Some(got.clone())).unwrap(), got);
+        assert_eq!(resolve_startup(&dir, Some(start.clone())).unwrap(), start);
         // 显式路径指向词库文件也接受；不存在路径报错。
         let f = dir.join("start.n");
         fs::write(&f, "单文件").unwrap();

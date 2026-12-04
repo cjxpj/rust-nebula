@@ -2912,6 +2912,7 @@ const pageLoaders = {
   'adapter-yunhu': () => import('@/views/adapter/YunHu.vue'),
   'adapter-feishu': () => import('@/views/adapter/FeiShu.vue'),
   'adapter-secluded': () => import('@/views/adapter/Secluded.vue'),
+  'adapter-discord': () => import('@/views/adapter/Discord.vue'),
   'bot-sandbox': () => import('@/views/adapter/BotSandbox.vue'),
   'temp-dic': () => import('@/views/TempDicEditor.vue'),
   'ai-chat': () => import('@/views/AIChat.vue'),

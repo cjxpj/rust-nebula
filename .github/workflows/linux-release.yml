@@ -24,8 +24,8 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:
-          # jit 依赖 Cranelift 0.136，需要 1.96+
-          toolchain: 1.96.0
+          # jit 依赖 Cranelift 0.136（需 1.96+）；跟随当前稳定版 1.100.1
+          toolchain: 1.100.1
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2

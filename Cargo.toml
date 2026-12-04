@@ -17,7 +17,7 @@ rust-version = "1.89"
 
 [workspace.dependencies]
 nebula = { path = "crates/nebula" }
-nebula-launcher = { path = "crates/nebula-launcher" }
+# nebula-launcher 只作为 workspace 成员，不作为共享依赖（Cargo 1.100 会报未使用）。
 
 regex = "1"
 include_dir = "0.7"

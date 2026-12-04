@@ -1236,6 +1236,51 @@ fn redundant_assign_output_on_var_ref() {
     assert!(!d3.data.warnings.iter().any(|w| w.code == "NEB0092"));
 }
 
+/// `x:$JSON追加 %x% {…}$` 的值是完整 JSON 对象时，提示改写成 `+:@{}` 块（NEB0042）；
+/// 含引号但不是完整对象（改写后语义可能变）时保持沉默。
+#[test]
+fn json_append_object_literal_suggests_block_form() {
+    let src = "\n[f]main\n列:$JSON追加 %列% {\"id\":\"a\",\"order\":1}$\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0042")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert!(
+        hits[0].text.contains("+:@{"),
+        "应引导到 +:@{{}} 块写法：{}",
+        hits[0].text
+    );
+
+    // 含引号但不是合法对象：不报。
+    let broken = "\n[f]main\n列:$JSON追加 %列% {\"id\":}$\n";
+    let d2 = build(broken);
+    assert!(
+        !d2.data.warnings.iter().any(|w| w.code == "NEB0042"),
+        "非法对象不应提示：{:?}",
+        d2.data.warnings
+    );
+
+    // 无引号的值仍走短提示（变量追加）。
+    let plain = "\n[f]main\n项:1\n列:$JSON追加 %列% %项%$\n";
+    let d3 = build(plain);
+    let hits3: Vec<_> = d3
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0042")
+        .collect();
+    assert_eq!(hits3.len(), 1, "{:?}", d3.data.warnings);
+    assert!(
+        hits3[0].text.contains("列+:%项%"),
+        "变量追加应给短提示：{}",
+        hits3[0].text
+    );
+}
+
 /// 输出行后紧跟 `返回`：后面即使再读这个变量也到不了，结构块可合并成 `返回 @{ … }`。
 #[test]
 fn redundant_assign_output_before_return() {

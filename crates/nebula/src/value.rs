@@ -463,6 +463,7 @@ pub fn is_plain_render_name(name: &str) -> bool {
             | "换行"
             | "系统"
             | "版本"
+            | "适配版本"
             | "工作目录"
             | "程序目录"
             | "时间戳"

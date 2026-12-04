@@ -414,18 +414,6 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         return Value::Str(String::new());
     }
 
-    if val == "__词库路径__" {
-        if let Some(g) = vv {
-            if let Some(Value::Str(s)) = g.get_raw("_词库路径_") {
-                return Value::Str(s);
-            }
-        }
-        if let Some(Value::Str(s)) = v.get_raw("_词库路径_") {
-            return Value::Str(s);
-        }
-        return Value::Str(String::new());
-    }
-
     match val {
         "时间" => return Value::Time(chrono::Local::now()),
         "时间戳" => return Value::Str(chrono::Local::now().timestamp().to_string()),
@@ -444,6 +432,7 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         "换行" => return Value::Str("\n".to_string()),
         "系统" => return Value::Str(std::env::consts::OS.to_string()),
         "版本" => return Value::Str(crate::VERSION.to_string()),
+        "适配版本" => return Value::Str(crate::LIB_ADAPTER_VERSION.to_string()),
         _ => {}
     }
 

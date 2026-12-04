@@ -1,0 +1,28 @@
+$引入 用户端$
+
+你好
+你好，%昵称%！
+
+信息
+来源：%来源%\r
+频道：%discord当前频道%\r
+服务器：%discord当前服务器%\r
+用户：%QQ%\r
+消息：%MsgId%
+
+撤回
+D:new $Discord$
+$D.撤回 %discord当前频道% %MsgId%$
+
+正在输入
+D:new $Discord$
+$D.输入中 %discord当前频道%$
+这就发
+
+取频道信息
+D:new $Discord$
+$D.频道 %discord当前频道%$
+
+发图片(.+)
+D:new $Discord$
+$D.发送图片 %discord当前频道% %括号1%$

@@ -29,6 +29,13 @@ struct LintOptions {
 }
 
 pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
+    // 预检与运行时的库解析必须一致：当前目录就是运行目录（含 pkg/）时，把它当作程序目录，
+    // 否则短名库会落到启动器 exe 旁的旧 pkg/，和预检查到的源码树对不上。
+    if let Ok(cwd) = std::env::current_dir() {
+        if cwd.join("pkg").is_dir() {
+            nebula::layout::set_program_dir(&cwd.to_string_lossy());
+        }
+    }
     // 编译期诊断要认识内置函数；不 init 会把所有内置调用误报成 NEB0016。
     nebula::init();
 
@@ -232,6 +239,16 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
+/// 两条路径是否指向同一个文件（编译诊断可能给相对 / 绝对 / 规范化三种写法）。
+fn same_file(a: &str, b: &str) -> bool {
+    fn norm(p: &str) -> String {
+        std::fs::canonicalize(p)
+            .map(|x| x.display().to_string())
+            .unwrap_or_else(|_| p.replace('\\', "/"))
+    }
+    norm(a) == norm(b)
+}
+
 /// 去重用的规范化路径：同一条诊断可能以相对路径和绝对路径各出现一次。
 fn dedup_path(file: &str) -> String {
     std::fs::canonicalize(file)
@@ -269,7 +286,10 @@ fn compile_items(path: &Path, text: &str, web: bool) -> Vec<Item> {
     warnings
         .into_iter()
         .filter(|w| {
-            (w.level == "error" || w.level == "warning") && !ENV_CODES.contains(&w.code.as_str())
+            (w.level == "error" || w.level == "warning")
+                && !ENV_CODES.contains(&w.code.as_str())
+                // 单文件预检只报本文件：被引入库的诊断由它自己的文件承担，避免误判成关联子词库。
+                && (w.file.is_empty() || same_file(&w.file, &path_text))
         })
         .map(|w| {
             // 引入库的诊断可能指向别的文件：只在本文件时取源码片段，避免贴错行。

@@ -265,6 +265,10 @@ sk0:$JSON解析 %请求数据% 参数0$
         $取飞书$
     如果是:save_feishu
         $存飞书 %请求数据%$
+    如果是:get_discord
+        $取Discord$
+    如果是:save_discord
+        $存Discord %请求数据%$
     如果是:get_secluded
         $取隔离$
     如果是:save_secluded

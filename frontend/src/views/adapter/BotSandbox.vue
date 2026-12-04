@@ -17,6 +17,7 @@ const PLATFORMS = {
   feishu: { label: '飞书', api: 'feishu_sandbox_run', defaultDic: 'private/bot/feishu', images: false, userLabel: 'OpenID', groupLabel: '群 chat_id' },
   yunhu: { label: '云湖', api: 'yunhu_sandbox_run', defaultDic: 'private/bot/yunhu', images: false, userLabel: '用户ID', groupLabel: '群ID' },
   secluded: { label: 'Secluded', api: 'secluded_sandbox_run', defaultDic: 'private/bot/secluded', images: false, userLabel: 'QQ号', groupLabel: '群号' },
+  discord: { label: 'Discord', api: 'discord_sandbox_run', defaultDic: 'private/bot/discord', images: false, userLabel: '用户ID', groupLabel: '频道ID' },
 }
 const platform = computed(() => PLATFORMS[sandboxPlatform.value] || PLATFORMS.qq)
 // 词库配置可能指向具体文件（如云湖 …/dic.n）：文件列表仍从其所在目录取

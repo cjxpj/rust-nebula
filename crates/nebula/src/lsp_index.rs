@@ -88,6 +88,12 @@ pub(crate) fn build(root: &Path, extra_lib: &Path) -> LspIndex {
         if !seen_dirs.insert(dir.clone()) {
             continue;
         }
+        // 单文件引入：只收这一个文件，不扫描父目录，避免把同目录的无关词库带进来。
+        if dir.is_file() {
+            files.insert(dir.clone());
+            add_import_dirs(&dir, &pkgs, &mut queue);
+            continue;
+        }
         // 图上展开的每个库都记进 libs，打开其中任一文件时可直接复用缓存。
         if !libs.iter().any(|l| same_path(l, &dir)) {
             libs.push(dir.clone());
@@ -412,24 +418,27 @@ fn find_start(root: &Path) -> Option<PathBuf> {
 
 fn pkg_roots(root: &Path, start: Option<&Path>) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Some(dir) = start.and_then(Path::parent) {
-        for base in [Some(dir), dir.parent()] {
-            if let Some(base) = base {
-                let pkg = base.join("pkg");
-                if pkg.is_dir() {
-                    out.push(pkg);
-                }
+    // 库根目录名与运行时保持一致（`layout::LIBRARY_DIR_NAMES`：pkg + cloud-pkg），
+    // 否则 `$引入 某云端库$` 在预检里解析不到源码树，和运行时的结论对不上。
+    let mut push_bases = |base: &Path| {
+        for name in crate::layout::LIBRARY_DIR_NAMES {
+            let pkg = base.join(name);
+            if pkg.is_dir() {
+                out.push(pkg);
             }
         }
-    }
-    for rel in [
-        "pkg",
-        "crates/nebula-launcher/assets/pkg",
-    ] {
-        let pkg = root.join(rel);
-        if pkg.is_dir() {
-            out.push(pkg);
+    };
+    if let Some(dir) = start.and_then(Path::parent) {
+        push_bases(dir);
+        if let Some(parent) = dir.parent() {
+            push_bases(parent);
         }
+    }
+    push_bases(root);
+    // 引擎自带库的源码位置（随启动器打包，不在运行目录下）。
+    let bundled = root.join("crates/nebula-launcher/assets/pkg");
+    if bundled.is_dir() {
+        out.push(bundled);
     }
     out.dedup();
     out
@@ -478,19 +487,28 @@ fn resolve_target(dir: &Path, lib: &Path, target: &str, pkgs: &[PathBuf]) -> Opt
         }
     }
     let mut bases: Vec<PathBuf> = vec![dir.to_path_buf(), lib.to_path_buf()];
+    let pkg_start = bases.len();
     bases.extend(pkgs.iter().cloned());
-    for base in bases {
+    for (idx, base) in bases.iter().enumerate() {
         for name in &names {
             let path = base.join(name);
             if path.is_dir() {
+                // 目录引入只认 main.n；从库根（pkg/<名>）解析时还必须是带 nebula.ini 的库，
+                // 否则同名普通目录会被误当成库。
+                if !path.join("main.n").is_file() {
+                    continue;
+                }
+                if idx >= pkg_start && !path.join(crate::layout::PKG_MANIFEST_FILE).is_file() {
+                    continue;
+                }
                 return Some(path);
             }
             if path.is_file() {
-                return path.parent().map(Path::to_path_buf);
+                return Some(path);
             }
             let file = base.join(format!("{name}.n"));
             if file.is_file() {
-                return file.parent().map(Path::to_path_buf);
+                return Some(file);
             }
         }
     }
@@ -531,6 +549,12 @@ pub(crate) fn dependency_files(root: &Path) -> Vec<PathBuf> {
     while let Some(dir) = queue.pop() {
         let dir = normalize(&dir);
         if !seen_dirs.insert(dir.clone()) || seen_dirs.len() > MAX_FILES {
+            continue;
+        }
+        // 单文件引入只收该文件本身，不展开父目录里的兄弟词库。
+        if dir.is_file() {
+            files.insert(dir.clone());
+            add_import_dirs(&dir, &pkgs, &mut queue);
             continue;
         }
         let mut local = BTreeSet::new();

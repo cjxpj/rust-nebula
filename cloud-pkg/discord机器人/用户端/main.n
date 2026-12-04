@@ -1,0 +1,188 @@
+$引入 状态$
+
+// Discord REST 客户端：类 `Discord`（https://discord.com/api/v10）。
+//
+// 令牌与接口根一律现读 `private/system/config/discord.yaml`（写死路径而不是 `%配置文件%`），
+// 这样网关会话、面板事件、沙箱三条链路拿到的是同一份配置，不依赖变量注入。
+// 无正文的写请求统一带占位体 `0`：`$...$` 实参不能是空串，Discord 会忽略这些请求的正文。
+
+// 接口根（可配置为代理 / 自建网关）。
+[函数:Discord]根
+址:$读配置 private/system/config/discord.yaml 接口地址$
+如果:%址%==
+    址:https://discord.com/api/v10
+如果尾
+%址%
+
+// 当前令牌（Bot Token）。
+[函数:Discord]令牌
+$读配置 private/system/config/discord.yaml 令牌$
+
+// 请求头：令牌为空时只带内容类型（便于拿到 401 原文而不是本地报错）。
+[函数:Discord]头
+牌:$自己.令牌$
+如果:%牌%==
+    {"Content-Type":"application/json"}
+    返回
+如果尾
+{"Authorization":"Bot %牌%","Content-Type":"application/json"}
+
+// 通用请求：<方法> <路径> [体] → 响应 JSON 文本。
+[函数:Discord]请求 法 径 体
+域:$自己.根$
+址:%域%%径%
+头:$自己.头$
+如果:%法%==GET
+    $访问 %址% %头%$
+    返回
+如果尾
+如果:%法%==POST
+    $访问POST %址% %体% %头%$
+    返回
+如果尾
+$访问方法 %法% %址% %体% %头%$
+
+// 无正文写请求：<方法> <路径>。
+[函数:Discord]写 法 径
+域:$自己.根$
+址:%域%%径%
+头:$自己.头$
+$访问方法 %法% %址% 0 %头%$
+
+// 沙箱记录出站文本。
+[函数:Discord]沙箱记文本 文
+$沙箱记文本 %文%$
+
+// 发送文本：<频道ID> <文本>，超过 1900 字符自动分段。
+[函数:Discord]发送 道 文
+$自己.发送体 %道% %文% 0$
+
+// 回复：<频道ID> <消息ID> <文本>，带引用发送。
+[函数:Discord]回复 道 号 文
+$自己.发送体 %道% %文% %号%$
+
+// 发送体：<频道ID> <文本> <引用消息ID|0>。
+[函数:Discord]发送体 道 文 号
+沙:%沙箱%
+如果:%沙%==1
+    $自己.沙箱记文本 %文%$
+    返回
+如果尾
+如果:%道%==
+    $错误日志 发送失败：频道为空$
+    返回
+如果尾
+牌:$自己.令牌$
+如果:%牌%==
+    $错误日志 未配置令牌，无法发送$
+    返回
+如果尾
+余:%文%
+次:0
+条件循环:%余%!=
+    次+:1
+    如果:%次%>20
+        $错误日志 单条回复超过 20 段，已截断$
+        >中断
+    如果尾
+    段:$取前字符 1900 %余%$
+    长:$长度 %段%$
+    $调试日志 发送分段 频道=%道% 字节=%长%$
+    如果:%长%==0
+        >中断
+    如果尾
+    $自己.发段 %道% %段% %号%$
+    余:$截取 %余% %长%$
+结束
+
+// 发一段（不再分段）：<频道ID> <文本> <引用消息ID|0>。
+[函数:Discord]发段 道 文 号
+体:$JSON设置值 {} content %文%$
+体.allowed_mentions.parse:[]
+如果:%号%!=
+    如果:%号%!=0
+        体.message_reference.message_id:%号%
+        体.message_reference.channel_id:%道%
+    如果尾
+如果尾
+径:/channels/%道%/messages
+回:$自己.请求 POST %径% %体%$
+$调试日志 发送响应 %回%$
+码:%回.code%
+如果:%码%!=
+    如果:%码%!=0
+        $错误日志 发送失败 code=%码% %回.message%$
+    如果尾
+如果尾
+%回.id%
+
+// 发送带图片的消息：<频道ID> <图片URL> [说明文字]。
+[函数:Discord]发送图片 道 图 文
+嵌:$JSON设置 {} image url %图%$
+如果:%文%!=
+    嵌.description:%文%
+如果尾
+列:$JSON追加 [] %嵌%$
+包:$JSON设置值 {} content %文%$
+包.embeds:%列%
+如果:%道%==
+    返回
+如果尾
+牌:$自己.令牌$
+如果:%牌%==
+    返回
+如果尾
+径:/channels/%道%/messages
+$自己.请求 POST %径% %包%$
+
+// 编辑自己的消息：<频道ID> <消息ID> <新文本>。
+[函数:Discord]编辑 道 号 文
+体:$JSON设置值 {} content %文%$
+径:/channels/%道%/messages/%号%
+$自己.请求 PATCH %径% %体%$
+
+// 撤回消息：<频道ID> <消息ID>。
+[函数:Discord]撤回 道 号
+径:/channels/%道%/messages/%号%
+$自己.写 DELETE %径%$
+
+// 表情回应：<频道ID> <消息ID> <表情>（emoji 原样或 `名称:id`）。
+[函数:Discord]表情回应 道 号 表
+径:/channels/%道%/messages/%号%/reactions/%表%/@me
+$自己.写 PUT %径%$
+
+// 正在输入：<频道ID>。
+[函数:Discord]输入中 道
+径:/channels/%道%/typing
+$自己.写 POST %径%$
+
+// 取消息：<频道ID> <消息ID>。
+[函数:Discord]取消息 道 号
+径:/channels/%道%/messages/%号%
+$自己.请求 GET %径% 0$
+
+// 频道信息：<频道ID>。
+[函数:Discord]频道 道
+径:/channels/%道%
+$自己.请求 GET %径% 0$
+
+// 服务器成员：<服务器ID> <用户ID>。
+[函数:Discord]成员 会 人
+径:/guilds/%会%/members/%人%
+$自己.请求 GET %径% 0$
+
+// 踢出成员：<服务器ID> <用户ID>。
+[函数:Discord]踢人 会 人
+径:/guilds/%会%/members/%人%
+$自己.写 DELETE %径%$
+
+// 禁言成员：<服务器ID> <用户ID> <ISO8601 截止时间|0 解除>。
+[函数:Discord]禁言 会 人 至
+体:$JSON设置 {} communication_disabled_until null$
+如果:%至%!=
+    如果:%至%!=0
+        体.communication_disabled_until:%至%
+    如果尾
+如果尾
+径:/guilds/%会%/members/%人%
+$自己.请求 PATCH %径% %体%$

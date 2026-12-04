@@ -88,6 +88,8 @@ builtin:false
 count:0
 size:0
 docs:false
+adapt:?
+warn:?
 
 [JSON]库列表
 root:?
@@ -101,6 +103,8 @@ desc:?
 source:?
 installed:false
 docs:false
+adapt:?
+warn:?
 
 [JSON]网络库列表
 libs:?
@@ -135,6 +139,15 @@ dic:?
 path:?
 appid:?
 secret:?
+debug:?
+
+[JSON]Discord配置
+open:?
+dic:?
+token:?
+intents:?
+gateway:?
+api:?
 debug:?
 
 [JSON]隔离配置

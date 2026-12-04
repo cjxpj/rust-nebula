@@ -293,6 +293,45 @@ $写配置 %配置目录%/飞书.yaml 调试打印 %调%$
 $写审计配置 panel.config.save 飞书$
 $成功$
 
+// 取 Discord
+[函数]取Discord
+开:$读配置 %配置目录%/discord.yaml 启用 false$
+词:$读配置 %配置目录%/discord.yaml 词库 private/bot/discord$
+牌:$读配置 %配置目录%/discord.yaml 令牌$
+意:$读配置 %配置目录%/discord.yaml 网关意向 37377$
+关:$读配置 %配置目录%/discord.yaml 网关地址$
+接:$读配置 %配置目录%/discord.yaml 接口地址$
+调:$读配置 %配置目录%/discord.yaml 调试打印 false$
+@Discord配置 %开% "%词%" "%牌%" "%意%" "%关%" "%接%" %调%
+
+// 存 Discord
+[函数]存Discord 请求数据
+开:%请求数据.open%
+词:%请求数据.dic%
+牌:%请求数据.token%
+意:%请求数据.intents%
+关:%请求数据.gateway%
+接:%请求数据.api%
+调:%请求数据.debug%
+如果:%开%==
+    开:false
+如果尾
+如果:%意%==
+    意:37377
+如果尾
+如果:%调%==
+    调:false
+如果尾
+$写配置 %配置目录%/discord.yaml 启用 %开%$
+$写配置 %配置目录%/discord.yaml 词库 %词%$
+$写配置 %配置目录%/discord.yaml 令牌 %牌%$
+$写配置 %配置目录%/discord.yaml 网关意向 %意%$
+$写配置 %配置目录%/discord.yaml 网关地址 %关%$
+$写配置 %配置目录%/discord.yaml 接口地址 %接%$
+$写配置 %配置目录%/discord.yaml 调试打印 %调%$
+$写审计配置 panel.config.save Discord$
+$成功$
+
 // 取隔离（Secluded）
 [函数]取隔离
 开:$读配置 %配置目录%/Secluded.yaml 启用 false$

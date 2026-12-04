@@ -308,6 +308,49 @@ pub fn lib_owner_from_path(path: &str) -> Option<String> {
     owner_from_root(&crate::layout::pkg_root(), &abs)
 }
 
+/// 库根清单里声明的适配号：`适配版本 = N`。返回 (库名, 字段原文)。
+/// 只查全局 pkg 平铺库：私有目录里的临时库没有清单，不参与适配检查。
+fn lib_adapter_decl(entry: &str) -> Option<(String, String)> {
+    let owner = lib_owner_from_path(entry)?;
+    let ini = path_join(
+        crate::layout::PACKAGE_DIR_NAME,
+        &format!("{owner}/nebula.ini"),
+    );
+    let text = read_app_text(&ini)?;
+    for raw in text.lines() {
+        if let Some((k, v)) = raw.trim().split_once('=') {
+            if k.trim() == "适配版本" {
+                let v = v.trim();
+                if !v.is_empty() {
+                    return Some((owner, v.to_string()));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 适配号不一致时的警告文案；一致返回 None，非法值也给出提示。
+fn adapter_mismatch_text(lib: &str, declared: &str, current: u32) -> Option<String> {
+    let Ok(v) = declared.trim().parse::<u32>() else {
+        return Some(format!(
+            "库「{lib}」的 适配版本「{declared}」不是正整数，无法判断兼容性；请检查库根 nebula.ini。"
+        ));
+    };
+    if v == current {
+        return None;
+    }
+    if v < current {
+        Some(format!(
+            "库「{lib}」适配版本 {v} 低于当前引擎适配版本 {current}：库未跟上引擎更新，可能不兼容，请更新该库。"
+        ))
+    } else {
+        Some(format!(
+            "库「{lib}」适配版本 {v} 高于当前引擎适配版本 {current}：库需要更新的引擎，请升级引擎后再使用。"
+        ))
+    }
+}
+
 fn owner_from_root(root: &Path, abs: &Path) -> Option<String> {
     let root = normalize_abs(root);
     let abs = normalize_abs(abs);
@@ -1934,6 +1977,8 @@ pub struct ImportStack {
     import_depth: usize,
     private_rel: String,
     encrypted: bool,
+    /// 已检查过适配号的库（库名），避免同一库被多处引入时刷屏。
+    checked_adapters: HashSet<String>,
 }
 
 pub struct LoadedImport {
@@ -1964,6 +2009,20 @@ impl ImportStack {
             import_depth: 0,
             private_rel,
             encrypted: false,
+            checked_adapters: HashSet::new(),
+        }
+    }
+
+    /// 库根清单声明了 `适配版本` 时，与引擎当前适配号比对并给出警告。
+    fn check_lib_adapter(&mut self, entry: &str) {
+        let Some((owner, declared)) = lib_adapter_decl(entry) else {
+            return;
+        };
+        if !self.checked_adapters.insert(owner.clone()) {
+            return;
+        }
+        if let Some(text) = adapter_mismatch_text(&owner, &declared, crate::LIB_ADAPTER_VERSION) {
+            self.add_warning(crate::diagnostic::code::LIB_ADAPTER_MISMATCH, 0, &text);
         }
     }
 
@@ -2066,6 +2125,7 @@ impl ImportStack {
                         lib_entry = Some(entry.clone());
                     }
                     lib_root = entry_parent(&entry);
+                    self.check_lib_adapter(&entry);
                     files_to_load.push(entry);
                 }
                 Err(e) => {
@@ -2083,6 +2143,7 @@ impl ImportStack {
             match dir_entry_file(&sub) {
                 Some(entry) => {
                     lib_root = entry_parent(&entry);
+                    self.check_lib_adapter(&entry);
                     files_to_load.push(entry);
                 }
                 None => {
@@ -2441,6 +2502,19 @@ fn compile_dic_resource(dic_path: &str, raw: &[u8], stack: &mut ImportStack) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adapter_version_mismatch_warns_in_both_directions() {
+        assert!(adapter_mismatch_text("QQ官方机器人", "1", 1).is_none());
+        let stale = adapter_mismatch_text("QQ官方机器人", "1", 2).expect("落后应警告");
+        assert!(stale.contains("低于当前引擎适配版本 2"));
+        assert!(stale.contains("请更新该库"));
+        let ahead = adapter_mismatch_text("QQ官方机器人", "3", 2).expect("超前应警告");
+        assert!(ahead.contains("高于当前引擎适配版本 2"));
+        assert!(ahead.contains("请升级引擎"));
+        let bad = adapter_mismatch_text("QQ官方机器人", "v1", 1).expect("非法值应提示");
+        assert!(bad.contains("不是正整数"));
+    }
 
     /// 目录库（main.n + 其它 .n）必须把逐文件诊断带回包上：
     /// 2026-11-14 的 Tab列表 事故就是 `$...$` 漏结尾 `$` 被静默当文本，
