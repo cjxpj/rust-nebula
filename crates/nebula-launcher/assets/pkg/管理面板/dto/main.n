@@ -109,6 +109,11 @@ warn:?
 [JSON]网络库列表
 libs:?
 
+// GitHub 加速前缀：空串表示直连；非空时拼接在原地址前（如 https://ghfast.top/）。
+[JSON]加速设置
+prefix:?
+enabled:false
+
 [JSON]目录结果
 entries:?
 

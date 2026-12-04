@@ -133,7 +133,8 @@ fn decode_str(s: &str) -> Option<RgbaImage> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn fetch_url(url: &str) -> Option<Vec<u8>> {
-    let resp = ureq::get(url).call().ok()?;
+    let agent = crate::builtins::net::download_agent(url, 30).ok()?;
+    let resp = agent.get(url).call().ok()?;
     let mut buf = Vec::new();
     use std::io::Read;
     resp.into_reader().read_to_end(&mut buf).ok()?;

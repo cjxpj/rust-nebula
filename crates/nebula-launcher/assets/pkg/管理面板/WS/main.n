@@ -177,6 +177,10 @@ sk0:$JSON解析 %请求数据% 参数0$
         $生成快捷码 %请求数据%$
     如果是:reset_opui_password
         $重置口令 %请求数据%$
+    如果是:pkg_proxy_get
+        $读加速设置$
+    如果是:pkg_proxy_set
+        $写加速设置 %请求数据%$
     如果是:pkg_list
         $库列表$
     如果是:pkg_catalog

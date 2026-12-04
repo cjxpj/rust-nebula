@@ -527,7 +527,17 @@ struct DlState {
 #[cfg(not(target_arch = "wasm32"))]
 fn do_download(url: &str, save: &str) -> DlState {
     const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
-    match ureq::get(url).timeout(Duration::from_secs(120)).call() {
+    let agent = match crate::builtins::net::download_agent(url, 120) {
+        Ok(a) => a,
+        Err(e) => {
+            return DlState {
+                status: "失败".to_string(),
+                error: e.message,
+                ..Default::default()
+            }
+        }
+    };
+    match agent.get(url).call() {
         Ok(resp) => {
             let mut buf: Vec<u8> = Vec::new();
             if let Err(e) = resp

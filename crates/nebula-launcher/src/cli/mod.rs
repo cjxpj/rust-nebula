@@ -6,6 +6,7 @@ mod doc;
 mod files;
 mod fix;
 mod fmt;
+mod libver;
 mod lint;
 mod repl;
 mod run;

@@ -40,11 +40,164 @@ fn follow_redirects_compat() -> bool {
     crate::settings::HTTP_FOLLOW_REDIRECTS
 }
 
-fn build_agent(timeout_secs: Option<u64>, no_redirect: bool) -> ureq::Agent {
-    build_agent_with(timeout_secs, no_redirect, false)
+/// 代理选择：跟随全局设置 / 强制直连 / 本对象专用。
+#[derive(Clone, Debug, Default, PartialEq)]
+enum ProxyMode {
+    /// 跟随 `HTTP_PROXY` 系统变量 / 常量 / 环境变量（本机地址与 `NO_PROXY` 自动直连）。
+    #[default]
+    Inherit,
+    /// 本对象强制直连，忽略全局代理。
+    Off,
+    /// 本对象专用代理（不参与 `NO_PROXY` 判断）。
+    Custom(String),
 }
 
-fn build_agent_with(timeout_secs: Option<u64>, no_redirect: bool, stream: bool) -> ureq::Agent {
+impl ProxyMode {
+    fn as_json(&self) -> String {
+        match self {
+            ProxyMode::Inherit => "inherit".to_string(),
+            ProxyMode::Off => "off".to_string(),
+            ProxyMode::Custom(s) => s.clone(),
+        }
+    }
+}
+
+/// 显式关闭代理的哨兵值（`$系统变量 HTTP_PROXY 直连$`）。
+fn proxy_off_sentinel(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "off" | "none" | "direct" | "关闭" | "直连" | "无"
+    )
+}
+
+fn parse_proxy(raw: &str) -> Result<ureq::Proxy> {
+    let low = raw.trim().to_ascii_lowercase();
+    if low.starts_with("socks") {
+        return Err(super::err(format!(
+            "不支持的代理协议（当前构建只支持 http/https 代理）：{}",
+            raw
+        )));
+    }
+    ureq::Proxy::new(raw.trim()).map_err(|e| super::err(format!("代理地址无效（{}）：{}", raw, e)))
+}
+
+/// 沙箱启用时代理地址本身也要过网络白名单，否则等于给了一条绕过内网限制的隧道。
+fn guard_proxy_addr(raw: &str) -> Result<()> {
+    if !crate::sandbox::active() {
+        return Ok(());
+    }
+    crate::sandbox::guard_net_arg(raw).map_err(|e| {
+        super::err(format!(
+            "沙箱模式禁止使用代理 {}：{}（用 ALLOW_NET 放行，或把 HTTP_PROXY 设为「直连」）",
+            raw, e.message
+        ))
+    })
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let h = host
+        .trim()
+        .trim_matches(['[', ']'])
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    h == "localhost"
+        || h.ends_with(".localhost")
+        || h.parse::<std::net::IpAddr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false)
+}
+
+/// 拆 `host:port` / `[v6]:port`；没写端口返回 None。
+fn split_host_port(s: &str) -> (String, Option<u16>) {
+    if let Some(rest) = s.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            let port = rest[end + 1..]
+                .strip_prefix(':')
+                .and_then(|p| p.parse::<u16>().ok());
+            return (rest[..end].to_string(), port);
+        }
+    }
+    match s.rsplit_once(':') {
+        Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_string(), Some(p.parse().unwrap())),
+        _ => (s.to_string(), None),
+    }
+}
+
+/// `NO_PROXY` 匹配：`*` 全匹配；条目可带 scheme、userinfo、端口与 `*.` 前缀。
+fn no_proxy_hit(host: &str, port: u16) -> bool {
+    no_proxy_match(&crate::settings::no_proxy(), host, port)
+}
+
+fn no_proxy_match(entries: &[String], host: &str, port: u16) -> bool {
+    let host = host
+        .trim()
+        .trim_matches(['[', ']'])
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    for entry in entries {
+        let mut e = entry.trim().to_ascii_lowercase();
+        if e.is_empty() {
+            continue;
+        }
+        if e == "*" {
+            return true;
+        }
+        if let Some((_, rest)) = e.split_once("://") {
+            e = rest.to_string();
+        }
+        if let Some((_, rest)) = e.rsplit_once('@') {
+            e = rest.to_string();
+        }
+        e = e.trim_end_matches('/').to_string();
+        let (e_host, e_port) = split_host_port(&e);
+        if let Some(p) = e_port {
+            if p != port {
+                continue;
+            }
+        }
+        let e_host = e_host
+            .trim_start_matches('*')
+            .trim_start_matches('.')
+            .trim_matches(['[', ']'])
+            .trim_end_matches('.')
+            .to_string();
+        if e_host.is_empty() {
+            continue;
+        }
+        if host == e_host || host.ends_with(&format!(".{}", e_host)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 解析本次请求实际生效的代理：自定义 > 全局。
+/// 全局代理默认绕过本机回环地址与 `NO_PROXY`；沙箱启用时代理地址本身也要过网络白名单。
+fn proxy_for(mode: &ProxyMode, target: &str) -> Result<Option<(ureq::Proxy, String)>> {
+    let raw = match mode {
+        ProxyMode::Off => return Ok(None),
+        ProxyMode::Custom(s) => s.trim().to_string(),
+        ProxyMode::Inherit => match crate::settings::http_proxy() {
+            Some(s) => s.trim().to_string(),
+            None => return Ok(None),
+        },
+    };
+    if raw.is_empty() || proxy_off_sentinel(&raw) {
+        return Ok(None);
+    }
+    if matches!(mode, ProxyMode::Inherit) {
+        if let Some((host, port)) = crate::sandbox::url_host_port(target) {
+            if is_loopback_host(&host) || no_proxy_hit(&host, port) {
+                return Ok(None);
+            }
+        }
+    }
+    let proxy = parse_proxy(&raw)?;
+    guard_proxy_addr(&raw)?;
+    Ok(Some((proxy, raw)))
+}
+
+fn build_agent(url: &str, timeout_secs: Option<u64>, no_redirect: bool) -> Result<ureq::Agent> {
     let mut total = Duration::from_secs(timeout_secs.unwrap_or(30).max(1));
     // 不越过本线程剩余的墙钟预算，避免执行已超时后还继续等满 30s。
     if let Some(remaining) = crate::quota::remaining_wall() {
@@ -53,16 +206,30 @@ fn build_agent_with(timeout_secs: Option<u64>, no_redirect: bool, stream: bool) 
     let total = total.max(Duration::from_millis(1));
     let mut b = ureq::AgentBuilder::new()
         .timeout_connect(total.min(Duration::from_secs(5)))
-        .timeout_read(total.min(Duration::from_secs(15)));
-    if !stream {
-        b = b.timeout(total);
-    }
+        .timeout_read(total.min(Duration::from_secs(15)))
+        .timeout(total);
     // 默认不跟随跳转，避免守卫只检查首个 URL 时被 302 到内网绕过。
     // 旧项目在 settings.rs 打开 HTTP_FOLLOW_REDIRECTS 才恢复自动跟随；
     // 派生执行（执行器）继承的沙箱不在全局 current() 里，必须用 active()。
     let follow = !no_redirect && !crate::sandbox::active() && follow_redirects_compat();
     b = b.redirects(if follow { MAX_REDIRECTS as u32 } else { 0 });
-    b.build()
+    if let Some((p, _)) = proxy_for(&ProxyMode::Inherit, url)? {
+        b = b.proxy(p);
+    }
+    Ok(b.build())
+}
+
+/// `$下载文件$` / 网络图片复用的下载代理：跟随全局代理，保留最多 5 跳跳转（沿用旧行为）。
+pub(crate) fn download_agent(url: &str, timeout_secs: u64) -> Result<ureq::Agent> {
+    let total = Duration::from_secs(timeout_secs.max(1));
+    let mut b = ureq::AgentBuilder::new()
+        .timeout_connect(total.min(Duration::from_secs(30)))
+        .timeout(total)
+        .redirects(MAX_REDIRECTS as u32);
+    if let Some((p, _)) = proxy_for(&ProxyMode::Inherit, url)? {
+        b = b.proxy(p);
+    }
+    Ok(b.build())
 }
 
 fn read_bytes(resp: ureq::Response) -> std::result::Result<Vec<u8>, String> {
@@ -234,7 +401,7 @@ fn json_headers(v: Option<&Value>) -> Option<HashMap<String, String>> {
 /// $访问 <url> [header]$：GET；响应体是合法 UTF-8 时返回文本，否则返回原始字节。
 fn access_get(d: &mut DicInputs) -> Result<Value> {
     let url = ensure_scheme(&d.inputs.string(1));
-    let agent = build_agent(Some(30), false);
+    let agent = build_agent(&url, Some(30), false)?;
     let mut req = agent.get(&url).set("User-Agent", "Nebula-Client/1.0");
     if d.inputs.len() == 2 {
         if let Some(hs) = json_headers(d.inputs.get(2)) {
@@ -258,7 +425,7 @@ fn access_post(d: &mut DicInputs) -> Result<Value> {
     } else {
         "application/x-www-form-urlencoded"
     };
-    let agent = build_agent(Some(30), false);
+    let agent = build_agent(&url, Some(30), false)?;
     let mut req = agent
         .post(&url)
         .set("User-Agent", "Nebula-Client/1.0")
@@ -285,7 +452,7 @@ fn access_method(d: &mut DicInputs) -> Result<Value> {
     }
     let url = ensure_scheme(&d.inputs.string(2));
     let body = d.inputs.string(3);
-    let agent = build_agent(Some(30), false);
+    let agent = build_agent(&url, Some(30), false)?;
     let mut req = agent
         .request(&method, &url)
         .set("User-Agent", "Nebula-Client/1.0");
@@ -331,7 +498,8 @@ fn resolve_bytes(v: Option<&Value>, text: &str) -> std::result::Result<Vec<u8>, 
             .ok_or_else(|| "data URL 不是合法 Base64".to_string());
     }
     if t.starts_with("http://") || t.starts_with("https://") {
-        let resp = build_agent(Some(30), false)
+        let agent = build_agent(t, Some(30), false).map_err(|e| e.message)?;
+        let resp = agent
             .get(t)
             .set("User-Agent", "Nebula-Client/1.0")
             .call()
@@ -358,7 +526,7 @@ fn access_upload(d: &mut DicInputs) -> Result<Value> {
     let mut files: HashMap<String, HashMap<String, Vec<u8>>> = HashMap::new();
     files.entry(field).or_default().insert(name, data);
     let (body, ctype) = build_multipart(&files, "", d.inputs.get(6));
-    let agent = build_agent(Some(30), false);
+    let agent = build_agent(&url, Some(30), false)?;
     let mut req = agent
         .post(&url)
         .set("User-Agent", "Nebula-Client/1.0")
@@ -395,7 +563,7 @@ fn request_forward(d: &mut DicInputs) -> Result<Value> {
         .map(crate::util::any_to_string)
         .unwrap_or_default();
 
-    let agent = build_agent(Some(30), false);
+    let agent = build_agent(&target, Some(30), false)?;
     let mut req = agent.request(&method, &target);
     if let Some(Value::Map(hs)) = map.get("headers") {
         for (k, v) in hs.iter() {
@@ -436,6 +604,8 @@ struct AccessRequest {
     stop_redirect: bool,
     /// 是否显式允许跟随跳转（默认 false；兼容开关见 follow_redirects_compat）。
     follow_redirects: bool,
+    /// 代理策略：默认跟随全局，可改为本对象专用或强制直连。
+    proxy: ProxyMode,
 }
 
 fn new_request(d: &mut DicInputs) -> Result<Value> {
@@ -451,6 +621,7 @@ fn new_request(d: &mut DicInputs) -> Result<Value> {
         res: None,
         stop_redirect: true,
         follow_redirects: follow_redirects_compat() && !crate::sandbox::active(),
+        proxy: ProxyMode::Inherit,
     }));
     Ok(Value::Class(build_access_class(state, set_url)))
 }
@@ -481,6 +652,17 @@ fn build_access_class(state: Arc<Mutex<AccessRequest>>, addr: String) -> Arc<Dic
     );
     m.insert("禁用跳转".into(), set_redirect(state.clone(), false));
     m.insert("启用跳转".into(), set_redirect(state.clone(), true));
+    m.insert("设置代理".into(), set_proxy_fn(state.clone()));
+    m.insert("清除代理".into(), clear_proxy_fn(state.clone()));
+    {
+        let st = state.clone();
+        m.insert(
+            "代理".into(),
+            Arc::new(move |_d: &mut DicInputs| {
+                Ok(Value::Str(st.lock().unwrap().proxy.as_json()))
+            }),
+        );
+    }
     m.insert("设置头部".into(), set_headers_fn(state.clone()));
     m.insert("设置超时".into(), set_timeout_fn(state.clone()));
     m.insert("POST".into(), set_post_fn(state.clone()));
@@ -574,6 +756,30 @@ fn set_headers_fn(state: Arc<Mutex<AccessRequest>>) -> NasFunc {
         if let Some(map) = json_headers(d.inputs.get(1)) {
             state.lock().unwrap().headers = map;
         }
+        Ok(Value::Str(String::new()))
+    })
+}
+
+/// `$a.设置代理 <地址>$`：本对象专用代理，地址为空等同于「清除代理」。
+/// 只接受 http(s) 代理；设置时就校验，避免到发送时才报错。
+fn set_proxy_fn(state: Arc<Mutex<AccessRequest>>) -> NasFunc {
+    Arc::new(move |d: &mut DicInputs| {
+        let raw = d.inputs.string(1).trim().to_string();
+        if raw.is_empty() || proxy_off_sentinel(&raw) {
+            state.lock().unwrap().proxy = ProxyMode::Off;
+            return Ok(Value::Str(String::new()));
+        }
+        parse_proxy(&raw)?;
+        guard_proxy_addr(&raw)?;
+        state.lock().unwrap().proxy = ProxyMode::Custom(raw);
+        Ok(Value::Str(String::new()))
+    })
+}
+
+/// `$a.清除代理$`：本对象强制直连，忽略全局 `HTTP_PROXY`。
+fn clear_proxy_fn(state: Arc<Mutex<AccessRequest>>) -> NasFunc {
+    Arc::new(move |_d: &mut DicInputs| {
+        state.lock().unwrap().proxy = ProxyMode::Off;
         Ok(Value::Str(String::new()))
     })
 }
@@ -683,7 +889,7 @@ fn execute_request(st: &AccessRequest, stream: bool) -> Result<ureq::Response> {
 }
 
 fn send_once(st: &AccessRequest, method: &str, url: &str, stream: bool) -> Result<ureq::Response> {
-    let agent = build_request_agent(st, stream);
+    let agent = build_request_agent(st, url, stream)?;
     let mut req = agent
         .request(method, url)
         .set("User-Agent", "Nebula-Client/1.0");
@@ -726,7 +932,7 @@ fn send_once(st: &AccessRequest, method: &str, url: &str, stream: bool) -> Resul
 
 /// 超时策略：发送 用整体超时（默认 30s）；流式不设整体超时，改为连接/单次读取超时，
 /// 避免长连接（SSE）被总时长截断。连接超时最多 5s，读取超时 15s。
-fn build_request_agent(st: &AccessRequest, stream: bool) -> ureq::Agent {
+fn build_request_agent(st: &AccessRequest, url: &str, stream: bool) -> Result<ureq::Agent> {
     let mut total = Duration::from_secs(
         if st.timeout > 0 {
             st.timeout as u64
@@ -746,7 +952,12 @@ fn build_request_agent(st: &AccessRequest, stream: bool) -> ureq::Agent {
         b = b.timeout(total);
     }
     // 跳转由 execute_request 手动逐跳处理，agent 本身绝不自作主张。
-    b.redirects(0).build()
+    b = b.redirects(0);
+    // 每一跳都按当前 URL 重新解析代理：跳转后可能落进 NO_PROXY 或换协议。
+    if let Some((p, _)) = proxy_for(&st.proxy, url)? {
+        b = b.proxy(p);
+    }
+    Ok(b.build())
 }
 
 fn form_value_text(v: &Value) -> String {
@@ -893,6 +1104,7 @@ fn access_all_content(state: &Arc<Mutex<AccessRequest>>) -> Result<Value> {
         "Res": res_json,
         "StopRedirect": st.stop_redirect,
         "FollowRedirects": st.follow_redirects,
+        "Proxy": st.proxy.as_json(),
     });
     Ok(Value::Str(serde_json::to_string(&v).unwrap_or_default()))
 }
@@ -1075,7 +1287,7 @@ fn tencent_request(api: &TencentApi, payload: serde_json::Value) -> Result<Strin
     // 类方法不经过 guard_call：自己按 host 复核沙箱（含 allow_net 白名单）。
     crate::sandbox::guard_net_arg(&api.host)?;
     let url = format!("https://{}", api.host);
-    let agent = build_agent(Some(30), false);
+    let agent = build_agent(&url, Some(30), false)?;
     let mut req = agent
         .post(&url)
         .set("Authorization", &authorization)
@@ -1143,5 +1355,39 @@ mod tests {
         let big = vec![0u8; MAX_RESPONSE_BYTES + 1];
         let e = read_limited(Cursor::new(big)).unwrap_err();
         assert!(e.contains("响应过大"), "{}", e);
+    }
+
+    fn list(s: &str) -> Vec<String> {
+        s.split(',').map(|x| x.trim().to_string()).collect()
+    }
+
+    #[test]
+    fn no_proxy_matching_handles_common_forms() {
+        let l = list("example.com, .corp.internal, 10.0.0.5:8080, http://带端口.cn:9000");
+        assert!(no_proxy_match(&l, "example.com", 443));
+        assert!(no_proxy_match(&l, "a.example.com", 443));
+        assert!(!no_proxy_match(&l, "notexample.com", 443));
+        assert!(no_proxy_match(&l, "x.corp.internal", 80));
+        assert!(no_proxy_match(&l, "10.0.0.5", 8080));
+        assert!(!no_proxy_match(&l, "10.0.0.5", 80));
+        assert!(no_proxy_match(&l, "带端口.cn", 9000));
+        assert!(!no_proxy_match(&l, "带端口.cn", 80));
+        assert!(no_proxy_match(&list("*"), "任意.主机", 1));
+        assert!(!no_proxy_match(&[], "example.com", 443));
+    }
+
+    #[test]
+    fn loopback_and_off_sentinel_are_recognized() {
+        assert!(is_loopback_host("127.0.0.1"));
+        assert!(is_loopback_host("127.8.9.10"));
+        assert!(is_loopback_host("localhost"));
+        assert!(is_loopback_host("api.localhost"));
+        assert!(is_loopback_host("[::1]"));
+        assert!(!is_loopback_host("example.com"));
+        assert!(proxy_off_sentinel("直连"));
+        assert!(proxy_off_sentinel(" OFF "));
+        assert!(!proxy_off_sentinel("http://127.0.0.1:7890"));
+        assert_eq!(split_host_port("[::1]:8080"), ("::1".to_string(), Some(8080)));
+        assert_eq!(split_host_port("host"), ("host".to_string(), None));
     }
 }

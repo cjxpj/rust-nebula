@@ -2,7 +2,7 @@
 
 FFmpeg 的词库封装。和 Python 的 `ffmpeg-python` 一个思路：词库负责拼参数，底层用 `$启动进程$` 以 **argv** 形式拉起 `ffmpeg` / `ffprobe`，不经 shell，不做字符串拼接注入。
 
-- 版本：0.1.1
+- 版本：0.1.2
 - 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/ffmpeg`
 - 依赖：系统已安装 `ffmpeg` 与 `ffprobe`（在 PATH 里，或用 `$ffmpeg.设置程序$` 指定完整路径）
 

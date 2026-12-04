@@ -1222,17 +1222,36 @@ fn mirror_url(prefix: &str, url: &str) -> String {
     format!("{}/{}", prefix.trim().trim_end_matches('/'), url)
 }
 
+/// 运行时镜像列表：环境变量 `NEBULA_GITHUB_MIRRORS`（分号分隔）优先于编译期默认值。
+/// 面板「加速设置」通过装库子进程的环境传入，让自定义前缀与云端索引用同一份配置。
+fn github_mirrors() -> Vec<String> {
+    if let Ok(raw) = std::env::var("NEBULA_GITHUB_MIRRORS") {
+        let list: Vec<String> = raw
+            .split(';')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !list.is_empty() {
+            return list;
+        }
+    }
+    crate::pkg::settings::GITHUB_MIRRORS
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
 /// GitHub 地址默认先走国内镜像，镜像全部失败后才请求官方地址；非 GitHub 地址直接下载。
 fn download_any(url: &str) -> Result<Vec<u8>, String> {
     if !is_github_url(url) {
         return download(url, DOWNLOAD_TIMEOUT_SECS);
     }
     let mut errors: Vec<String> = Vec::new();
-    for prefix in crate::pkg::settings::GITHUB_MIRRORS {
+    for prefix in github_mirrors() {
         if prefix.trim().is_empty() {
             continue;
         }
-        let mirrored = mirror_url(prefix, url);
+        let mirrored = mirror_url(&prefix, url);
         match download(&mirrored, MIRROR_TIMEOUT_SECS) {
             Ok(bytes) => return Ok(bytes),
             Err(e) => errors.push(format!("{mirrored}（{e}）")),
