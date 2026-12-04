@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use crate::pkg::dependency::{self, DependencySpec};
 use crate::pkg::manifest::{is_safe_segment, read_manifest, Manifest};
@@ -16,8 +17,13 @@ const MAX_ENTRIES: usize = 100_000;
 const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_DEP_DEPTH: usize = 32;
-const MIRROR_TIMEOUT_SECS: u64 = 30;
-const DOWNLOAD_TIMEOUT_SECS: u64 = 120;
+/// 连接超时：失联镜像尽早失败，避免每个候选地址都等满总超时。
+const DOWNLOAD_CONNECT_TIMEOUT_SECS: u64 = 8;
+/// 单次读取超时：只限制「长时间没有新数据」，不限制大仓库的正常下载总时长。
+const DOWNLOAD_READ_TIMEOUT_SECS: u64 = 20;
+/// 镜像探测超时：只等响应头，失联镜像最多卡这么久就被跳过。
+const MIRROR_PROBE_TIMEOUT_SECS: u64 = 10;
+const DOWNLOAD_TIMEOUT_SECS: u64 = 300;
 
 /// 安装选项；`root` 是库根（通常是 `<程序目录>/pkg` 或当前目录）。
 #[derive(Debug, Clone, Default)]
@@ -889,17 +895,22 @@ fn valid_repo(owner: String, repo: String, branch: Option<String>) -> Option<Rep
 }
 
 /// GitHub 仓库归档的全部候选地址；指定分支时额外尝试 tag 与短地址。
+/// 只生成 `github.com/.../archive`：加速镜像基本只代理 github.com，前缀拼 codeload 会挂到超时；
+/// 直连时 github.com 的归档地址本身会 302 到 codeload，由 HTTP 客户端跟随。
 fn github_repo_urls(repo: &RepoSpec) -> Vec<String> {
     let mut urls: Vec<String> = Vec::new();
+    // 未指定分支时先试 HEAD（GitHub 会解析成仓库默认分支），避免 main / master 猜错多等一轮。
+    if repo.branch.is_none() {
+        urls.push(format!(
+            "https://github.com/{}/{}/archive/HEAD.zip",
+            repo.owner, repo.repo
+        ));
+    }
     let branches: Vec<&str> = match &repo.branch {
         Some(branch) => vec![branch.as_str()],
         None => vec!["main", "master"],
     };
     for branch in branches {
-        urls.push(format!(
-            "https://codeload.github.com/{}/{}/zip/refs/heads/{}",
-            repo.owner, repo.repo, branch
-        ));
         urls.push(format!(
             "https://github.com/{}/{}/archive/refs/heads/{}.zip",
             repo.owner, repo.repo, branch
@@ -907,15 +918,11 @@ fn github_repo_urls(repo: &RepoSpec) -> Vec<String> {
     }
     if let Some(branch) = &repo.branch {
         urls.push(format!(
-            "https://codeload.github.com/{}/{}/zip/refs/tags/{}",
-            repo.owner, repo.repo, branch
-        ));
-        urls.push(format!(
             "https://github.com/{}/{}/archive/refs/tags/{}.zip",
             repo.owner, repo.repo, branch
         ));
         urls.push(format!(
-            "https://codeload.github.com/{}/{}/zip/{}",
+            "https://github.com/{}/{}/archive/{}.zip",
             repo.owner, repo.repo, branch
         ));
     }
@@ -1222,23 +1229,73 @@ fn mirror_url(prefix: &str, url: &str) -> String {
     format!("{}/{}", prefix.trim().trim_end_matches('/'), url)
 }
 
-/// 运行时镜像列表：环境变量 `NEBULA_GITHUB_MIRRORS`（分号分隔）优先于编译期默认值。
-/// 面板「加速设置」通过装库子进程的环境传入，让自定义前缀与云端索引用同一份配置。
+/// 镜像归一化 key：忽略大小写与结尾 `/`，用于去重和失联记录。
+fn mirror_key(prefix: &str) -> String {
+    prefix.trim().trim_end_matches('/').to_ascii_lowercase()
+}
+
+/// 本次进程内已判定不可用的镜像前缀；一个地址超时后，后续候选地址不再重复等超时。
+fn dead_mirrors() -> &'static Mutex<HashSet<String>> {
+    static DEAD: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    DEAD.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn mirror_dead(prefix: &str) -> bool {
+    dead_mirrors()
+        .lock()
+        .map(|s| s.contains(&mirror_key(prefix)))
+        .unwrap_or(false)
+}
+
+fn mark_mirror_dead(prefix: &str) {
+    if let Ok(mut s) = dead_mirrors().lock() {
+        s.insert(mirror_key(prefix));
+    }
+}
+
+/// 追加镜像前缀并去重；空项忽略。
+fn push_mirror(list: &mut Vec<String>, prefix: &str) {
+    let trimmed = prefix.trim();
+    if trimmed.is_empty() || list.iter().any(|p| mirror_key(p) == mirror_key(trimmed)) {
+        return;
+    }
+    list.push(trimmed.to_string());
+}
+
+/// 运行时镜像列表：环境变量 `NEBULA_GITHUB_MIRRORS`（分号分隔）排在内置镜像前面。
+/// 面板「加速设置」通过装库子进程的环境传入自定义前缀；自定义前缀失联时仍会回退内置镜像与官方地址。
 fn github_mirrors() -> Vec<String> {
+    let mut list: Vec<String> = Vec::new();
     if let Ok(raw) = std::env::var("NEBULA_GITHUB_MIRRORS") {
-        let list: Vec<String> = raw
-            .split(';')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if !list.is_empty() {
-            return list;
+        for s in raw.split(';') {
+            push_mirror(&mut list, s);
         }
     }
-    crate::pkg::settings::GITHUB_MIRRORS
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
+    for s in crate::pkg::settings::GITHUB_MIRRORS {
+        push_mirror(&mut list, s);
+    }
+    list
+}
+
+/// 探测镜像是否可用：返回 HTTP 状态码；传输层失败 / 超时返回 None。
+/// 只等响应头、不读正文，避免「镜像失联」的等待拖成大仓库下载的总超时。
+fn probe_mirror(url: &str) -> Option<u16> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(MIRROR_PROBE_TIMEOUT_SECS))
+        .build();
+    match agent
+        .get(url)
+        .set(
+            "User-Agent",
+            concat!("nebula-pkg/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+    {
+        Ok(resp) => Some(resp.status()),
+        Err(ureq::Error::Status(code, _)) => Some(code),
+        Err(ureq::Error::Transport(_)) => None,
+    }
 }
 
 /// GitHub 地址默认先走国内镜像，镜像全部失败后才请求官方地址；非 GitHub 地址直接下载。
@@ -1248,13 +1305,32 @@ fn download_any(url: &str) -> Result<Vec<u8>, String> {
     }
     let mut errors: Vec<String> = Vec::new();
     for prefix in github_mirrors() {
-        if prefix.trim().is_empty() {
+        if mirror_dead(&prefix) {
             continue;
         }
         let mirrored = mirror_url(&prefix, url);
-        match download(&mirrored, MIRROR_TIMEOUT_SECS) {
+        match probe_mirror(&mirrored) {
+            None => {
+                // 传输层失败（DNS / 连接 / TLS / 超时）说明镜像本身不可用，本次进程内不再重试。
+                mark_mirror_dead(&prefix);
+                errors.push(format!("{mirrored}（镜像无响应）"));
+                continue;
+            }
+            Some(code) if code >= 400 => {
+                // 404 等状态错误可能只是分支不存在，镜像本身可用，不能标记失联。
+                errors.push(format!("{mirrored}（HTTP {code}）"));
+                continue;
+            }
+            Some(_) => {}
+        }
+        match download_detailed(&mirrored, DOWNLOAD_TIMEOUT_SECS) {
             Ok(bytes) => return Ok(bytes),
-            Err(e) => errors.push(format!("{mirrored}（{e}）")),
+            Err(e) => {
+                if e.transport {
+                    mark_mirror_dead(&prefix);
+                }
+                errors.push(format!("{mirrored}（{}）", e.message));
+            }
         }
     }
     match download(url, DOWNLOAD_TIMEOUT_SECS) {
@@ -1266,25 +1342,47 @@ fn download_any(url: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+/// 下载失败信息；`transport` 表示网络层失败（镜像本身不可用）。
+struct DownloadError {
+    message: String,
+    transport: bool,
+}
+
 fn download(url: &str, timeout_secs: u64) -> Result<Vec<u8>, String> {
-    let resp = ureq::get(url)
+    download_detailed(url, timeout_secs).map_err(|e| e.message)
+}
+
+fn download_detailed(url: &str, timeout_secs: u64) -> Result<Vec<u8>, DownloadError> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(DOWNLOAD_CONNECT_TIMEOUT_SECS))
+        .timeout_read(std::time::Duration::from_secs(DOWNLOAD_READ_TIMEOUT_SECS))
         .timeout(std::time::Duration::from_secs(timeout_secs))
+        .build();
+    let resp = agent
+        .get(url)
         .set(
             "User-Agent",
             concat!("nebula-pkg/", env!("CARGO_PKG_VERSION")),
         )
         .call()
-        .map_err(|e| format!("请求失败：{e}"))?;
+        .map_err(|e| DownloadError {
+            message: format!("请求失败：{e}"),
+            transport: matches!(e, ureq::Error::Transport(_)),
+        })?;
     let mut reader = resp.into_reader().take(MAX_DOWNLOAD + 1);
     let mut buf = Vec::new();
-    reader
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("读取响应失败：{e}"))?;
+    reader.read_to_end(&mut buf).map_err(|e| DownloadError {
+        message: format!("读取响应失败：{e}"),
+        transport: true,
+    })?;
     if buf.len() as u64 > MAX_DOWNLOAD {
-        return Err(format!(
-            "下载内容超过上限（{} MB）",
-            MAX_DOWNLOAD / 1024 / 1024
-        ));
+        return Err(DownloadError {
+            message: format!(
+                "下载内容超过上限（{} MB）",
+                MAX_DOWNLOAD / 1024 / 1024
+            ),
+            transport: false,
+        });
     }
     Ok(buf)
 }
@@ -1761,9 +1859,15 @@ mod tests {
             branch: None,
         };
         let urls = github_repo_urls(&repo);
+        // 只保留 github.com 归档地址：镜像只代理 github.com，codeload 走镜像会一直等到超时。
+        // 未指定分支时先试 HEAD（默认分支），再回退 main / master。
+        assert!(urls[0].ends_with("github.com/acme/demo/archive/HEAD.zip"));
         assert!(urls
             .iter()
-            .any(|u| u.ends_with("codeload.github.com/acme/demo/zip/refs/heads/main")));
+            .all(|u| u.starts_with("https://github.com/acme/demo/archive/")));
+        assert!(urls
+            .iter()
+            .any(|u| u.ends_with("github.com/acme/demo/archive/refs/heads/main.zip")));
         assert!(urls
             .iter()
             .any(|u| u.ends_with("github.com/acme/demo/archive/refs/heads/master.zip")));
@@ -1788,12 +1892,26 @@ mod tests {
     #[test]
     fn builds_mirror_urls() {
         assert_eq!(
-            mirror_url("https://ghfast.top/", "https://github.com/a/b.zip"),
-            "https://ghfast.top/https://github.com/a/b.zip"
+            mirror_url("https://ghproxy.net/", "https://github.com/a/b.zip"),
+            "https://ghproxy.net/https://github.com/a/b.zip"
         );
         assert_eq!(
             mirror_url("https://gh-proxy.com", "https://github.com/a/b.zip"),
             "https://gh-proxy.com/https://github.com/a/b.zip"
+        );
+    }
+
+    /// 自定义前缀排在内置镜像前，重复前缀只保留第一次出现。
+    #[test]
+    fn merges_custom_mirror_with_builtin() {
+        let mut list: Vec<String> = Vec::new();
+        push_mirror(&mut list, " https://gh-proxy.com ");
+        push_mirror(&mut list, "");
+        push_mirror(&mut list, "https://gh-proxy.com/");
+        push_mirror(&mut list, "https://example.com/mirror/");
+        assert_eq!(
+            list,
+            vec!["https://gh-proxy.com", "https://example.com/mirror/"]
         );
     }
 

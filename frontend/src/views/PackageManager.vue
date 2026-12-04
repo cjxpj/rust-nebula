@@ -289,11 +289,11 @@
       <div class="proxy-body">
         <p class="proxy-tip">
           国内直连 GitHub 可能很慢或超时。填写加速前缀后，云端库列表与文档请求会按
-          <code>前缀 + 原地址</code> 拼接，例如 <code>https://ghfast.top/</code>；留空表示直连。
+          <code>前缀 + 原地址</code> 拼接，例如 <code>https://gh-proxy.com/</code>；留空表示直连。
         </p>
         <ElInput
           v-model="proxyPrefix"
-          placeholder="https://ghfast.top/"
+          placeholder="https://gh-proxy.com/"
           clearable
           :disabled="proxyLoading || proxySaving"
           @keyup.enter="saveProxy"
@@ -304,16 +304,16 @@
         </ElInput>
         <div class="proxy-presets">
           <span>常用：</span>
-          <ElButton link size="small" @click="proxyPrefix = 'https://ghfast.top/'">
-            ghfast.top
-          </ElButton>
           <ElButton link size="small" @click="proxyPrefix = 'https://gh-proxy.com/'">
             gh-proxy.com
+          </ElButton>
+          <ElButton link size="small" @click="proxyPrefix = 'https://ghproxy.net/'">
+            ghproxy.net
           </ElButton>
         </div>
         <p class="proxy-note">
           仅影响库管理里的 GitHub 请求；前缀需支持「前缀 + 完整地址」的代理方式（多数 gh
-          加速服务都支持）。装库下载也会使用该前缀。
+          加速服务都支持）。装库下载也会优先使用该前缀，失联时自动回退内置镜像。
         </p>
       </div>
       <template #footer>
