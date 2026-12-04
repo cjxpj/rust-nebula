@@ -20,10 +20,17 @@ fn bin() -> &'static str {
 }
 
 fn run(args: &[&str]) -> std::process::Output {
+    run_in(None, args)
+}
+
+fn run_in(cwd: Option<&Path>, args: &[&str]) -> std::process::Output {
     let mut cmd = Command::new(bin());
     cmd.arg("lint");
     for a in args {
         cmd.arg(a);
+    }
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
     }
     cmd.output().unwrap()
 }
@@ -86,7 +93,11 @@ fn line_suppression_hides_finding() {
     assert_eq!(out.status.code(), Some(0));
     let value: serde_json::Value =
         serde_json::from_str(&String::from_utf8_lossy(&out.stdout)).unwrap();
-    assert!(value.as_array().unwrap().is_empty());
+    let items = value.as_array().unwrap();
+    assert!(
+        items.iter().all(|v| v["code"] != "T3-001"),
+        "lint-disable-line 应隐藏该规则: {value}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -109,17 +120,18 @@ fn compile_errors_are_reported() {
 }
 
 #[test]
-fn compile_warnings_do_not_flood_lint() {
+fn compile_warnings_are_reported_as_warnings() {
     let dir = temp_dir("quiet");
     let path = dir.join("a.n");
     write(&path, "[f]main\nx:%未定义变量%\n");
     let out = run(&["--json", path.to_str().unwrap()]);
-    assert_eq!(out.status.code(), Some(0), "风格告警不应阻断");
+    assert_eq!(out.status.code(), Some(0), "警告不阻断");
     let value: serde_json::Value =
         serde_json::from_str(&String::from_utf8_lossy(&out.stdout)).unwrap();
+    let items = value.as_array().unwrap();
     assert!(
-        value.as_array().unwrap().is_empty(),
-        "NEB0015/NEB0019 不并入 lint: {value}"
+        items.iter().any(|v| v["code"] == "NEB0015" && v["severity"] == "warning"),
+        "预检应报告 NEB0015 警告: {value}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -163,5 +175,94 @@ fn missing_target_is_usage_error() {
     let missing = dir.join("nope.n");
     let out = run(&[missing.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn default_scans_startup_dependency_tree() {
+    let dir = temp_dir("tree");
+    std::fs::create_dir_all(dir.join("start")).unwrap();
+    std::fs::create_dir_all(dir.join("pkg").join("demo")).unwrap();
+    std::fs::create_dir_all(dir.join("pkg").join("unused")).unwrap();
+    write(
+        &dir.join("start").join("main.n"),
+        "$引入 demo$\n\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+    write(
+        &dir.join("pkg").join("demo").join("main.n"),
+        "\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+    write(
+        &dir.join("pkg").join("unused").join("main.n"),
+        "\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+
+    let out = run_in(Some(&dir), &["--json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let value: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&out.stdout)).unwrap();
+    let files: Vec<&str> = value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["file"].as_str().unwrap())
+        .collect();
+    assert!(files.iter().any(|f| f.ends_with("demo\\main.n") || f.ends_with("demo/main.n")), "{files:?}");
+    assert!(
+        !files.iter().any(|f| f.contains("unused")),
+        "未被引入的库不应参与预检：{files:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn n_and_wn_filter_extension() {
+    let dir = temp_dir("filter");
+    std::fs::create_dir_all(dir.join("start")).unwrap();
+    std::fs::create_dir_all(dir.join("pkg").join("demo")).unwrap();
+    write(
+        &dir.join("start").join("main.n"),
+        "$引入 demo$\n\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+    write(
+        &dir.join("pkg").join("demo").join("main.n"),
+        "\n[f]main\n$创建Shell终端 echo hi$\n",
+    );
+    write(
+        &dir.join("pkg").join("demo").join("page.wn"),
+        "<html>\n  <body>\n    <div>hi</div>\n  </body>\n</html>\n",
+    );
+
+    // --n 只保留 .n。
+    let n_out = run_in(Some(&dir), &["--n", "--json"]);
+    assert_eq!(n_out.status.code(), Some(0));
+    let n_value: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&n_out.stdout)).unwrap();
+    let n_files: Vec<&str> = n_value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["file"].as_str().unwrap())
+        .collect();
+    assert!(n_files.iter().all(|f| f.ends_with(".n")), "{n_files:?}");
+    assert!(n_files.iter().any(|f| f.ends_with("demo\\main.n") || f.ends_with("demo/main.n")), "{n_files:?}");
+
+    // --wn 只检查网页词库，宽松 HTML 不产生诊断。
+    let wn_out = run_in(Some(&dir), &["--wn"]);
+    assert_eq!(wn_out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&wn_out.stdout);
+    assert!(stdout.contains("1 个文件"), "{stdout}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn missing_startup_dictionary_is_usage_error() {
+    let dir = temp_dir("nostart");
+    let out = run_in(Some(&dir), &[]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("没有找到启动词库"), "{stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }

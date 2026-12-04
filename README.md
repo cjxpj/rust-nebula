@@ -88,7 +88,7 @@ $引入 我的库$
 | --- | --- |
 | `nebula.exe fmt` | 格式化词库（`--check` 只检查） |
 | `nebula.exe fix` | 自动修正可确定等价的预编译警告（`--check` 只检查，`--json` 输出明细） |
-| `nebula.exe lint` | 静态诊断，输出诊断码与位置 |
+| `nebula.exe lint` | 静态诊断，输出诊断码与位置；不给路径时从启动词库沿 `$引入` 索引整棵依赖树，`--n` / `--wn` 只查一种词库 |
 | `nebula.exe doc` | 生成 / 校验库文档（`--index` 输出索引） |
 | `nebula.exe test` | 运行 `[测试]` 词条，支持过滤、超时、重试、覆盖率 |
 | `nebula.exe lsp` | 语言服务器（补全、悬停、跳转、重命名、诊断） |

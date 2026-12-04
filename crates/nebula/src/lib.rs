@@ -228,6 +228,12 @@ pub fn init() {
     });
 }
 
+/// 从启动词库出发，沿 `$引入` 收集整棵依赖树的词库文件（全量预检用）。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn dependency_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    lsp_index::dependency_files(root)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub use builtins::db::{sqlite_query, sqlite_tables, sqlite_update_cell, SqliteQuery, SqliteTable};
 #[cfg(not(target_arch = "wasm32"))]

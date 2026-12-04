@@ -513,6 +513,42 @@ fn file_stamp(path: &Path) -> Option<(u64, u64)> {
     Some((mtime, meta.len()))
 }
 
+/// 从启动词库出发，沿 `$引入` 收集整棵依赖树的词库文件，并带上自动引入的 `lib/`
+/// （运行时目录与仓库内的引擎库）。供 `nebula lint` 全量预检使用。
+pub(crate) fn dependency_files(root: &Path) -> Vec<PathBuf> {
+    let root = normalize(root);
+    let start = find_start(&root);
+    let pkgs = pkg_roots(&root, start.as_deref());
+
+    let mut files: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut queue: Vec<PathBuf> = Vec::new();
+    if let Some(start_file) = start.as_deref() {
+        if let Some(dir) = start_file.parent() {
+            queue.push(dir.to_path_buf());
+        }
+    }
+    let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
+    while let Some(dir) = queue.pop() {
+        let dir = normalize(&dir);
+        if !seen_dirs.insert(dir.clone()) || seen_dirs.len() > MAX_FILES {
+            continue;
+        }
+        let mut local = BTreeSet::new();
+        collect_dic_files(&dir, &mut local, 0);
+        for file in &local {
+            files.insert(file.clone());
+            add_import_dirs(file, &pkgs, &mut queue);
+        }
+    }
+    for rel in ["lib", "crates/nebula/assets/lib"] {
+        let dir = root.join(rel);
+        if dir.is_dir() {
+            collect_dic_files(&dir, &mut files, 0);
+        }
+    }
+    files.into_iter().collect()
+}
+
 fn normalize(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }

@@ -22,11 +22,16 @@ struct Item {
 struct LintOptions {
     json: bool,
     web: bool,
+    only_n: bool,
+    only_wn: bool,
     deny: HashSet<String>,
     max_warnings: Option<usize>,
 }
 
 pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
+    // 编译期诊断要认识内置函数；不 init 会把所有内置调用误报成 NEB0016。
+    nebula::init();
+
     let mut opts = LintOptions::default();
     let mut targets: Vec<PathBuf> = Vec::new();
     let mut i = 0;
@@ -35,6 +40,8 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
         match a.as_str() {
             "--json" => opts.json = true,
             "--web" => opts.web = true,
+            "--n" => opts.only_n = true,
+            "--wn" => opts.only_wn = true,
             "--deny" => {
                 i += 1;
                 let Some(value) = args.get(i) else {
@@ -64,18 +71,44 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
         }
         i += 1;
     }
-    if targets.is_empty() {
-        return Err("至少需要一个文件或目录".to_string());
-    }
-
-    let mut files = Vec::new();
-    for target in &targets {
-        collect_files(target, &mut files)?;
+    // 不给路径时从启动词库（start.n / start/main.n）出发，沿 `$引入` 索引整棵依赖树；
+    // 启动目录里的路由 / 终端等同词典文件，以及自动引入的 lib/ 一并纳入。
+    let files = if targets.is_empty() {
+        let cwd = std::env::current_dir()
+            .map_err(|e| format!("读取当前目录失败：{e}"))?;
+        let mut found = nebula::dependency_files(&cwd);
+        if found.is_empty() {
+            return Err(
+                "没有找到启动词库（start.n / start/main.n），请显式传入文件或目录".to_string(),
+            );
+        }
+        found.sort();
+        found
+    } else {
+        let mut files = Vec::new();
+        for target in &targets {
+            collect_files(target, &mut files)?;
+        }
+        files.sort();
+        files
+    };
+    let mut files = files;
+    if opts.only_n || opts.only_wn {
+        files.retain(|path| {
+            let is_web = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("wn"));
+            if is_web {
+                opts.only_wn
+            } else {
+                opts.only_n
+            }
+        });
     }
     if files.is_empty() {
-        return Err("没有找到 .n 或 .wn 文件".to_string());
+        return Err("没有找到符合条件的 .n 或 .wn 文件".to_string());
     }
-    files.sort();
     files.dedup();
 
     let mut total = 0usize;
@@ -125,7 +158,7 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
 
         for item in items {
             let key = (
-                item.file.clone(),
+                dedup_path(&item.file),
                 item.line,
                 item.column,
                 item.code.clone(),
@@ -199,6 +232,13 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
+/// 去重用的规范化路径：同一条诊断可能以相对路径和绝对路径各出现一次。
+fn dedup_path(file: &str) -> String {
+    std::fs::canonicalize(file)
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| file.to_string())
+}
+
 /// 与「库 / 扩展 / 资源是否装好」相关的诊断：lint 可能在任意目录、脱离库根运行，
 /// 这类失败不代表源码有错（例如单独 lint 一个库内文件时 `$引入 导航$` 解析不到）。
 const ENV_CODES: &[&str] = &[
@@ -208,9 +248,10 @@ const ENV_CODES: &[&str] = &[
     nebula::diagnostic::code::EXT_LOAD_FAILED,
 ];
 
-/// 编译期 error 级诊断（语法错误 / 类型不匹配等）。
+/// 编译期诊断（错误 + 警告）。
 ///
-/// 只收 `error`：NEB0015 / NEB0019 这类风格告警仍交给规则体系，避免 lint 被刷屏。
+/// 预检要能看到「有警告没解决」的情况（如 NEB0098 `==true`），因此 warning 也一并输出；
+/// 警告不阻断退出码，交给 `--max-warnings` 控制。
 /// 网页词库（`.wn` / `--web`）不跑：HTML 缩进会被 Nebula2 的缩进规则误判。
 fn compile_items(path: &Path, text: &str, web: bool) -> Vec<Item> {
     let is_web = web
@@ -227,7 +268,9 @@ fn compile_items(path: &Path, text: &str, web: bool) -> Vec<Item> {
     let lines: Vec<&str> = text.lines().collect();
     warnings
         .into_iter()
-        .filter(|w| w.level == "error" && !ENV_CODES.contains(&w.code.as_str()))
+        .filter(|w| {
+            (w.level == "error" || w.level == "warning") && !ENV_CODES.contains(&w.code.as_str())
+        })
         .map(|w| {
             // 引入库的诊断可能指向别的文件：只在本文件时取源码片段，避免贴错行。
             let same_file = w.file.is_empty() || w.file == path_text;
@@ -253,7 +296,11 @@ fn compile_items(path: &Path, text: &str, web: bool) -> Vec<Item> {
                 line: w.line,
                 column: w.column,
                 code: w.code,
-                severity: nebula::lint::Severity::Error,
+                severity: if w.level == "error" {
+                    nebula::lint::Severity::Error
+                } else {
+                    nebula::lint::Severity::Warning
+                },
                 message: w.text,
                 snippet,
                 help,

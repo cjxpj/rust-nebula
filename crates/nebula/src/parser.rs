@@ -2334,6 +2334,14 @@ fn is_library_path(path: &str) -> bool {
     crate::layout::is_library_path(path) || crate::imports::lib_owner_from_path(path).is_some()
 }
 
+/// WS 会话词库由引擎注入 `%ws%` / `%访问数据%`（见 `inject_ws_context`），静态检查看不到：
+/// 会话词库按约定放在 `websocket/` 目录下，跳过未定义变量检查，避免默认模板误报。
+fn is_websocket_session_path(path: &str) -> bool {
+    path.replace('\\', "/")
+        .split('/')
+        .any(|seg| seg == "websocket")
+}
+
 /// 未写值的 `$引入 目标$` 的自动模块名：取目标末段并去掉 `.n`。
 fn auto_import_alias(target: &str) -> Option<String> {
     let raw = target.trim();
@@ -5546,7 +5554,7 @@ fn build_dic_opts(
     // 未定义变量 / 函数只在普通词库检查；只赋不读仍检查，但库内的隐式赋值按库模块变量处理。
     let in_library = is_library_path(dic_path);
     let var_scope = collect_var_scope(lines);
-    if !in_library {
+    if !in_library && !is_websocket_session_path(dic_path) {
         check_undefined_vars(lines, &var_scope, &module_names, dic_path, &mut warnings);
     }
     if !var_scope.allow_unknown {
@@ -5954,6 +5962,19 @@ $set:{"年龄":19}
     fn dynamic_variable_sources_disable_check() {
         let src = "$系统变量 业务状态 开启$\n\n[函数]入口\n%业务状态%\n";
         let w = build(src);
+        assert!(!has_code(&w, crate::diagnostic::code::UNDEFINED_VAR));
+    }
+
+    /// WS 会话词库由引擎注入 `%ws%`，`websocket/` 目录下不报未定义变量。
+    #[test]
+    fn websocket_session_vars_are_injected() {
+        crate::init();
+        let src = "\n[内部]连接成功\n服务器WS:%ws%\n";
+        let w = build_dic(
+            "private/websocket/server.n",
+            &src.lines().map(|s| s.to_string()).collect::<Vec<_>>(),
+        )
+        .warnings;
         assert!(!has_code(&w, crate::diagnostic::code::UNDEFINED_VAR));
     }
 

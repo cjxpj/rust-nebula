@@ -47,7 +47,7 @@ fn print_help() {
     println!("Nebula 命令行工具");
     println!("用法：nebula fmt [--check] [--web] <文件或目录>...");
     println!("      nebula fix [--check] [--json] <文件或目录>...");
-    println!("      nebula lint [--json] [--deny CODE[,CODE]] [--max-warnings N] [--web] <文件或目录>...");
+    println!("      nebula lint [--json] [--n] [--wn] [--deny CODE[,CODE]] [--max-warnings N] [--web] [文件或目录]...");
     println!("      nebula doc [--check] [--json] [路径...]");
     println!("      nebula doc --index [--json] [路径...]");
     println!("      nebula test [--filter REGEX] [--timeout MS] [--retries N] [--jobs N] [--coverage] [--lcov FILE] [--min-coverage PCT] [--json] <文件或目录>...");
@@ -62,11 +62,13 @@ fn print_help() {
     println!("      nebula run <文件.n> [触发词]");
     println!("  --check        只检查，不写回（fmt / fix / doc）；fix 发现可修正项、doc 发现漂移时退出码为 1");
     println!("  --web          把所有文件按网页词库（.wn）处理");
+    println!("  --n / --wn     只检查 .n 词库 / .wn 网页词库");
+    println!("  不给路径时从启动词库开始，沿 $引入 索引整棵依赖树（含 lib/）做全量预检");
     println!("  --json         lint/test/doc 输出 JSON");
     println!("  --index        doc：输出函数名到文档文件/标题的映射");
     println!("  --deny CODE    把指定 lint 规则提升为错误（可重复，T3-001,T3-002）");
     println!("  --max-warnings N  lint 警告数超过 N 时退出码为 1");
-    println!("                 lint 同时报告编译期 error（NEB*，依赖解析类除外），始终计为错误");
+    println!("                 lint 同时报告编译期 error / warning（NEB*，依赖解析类除外），error 计为错误");
     println!("  --filter REGEX 只运行名称匹配正则的测试");
     println!("  --timeout MS   单条测试超时，默认 30000，0 表示不限");
     println!("  --retries N    失败后重试次数，默认 0");

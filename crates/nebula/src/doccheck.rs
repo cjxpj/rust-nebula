@@ -438,9 +438,9 @@ fn parse_file(path: &Path, index: &mut BTreeMap<String, Vec<DocRef>>) -> Result<
             continue;
         }
 
-        // 普通代码块（带语言标签且不是 Nebula 签名列表）整体跳过；无标签与 `n`
+        // 普通代码块（带语言标签且不是 Nebula 代码）整体跳过；无标签与 `n` / `wn`
         // 代码块按签名列表解析，见文档「解析规则」。
-        if in_fence && !(fence_tag.is_empty() || fence_tag == "n") {
+        if in_fence && !(fence_tag.is_empty() || is_nebula_fence(&fence_tag)) {
             continue;
         }
 
@@ -477,6 +477,11 @@ fn parse_file(path: &Path, index: &mut BTreeMap<String, Vec<DocRef>>) -> Result<
         }
     }
     Ok(())
+}
+
+/// Nebula 代码块语言标签：词库 `n` 与网页词库 `wn`。
+fn is_nebula_fence(tag: &str) -> bool {
+    tag == "n" || tag == "wn"
 }
 
 fn heading_text(line: &str) -> Option<String> {

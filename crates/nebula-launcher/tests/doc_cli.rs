@@ -216,18 +216,19 @@ fn index_text_is_non_empty() {
 }
 
 #[test]
-fn javascript_fence_is_ignored_but_n_fence_is_documented() {
+fn only_nebula_fences_are_documented() {
     let dir = temp_dir("fence");
     let path = dir.join("a.md");
     write(
         &path,
-        "# 测试文档\n\n```js\n$__文档检查_代码$\n```\n\n```n\n$__文档检查_签名 参数$\n```\n",
+        "# 测试文档\n\n```js\n$__文档检查_代码$\n```\n\n```n\n$__文档检查_签名 参数$\n```\n\n```wn\n$__文档检查_网页 参数$\n```\n",
     );
     let out = run(&["--json", dir.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(0));
     let value = json(&out);
     assert!(find(&value["extra"], "__文档检查_代码").is_none());
     assert!(find(&value["extra"], "__文档检查_签名").is_some());
+    assert!(find(&value["extra"], "__文档检查_网页").is_some());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
