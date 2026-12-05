@@ -16,11 +16,6 @@
         </div>
         <span class="stat-divider"></span>
         <div class="stat-item">
-          <span class="stat-value">{{ builtinCount }}</span>
-          <span class="stat-label">内置库</span>
-        </div>
-        <span class="stat-divider"></span>
-        <div class="stat-item">
           <span class="stat-value">
             <ElIcon v-if="cloudLoading" class="is-loading stat-spinner" :size="15">
               <Loading />
@@ -37,29 +32,6 @@
       </div>
     </section>
 
-    <!-- 仓库安装 -->
-    <section class="install-section">
-      <span class="install-label">
-        <ElIcon :size="15"><Link /></ElIcon>
-        从仓库安装
-      </span>
-      <ElInput
-        v-model="source"
-        class="install-input"
-        placeholder="GitHub / Gitee 链接或 owner/repo，如 cjxpj/rust-nebula（可加 #分支）"
-        :disabled="installing"
-        clearable
-        @keyup.enter="install"
-      >
-        <template #prefix>
-          <ElIcon><Link /></ElIcon>
-        </template>
-      </ElInput>
-      <ElButton type="primary" :icon="Download" :loading="installing" @click="install">
-        安装库
-      </ElButton>
-    </section>
-
     <!-- 搜索与筛选 -->
     <section class="pm-toolbar">
       <ElInput v-model="keyword" class="search-input" placeholder="搜索库名称或描述…" clearable>
@@ -69,8 +41,59 @@
       </ElInput>
       <ElSegmented v-model="category" :options="categories" class="category-seg" />
       <div class="toolbar-right">
-        <ElButton link :icon="Link" class="proxy-btn" @click="openProxy">加速设置</ElButton>
+        <ElButton :icon="Download" @click="installVisible = true">安装库</ElButton>
         <ElCheckbox v-model="showCloud">显示云端库</ElCheckbox>
+      </div>
+    </section>
+
+    <!-- 下载队列：展示未完成的装库任务，支持暂停 / 继续 / 取消 -->
+    <section v-if="activeTasks.length" class="pm-queue">
+      <div class="queue-head">
+        <span class="queue-title">
+          <ElIcon :size="15"><Download /></ElIcon>
+          下载队列
+        </span>
+        <span class="queue-count">{{ activeTasks.length }} 个任务</span>
+      </div>
+      <div class="queue-list">
+        <div v-for="task in activeTasks" :key="task.id" class="queue-item">
+          <div class="queue-main">
+            <div class="queue-line">
+              <span class="queue-name" :title="task.source">{{ task.name || task.source }}</span>
+              <ElTag size="small" :type="taskTagType(task)" effect="plain">
+                {{ taskStateText(task) }}
+              </ElTag>
+            </div>
+            <ElProgress
+              :percentage="taskPercent(task)"
+              :indeterminate="task.percent < 0 && !task.paused"
+              :stroke-width="6"
+              :show-text="false"
+            />
+            <div class="queue-meta">{{ taskMeta(task) }}</div>
+          </div>
+          <div class="queue-ops">
+            <ElButton
+              link
+              size="small"
+              :icon="task.paused ? VideoPlay : VideoPause"
+              :loading="taskBusy[task.id] === 'pause'"
+              @click="toggleTaskPause(task)"
+            >
+              {{ task.paused ? '继续' : '暂停' }}
+            </ElButton>
+            <ElButton
+              link
+              size="small"
+              type="danger"
+              :icon="Close"
+              :loading="taskBusy[task.id] === 'cancel'"
+              @click="cancelTask(task)"
+            >
+              取消
+            </ElButton>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -115,7 +138,7 @@
                 <code class="lib-dir">{{ lib.name }}</code>
               </div>
               <div class="lib-tags">
-                <ElTag v-if="lib.builtin" size="small" type="success" effect="plain">内置</ElTag>
+                <ElTag v-if="lib.local" size="small" type="success" effect="plain">已安装</ElTag>
                 <ElTag
                   v-if="lib.cloud"
                   size="small"
@@ -175,12 +198,22 @@
               </ElButton>
               <div class="foot-ops">
                 <ElButton
+                  v-if="lib.local && lib.config"
+                  link
+                  size="small"
+                  :icon="Setting"
+                  :loading="configOpening === lib.name"
+                  @click="openConfig(lib)"
+                >
+                  打开配置
+                </ElButton>
+                <ElButton
                   v-if="lib.cloud"
                   link
                   size="small"
                   type="primary"
                   :icon="Download"
-                  :loading="cloudInstalling === lib.name"
+                  :loading="!!cloudInstalling[lib.name]"
                   @click="installCloud(lib)"
                 >
                   {{ lib.local ? '重新下载' : '下载' }}
@@ -231,7 +264,7 @@
         </div>
 
         <div class="detail-tags">
-          <ElTag v-if="detailLib.builtin" size="small" type="success" effect="plain">内置</ElTag>
+          <ElTag v-if="detailLib.local" size="small" type="success" effect="plain">已安装</ElTag>
           <ElTag v-if="detailLib.cloud" size="small" type="warning" effect="plain">云端</ElTag>
           <ElTag v-if="detailLib.version" size="small" type="info">v{{ detailLib.version }}</ElTag>
         </div>
@@ -263,10 +296,18 @@
             查看文档
           </ElButton>
           <ElButton
+            v-if="detailLib.local && detailLib.config"
+            :icon="Setting"
+            :loading="configOpening === detailLib.name"
+            @click="openConfig(detailLib)"
+          >
+            打开配置
+          </ElButton>
+          <ElButton
             v-if="detailLib.cloud"
             type="primary"
             :icon="Download"
-            :loading="cloudInstalling === detailLib.name"
+            :loading="!!cloudInstalling[detailLib.name]"
             @click="installCloud(detailLib)"
           >
             {{ detailLib.local ? '重新下载' : '下载库' }}
@@ -284,48 +325,34 @@
       </div>
     </ElDrawer>
 
-    <!-- GitHub 加速设置 -->
-    <ElDialog v-model="proxyVisible" title="GitHub 加速设置" width="480px" class="proxy-dialog">
-      <div class="proxy-body">
-        <p class="proxy-tip">
-          国内直连 GitHub 可能很慢或超时。填写加速前缀后，云端库列表与文档请求会按
-          <code>前缀 + 原地址</code> 拼接，例如 <code>https://gh-proxy.com/</code>；留空表示直连。
+    <!-- 仓库安装 -->
+    <ElDialog v-model="installVisible" title="从仓库安装" width="480px" class="install-dialog">
+      <div class="install-body">
+        <p class="install-tip">
+          填写 GitHub / Gitee 仓库链接或 owner/repo，可加 #分支 指定版本。
         </p>
         <ElInput
-          v-model="proxyPrefix"
-          placeholder="https://gh-proxy.com/"
+          v-model="source"
+          placeholder="GitHub / Gitee 链接或 owner/repo，如 cjxpj/rust-nebula（可加 #分支）"
+          :disabled="installing"
           clearable
-          :disabled="proxyLoading || proxySaving"
-          @keyup.enter="saveProxy"
+          @keyup.enter="install"
         >
           <template #prefix>
             <ElIcon><Link /></ElIcon>
           </template>
         </ElInput>
-        <div class="proxy-presets">
-          <span>常用：</span>
-          <ElButton link size="small" @click="proxyPrefix = 'https://gh-proxy.com/'">
-            gh-proxy.com
-          </ElButton>
-          <ElButton link size="small" @click="proxyPrefix = 'https://ghproxy.net/'">
-            ghproxy.net
-          </ElButton>
-        </div>
-        <p class="proxy-note">
-          仅影响库管理里的 GitHub 请求；前缀需支持「前缀 + 完整地址」的代理方式（多数 gh
-          加速服务都支持）。装库下载也会优先使用该前缀，失联时自动回退内置镜像。
-        </p>
       </div>
       <template #footer>
-        <ElButton :disabled="proxySaving" @click="proxyVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="proxySaving" @click="saveProxy">保存</ElButton>
+        <ElButton :disabled="installing" @click="installVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="installing" @click="install">安装库</ElButton>
       </template>
     </ElDialog>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick, inject } from 'vue'
 import { apiPost } from '@/api.js'
 import {
   Refresh,
@@ -337,15 +364,44 @@ import {
   Delete,
   Link,
   Warning,
+  Setting,
+  VideoPause,
+  VideoPlay,
+  Close,
 } from '@element-plus/icons-vue'
 
+// 打开配置：HomeView 提供，把 pkg_open_config 返回的 page 信息登记后打开标签页。
+const openConfigPage = inject('openConfigPage', null)
+
+// 云端库列表本地缓存：打开面板先显示上次结果，后台再拉最新索引。
+const CLOUD_CACHE_KEY = 'nebula_pkg_cloud_cache'
+function readCloudCache() {
+  try {
+    const v = JSON.parse(localStorage.getItem(CLOUD_CACHE_KEY) || '[]')
+    return Array.isArray(v) ? v : []
+  } catch {
+    return []
+  }
+}
+function writeCloudCache(list) {
+  try {
+    localStorage.setItem(CLOUD_CACHE_KEY, JSON.stringify(list))
+  } catch {
+    // 浏览器禁用存储时忽略，不影响本次列表展示。
+  }
+}
+
 const libs = ref([])
-const cloudLibs = ref([])
+const cloudLibs = ref(readCloudCache())
 const loading = ref(false)
 const cloudLoading = ref(false)
 const installing = ref(false)
+const installVisible = ref(false)
 const removing = ref('')
-const cloudInstalling = ref('')
+const cloudInstalling = ref({})
+const configOpening = ref('')
+const tasks = ref([])
+const taskBusy = ref({})
 const source = ref('')
 const expanded = ref({})
 const overflowing = ref({})
@@ -359,15 +415,9 @@ const categories = [
   { label: '全部', value: 'all' },
   { label: '已安装', value: 'installed' },
   { label: '可下载', value: 'downloadable' },
-  { label: '内置', value: 'builtin' },
 ]
 const page = ref(1)
 const pageSize = ref(12)
-
-const proxyVisible = ref(false)
-const proxyPrefix = ref('')
-const proxyLoading = ref(false)
-const proxySaving = ref(false)
 
 const detailVisible = ref(false)
 const detailLib = ref(null)
@@ -375,14 +425,18 @@ const detailLib = ref(null)
 const viewportWidth = ref(window.innerWidth)
 const drawerSize = computed(() => (viewportWidth.value < 768 ? '92%' : '460px'))
 
-const localCount = computed(() => libs.value.length)
+// 内置库随引擎发布、不可删除，库管理只展示用户自己安装的扩展库。
+const installedLibs = computed(() => libs.value.filter((lib) => !lib.builtin))
+const localCount = computed(() => installedLibs.value.length)
 const cloudCount = computed(() => cloudLibs.value.length)
-const builtinCount = computed(() => libs.value.filter((lib) => lib.builtin).length)
 
 // 本地库 + 云端库合并：同名视为同一个库（卡片取本地清单，再挂上云端标签与下载地址），
 // 云端独有的库补在后面，等用户点「下载」。
 const mergedLibs = computed(() => {
-  const rows = libs.value.map((lib) => ({
+  const builtinNames = new Set(
+    libs.value.filter((lib) => lib.builtin).map((lib) => lib.name)
+  )
+  const rows = installedLibs.value.map((lib) => ({
     ...lib,
     local: true,
     cloud: false,
@@ -391,6 +445,8 @@ const mergedLibs = computed(() => {
   const byName = new Map(rows.map((row) => [row.name, row]))
   const extra = []
   for (const cloud of cloudLibs.value) {
+    // 内置库即使出现在云端清单里，也不作为「可下载」项展示。
+    if (builtinNames.has(cloud.name)) continue
     const hit = byName.get(cloud.name)
     if (hit) {
       hit.cloud = true
@@ -425,7 +481,6 @@ const filteredLibs = computed(() => {
   let list = showCloud.value ? mergedLibs.value : mergedLibs.value.filter((lib) => lib.local)
   if (category.value === 'installed') list = list.filter((lib) => lib.local)
   else if (category.value === 'downloadable') list = list.filter((lib) => lib.cloud && !lib.local)
-  else if (category.value === 'builtin') list = list.filter((lib) => lib.builtin)
 
   const kw = keyword.value.trim().toLowerCase()
   if (kw) {
@@ -448,7 +503,6 @@ const hasFilter = computed(
 const emptyTitle = computed(() => {
   if (keyword.value.trim()) return '没有找到匹配的库'
   if (category.value === 'downloadable') return '没有可下载的云端库'
-  if (category.value === 'builtin') return '没有内置库'
   if (!showCloud.value) return '本地没有库'
   return '还没有可用库'
 })
@@ -491,45 +545,9 @@ function iconChar(lib) {
 }
 
 function statusText(lib) {
-  if (lib.builtin) return '内置库'
   if (lib.local && lib.cloud) return '本地已安装 · 云端可更新'
   if (lib.local) return '本地已安装'
   return '云端 · 未下载'
-}
-
-// 加速设置：读写面板保存的 GitHub 加速前缀（仅库管理相关请求使用）。
-async function openProxy() {
-  proxyVisible.value = true
-  proxyLoading.value = true
-  try {
-    const d = await apiPost({ type: 'pkg_proxy_get' }, { timeout: 20000, noRetry: true })
-    proxyPrefix.value = d?.prefix || ''
-  } catch (e) {
-    console.error('读取加速设置失败:', e)
-  } finally {
-    proxyLoading.value = false
-  }
-}
-
-async function saveProxy() {
-  proxySaving.value = true
-  try {
-    const d = await apiPost({
-      type: 'pkg_proxy_set',
-      data: { prefix: proxyPrefix.value.trim() },
-    }, { timeout: 20000, noRetry: true })
-    proxyPrefix.value = d?.prefix || ''
-    ElMessage.success(d?.enabled ? '已启用 GitHub 加速' : '已改为直连 GitHub')
-    proxyVisible.value = false
-    // 服务端已把云端缓存置为过期，重新拉一次即可看到新前缀下的结果。
-    cloudLibs.value = []
-    loadCloudLibs()
-  } catch (e) {
-    console.error('保存加速设置失败:', e)
-    ElMessage.error('保存失败：' + (e?.message || e))
-  } finally {
-    proxySaving.value = false
-  }
 }
 
 function openDetail(lib) {
@@ -609,23 +627,118 @@ async function load() {
 let cloudReqId = 0
 async function loadCloudLibs() {
   const id = ++cloudReqId
-  cloudLoading.value = true
+  // 已有本地缓存时直接展示，不占位加载；请求在后台刷新即可。
+  if (!cloudLibs.value.length) cloudLoading.value = true
   try {
     // 云端索引要经镜像访问 GitHub，最慢可能几十秒；不重试，避免多轮超时叠加。
     const c = await apiPost({ type: 'pkg_catalog' }, { timeout: 90000, noRetry: true })
     if (id !== cloudReqId) return
-    cloudLibs.value = Array.isArray(c?.libs) ? c.libs : []
+    const list = Array.isArray(c?.libs) ? c.libs : []
+    cloudLibs.value = list
+    writeCloudCache(list)
   } catch (e) {
     if (id !== cloudReqId) return
     // 老版面板词库没有 pkg_catalog，云端库区留空即可，不影响本地库管理。
     console.error('加载云端库列表失败:', e)
-    cloudLibs.value = []
-    ElMessage.warning('云端库列表获取失败，可检查网络或在「加速设置」里更换镜像')
+    // 保留上次缓存，只提示刷新失败，避免网络抖动把已有列表清空。
+    if (!cloudLibs.value.length) ElMessage.warning('云端库列表获取失败，请检查网络后重试')
   } finally {
     if (id === cloudReqId) {
       cloudLoading.value = false
       await nextTick()
       measureDescriptions()
+    }
+  }
+}
+
+// 下载队列：pkg_install 只返回任务号，进度靠 pkg_task_list 轮询。
+// pendingInstalls 记录本页面发起的任务（任务号 → 提示信息），结束后按状态提示并刷新库列表。
+const pendingInstalls = new Map()
+const taskPrevFinished = new Map()
+let taskTimer = null
+let taskFetching = false
+let taskFetchQueued = false
+
+const activeTasks = computed(() => tasks.value.filter((task) => !task.finished))
+
+function taskPercent(task) {
+  const p = Number(task.percent)
+  return Number.isFinite(p) && p > 0 ? Math.min(100, p) : 0
+}
+
+function taskStateText(task) {
+  if (task.paused) return '已暂停'
+  return task.state || '等待中'
+}
+
+function taskTagType(task) {
+  if (task.paused) return 'info'
+  return task.state === '下载中' ? 'primary' : 'info'
+}
+
+function taskMeta(task) {
+  if (task.state === '排队') return '等待下载'
+  const got = fmtSize(task.bytes)
+  return task.total ? `${got} / ${fmtSize(task.total)}` : got
+}
+
+function startTaskTimer() {
+  if (taskTimer) return
+  taskTimer = setInterval(refreshTasks, 1200)
+}
+
+function stopTaskTimer() {
+  if (!taskTimer) return
+  clearInterval(taskTimer)
+  taskTimer = null
+}
+
+// 任务结束后收尾：清掉卡片 loading，按结果提示；库列表刷新由 refreshTasks 统一触发。
+function settlePending(task) {
+  const info = pendingInstalls.get(task.id)
+  if (!info) return
+  pendingInstalls.delete(task.id)
+  if (info.libName) {
+    const next = { ...cloudInstalling.value }
+    delete next[info.libName]
+    cloudInstalling.value = next
+  }
+  if (task.state === '已完成') {
+    ElMessage.success((info.cloud ? '已下载：' : '已安装：') + (info.title || task.name || ''))
+  } else if (task.state === '失败') {
+    ElMessage.error((info.cloud ? '下载失败：' : '安装失败：') + (task.err || task.state))
+  }
+}
+
+// 拉取队列：同步进度，检测「进行中 → 已完成」的转换并刷新本地库列表。
+async function refreshTasks() {
+  if (taskFetching) {
+    // 已有请求在飞：记下这次调用，等当前请求结束后再补一次，避免刚排入的任务漏掉。
+    taskFetchQueued = true
+    return
+  }
+  taskFetching = true
+  try {
+    const d = await apiPost({ type: 'pkg_task_list' }, { timeout: 20000, noRetry: true })
+    const list = Array.isArray(d?.tasks) ? d.tasks : []
+    tasks.value = list
+    let finishedAny = false
+    for (const task of list) {
+      const was = taskPrevFinished.get(task.id)
+      if (was === false && task.finished) finishedAny = true
+      taskPrevFinished.set(task.id, !!task.finished)
+      if (task.finished) settlePending(task)
+    }
+    if (finishedAny) await load()
+    if (activeTasks.value.length) startTaskTimer()
+    else stopTaskTimer()
+  } catch (e) {
+    console.error('加载下载队列失败:', e)
+  } finally {
+    taskFetching = false
+    if (taskFetchQueued) {
+      taskFetchQueued = false
+      refreshTasks()
     }
   }
 }
@@ -643,11 +756,15 @@ async function install() {
       { type: 'pkg_install', data: { source: v } },
       { timeout: 180000, noRetry: true }
     )
-    const name = d?.installed || v
-    const target = d?.target ? ` → ${d.target}` : ''
-    ElMessage.success('已安装：' + name + target)
     source.value = ''
-    await load()
+    installVisible.value = false
+    if (d?.queued) {
+      pendingInstalls.set(d.queued, { title: v })
+      await refreshTasks()
+    } else {
+      ElMessage.success('已安装：' + (d?.installed || v))
+      await load()
+    }
   } catch (e) {
     console.error('安装库失败:', e)
     ElMessage.error('安装失败：' + (e?.message || e))
@@ -657,20 +774,95 @@ async function install() {
 }
 
 async function installCloud(lib) {
-  cloudInstalling.value = lib.name
+  cloudInstalling.value = { ...cloudInstalling.value, [lib.name]: true }
   try {
     // 云端库源码在 GitHub 仓库的 cloud-pkg/<库名> 子目录；装库接口会调 np install。
     const d = await apiPost(
       { type: 'pkg_install', data: { source: lib.source } },
       { timeout: 180000, noRetry: true }
     )
-    ElMessage.success('已下载：' + (d?.installed || lib.title || lib.name))
-    await load()
+    if (d?.queued) {
+      pendingInstalls.set(d.queued, {
+        title: lib.title || lib.name,
+        libName: lib.name,
+        cloud: true,
+      })
+      await refreshTasks()
+    } else {
+      ElMessage.success('已下载：' + (d?.installed || lib.title || lib.name))
+      await load()
+    }
   } catch (e) {
+    const next = { ...cloudInstalling.value }
+    delete next[lib.name]
+    cloudInstalling.value = next
     console.error('下载云端库失败:', e)
     ElMessage.error('下载失败：' + (e?.message || e))
+  }
+}
+
+// 暂停 / 继续：后台对排队任务改标记，对运行中任务写暂停文件让 np 原地等待。
+async function toggleTaskPause(task) {
+  taskBusy.value = { ...taskBusy.value, [task.id]: 'pause' }
+  try {
+    await apiPost(
+      { type: 'pkg_task_pause', data: { id: task.id, paused: !task.paused } },
+      { timeout: 20000, noRetry: true }
+    )
+    await refreshTasks()
+  } catch (e) {
+    ElMessage.error('操作失败：' + (e?.message || e))
   } finally {
-    cloudInstalling.value = ''
+    const next = { ...taskBusy.value }
+    delete next[task.id]
+    taskBusy.value = next
+  }
+}
+
+async function cancelTask(task) {
+  try {
+    await ElMessageBox.confirm(`确定取消下载「${task.name || task.source}」？`, '取消下载', {
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  taskBusy.value = { ...taskBusy.value, [task.id]: 'cancel' }
+  try {
+    await apiPost(
+      { type: 'pkg_task_cancel', data: { id: task.id } },
+      { timeout: 20000, noRetry: true }
+    )
+    await refreshTasks()
+  } catch (e) {
+    ElMessage.error('取消失败：' + (e?.message || e))
+  } finally {
+    const next = { ...taskBusy.value }
+    delete next[task.id]
+    taskBusy.value = next
+  }
+}
+
+// 打开配置：按需执行该库的 入口/配置.n；云库不再需要启动时主动引入并注入菜单。
+async function openConfig(lib) {
+  if (!lib?.config || !lib.local) return
+  configOpening.value = lib.name
+  try {
+    const res = await apiPost(
+      { type: 'pkg_open_config', data: { name: lib.name } },
+      { timeout: 30000, noRetry: true }
+    )
+    if (!res || res.status === 'error') {
+      throw new Error(res?.error || '配置入口执行失败')
+    }
+    if (!openConfigPage || !openConfigPage(res)) {
+      throw new Error('无法打开配置页')
+    }
+    detailVisible.value = false
+  } catch (e) {
+    ElMessage.error('打开配置失败：' + (e?.message || e))
+  } finally {
+    configOpening.value = ''
   }
 }
 
@@ -709,10 +901,13 @@ function onResize() {
 
 onMounted(() => {
   load()
+  // 页面打开时先同步一次队列：可能有上一页发起的任务还在跑。
+  refreshTasks()
   window.addEventListener('resize', onResize)
 })
 
 onUnmounted(() => {
+  stopTaskTimer()
   window.removeEventListener('resize', onResize)
 })
 </script>
@@ -799,33 +994,6 @@ onUnmounted(() => {
   background: var(--el-border-color-light);
 }
 
-/* 仓库安装 */
-.install-section {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  margin-bottom: 16px;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 12px;
-}
-
-.install-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--el-text-color-regular);
-}
-
-.install-input {
-  flex: 1;
-  min-width: 0;
-}
-
 /* 搜索与筛选 */
 .pm-toolbar {
   display: flex;
@@ -851,8 +1019,90 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.proxy-btn {
+/* 下载队列 */
+.pm-queue {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 12px;
+}
+
+.queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.queue-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-regular);
+}
+
+.queue-count {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 12px;
+  background: var(--el-fill-color-lighter);
+  border-radius: 10px;
+}
+
+.queue-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.queue-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.queue-name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-meta {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.queue-ops {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.queue-ops :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 /* 库卡片 */
@@ -1172,45 +1422,22 @@ onUnmounted(() => {
   padding-top: 4px;
 }
 
-/* GitHub 加速设置 */
-.proxy-dialog {
+/* 安装弹窗 */
+.install-dialog {
   max-width: 92vw;
 }
 
-.proxy-body {
+.install-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.proxy-tip {
+.install-tip {
   margin: 0;
   font-size: 13px;
   line-height: 1.7;
   color: var(--el-text-color-regular);
-}
-
-.proxy-tip code {
-  padding: 1px 5px;
-  background: var(--el-fill-color-light);
-  border-radius: 4px;
-  font-family: 'Menlo', 'Monaco', 'Consolas', monospace;
-  font-size: 12px;
-}
-
-.proxy-presets {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.proxy-note {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--el-text-color-secondary);
 }
 
 @media (max-width: 900px) {
@@ -1233,15 +1460,6 @@ onUnmounted(() => {
     gap: 16px;
   }
 
-  .install-section {
-    flex-wrap: wrap;
-  }
-
-  .install-input {
-    flex-basis: 100%;
-    order: 1;
-  }
-
   .search-input {
     width: 100%;
   }
@@ -1249,6 +1467,16 @@ onUnmounted(() => {
   .lib-card-foot {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .queue-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .queue-ops {
+    justify-content: flex-end;
   }
 }
 

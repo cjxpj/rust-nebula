@@ -216,8 +216,6 @@ fn warm_up_libs() {
     nebula::runner::dic_run(&d, "main");
     // 管理面板 [f]初始化 会为首次启动生成随机登录密码；本用例稍后要验证「首次保存口令」，先清掉。
     nebula::globaldb::delete("panel/password").expect("清理面板口令失败");
-    let out = nebula::runner::call_func(&d, "导航菜单", &[]);
-    assert!(out.contains("sys-status"), "导航菜单预热失败：{out}");
 }
 
 #[test]
@@ -457,16 +455,6 @@ fn dic_ws_panel_basic_protocol() {
         c3.call("check_opui_key", json!({ "key": &new_pwd }))["valid"],
         json!(true),
         "重置后的密码应可登录"
-    );
-
-    // 导航菜单走导入库的 配置/导航
-    let menu = c.call("list_plugins", json!({}));
-    let items = menu["items"]
-        .as_array()
-        .unwrap_or_else(|| panic!("items 应为数组，实际={menu}"));
-    assert!(
-        items.iter().any(|i| i["id"] == json!("sys-status")),
-        "导航缺少系统状态：{menu}"
     );
 
     // 面板配置读写（data.db 键值 panel/opui）

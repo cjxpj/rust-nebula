@@ -5415,28 +5415,20 @@ fn callback_result_value(text: &str) -> Value {
     }
 }
 
-fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
-    let (_, value_name, value_text) = val_text_test(text);
+/// 由函数框块体构造函数框值；`tail` 是 `[函数]` 后面的参数 / 返回类型文本。
+fn make_func_box(
+    ctx: &ExecCtx,
+    self_name: &str,
+    tail: &str,
+    lines: &[String],
+    line_nums: &[i64],
+) -> FuncBox {
     // `[函数]<T> 甲 乙=默认值 => 类型`：参数、泛型与返回类型。
-    let header = value_text
-        .trim()
-        .strip_prefix(crate::syntax::FUNC_OPEN)
-        .or_else(|| value_text.trim().strip_prefix("[函数]"))
-        .map(crate::syntax::parse_func_box_header);
-    let params = header
-        .as_ref()
-        .map(|h| h.params.clone())
-        .unwrap_or_default();
-    let type_params = header
-        .as_ref()
-        .map(|h| h.type_params.clone())
-        .unwrap_or_default();
+    let header = crate::syntax::parse_func_box_header(tail);
     let ret_type = header
-        .as_ref()
-        .and_then(|h| h.ret.as_deref())
-        .and_then(|r| func_box_ret_type(ctx, r, &type_params));
-    // 函数框没有默认参数：不带实参调用时沿用历来的占位值 "0"。
-    let default_param = "0".to_string();
+        .ret
+        .as_deref()
+        .and_then(|r| func_box_ret_type(ctx, r, &header.type_params));
     // 值捕获：在函数帧里定义的函数框，记住定义时的局部变量快照，
     // 之后被带出该帧调用时仍能看到这些变量（模块 / 实例根仍沿父帧实时读取）。
     let captured = if ctx.val.scope.is_call_frame() {
@@ -5444,24 +5436,40 @@ fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) ->
     } else {
         None
     };
-    ctx.val.scope.set(
-        &value_name,
-        Value::Func(Arc::new(FuncBox {
-            default: default_param,
-            body: crate::model::FuncBody::Text {
-                content: lines.to_vec(),
-                line_nums: line_nums.to_vec(),
-                compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
-            },
-            params,
-            ret_type,
-            type_params,
-            owner: None,
-            source_path: Arc::<str>::from(""),
-            captured,
-            self_name: value_name.clone(),
-        })),
-    );
+    FuncBox {
+        // 函数框没有默认参数：不带实参调用时沿用历来的占位值 "0"。
+        default: "0".to_string(),
+        body: crate::model::FuncBody::Text {
+            content: lines.to_vec(),
+            line_nums: line_nums.to_vec(),
+            compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
+        },
+        params: header.params,
+        ret_type,
+        type_params: header.type_params,
+        owner: None,
+        source_path: Arc::<str>::from(""),
+        captured,
+        self_name: self_name.to_string(),
+    }
+}
+
+fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
+    // `异步=变量:[函数] … 结束`：块体先做成函数框，再包成任务对象；调用 `.执行` 才运行。
+    if let Some((name, params)) = crate::syntax::async_func_header(text) {
+        let f = make_func_box(ctx, &name, &params, lines, line_nums);
+        ctx.val.scope.set(&name, Value::Func(Arc::new(f)));
+        create_task(ctx, Decl::None, &name, &format!("${name}$"));
+        return String::new();
+    }
+    let (_, value_name, value_text) = val_text_test(text);
+    let tail = value_text
+        .trim()
+        .strip_prefix(crate::syntax::FUNC_OPEN)
+        .or_else(|| value_text.trim().strip_prefix("[函数]"))
+        .unwrap_or("");
+    let f = make_func_box(ctx, &value_name, tail, lines, line_nums);
+    ctx.val.scope.set(&value_name, Value::Func(Arc::new(f)));
     String::new()
 }
 

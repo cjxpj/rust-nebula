@@ -24,9 +24,9 @@
 ```n
 $连接.PING$                                   // true / false
 $连接.切换数据库 数据库名称$
-$连接.查询 SELECT * FROM 表$
-$连接.执行 CREATE DATABASE 数据库名称$
-$连接.执行 数据库名称 INSERT INTO 表 (name, data) VALUES (?, ?) 值1 值2$
+$连接.查询 "SELECT * FROM 表"$
+$连接.执行 "CREATE DATABASE 数据库名称"$
+$连接.执行 数据库名称 "INSERT INTO 表 (name, data) VALUES (?, ?)" 值1 值2$
 $连接.开始事务$ / $连接.提交事务$ / $连接.回滚事务$ / $连接.事务状态$
 $连接.写 表单 键 值$                          // 需先切换数据库
 $连接.读$ / $连接.读 表单$ / $连接.读 表单 键 默认值$

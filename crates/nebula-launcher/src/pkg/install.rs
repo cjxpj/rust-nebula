@@ -114,6 +114,26 @@ enum TxnAction {
     Replaced { dest: PathBuf, backup: PathBuf },
 }
 
+/// 面板下载队列传入的任务标记；用于取消后按标记清理本次安装的临时目录。未设置时为空。
+fn install_token() -> String {
+    std::env::var("NEBULA_INSTALL_TOKEN")
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(32)
+        .collect()
+}
+
+/// 临时目录名里的标记段（带结尾 `-`，空标记时也是空串）。
+fn token_tag() -> String {
+    let token = install_token();
+    if token.is_empty() {
+        String::new()
+    } else {
+        format!("{token}-")
+    }
+}
+
 /// 安装事务：任一依赖失败时，把本次已落盘的库还原到安装前状态。
 ///
 /// 顶层库先于依赖落盘，因此依赖失败必须回滚顶层库；升级场景还要把被覆盖的旧目录
@@ -128,7 +148,8 @@ struct InstallTxn {
 impl InstallTxn {
     fn new(root: &Path) -> Result<Self, String> {
         let dir = root.join(format!(
-            ".np-txn-{}-{}",
+            ".np-txn-{}{}-{}",
+            token_tag(),
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -564,7 +585,8 @@ fn remove_impl(root: &Path, name: &str, force: bool) -> Result<RemoveResult, Str
 
 fn make_staging(root: &Path) -> Result<PathBuf, String> {
     let dir = root.join(format!(
-        ".np-tmp-{}-{}",
+        ".np-tmp-{}{}-{}",
+        token_tag(),
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1262,8 +1284,8 @@ fn push_mirror(list: &mut Vec<String>, prefix: &str) {
     list.push(trimmed.to_string());
 }
 
-/// 运行时镜像列表：环境变量 `NEBULA_GITHUB_MIRRORS`（分号分隔）排在内置镜像前面。
-/// 面板「加速设置」通过装库子进程的环境传入自定义前缀；自定义前缀失联时仍会回退内置镜像与官方地址。
+/// 下载镜像列表：环境变量 `NEBULA_GITHUB_MIRRORS`（分号分隔）排在内置镜像前面，
+/// 由面板「安装库 → 代理设置」按镜像前缀传入。
 fn github_mirrors() -> Vec<String> {
     let mut list: Vec<String> = Vec::new();
     if let Ok(raw) = std::env::var("NEBULA_GITHUB_MIRRORS") {
@@ -1277,10 +1299,22 @@ fn github_mirrors() -> Vec<String> {
     list
 }
 
+/// 下载用 Agent：`NEBULA_HTTP_PROXY` 指定 HTTP 代理时走代理（面板装库弹窗传入）。
+fn download_agent() -> ureq::AgentBuilder {
+    let builder = ureq::AgentBuilder::new();
+    match std::env::var("NEBULA_HTTP_PROXY") {
+        Ok(raw) if !raw.trim().is_empty() => match ureq::Proxy::new(raw.trim()) {
+            Ok(proxy) => builder.proxy(proxy),
+            Err(_) => builder,
+        },
+        _ => builder,
+    }
+}
+
 /// 探测镜像是否可用：返回 HTTP 状态码；传输层失败 / 超时返回 None。
 /// 只等响应头、不读正文，避免「镜像失联」的等待拖成大仓库下载的总超时。
 fn probe_mirror(url: &str) -> Option<u16> {
-    let agent = ureq::AgentBuilder::new()
+    let agent = download_agent()
         .timeout_connect(std::time::Duration::from_secs(5))
         .timeout(std::time::Duration::from_secs(MIRROR_PROBE_TIMEOUT_SECS))
         .build();
@@ -1352,12 +1386,51 @@ fn download(url: &str, timeout_secs: u64) -> Result<Vec<u8>, String> {
     download_detailed(url, timeout_secs).map_err(|e| e.message)
 }
 
+/// 面板下载队列的进度文件（环境变量传入）；未设置时返回 None。
+fn progress_file() -> Option<PathBuf> {
+    std::env::var("NEBULA_INSTALL_PROGRESS_FILE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// 覆盖写入一行进度（父进程按固定间隔读取，只关心最新一行）。
+fn write_progress(line: &str) {
+    let Some(path) = progress_file() else { return };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(path, line);
+}
+
+/// 面板下载队列的暂停文件（环境变量传入）；文件存在时下载循环原地等待。
+fn pause_file() -> Option<PathBuf> {
+    std::env::var("NEBULA_INSTALL_PAUSE_FILE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// 暂停时阻塞下载线程，直到面板删掉暂停文件（继续）或进程被结束（取消）。
+fn wait_while_paused() {
+    let Some(path) = pause_file() else { return };
+    while path.exists() {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+}
+
 fn download_detailed(url: &str, timeout_secs: u64) -> Result<Vec<u8>, DownloadError> {
-    let agent = ureq::AgentBuilder::new()
+    wait_while_paused();
+    let mut builder = download_agent()
         .timeout_connect(std::time::Duration::from_secs(DOWNLOAD_CONNECT_TIMEOUT_SECS))
-        .timeout_read(std::time::Duration::from_secs(DOWNLOAD_READ_TIMEOUT_SECS))
-        .timeout(std::time::Duration::from_secs(timeout_secs))
-        .build();
+        .timeout_read(std::time::Duration::from_secs(DOWNLOAD_READ_TIMEOUT_SECS));
+    // 面板下载带暂停文件：暂停时长不能计入总超时，否则恢复时会被当作超时失败。
+    if pause_file().is_none() {
+        builder = builder.timeout(std::time::Duration::from_secs(timeout_secs));
+    }
+    let agent = builder.build();
     let resp = agent
         .get(url)
         .set(
@@ -1369,12 +1442,34 @@ fn download_detailed(url: &str, timeout_secs: u64) -> Result<Vec<u8>, DownloadEr
             message: format!("请求失败：{e}"),
             transport: matches!(e, ureq::Error::Transport(_)),
         })?;
+    let total = resp
+        .header("Content-Length")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    // 先写一行总量：面板一开始就能显示「当前大小 / 最大大小」。
+    write_progress(&format!("进度|0|{}", total));
     let mut reader = resp.into_reader().take(MAX_DOWNLOAD + 1);
     let mut buf = Vec::new();
-    reader.read_to_end(&mut buf).map_err(|e| DownloadError {
-        message: format!("读取响应失败：{e}"),
-        transport: true,
-    })?;
+    let mut chunk = [0u8; 64 * 1024];
+    let mut last = std::time::Instant::now();
+    loop {
+        wait_while_paused();
+        let n = reader.read(&mut chunk).map_err(|e| DownloadError {
+            message: format!("读取响应失败：{e}"),
+            transport: true,
+        })?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if last.elapsed() >= std::time::Duration::from_millis(100) {
+            write_progress(&format!("进度|{}|{}", buf.len(), total));
+            last = std::time::Instant::now();
+        }
+    }
+    // 服务器没给 Content-Length 时用实际字节数兜底，任务结束后至少能看到总大小。
+    let final_total = if total == 0 { buf.len() as u64 } else { total };
+    write_progress(&format!("进度|{}|{}", buf.len(), final_total));
     if buf.len() as u64 > MAX_DOWNLOAD {
         return Err(DownloadError {
             message: format!(

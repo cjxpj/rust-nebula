@@ -14,9 +14,9 @@
 ```n
 $连接.写 表单 键 值$
 $连接.读$ / $连接.读 表单$ / $连接.读 表单 键 默认值$
-$连接.查询 SELECT name, email FROM users$
-$连接.执行 CREATE TABLE IF NOT EXISTS users (name TEXT NOT NULL, email TEXT NOT NULL UNIQUE)$
-$连接.执行 INSERT INTO users (name, email) VALUES (?, ?) 甲 a@b.c$
+$连接.查询 "SELECT name, email FROM users"$
+$连接.执行 "CREATE TABLE IF NOT EXISTS users (name TEXT NOT NULL, email TEXT NOT NULL UNIQUE)"$
+$连接.执行 "INSERT INTO users (name, email) VALUES (?, ?)" 甲 a@b.c$
 $连接.开始事务$ / $连接.提交事务$ / $连接.回滚事务$ / $连接.事务状态$
 $连接.保存点 sp1$ / $连接.回滚保存点 sp1$ / $连接.释放保存点 sp1$
 $连接.迁移 migrations$
@@ -127,7 +127,7 @@ $写sqlite database/data.db 键 值$
 
 ```n
 表:$数据库表 database/data.db$
-果:$数据库查询 database/data.db SELECT * FROM fs_files LIMIT 20$
+果:$数据库查询 database/data.db "SELECT * FROM fs_files LIMIT 20"$
 $数据库改格 database/data.db fs_files value 新值 3$
 ```
 

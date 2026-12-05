@@ -30,9 +30,24 @@ function applyStatus(data, syncForm) {
   frpError.value = data.lastError || ''
 }
 
+// 面板事件在「打开配置」时登记；面板重载 / 恢复标签后监听可能丢失，出错时重新执行一次配置入口。
+let frpReopenedAt = 0
+async function reopenFrpConfig() {
+  if (Date.now() - frpReopenedAt < 30000) return
+  frpReopenedAt = Date.now()
+  try {
+    await apiPost(
+      { type: 'pkg_open_config', data: { name: 'BeerFrp' } },
+      { timeout: 30000, noRetry: true }
+    )
+  } catch (e) {
+    console.error('重新执行 BeerFrp 配置入口失败:', e)
+  }
+}
+
 // 读取 BeerFrp 穿透配置与当前连接状态。
-// 首次启动时面板事件由 `[广播函数]服务器启动` 异步登记，接口可能短暂返回「未知的接口类型」，
-// 这里做几次短重试，避免首启就把「未加载 BeerFrp 库」糊在页面上。
+// 接口可能短暂返回「未知的接口类型」（配置入口还没执行 / 监听已丢失），
+// 先尝试重新登记监听，再做几次短重试，避免把「未加载 BeerFrp 库」糊在页面上。
 async function loadFrp(syncForm = true, attempt = 0) {
   if (loading) return
   loading = true
@@ -43,6 +58,9 @@ async function loadFrp(syncForm = true, attempt = 0) {
     frpLoadError.value = ''
   } catch (e) {
     console.error('获取 BeerFrp 配置失败:', e)
+    if (attempt === 0 && String(e?.message || '').includes('未知的接口类型')) {
+      await reopenFrpConfig()
+    }
     if (attempt < 4) {
       loading = false
       await new Promise((resolve) => setTimeout(resolve, 600))

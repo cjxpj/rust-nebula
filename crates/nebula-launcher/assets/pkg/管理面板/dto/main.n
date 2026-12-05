@@ -88,6 +88,7 @@ builtin:false
 count:0
 size:0
 docs:false
+config:false
 adapt:?
 warn:?
 
@@ -106,13 +107,25 @@ docs:false
 adapt:?
 warn:?
 
+[JSON]安装任务
+id:?
+name:?
+source:?
+proxy:?
+state:?
+percent:0
+bytes:0
+total:0
+exit:0
+err:?
+finished:false
+paused:false
+
+[JSON]安装任务结果
+tasks:?
+
 [JSON]网络库列表
 libs:?
-
-// GitHub 加速前缀：空串表示直连；非空时拼接在原地址前（如 https://gh-proxy.com/）。
-[JSON]加速设置
-prefix:?
-enabled:false
 
 [JSON]目录结果
 entries:?

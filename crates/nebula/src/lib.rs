@@ -1,7 +1,7 @@
 // Copyright (c) 2026 cjxpj <2960965389@qq.com>
 // Licensed under the MIT License: use, modify and distribute freely,
 // provided that the copyright and permission notice are retained.
-// Full text: the LICENSE file in this crate.
+// Full text: the LICENSE file at the repository root.
 // SPDX-License-Identifier: MIT
 //! Nebula 语言引擎与 C ABI SDK：词法 → AST → 字节码 → VM，内置函数、HTTP/WS、
 //! 词库库运行环境，以及 [`sdk`] / [`ffi`] 暴露的公开语言 API。

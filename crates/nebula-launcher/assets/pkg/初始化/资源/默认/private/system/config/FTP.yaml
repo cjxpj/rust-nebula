@@ -1,9 +1,0 @@
-# FTP 服务。
-启用: false
-端口: 21
-用户名: admin
-密码: ""
-调试: false
-TLS: true
-PASV端口起始: 32000
-PASV端口结束: 32005

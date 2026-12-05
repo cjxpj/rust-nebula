@@ -1128,9 +1128,28 @@ pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
     None
 }
 
+/// 可控异步 + 函数框块：`异步=变量:[函数]` … `结束`。
+///
+/// 返回（任务变量名, `[函数]` 后面的参数文本）；不是该写法时返回 None。
+/// 与单行 `异步=变量:语句` 不同，这里按块收正文，创建的是「函数框任务」。
+pub fn async_func_header(line: &str) -> Option<(String, String)> {
+    let rest = line.trim().strip_prefix("异步=")?;
+    let (name, body) = rest.split_once(':')?;
+    let name = name.trim();
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let params = body.trim().strip_prefix("[函数]")?.trim();
+    Some((name.to_string(), params.to_string()))
+}
+
 /// 可控异步：`异步=变量:语句` / `异步=变量:函数名` 把任务对象存进变量，执行由对象方法触发。
 /// `=` 前只认类型关键字 `异步`；任务体直接写语句，不再带 `#:` 前缀。
 pub(crate) fn indent_async_assign(line: &str) -> Option<String> {
+    // `异步=变量:[函数] … 结束` 是块头，不能按单行任务体展开。
+    if async_func_header(line).is_some() {
+        return None;
+    }
     let rest = line.strip_prefix("异步=")?;
     let (name, body) = rest.split_once(':')?;
     let name = name.trim();
@@ -1368,7 +1387,7 @@ fn end_block_header(t: &str) -> Option<EndKind> {
     if t == "finally:" {
         return Some(EndKind::Finally);
     }
-    if indent_func_header(t).is_some() {
+    if indent_func_header(t).is_some() || async_func_header(t).is_some() {
         return Some(EndKind::Func);
     }
     if indent_json_header(t).is_some() {
@@ -2230,6 +2249,7 @@ fn normalize_indent_if_core(
         let try_key = py_block.as_deref().and_then(indent_try_key);
         let loop_header = py_block.as_deref().and_then(indent_loop_header);
         let func_header = indent_func_header(t);
+        let async_func = crate::syntax::async_func_header(t);
         let json_header = indent_json_header(t);
 
         if let Some(&cur) = levels.last() {
@@ -2431,6 +2451,9 @@ fn normalize_indent_if_core(
             out.push(canonical.clone());
         } else if let Some(canonical) = &func_header {
             out.push(canonical.clone());
+        } else if async_func.is_some() {
+            // 保留 `异步=变量:[函数]` 原文，交给运行期按函数框任务处理。
+            out.push(t.to_string());
         } else if let Some(canonical) = &json_header {
             out.push(canonical.clone());
         } else if tx_head {
@@ -2454,7 +2477,7 @@ fn normalize_indent_if_core(
             } else {
                 frames.push((indent, closer));
             }
-        } else if func_header.is_some() {
+        } else if func_header.is_some() || async_func.is_some() {
             frames.push((indent, FUNC_CLOSE));
         } else if json_header.is_some() {
             frames.push((indent, JSON_CLOSE));
@@ -2706,7 +2729,11 @@ fn indent_frame_kind(line: &str, in_match: bool, is_match_header: bool) -> Optio
     let normalized = py_block.as_deref().unwrap_or(line);
     let is_loop_or_try =
         indent_try_key(normalized).is_some() || indent_loop_header(normalized).is_some();
-    if is_loop_or_try || indent_func_header(line).is_some() || indent_json_header(line).is_some() {
+    if is_loop_or_try
+        || indent_func_header(line).is_some()
+        || async_func_header(line).is_some()
+        || indent_json_header(line).is_some()
+    {
         return Some(IndentFrameKind::Other);
     }
     None

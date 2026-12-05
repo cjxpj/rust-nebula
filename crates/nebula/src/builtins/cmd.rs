@@ -940,14 +940,25 @@ fn register_process() {
 pub fn register() {
     reg("创建终端", 1, true, |d| {
         let program = d.inputs.string(1);
+        // 第二个参数可以直接传 JSON 数组（同 `启动进程`），也可以像原来那样逐个写参数。
         let args: Vec<String> = if d.inputs.list.len() > 2 {
-            d.inputs.list[2..]
-                .iter()
-                .filter_map(|v| match v {
-                    Value::Str(s) => Some(s.clone()),
-                    _ => None,
-                })
-                .collect()
+            let second = d.inputs.get_cloned(2);
+            let array_like = match &second {
+                Value::List(_) => true,
+                Value::Str(s) => s.trim_start().starts_with('['),
+                _ => false,
+            };
+            if array_like {
+                parse_process_args(&second).map_err(EngineError::new)?
+            } else {
+                d.inputs.list[2..]
+                    .iter()
+                    .filter_map(|v| match v {
+                        Value::Str(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            }
         } else {
             Vec::new()
         };

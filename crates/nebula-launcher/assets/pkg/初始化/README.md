@@ -2,7 +2,7 @@
 
 默认文件模板库。`start.n` 不需要引入本库：启动器在 `start.n` 执行完毕、数据目录确定后读取 `资源/默认`，处理默认文件。
 
-- 版本：1.0.3
+- 版本：1.0.5
 - 地址：`github.com/cjxpj/rust-nebula/初始化`
 
 ## 处理规则
@@ -16,7 +16,7 @@
 
 ```text
 资源/默认/
-  private/system/config/       # 各库配置文件（system.yaml / 飞书.yaml …）
+  private/system/config/       # 只含 system.yaml / 管理面板.yaml；各库配置由其 资源/配置模板 在打开配置时补
   private/websocket/app.n
   private/websocket/server.n
   public/api.n
@@ -27,7 +27,7 @@
 
 ## 配置模块
 
-`main.n` 只留一行说明，路径与读取接口在同目录 `配置.n`（库根 `.n` 自动并入 `main.n`）：
+路径与读取接口全部写在 `main.n`：
 
 | 调用 | 说明 |
 | --- | --- |

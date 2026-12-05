@@ -1,57 +1,14 @@
-//! 面板「设置」分组的菜单登记回归。
+//! 面板菜单与库配置入口回归。
 //!
-//! 管理面板自己的头部 `$引入` 一旦被空行截断（删库时很容易手滑留一行空行），
-//! 导航 / WS 都不会加载：面板 WS 挂不上，面板自己的菜单项也不会登记。
-//! 机器人库不再随面板加载（适配器菜单由各库自己登记），这里钉住面板自身的 10 项。
-//!
-//! 其中 `file-manager` 是**故意不进菜单**的：资源管理器已经是它的入口，
-//! 重复登记会让「设置」分组多出点不开对应页面的死项；它保留在 pageLoaders 里供移动端使用。
-//! `dic-debug` 页面已彻底移除，菜单与前端都不再有这个入口。
+//! 扩展库不再在启动时往左侧菜单注入条目：左侧只保留资源管理器 / 运行调试 / 库管理，
+//! 各库配置页由库管理卡片的「打开配置」按需执行 `入口/配置.n` 后打开。
+//! 这里钉住「菜单为空」「库列表能识别配置入口」「打开配置能执行配置入口」三件事。
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// 两个用例都会改写进程级布局与菜单系统变量，串行执行避免互相覆盖。
+/// 用例会改写进程级布局与菜单系统变量，串行执行避免互相覆盖。
 static SERIAL: Mutex<()> = Mutex::new(());
-
-fn field(v: &serde_json::Value, key: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    collect(v, key, &mut out);
-    out
-}
-
-/// 只取 items 数组里的 id（不含分组 id）。
-fn item_ids(v: &serde_json::Value) -> Vec<String> {
-    v["items"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|i| i["id"].as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn collect(v: &serde_json::Value, key: &str, out: &mut Vec<String>) {
-    match v {
-        serde_json::Value::Array(items) => {
-            for it in items {
-                collect(it, key, out);
-            }
-        }
-        serde_json::Value::Object(map) => {
-            for (k, val) in map {
-                if k == key {
-                    if let Some(s) = val.as_str() {
-                        out.push(s.to_string());
-                    }
-                }
-                collect(val, key, out);
-            }
-        }
-        _ => {}
-    }
-}
 
 /// 准备临时数据目录与仓库资源目录，并清空进程级的菜单 / 初始化状态。
 fn prepare(tag: &str) -> (PathBuf, PathBuf) {
@@ -76,132 +33,103 @@ fn panel_dic(assets: &std::path::Path) -> nebula::runner::NebulaDic {
     dic_of(&assets.join("pkg").join("管理面板").join("main.n"))
 }
 
-/// 取 导航菜单 的 JSON（并校验数量，失败时把原始输出带进断言）。
-fn nav(d: &nebula::runner::NebulaDic, want: usize) -> serde_json::Value {
-    let out = nebula::runner::call_func(d, "导航菜单", &[]);
-    let v: serde_json::Value = serde_json::from_str(&out)
-        .unwrap_or_else(|e| panic!("导航菜单 返回的不是合法 JSON（{e}）：{out}"));
-    assert_eq!(item_ids(&v).len(), want, "「设置」分组项数不对：{out}");
-    v
+fn panel_ws_dic(assets: &std::path::Path) -> nebula::runner::NebulaDic {
+    dic_of(&assets.join("pkg").join("管理面板").join("WS").join("main.n"))
 }
 
+/// 导航菜单：扩展库不再登记菜单项，只剩空列表（面板自己的页面也不在菜单里）。
 #[test]
-fn panel_settings_menu_registers_all_items() {
+fn panel_menu_has_no_library_items() {
     let _guard = SERIAL.lock().unwrap();
     nebula::init();
-    let (assets, app) = prepare("all");
+    let (assets, app) = prepare("empty");
 
     let d = panel_dic(&assets);
-    // 头部 + 各子库 [f]初始化：只有管理面板在这里登记「设置」分组菜单。
     nebula::runner::dic_run(&d, "main");
-    let v = nav(&d, 10);
-
-    let ids = field(&v, "id");
-    for want in [
-        "basic-ai",
-        "opui-panel",
-        "package-manager",
-        "sys-status",
-        "doc-view",
-        "rt-terminal",
-        "ngrok-panel",
-        "beerfrp-panel",
-        "vscode-plugin",
-        "rt-security",
-    ] {
-        assert!(
-            ids.iter().any(|id| id == want),
-            "「设置」分组缺少 {want}（管理面板头部被空行截断时会出现这种掉项）：{v}"
-        );
-    }
-    // 定时任务 / WebSocket 两个入口没有后端接口，菜单与前端页面已一并删除。
-    // 适配器菜单由各机器人库自己的 `[f]初始化` 登记，不再随管理面板加载。
-    for unwanted in [
-        "file-manager",
-        "dic-debug",
-        "rt-tasks",
-        "rt-ws",
-        "adapter-qq",
-        "adapter-yunhu",
-        "adapter-feishu",
-        "adapter-secluded",
-    ] {
-        assert!(
-            !ids.iter().any(|id| id == unwanted),
-            "「设置」分组多出了 {unwanted}：它的入口不在这里：{v}"
-        );
-    }
+    let out = nebula::runner::call_func(&d, "导航菜单", &[]);
+    let v: serde_json::Value =
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("导航菜单 返回的不是合法 JSON（{e}）：{out}"));
+    let items = v["items"].as_array().cloned().unwrap_or_default();
+    assert!(items.is_empty(), "左侧菜单不应再由库注入条目：{v}");
+    let groups = v["groups"].as_array().cloned().unwrap_or_default();
+    assert!(groups.is_empty(), "「设置」分组应移除：{v}");
 
     let _ = std::fs::remove_dir_all(&app);
 }
 
-/// 面板会话词库会再次执行 `[f]初始化`：菜单不能跟着重复登记。
+/// 库列表：识别 `入口/配置.n`，没有配置入口的库标记为 false。
 #[test]
-fn panel_menu_registers_once_across_sessions_and_reloads() {
+fn pkg_list_reports_config_entry() {
     let _guard = SERIAL.lock().unwrap();
     nebula::init();
-    let (assets, app) = prepare("once");
+    let (assets, app) = prepare("config-flag");
 
-    let d = panel_dic(&assets);
+    let d = panel_ws_dic(&assets);
     nebula::runner::dic_run(&d, "main");
-    nav(&d, 10);
-
-    // 面板 WS 会话词库：另一份 dic，会再次带入并初始化 导航 / 配置。
-    let ws = assets.join("pkg").join("管理面板").join("WS").join("main.n");
-    let d2 = dic_of(&ws);
-    nebula::runner::dic_run(&d2, "main");
-
-    let v = nav(&d2, 10);
-    let ids = item_ids(&v);
-    let mut uniq = ids.clone();
-    uniq.sort();
-    uniq.dedup();
-    assert_eq!(ids.len(), uniq.len(), "面板菜单出现重复项：{v}");
-
-    let _ = std::fs::remove_dir_all(&app);
-}
-
-/// 自定义 HTML 页面：`htmlFile` / `html` 必须原样穿过 `导航菜单` → `list_plugins` 到前端。
-/// 字段被吞掉时前端 `findCustomPage` 判空，点菜单只会得到一个空标签页。
-#[test]
-fn panel_html_page_menu_keeps_content_fields() {
-    let _guard = SERIAL.lock().unwrap();
-    nebula::init();
-    let (assets, app) = prepare("html");
-
-    let d = panel_dic(&assets);
-    nebula::runner::dic_run(&d, "main");
-    nav(&d, 10);
-
-    // 走 配置 库的公开函数登记，与各库在自己的 [f]初始化 里的用法一致
-    let cfg = assets.join("pkg").join("管理面板").join("配置").join("main.n");
-    let dc = dic_of(&cfg);
-    let out = nebula::runner::call_func(
-        &dc,
-        "加分组HTML页面",
-        &[
-            "custom-html".to_string(),
-            "自定义页面".to_string(),
-            "pkg/演示/页面.html".to_string(),
-            "80".to_string(),
-            "Document".to_string(),
-            "设置".to_string(),
-        ],
-    );
-    assert!(out.is_empty(), "加分组HTML页面 不应有输出：{out}");
-
-    let v = nav(&d, 11);
-    let item = v["items"]
-        .as_array()
-        .and_then(|a| a.iter().find(|i| i["id"].as_str() == Some("custom-html")))
-        .unwrap_or_else(|| panic!("菜单里没有 custom-html：{v}"));
+    let out = nebula::runner::call_func(&d, "库列表", &[]);
+    let v: serde_json::Value =
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("库列表 返回的不是合法 JSON（{e}）：{out}"));
+    let libs = v["libs"].as_array().cloned().unwrap_or_default();
+    let find = |name: &str| {
+        libs.iter()
+            .find(|i| i["name"].as_str() == Some(name))
+            .cloned()
+            .unwrap_or_else(|| panic!("库列表缺少 {name}：{v}"))
+    };
     assert_eq!(
-        item["htmlFile"].as_str(),
-        Some("pkg/演示/页面.html"),
-        "htmlFile 没有透传到菜单：{item}"
+        find("BeerFrp")["config"].as_bool(),
+        Some(true),
+        "BeerFrp 的入口/配置.n 未被识别"
     );
-    assert_eq!(item["group"].as_str(), Some("设置"), "分组字段丢了：{item}");
-    assert_eq!(item["order"].as_u64(), Some(80), "排序应是数字：{item}");
+    assert_eq!(
+        find("管理面板")["config"].as_bool(),
+        Some(false),
+        "管理面板不应标记配置入口"
+    );
+
+    let _ = std::fs::remove_dir_all(&app);
+}
+
+/// 打开配置：执行库的 入口/配置.n，并原样返回 page / title。
+#[test]
+fn open_lib_config_runs_entry() {
+    let _guard = SERIAL.lock().unwrap();
+    nebula::init();
+    let (assets, app) = prepare("open-config");
+
+    let d = panel_ws_dic(&assets);
+    nebula::runner::dic_run(&d, "main");
+    let req = r#"{"name":"BeerFrp"}"#.to_string();
+    let out = nebula::runner::call_func(&d, "打开库配置", &[req]);
+    let v: serde_json::Value = serde_json::from_str(&out)
+        .unwrap_or_else(|e| panic!("打开配置 返回的不是合法 JSON（{e}）：{out}"));
+    assert_eq!(v["status"].as_str(), Some("ok"), "配置入口执行失败：{v}");
+    assert_eq!(v["page"].as_str(), Some("beerfrp-panel"), "配置页 id 不对：{v}");
+    // 首次打开配置时只补本库的模板，其他库不预生成。
+    let cfg = app.join("private/system/config/BeerFrp.yaml");
+    assert!(cfg.is_file(), "打开配置应把库自带的配置模板补到 private/system/config");
+
+    // 配置入口注册的面板事件必须能转发：目标路径不能依赖 %库目录%（执行配置入口时不可用）。
+    let status = nebula::runner::call_func(
+        &d,
+        "转发事件",
+        &["frp_status".to_string(), "{}".to_string()],
+    );
+    assert!(
+        status.contains("\"status\":\"ok\""),
+        "frp_status 没有转发到 BeerFrp 面板：{status}"
+    );
+
+    // 没有配置入口的库应返回可读错误，而不是 panic。
+    let bad = nebula::runner::call_func(
+        &d,
+        "打开库配置",
+        &[r#"{"name":"管理面板"}"#.to_string()],
+    );
+    assert!(
+        bad.contains("没有配置入口"),
+        "没有配置入口的库应返回可读错误：{bad}"
+    );
 
     let _ = std::fs::remove_dir_all(&app);
 }

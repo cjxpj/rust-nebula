@@ -12,7 +12,7 @@ version = "0.3.3"
 edition = "2021"
 license = "MIT"
 # 各 crate 继承 `license.workspace = true`，
-# 仓库根与各 crate 目录都带一份 MIT LICENSE 全文，`cargo package` 直接可用。
+# MIT LICENSE 全文只在仓库根保留一份（crate 内不再重复存放）。
 rust-version = "1.89"
 
 [workspace.dependencies]

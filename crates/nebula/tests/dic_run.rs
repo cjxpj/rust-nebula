@@ -26,6 +26,15 @@ fn miss_runs_header_and_init_without_body() {
     );
 }
 
+/// `JSON取键` 按字面键取值：路径里的 `.` 不能当层级分隔符。
+#[test]
+fn json_get_literal_key_keeps_dots() {
+    nebula::init();
+    let src = "\n[f]main\n体:{\"private/locked.txt\":\"abc\"}\n值:$JSON取键 %体% private/locked.txt$\n%值%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "abc");
+}
+
 /// 规范块头：如果:条件 / 遍历:数据 / 条件循环:条件 都能按缩进正常执行。
 #[test]
 fn colon_block_heads_run() {

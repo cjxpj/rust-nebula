@@ -1026,6 +1026,9 @@ const pageTitleMap = computed(() => {
   for (const it of pluginMenus.value.items || []) {
     m[it.id] = it.title
   }
+  for (const [id, it] of Object.entries(configPages.value)) {
+    m[id] = it.title || m[id] || id
+  }
   return m
 })
 
@@ -1810,6 +1813,7 @@ function scrollActiveTabIntoView() {
 const pageMeta = computed(() => {
   const m = {}
   for (const it of pluginMenus.value.items || []) m[it.id] = it
+  for (const [id, it] of Object.entries(configPages.value)) m[id] = it
   return m
 })
 
@@ -2771,6 +2775,8 @@ function iconOf(name) {
 }
 
 const pluginMenus = ref({ groups: [], items: [] })
+// 库配置页：库管理点「打开配置」后由 pkg_open_config 返回，存这里供标签标题 / 图标 / 自定义内容使用。
+const configPages = ref({})
 
 async function loadPluginMenus() {
   try {
@@ -2994,7 +3000,8 @@ function clearPageFromUrl() {
 // 三种内容来源：内联 html / htmlFile（本地 HTML 文件）/ url（外链 iframe），
 // 只要带其中任一字段就算「自定义页面」，与内置页面走不同的渲染路径。
 function findCustomPage(page) {
-  const item = (pluginMenus.value.items || []).find((it) => it.id === page)
+  const item =
+    (pluginMenus.value.items || []).find((it) => it.id === page) || configPages.value[page]
   if (!item) return null
   return item.url || item.html || item.htmlFile ? item : null
 }
@@ -3090,6 +3097,27 @@ function switchPage(page) {
   const g = pageGroupMap.value[page]
   activeSection.value = g ? { type: 'group', id: g } : { type: 'item', id: page }
 }
+
+// 打开库配置：库管理执行 pkg_open_config 后把返回的页面信息交到这里，
+// 记下标题 / 图标 / 自定义内容再按 page 打开标签页。
+function openConfigPage(item) {
+  const page = String(item?.page || '').trim()
+  if (!page) {
+    ElMessage.error('配置入口没有返回页面')
+    return false
+  }
+  configPages.value = {
+    ...configPages.value,
+    [page]: { ...item, id: page, title: item.title || page, icon: item.icon || '' },
+  }
+  if (!pageLoaders[page] && !findCustomPage(page)) {
+    ElMessage.error('配置页不可用：' + page)
+    return false
+  }
+  openPage(page)
+  return true
+}
+provide('openConfigPage', openConfigPage)
 
 provide('navigate', openPage)
 

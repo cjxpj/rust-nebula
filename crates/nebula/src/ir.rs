@@ -1049,6 +1049,9 @@ fn format_open(line: &str) -> Option<FormatFrame> {
     if line == "#:>>>" {
         return Some(frame("valChain", true));
     }
+    if crate::syntax::async_func_header(line).is_some() {
+        return Some(frame("func", false));
+    }
 
     let (op, vk, vv) = val_text_test(line);
     if op == Some(AssignOp::Value) {

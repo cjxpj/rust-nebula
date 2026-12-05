@@ -2,7 +2,7 @@
 
 Secluded 机器人接入：WS 长连接收消息 → 执行用户词库 → 回复。
 
-- 版本：0.5.12
+- 版本：0.5.13
 - 适配版本：1（引擎词库 API 代次；不一致会提示更新库或引擎）
 - 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/Secluded机器人`
 

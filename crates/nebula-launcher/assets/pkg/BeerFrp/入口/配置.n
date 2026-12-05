@@ -1,0 +1,20 @@
+
+// 打开配置：注册面板事件并返回配置页。库管理点击「打开配置」时按需执行，不启动隧道。
+[公开函数]打开配置
+// 初始化配置：首次打开时把库内模板补到 private/system/config，已存在不覆盖。
+配:private/system/config/BeerFrp.yaml
+如果:$存在文件 %配%$!=true
+    模:%程序目录%/pkg/BeerFrp/资源/配置模板/BeerFrp.yaml
+    如模:$存在文件 %模%$
+    如果:%如模%==true
+        文:$读文件 %模%$
+        _:$写文件 %配% %文%$
+    如果尾
+如果尾
+面事:new $事件$
+如果:%面事%!=
+    $面事.监听 frp_status %程序目录%/pkg/BeerFrp/入口/面板.n 状态$
+    $面事.监听 frp_save %程序目录%/pkg/BeerFrp/入口/面板.n 保存$
+    $面事.监听 frp_restart %程序目录%/pkg/BeerFrp/入口/面板.n 重连$
+如果尾
+{"status":"ok","page":"beerfrp-panel","title":"BeerFrp","icon":"Connection"}

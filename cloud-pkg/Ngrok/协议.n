@@ -24,7 +24,7 @@ true
 [公开函数]协议守护
 守护中:true
 条件循环:%守护中%==true
-    开:$读配置 %配置文件% 启用 false$
+    开:$读配置 private/system/config/Ngrok.yaml 启用 false$
     如果:%开%==true
         如:%运行中%
         如果:%如%!=true
@@ -92,7 +92,7 @@ $协议绑定$
 
 // 认证：Auth RPC（ClientId 首次为空，重连时可带上）。
 [公开函数]协议认证
-键:$读配置 %配置文件% 密钥$
+键:$读配置 private/system/config/Ngrok.yaml 密钥$
 体:{"Version":["3","2"],"ClientId":"%客户端ID%","Extra":{"OS":"windows","Arch":"x86_64","AuthToken":"%键%","Version":"0.1.0","Hostname":"nebula","UserAgent":"nebula-ngrok/0.1.0","Metadata":"","Cookie":"","HeartbeatInterval":10000000000,"HeartbeatTolerance":30000000000,"UpdateUnsupportedError":"the agent has no defined callback for this operation","StopUnsupportedError":"the agent has no defined callback for this operation","RestartUnsupportedError":"the agent has no defined callback for this operation","ProxyType":"","MutualTLS":false,"ServiceRun":false,"ConfigVersion":"","CustomInterface":false,"CustomCAs":false,"ClientType":"nebula-ngrok"}}
 $协议调用 0 %体% 30$
 回:%调用结果%
@@ -119,7 +119,7 @@ $协议调用 0 %体% 30$
 
 // 绑定：Bind RPC（https 端点 + 可选域名），成功后记录公网地址。
 [公开函数]协议绑定
-域:$读配置 %配置文件% 访问链接$
+域:$读配置 private/system/config/Ngrok.yaml 访问链接$
 本:%本地地址%
 体:{"Id":"","Proto":"https","ForwardsTo":"http://%本%","ForwardsProto":"","Opts":{"Domain":"%域%","Hostname":"","Auth":"","Subdomain":"","HostHeaderRewrite":false,"ProxyProto":0},"Extra":{"Token":"","IPPolicyRef":"","Metadata":"","Bindings":[],"PoolingEnabled":false}}
 $协议调用 1 %体% 30$

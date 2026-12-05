@@ -26,7 +26,8 @@ $引入 用户端$
 {"open":%张%,"dic":"%词%","token":%凭%,"name":"%名%","id":"%号%","debug":%调%,"connected":%在%,"lastEventAt":"%记%","lastError":"","problems":[]}
 
 // 面板 discord_bot_send：主动发一条文本。
-[函数]发送 数
+[函数]发送
+数:%接口数据%
 道:%数.channel%
 文:%数.text%
 如果:%道%==
@@ -39,11 +40,12 @@ $引入 用户端$
 如果尾
 沙:0
 D:new $Discord$
-$D.发送 %道% %文%$
+忽:$D.发送 %道% %文%$
 {"status":"ok"}
 
 // 面板 discord_sandbox_run：合成一条消息跑用户词库，只记录要发出去的内容。
-[函数]沙箱 数
+[函数]沙箱
+数:%接口数据%
 件:%数.dic_file%
 文:%数.msg%
 私:%数.private%

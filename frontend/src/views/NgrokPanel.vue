@@ -15,9 +15,24 @@ const ngrokAvailable = ref(true)
 // 加载失败的具体原因（未授权 / 接口未知 / 网络异常），供提示条显示，避免一律报成「库未加载」。
 const ngrokLoadError = ref('')
 
+// 面板事件在「打开配置」时登记；面板重载 / 恢复标签后监听可能丢失，出错时重新执行一次配置入口。
+let ngrokReopenedAt = 0
+async function reopenNgrokConfig() {
+  if (Date.now() - ngrokReopenedAt < 30000) return
+  ngrokReopenedAt = Date.now()
+  try {
+    await apiPost(
+      { type: 'pkg_open_config', data: { name: 'Ngrok' } },
+      { timeout: 30000, noRetry: true }
+    )
+  } catch (e) {
+    console.error('重新执行 Ngrok 配置入口失败:', e)
+  }
+}
+
 // 读取 Ngrok 穿透配置与当前连接状态
-async function loadNgrok() {
-  ngrokLoading.value = true
+async function loadNgrok(attempt = 0) {
+  if (attempt === 0) ngrokLoading.value = true
   try {
     const data = await apiPost({ type: 'get_ngrok' }, { noRetry: true })
     ngrokAvailable.value = true
@@ -27,12 +42,20 @@ async function loadNgrok() {
     ngrokConnected.value = Boolean(data.connected)
     ngrokUrl.value = data.url || ''
     ngrokError.value = data.lastError || ''
+    ngrokLoadError.value = ''
   } catch (e) {
     console.error('获取 Ngrok 配置失败:', e)
+    if (attempt === 0 && String(e?.message || '').includes('未知的接口类型')) {
+      await reopenNgrokConfig()
+    }
+    if (attempt < 4) {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      return loadNgrok(attempt + 1)
+    }
     ngrokAvailable.value = false
     ngrokLoadError.value = e?.message || ''
   } finally {
-    ngrokLoading.value = false
+    if (attempt === 0) ngrokLoading.value = false
   }
 }
 

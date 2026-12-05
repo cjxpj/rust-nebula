@@ -88,3 +88,13 @@ fn legacy_hash_line_still_runs() {
     assert!(out.contains("结果=结束"), "output was {out:?}");
     assert!(!out.contains("任务#"), "output was {out:?}");
 }
+
+#[test]
+fn async_function_frame_block_runs_as_task() {
+    // `异步=t:[函数] … 结束`：块体享受函数框的闭包与完整块语法，执行仍由任务对象触发。
+    let src = "[f]main\n编号:7\n异步=t:[函数]\n    如果:%编号%>0\n        [%编号%+1]\n    如果尾\n结束\n状态1=$t.状态$\n_:$t.执行$\n值=$t.等待 2000$\n状态2=$t.状态$\n";
+    let out = run_src(src);
+    assert!(out.contains("状态1=待执行"), "output was {out:?}");
+    assert!(out.contains("值=8"), "output was {out:?}");
+    assert!(out.contains("状态2=成功"), "output was {out:?}");
+}

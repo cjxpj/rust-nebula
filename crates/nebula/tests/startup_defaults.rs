@@ -9,7 +9,6 @@ fn default_template_is_complete() {
     for rel in [
         "private/system/config/system.yaml",
         "private/system/config/管理面板.yaml",
-        "private/system/config/飞书.yaml",
         "private/websocket/app.n",
         "private/websocket/server.n",
         "public/404.wn",

@@ -50,7 +50,28 @@ pub fn is_command(name: &str) -> bool {
 }
 
 /// 执行一次 np 命令，返回进程退出码。
+///
+/// 面板下载队列靠 pid 文件取消、靠进度文件收尾。启动器以 `nebula.exe np install ...`
+/// 复用本入口，所以钩子放在这里，而不是只放在独立的 np 二进制里。
 pub fn run(args: Vec<String>) -> i32 {
+    if let Ok(path) = std::env::var("NEBULA_INSTALL_PID_FILE") {
+        let path = path.trim();
+        if !path.is_empty() {
+            let _ = std::fs::write(path, std::process::id().to_string());
+        }
+    }
+    let code = dispatch(args);
+    if let Ok(path) = std::env::var("NEBULA_INSTALL_PROGRESS_FILE") {
+        let path = path.trim();
+        if !path.is_empty() {
+            let _ = std::fs::write(path, format!("完成|{code}"));
+        }
+    }
+    code
+}
+
+/// 实际分发 np 子命令。
+fn dispatch(args: Vec<String>) -> i32 {
     if args.is_empty() {
         print_help();
         return 0;
