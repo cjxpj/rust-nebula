@@ -86,6 +86,9 @@ fn pkg_list_reports_config_entry() {
         Some(false),
         "管理面板不应标记配置入口"
     );
+    // 库管理卡片显示「更新时间」：库目录 mtime（Unix 秒），应为正数。
+    let updated = find("管理面板")["updated"].as_i64().unwrap_or(0);
+    assert!(updated > 0, "库列表应返回 updated（库目录 mtime）：{v}");
 
     let _ = std::fs::remove_dir_all(&app);
 }

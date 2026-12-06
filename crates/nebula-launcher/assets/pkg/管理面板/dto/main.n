@@ -91,6 +91,7 @@ docs:false
 config:false
 adapt:?
 warn:?
+updated:0
 
 [JSON]库列表
 root:?

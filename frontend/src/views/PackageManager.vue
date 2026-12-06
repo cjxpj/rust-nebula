@@ -2,12 +2,6 @@
   <div class="package-manager">
     <!-- 概览 -->
     <section class="pm-hero">
-      <div class="pm-hero-top">
-        <div class="pm-hero-text">
-          <h1 class="pm-title">扩展库</h1>
-          <p class="pm-subtitle">管理本地词库，或从云端发现并安装新扩展</p>
-        </div>
-      </div>
       <div class="pm-stats">
         <div class="stat-item">
           <span class="stat-value">{{ localCount }}</span>
@@ -141,6 +135,9 @@
               <span v-if="lib.version" class="meta-item">v{{ lib.version }}</span>
               <span class="meta-item">{{ lib.local ? fmtSize(lib.size) : '云端 · 未下载' }}</span>
               <span v-if="lib.count" class="meta-item">{{ lib.count }} 个文件</span>
+              <span v-if="lib.updated" class="meta-item" :title="`更新时间：${fmtTime(lib.updated)}`">
+                {{ fmtTime(lib.updated) }}
+              </span>
             </div>
 
             <div class="lib-card-foot" @click.stop>
@@ -292,6 +289,7 @@
             {{ detailLib.local ? fmtSize(detailLib.size) : '未下载' }}
           </ElDescriptionsItem>
           <ElDescriptionsItem label="词库文件">{{ detailLib.count ?? '—' }}</ElDescriptionsItem>
+          <ElDescriptionsItem label="更新时间">{{ fmtTime(detailLib.updated) }}</ElDescriptionsItem>
           <ElDescriptionsItem label="适配版本">{{ detailLib.adapt || '未声明' }}</ElDescriptionsItem>
           <ElDescriptionsItem label="来源">
             <span class="detail-source">{{ detailLib.source || '—' }}</span>
@@ -606,6 +604,15 @@ function fmtSize(n) {
     i++
   }
   return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`
+}
+
+// Unix 秒 → 本地日期时间（库目录 mtime，安装 / 更新时刷新）
+function fmtTime(ts) {
+  if (!ts) return '—'
+  const d = new Date(ts * 1000)
+  if (Number.isNaN(d.getTime())) return '—'
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 // 打开该库的文档目录：内置库在 crates/nebula-launcher/assets/pkg/，云端库在 cloud-pkg/。
@@ -989,28 +996,6 @@ onUnmounted(() => {
 /* 概览 */
 .pm-hero {
   margin-bottom: 20px;
-}
-
-.pm-hero-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 18px;
-}
-
-.pm-title {
-  margin: 0 0 4px;
-  font-size: 22px;
-  font-weight: 650;
-  letter-spacing: 0.2px;
-  color: var(--el-text-color-primary);
-}
-
-.pm-subtitle {
-  margin: 0;
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
 }
 
 .pm-stats {
@@ -1550,10 +1535,6 @@ onUnmounted(() => {
 @media (max-width: 480px) {
   .package-manager {
     padding: 16px 12px 24px;
-  }
-
-  .pm-hero-top {
-    flex-direction: column;
   }
 }
 </style>
