@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 
-use super::{err, reg};
+use super::{err, reg, reg_void};
 use crate::builtins::string::go_json_marshal_j;
 use crate::config::{self, ConfigDoc};
 use crate::value::Value;
@@ -57,7 +57,7 @@ pub fn register() {
     });
 
     // 删配置节：整节移除（QQ 实例管理用）。节不存在时也算成功。
-    reg("删配置节", 2, false, |d| {
+    reg_void("删配置节", 2, false, |d| {
         if d.inputs.len() < 2 {
             return Err(err("参数不足：$删配置节 文件 节名$"));
         }
@@ -82,7 +82,7 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
-    reg("写配置", 3, false, |d| {
+    reg_void("写配置", 3, false, |d| {
         if d.inputs.len() < 2 {
             return Err(err("参数不足：$写配置 文件 节点 [值]$"));
         }

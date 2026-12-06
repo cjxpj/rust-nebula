@@ -53,6 +53,11 @@ figlet-rs = { path = "vendor/figlet-rs" }
 # `test` / `bench` 未显式设置的 profile 字段继承 `dev`，一并生效。
 [profile.dev]
 incremental = false
+# 调试信息只保留行号表：断点、panic 回溯与 `#[track_caller]` 位置仍可用，
+# 但 Rust 层局部变量不再可见；PDB 体积与链接时间降一个数量级（单二进制曾达数百 MB）。
+# 需要 Rust 层变量时临时覆盖即可：`$env:CARGO_PROFILE_DEV_DEBUG=2; cargo build ...`。
+# F5 调试 .n 脚本走引擎自身的调试信息，不受这里影响。
+debug = "line-tables-only"
 
 [profile.release]
 # 体积优先：单文件运行器/宿主会静态链接整个引擎，需尽量压缩。
@@ -70,9 +75,8 @@ opt-level = 3
 lto = false
 codegen-units = 16
 
-# 测试默认继承 dev 的完整调试信息（debug = 2）。本仓库有 159 个集成测试文件，每个都会链接
-# 整个引擎 + 全部依赖，单二进制 PDB 可达数百 MB，曾使 target/debug/deps 下的 PDB 累计 233 GB。
-# 测试只保留行号表：断点 / panic 回溯仍可用，PDB 体积与链接时间降一个数量级。
-# F5 调试走 `dev` profile，仍保留完整变量信息（CodeLLDB 不受影响）。
+# 测试继承 dev 的 `line-tables-only`；这里显式保留一份，避免以后临时调高 dev 调试级别时
+# 又把 159 个集成测试的 PDB 撑到数百 MB（曾使 target/debug/deps 下的 PDB 累计 233 GB）。
+# 测试只要行号表：断点 / panic 回溯仍可用，PDB 体积与链接时间降一个数量级。
 [profile.test]
 debug = "line-tables-only"

@@ -1135,20 +1135,75 @@ async function restoreExpanded(nodes, expanded) {
   }
 }
 
+// 树结构指纹：只比对目录名 / 层级 / 展开状态，内容变化的文件不影响树。
+function fileTreeSignatureOf(nodes) {
+  return JSON.stringify(
+    (nodes || []).map((n) => [
+      n.name,
+      n.path,
+      n.dir,
+      n.expanded,
+      n.dir && n.expanded ? fileTreeSignatureOf(n.children) : '',
+    ]),
+  )
+}
+
+let fileTreeSignature = ''
+
+function applyFileTree(tree) {
+  fileExplorer.tree = tree
+  fileTreeSignature = fileTreeSignatureOf(tree)
+  saveWorkspaceState()
+}
+
 async function loadFileExplorer() {
   // 首次加载时恢复上次展开的目录，之后沿用当前树的展开状态
   const expanded = fileExplorer.tree.length ? collectExpanded(fileExplorer.tree) : new Set(pendingExpandedDirs)
   fileExplorer.loading = true
   try {
-    fileExplorer.tree = await fetchEntries('')
-    await restoreExpanded(fileExplorer.tree, expanded)
+    const tree = await fetchEntries('')
+    await restoreExpanded(tree, expanded)
+    applyFileTree(tree)
   } catch (e) {
     console.error('加载文件列表失败:', e)
+    fileTreeSignature = ''
     fileExplorer.tree = []
   } finally {
     fileExplorer.loading = false
     if (fileExplorer.tree.length) pendingExpandedDirs.clear()
     saveWorkspaceState()
+  }
+}
+
+// 资源管理器静默刷新：服务端目录监视推送 file_changed（AI / 外部编辑器 / 其他进程改动都能覆盖），
+// 只重取根目录与已展开目录；结构没变就不替换，避免无谓重渲染、丢失滚动位置。
+let fileTreeRefreshing = false
+let fileTreePending = false
+
+async function refreshFileExplorerSilently() {
+  if (fileTreeRefreshing || fileExplorer.loading) {
+    // 刷新过程中又来了变化：结束后再补一次，避免漏掉。
+    fileTreePending = true
+    return
+  }
+  fileTreeRefreshing = true
+  try {
+    const expanded = collectExpanded(fileExplorer.tree)
+    const tree = await fetchEntries('')
+    await restoreExpanded(tree, expanded)
+    if (fileTreeSignatureOf(tree) !== fileTreeSignature) {
+      applyFileTree(tree)
+      // 当前浏览的目录被删掉时回到根目录，避免后续拖拽 / 上传落到不存在的路径。
+      if (fileExplorer.path && !findTreeNode(tree, fileExplorer.path)) fileExplorer.path = ''
+    }
+  } catch (e) {
+    // 网络抖动 / 运行调试占用连接时忽略，下一次推送再刷新
+  } finally {
+    fileTreeRefreshing = false
+    if (fileTreePending) {
+      fileTreePending = false
+      refreshFileExplorerSilently()
+    }
   }
 }
 
@@ -1168,15 +1223,14 @@ const visibleFileEntries = computed(() => {
 async function toggleDir(node) {
   if (node.expanded) {
     node.expanded = false
+    fileTreeSignature = fileTreeSignatureOf(fileExplorer.tree)
     saveWorkspaceState()
     return
   }
   fileExplorer.path = node.path
   node.expanded = true
-  if (node.children) {
-    saveWorkspaceState()
-    return
-  }
+  // 展开时总是重读目录：外部进程 / AI 可能在收起期间新增或删除文件，
+  // 复用旧 children 会让资源管理器一直显示过期内容。
   node.loading = true
   try {
     node.children = await fetchEntries(node.path)
@@ -1185,6 +1239,7 @@ async function toggleDir(node) {
     node.children = []
   } finally {
     node.loading = false
+    fileTreeSignature = fileTreeSignatureOf(fileExplorer.tree)
     saveWorkspaceState()
   }
 }
@@ -3170,6 +3225,8 @@ let offMenuPush = null
 onMounted(async () => {
   offMenuPush = onPush((msg) => {
     if (msg.type === 'menu_update') loadPluginMenus()
+    // AI 工作台写盘 / 服务端目录监视推送：立即刷新资源管理器。
+    else if (msg.type === 'ai_file_changed' || msg.type === 'file_changed') refreshFileExplorerSilently()
   })
   await loadPluginMenus()
   // 恢复上次打开的文件标签（含数据库标签）

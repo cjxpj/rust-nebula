@@ -41,9 +41,10 @@ body_line       = comment | decorator_use | assignment | call | broadcast_call |
    构建期运行 `[装饰器]名称`，正文输出 true 保留、false 移除该词条。 *)
 decorator_use   = "@$" name [ " " param ] "$" ;
 
-(* `返回` 等流程关键字按普通行文本承载，由 compile 识别；
+(* `返回` / `结束执行` 等流程关键字按普通行文本承载，由 compile 识别；
    带文案一律写 `返回 文案`；也可接结构块头（`返回 变量:@{ … }` / `返回 @{ … }`），
-   块执行完把实例作为返回值带出。 *)
+   块执行完把实例作为返回值带出。`结束执行 语句` 登记 Go 风格 defer：
+   在当前函数 / 词条 / 函数框结束（正常返回或报错）时按 LIFO 执行。 *)
 
 (* blank_in_block：仅在某个 block 尚未闭合时合法；由布局层按块栈判定。 *)
 blank_in_block  = "" ;

@@ -47,6 +47,7 @@ pub mod console;
 pub mod count;
 pub mod debug;
 pub mod debug_vars;
+pub mod defer;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod filelock;
 pub mod funcs;

@@ -97,7 +97,7 @@ $引入 dto$
 
 // 存面板配置：保留 open / path / cors / doc_public / doc_path；带 password 时先二次验证再改口令。
 [函数]存面板配置 请求数据
-如果:$JSON判断 %请求数据%$!=true
+如果:!$JSON判断 %请求数据%$
     返回 @错误{
         error::存面板配置收到：%请求数据%
     }
@@ -185,7 +185,7 @@ $写审计配置 panel.password.reset 面板$
 // 取背景：面板明暗背景图，缺省为空结构。
 [函数]取背景
 原:$db_读 panel bg$
-如果:$JSON判断 %原%$!=true
+如果:!$JSON判断 %原%$
     {"light":{"type":"","data":""},"dark":{"type":"","data":""}}
     返回
 如果尾
@@ -208,7 +208,7 @@ $成功$
 // 取词库配置：编辑器标签的运行配置，存 data.db 键值 dic_debug/config。
 [函数]取词库配置
 原:$db_读 dic_debug config$
-如果:$JSON判断 %原%$!=true
+如果:!$JSON判断 %原%$
     {}
     返回
 如果尾

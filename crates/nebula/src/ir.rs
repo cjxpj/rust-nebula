@@ -1049,7 +1049,9 @@ fn format_open(line: &str) -> Option<FormatFrame> {
     if line == "#:>>>" {
         return Some(frame("valChain", true));
     }
-    if crate::syntax::async_func_header(line).is_some() {
+    if crate::syntax::async_func_header(line).is_some()
+        || crate::syntax::discard_async_func_header(line).is_some()
+    {
         return Some(frame("func", false));
     }
 

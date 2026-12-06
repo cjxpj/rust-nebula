@@ -18,6 +18,21 @@ thread_local! {
     static CURRENT_OWNER: std::cell::RefCell<Option<Arc<str>>> = const { std::cell::RefCell::new(None) };
     /// 正在执行的 `[变量]` 键：同名重入直接按未命中处理，避免无限递归。
     static ACTIVE_GETTERS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// 执行器运行子词库时的运行帧：`[变量]` 正文改用它（含注入变量）作父帧。
+    static GETTER_ROOT: std::cell::RefCell<Option<(Arc<BuildValue>, Arc<Val>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 进入执行器子词库作用域：本词库的 `[变量]` 正文以运行帧（含注入变量）为父帧，离开时恢复上一层。
+pub(crate) struct GetterRootGuard(Option<(Arc<BuildValue>, Arc<Val>)>);
+
+impl Drop for GetterRootGuard {
+    fn drop(&mut self) {
+        GETTER_ROOT.with(|c| *c.borrow_mut() = self.0.take());
+    }
+}
+
+pub(crate) fn enter_getter_root(dic: Arc<BuildValue>, root: Arc<Val>) -> GetterRootGuard {
+    GetterRootGuard(GETTER_ROOT.with(|c| c.replace(Some((dic, root)))))
 }
 
 /// 进入词库执行作用域时切换当前函数表 / 词库 / 根帧，离开时恢复上一层。
@@ -277,9 +292,17 @@ fn run_getter(
         frame.set("Class", Value::Class(ci.clone()));
         frame.set_self_class(Some(ci.clone()));
     }
-    let parent = match entry.owner.as_deref() {
-        Some(owner) => Some(crate::runner::lib_module(owner)),
-        None => CURRENT_ROOT.with(|c| c.borrow().clone()),
+    let parent = match GETTER_ROOT.with(|c| {
+        c.borrow().as_ref().and_then(|(d, root)| {
+            // 只对执行器正在运行的那份子词库生效，嵌套执行别的词库仍按各自作用域取。
+            Arc::ptr_eq(d, &dic).then(|| root.clone())
+        })
+    }) {
+        Some(root) => Some(root),
+        None => match entry.owner.as_deref() {
+            Some(owner) => Some(crate::runner::lib_module(owner)),
+            None => CURRENT_ROOT.with(|c| c.borrow().clone()),
+        },
     };
     if let Some(p) = parent {
         frame.set_parent(Some(p));

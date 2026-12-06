@@ -145,6 +145,24 @@ fn if_condition_spaces_inside_dollar_are_ignored() {
     }
 }
 
+/// `in` 运算符必须带空格；这两处空格是语法的一部分，不该按「条件含空格」告警。
+#[test]
+fn in_operator_spaces_are_not_warned() {
+    for line in ["如果:%键% in %体%", "如果:[%键% in %体%]"] {
+        let w = warnings(&["[f]main", line, "    命中", "如果尾", ""]);
+        assert!(
+            !w.iter().any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+            "`{line}` 的 in 空格不应告警：{:?}",
+            w
+        );
+        assert!(
+            !w.iter().any(|w| w.code == nebula::diagnostic::code::BRACKET_SPACE),
+            "`{line}` 的 in 空格不应报方括号空格：{:?}",
+            w
+        );
+    }
+}
+
 #[test]
 fn if_condition_spaces_skip_text_blocks() {
     let w = warnings(&["[f]main", "a:\"\"\"", "如果:1 2", "\"\"\"", ""]);

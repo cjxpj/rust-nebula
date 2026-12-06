@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use serde_json::Value as Json;
 
-use super::{err, reg};
+use super::{err, reg, reg_void};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::inputs::DicInputs;
 #[cfg(not(target_arch = "wasm32"))]
@@ -784,7 +784,7 @@ pub fn register() {
         }
     });
 
-    reg("写", 3, false, |d| {
+    reg_void("写", 3, false, |d| {
         let path = input_path(d, &d.inputs.string(1));
         if path.is_empty() {
             return Ok(Value::Str(String::new()));
@@ -822,7 +822,7 @@ pub fn register() {
         Ok(Value::Str(default))
     });
 
-    reg("写文件", 2, false, |d| {
+    reg_void("写文件", 2, false, |d| {
         let path = input_path(d, &d.inputs.string(1));
         match d.inputs.get(2) {
             Some(Value::Bytes(b)) => write_bytes_to_file(&path, b),
@@ -833,7 +833,7 @@ pub fn register() {
     });
 
     // 追加写文件：把第二参数按 UTF-8 追加到文件末尾，自动创建父目录。
-    reg("追加写文件", 2, false, |d| {
+    reg_void("追加写文件", 2, false, |d| {
         let path = input_path(d, &d.inputs.string(1));
         if path.trim().is_empty() {
             return Err(err("追加写文件：路径不能为空"));
@@ -960,7 +960,7 @@ pub fn register() {
         Ok(Value::Bool(fs::metadata(arg_path(d, 1)).is_ok()))
     });
 
-    reg("设置工作目录", 1, false, |d| {
+    reg_void("设置工作目录", 1, false, |d| {
         let dir = crate::util::expand_env_path(&d.inputs.string(1));
         if dir.is_empty() {
             return Ok(Value::Str(String::new()));
@@ -981,18 +981,18 @@ pub fn register() {
     });
 
     // 创建文件夹：连同父目录一起建；已存在视为成功（幂等）。
-    reg("创建文件夹", 1, false, |d| {
+    reg_void("创建文件夹", 1, false, |d| {
         let p = arg_path(d, 1);
         fs::create_dir_all(&p).map_err(|e| err(format!("创建文件夹失败：{}", e)))?;
         Ok(Value::Str(String::new()))
     });
 
-    reg("删除文件", 1, false, |d| {
+    reg_void("删除文件", 1, false, |d| {
         let _ = fs::remove_file(arg_path(d, 1));
         Ok(Value::Str(String::new()))
     });
 
-    reg("删除文件夹", 1, false, |d| {
+    reg_void("删除文件夹", 1, false, |d| {
         let _ = fs::remove_dir_all(arg_path(d, 1));
         Ok(Value::Str(String::new()))
     });
@@ -1059,7 +1059,7 @@ pub fn register() {
 
     // B64写文件：把 base64 文本解码成字节后写入（第三参为真时追加）。
     // 上传场景拿到的都是 base64 文本，用它可以绕开「字节值在实参里会退化成文本」的限制。
-    reg("B64写文件", 3, false, |d| {
+    reg_void("B64写文件", 3, false, |d| {
         let path = input_path(d, &d.inputs.string(1));
         if path.trim().is_empty() {
             return Err(err("B64写文件：路径不能为空"));
@@ -1078,7 +1078,7 @@ pub fn register() {
     });
 
     // 追加文件：把第二个文件的字节追加到第一个文件末尾（分块上传合并用）。
-    reg("追加文件", 2, false, |d| {
+    reg_void("追加文件", 2, false, |d| {
         let dst = arg_path(d, 1);
         let src = arg_path(d, 2);
         let data = fs::read(&src).map_err(|e| err(format!("追加文件：读取源文件失败：{}", e)))?;
@@ -1279,7 +1279,7 @@ pub fn register() {
     });
 
     // 追加字节/文本到文件末尾（不存在则创建）。用于「运行器 + 编译产物」拼装。
-    reg("追加字节", 2, false, |d| {
+    reg_void("追加字节", 2, false, |d| {
         let path = input_path(d, &d.inputs.string(1));
         let data: Vec<u8> = match d.inputs.get(2) {
             Some(Value::Bytes(b)) => b.to_vec(),

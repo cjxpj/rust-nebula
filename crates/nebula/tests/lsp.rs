@@ -141,6 +141,19 @@ fn did_change_clears_previous_diagnostics() {
 }
 
 #[test]
+fn did_open_publishes_lint_rule_warnings() {
+    let mut server = nebula::lsp::Server::new();
+    let note = open(&mut server, "\n[f]main\ntry=错:\n    $计算 1 + 1$\n结束\n");
+    let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
+    let item = diagnostics
+        .iter()
+        .find(|d| d["code"] == json!("T3-010"))
+        .unwrap_or_else(|| panic!("应推送 T3-010：{diagnostics:?}"));
+    assert_eq!(item["severity"], 2);
+    assert_eq!(item["range"]["start"]["line"], 2);
+}
+
+#[test]
 fn completion_offers_builtin_and_local_functions() {
     let mut server = nebula::lsp::Server::new();
     let text = "\n[函数]辅助 甲\n%甲%\n\n[f]main\n$计\n$辅\n";

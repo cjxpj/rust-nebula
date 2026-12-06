@@ -63,6 +63,23 @@ fn explicit_match_branch_nested_if() {
     assert_eq!(run_src(src), "内尾部");
 }
 
+/// 匹配分支体里嵌套 `如果/否则/如果尾`：`否则` 属于嵌套 if，不是匹配兜底；
+/// 嵌套 if 之后的语句仍留在当前分支，不能被切进默认分支。
+#[test]
+fn match_branch_nested_if_else_keeps_following_statements() {
+    // 命中分支、嵌套 if 为真：走真分支，if 之后的 `尾` 仍执行，匹配兜底不执行。
+    let src = "[f]main\nx:1\ny:0\n匹配:%x%\n    如果是:1\n        如果:%y%==0\n            内\n        否则\n            错\n        如果尾\n        尾\n    否则\n        外\n结束\n";
+    assert_eq!(run_src(src), "内尾");
+
+    // 嵌套 if 为假：走嵌套 else，if 之后的 `尾` 仍执行。
+    let src = "[f]main\nx:1\ny:1\n匹配:%x%\n    如果是:1\n        如果:%y%==0\n            内\n        否则\n            否\n        如果尾\n        尾\n    否则\n        外\n结束\n";
+    assert_eq!(run_src(src), "否尾");
+
+    // 匹配未命中：兜底分支照常执行，嵌套 if 不参与。
+    let src = "[f]main\nx:2\ny:0\n匹配:%x%\n    如果是:1\n        如果:%y%==0\n            内\n        否则\n            否\n        如果尾\n        尾\n    否则\n        外\n结束\n";
+    assert_eq!(run_src(src), "外");
+}
+
 /// 变量名恰好是 `匹配` 时，`匹配:值` 是普通赋值；后面的 `如果:` 仍用 `如果尾` 闭合。
 #[test]
 fn match_named_variable_assignment_is_not_match_block() {

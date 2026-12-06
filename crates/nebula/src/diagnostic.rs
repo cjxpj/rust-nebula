@@ -85,6 +85,16 @@ pub mod code {
     pub const TRIGGER_ANCHOR: &str = "NEB0100";
     /// 库的 `适配版本` 与当前引擎适配号不一致：库落后要更新库，库超前要更新引擎。
     pub const LIB_ADAPTER_MISMATCH: &str = "NEB0101";
+    /// 条件里的 `!=true` 可写成单目 `!`：函数结果本身就是布尔。
+    pub const NEGATED_TRUE_COMPARE: &str = "NEB0102";
+    /// `$JSON解析 %源% 固定键$` 的结果只读取一次：读取处可直接写 `%源.键%`。
+    pub const JSON_READ_SHORTCUT: &str = "NEB0103";
+    /// 赋值右侧是函数参数、左值只是别名：后面读取处可直接用参数。
+    pub const REDUNDANT_ALIAS_ASSIGN: &str = "NEB0104";
+    /// 变量只声明为空、之后从未赋值，却被读取：不承载任何值，直接空输出即可。
+    pub const EMPTY_VAR: &str = "NEB0105";
+    /// 默认值赋值后紧跟同变量「非空覆盖」块：可合并成 `[...]` 里的 elvis。
+    pub const DEFAULT_IF_TERNARY: &str = "NEB0106";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -155,6 +165,11 @@ pub mod code {
         COND_BRACKET_GROUP,
         TRIGGER_ANCHOR,
         LIB_ADAPTER_MISMATCH,
+        NEGATED_TRUE_COMPARE,
+        JSON_READ_SHORTCUT,
+        REDUNDANT_ALIAS_ASSIGN,
+        EMPTY_VAR,
+        DEFAULT_IF_TERNARY,
     ];
 }
 
@@ -297,7 +312,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::UNREACHABLE_PATTERN, severity: Severity::Warning, title: "模式分支不可达", hint: "删除重复模式；通配 _ / 绑定 / 否则 之后不要再写分支。" },
     CodeInfo { code: code::LOOP_RANGE_REVERSED, severity: Severity::Error, title: "范围循环不会执行", hint: "循环:i=起始~终止 含起点、不含终点；起点大于等于终点时循环体一次都不执行，需要倒序请改写起点/终点或用 条件循环:。" },
     CodeInfo { code: code::CALC_SHORTCUT, severity: Severity::Warning, title: "可用复合赋值", hint: "自增 / 自减 / 追加直接写 `变量+:值`、`变量-:值`、`变量*:值`、`变量/:值`；`$JSON追加` 同样可写 `变量+:值`；值是完整 JSON 对象时写成 `变量+:@{}` 块更易读。" },
-    CodeInfo { code: code::IF_CONDITION_SPACE, severity: Severity::Warning, title: "如果条件包含空格", hint: "`如果:` / `否则如果:` 的条件里不要写空格：空格会参与文本判断，可能把条件拆成多段；`$...$` 内的空格不受影响。请写成 `如果:%a%==1`。" },
+    CodeInfo { code: code::IF_CONDITION_SPACE, severity: Severity::Warning, title: "如果条件包含空格", hint: "`如果:` / `否则如果:` 的条件里不要写空格：空格会参与文本判断，可能把条件拆成多段；`$...$` 内的空格与 `in` 运算符两侧的空格不受影响。请写成 `如果:%a%==1`。" },
     CodeInfo { code: code::BRACKET_SPACE, severity: Severity::Warning, title: "方括号表达式包含空格", hint: "`[...]` 作为表达式时不要写空格：写成 `[1000*%秒%]`，不要写 `[1000 * %秒%]`；字符串与原始字面量内的空格不受影响。" },
     CodeInfo { code: code::LOOP_COUNT_ZERO, severity: Severity::Warning, title: "循环次数为 0", hint: "次数默认就是 0，循环体不会执行；请填写实际次数，需要无限循环请改用 `条件循环:`。" },
     CodeInfo { code: code::TYPE_MISMATCH, severity: Severity::Warning, title: "类型不匹配", hint: "实参无法转换成参数声明的类型；检查调用处的值，或用 任意 放宽标注。" },
@@ -327,10 +342,15 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::BARE_BRACKET_ASSIGN, severity: Severity::Warning, title: "方括号里只有一个变量", hint: "`变量:[%原变量%]` 的方括号不是算术表达式：文本行里 `[...]` 不求值、原样保留方括号，赋值路径却会算一遍，同一写法两种结果。去掉方括号写 `变量:%原变量%`；确实要算就把运算写全（`[%原变量%+0]`）。这个中间变量若只当循环上界，直接写 `循环:i=%原变量%`，整行都可删。" },
     CodeInfo { code: code::LOOP_ZERO_START, severity: Severity::Warning, title: "循环起点 0 可省略", hint: "范围写法 `循环:i=0~N` 与次数写法 `循环:i=N` 完全等价（都从 0 开始跑 N 次），起点是 0 时直接写次数即可；起点不为 0（如 `2~%上%`）才需要范围写法。" },
     CodeInfo { code: code::STRUCT_BLOCK_BEFORE_RETURN, severity: Severity::Warning, title: "结构块可并入返回", hint: "匿名结构块（`@{ … }` / `@名{ … }`）紧跟无值 `返回`：块在闭合处先输出实例、`返回` 再把输出当返回值带出，两步可合成 `返回 @{ … }`——闭合处直接返回实例，少一行也不依赖「输出即返回值」这条隐式规则。函数正文末尾那条 `返回` 归 NEB0090 管（建议删掉），带变量名的块（`出:@{ … }`）闭合时不输出实例、两种写法不等价，都不报。" },
-    CodeInfo { code: code::REDUNDANT_TRUE_COMPARE, severity: Severity::Warning, title: "`==true` 可省略", hint: "条件以 `$函数$` / 比较式收尾时结果本来就是 `true` / `false`，`如果:X` 与 `如果:X==true` 完全等价，去掉 `==true` 即可。`%变量%==true` 不报：裸条件 `如果:%变量%` 只把 `true` / `1` 当真（`abc`、`2` 之类都是假），和 `==true` 的字符串比较不是一回事，去掉会改语义。`!=true` 也不报（没有对应的单目写法）。" },
+    CodeInfo { code: code::REDUNDANT_TRUE_COMPARE, severity: Severity::Warning, title: "`==true` 可省略", hint: "条件以 `$函数$` / 比较式收尾时结果本来就是 `true` / `false`，`如果:X` 与 `如果:X==true` 完全等价，去掉 `==true` 即可。`%变量%==true` 不报：裸条件 `如果:%变量%` 只把 `true` / `1` 当真（`abc`、`2` 之类都是假），和 `==true` 的字符串比较不是一回事，去掉会改语义。`!=true` 归 NEB0102（可改写成 `!` 前缀）。" },
     CodeInfo { code: code::COND_BRACKET_GROUP, severity: Severity::Warning, title: "条件不必用方括号", hint: "条件本身就是逻辑表达式，不需要再用 `[]` 分组：引擎会先剥掉最外层这对括号，所以 `如果:[%a%==1]` 与 `如果:%a%==1` 完全等价，直接去掉方括号即可；`否则如果:` / `条件循环:` 同理。括号里写三目（`?` / `:`）、按位 `&` / `|`、或逻辑 `&&` / `||` / `!` 时不报：那一路交给算术表达式求值器，真值与按位规则和条件解析不完全等价，去掉括号可能改语义。" },
     CodeInfo { code: code::TRIGGER_ANCHOR, severity: Severity::Warning, title: "触发词不必写 `^` / `$`", hint: "触发词匹配的是整条消息：正则分支由引擎自己包成 `^…$`，纯文本触发词直接全等比较。所以 `^开猜$` 与 `开猜` 命中范围完全相同，手写的锚点是冗余的；触发词里带 `|` 交替时还会被拆成各自贴边的分支（`^甲|乙$` 变成前缀 / 后缀都能命中），去掉锚点即可。" },
     CodeInfo { code: code::LIB_ADAPTER_MISMATCH, severity: Severity::Warning, title: "库适配版本与引擎不一致", hint: "库根 nebula.ini 的 `适配版本 = N` 声明它按哪一代引擎能力编写，当前引擎适配号见 `%适配版本%`。N 小于引擎适配号说明库没跟上引擎更新，请更新库；N 大于引擎适配号说明库要求更新的引擎，请升级引擎。只在破坏性变更时递增适配号，与产品版本号无关。" },
+    CodeInfo { code: code::NEGATED_TRUE_COMPARE, severity: Severity::Warning, title: "`!=true` 可写成 `!`", hint: "条件以 `$函数$` 收尾时结果本来就是 `true` / `false`：`如果:$检查$!=true` 与 `如果:!$检查$` 完全等价，改写成单目 `!` 前缀即可。`%变量%!=true` 不报：裸 `!%变量%` 只把 `true` / `1` 当真（`1` 取反是假），和 `!=true` 的字符串比较不是一回事，改写会改语义；比字面量、尾部不是 `$…$` 的写法也不报。" },
+    CodeInfo { code: code::JSON_READ_SHORTCUT, severity: Severity::Warning, title: "可用点路径取值", hint: "右值是单个 `$JSON解析 %源% 固定键$`、结果变量在词条里只被读取一次时，读取处可直接写 `%源.键%`，删掉这行赋值。键来自 `%变量%`、键含非标识符字符、结果被读取多次、结果变量还有复合赋值 / 字段写入、或源变量之后被重新赋值时不提示：内联后取值时机变了。`%源.键%` 返回文本视图（Map / List 会转成文本），需要保留真实结构继续传参时保留 `$JSON解析$`。相邻多行 `$JSON解析 %同一源% …$` 视为成批取字段，整组不提示。" },
+    CodeInfo { code: code::REDUNDANT_ALIAS_ASSIGN, severity: Severity::Warning, title: "赋值只是复制参数", hint: "赋值右侧是单个函数参数、左值在本词条里只被读取、且参数与左值之后都没有再赋值时，这行只是给参数起个别名：把后面读取 `%左值%` 的地方直接换成 `%参数%`，删掉赋值即可。参数被重新赋值、左值还有复合赋值 / 字段写入 / `$JSON设置$` 之类的修改、或左值只在下一行裸输出（交给 NEB0092）时不提示。" },
+    CodeInfo { code: code::EMPTY_VAR, severity: Severity::Warning, title: "无用变量", hint: "`变量:` 只是把它赋成空文本，本词条里之后再没赋过值，后面却整行输出 `%变量%`（或 `返回 %变量%`）：看到的永远只是空。删掉这个变量，失败 / 无内容的分支直接写 `返回`，函数末尾直接结束即可。`%变量%` 当空实参（`$临时读 键 %变量%$`）属于另一件事，不报；变量在别处赋过非空值也不报。" },
+    CodeInfo { code: code::DEFAULT_IF_TERNARY, severity: Severity::Warning, title: "默认值可改用三目", hint: "`变量:0` 后紧跟 `如果:%源%!=` / `变量:%源%` / `如果尾` 时，源为空取默认、非空取源值，正好是 `[...]` 里的 elvis：合并成 `变量:[%源%?:0]`，四行变一行，空文本 / 缺失回退、其余原样取值（按文本）。只建议默认值写成标准 `0` 的兜底：源值文本 `\"0\"` 会被 elvis 当假而回退到 0，和原来「保留 0」输出一致；默认值为空文本 / 其它文本时两者可能不同，不提示。`0.0` / `00` / `0+1-1` / `\"0\"` 这些赋值原文可能被展示，也不当标准 0；源值是对象 / 列表（Map / List）时 `[...]` 会转成文本、不做结构复制，保持原写法。" },
 ];
 
 /// 按诊断码查静态元信息。

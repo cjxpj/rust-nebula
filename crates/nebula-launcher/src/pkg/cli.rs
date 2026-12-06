@@ -60,6 +60,8 @@ pub fn run(args: Vec<String>) -> i32 {
             let _ = std::fs::write(path, std::process::id().to_string());
         }
     }
+    // 进程刚拉起时先写一个阶段，面板不用等到第一次联网才有状态可显示。
+    crate::pkg::install::write_stage("正在启动");
     let code = dispatch(args);
     if let Ok(path) = std::env::var("NEBULA_INSTALL_PROGRESS_FILE") {
         let path = path.trim();
@@ -69,7 +71,6 @@ pub fn run(args: Vec<String>) -> i32 {
     }
     code
 }
-
 /// 实际分发 np 子命令。
 fn dispatch(args: Vec<String>) -> i32 {
     if args.is_empty() {

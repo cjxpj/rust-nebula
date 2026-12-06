@@ -1809,6 +1809,8 @@ struct WsWriterInner {
 struct WsSenderSlot {
     tx: Weak<std::sync::mpsc::SyncSender<WsOut>>,
     inner: Weak<WsWriterInner>,
+    /// 建立连接时的请求路径：`broadcast_ws_text` 按前缀筛选，避免把面板帧发给别的 WS 路由。
+    scope: String,
 }
 
 static WS_SENDERS: OnceLock<Mutex<Vec<WsSenderSlot>>> = OnceLock::new();
@@ -1817,13 +1819,44 @@ fn ws_senders() -> &'static Mutex<Vec<WsSenderSlot>> {
     WS_SENDERS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-fn register_ws_sender(tx: &Arc<std::sync::mpsc::SyncSender<WsOut>>, inner: &Arc<WsWriterInner>) {
+fn register_ws_sender(
+    tx: &Arc<std::sync::mpsc::SyncSender<WsOut>>,
+    inner: &Arc<WsWriterInner>,
+    scope: &str,
+) {
     let mut list = ws_senders().lock().unwrap();
     list.retain(|slot| slot.tx.strong_count() > 0);
     list.push(WsSenderSlot {
         tx: Arc::downgrade(tx),
         inner: Arc::downgrade(inner),
+        scope: scope.to_string(),
     });
+}
+
+/// 向请求路径匹配前缀的所有活动 WebSocket 连接广播一条文本帧（词库用 `$WS广播$` 调用）。
+/// 返回成功入队的连接数；已关闭 / 队列满的连接直接跳过，不影响其它连接。
+pub fn broadcast_ws_text(scope_prefix: &str, text: &str) -> usize {
+    let targets: Vec<WsWriter> = {
+        let mut list = ws_senders().lock().unwrap();
+        list.retain(|slot| slot.tx.strong_count() > 0);
+        list.iter()
+            .filter_map(|slot| {
+                if !slot.scope.starts_with(scope_prefix) {
+                    return None;
+                }
+                let inner = slot.inner.upgrade()?;
+                if inner.closed.load(Ordering::SeqCst) {
+                    return None;
+                }
+                let tx = slot.tx.upgrade()?;
+                Some(WsWriter { tx, inner })
+            })
+            .collect()
+    };
+    targets
+        .iter()
+        .filter(|w| w.send_text(text).is_ok())
+        .count()
 }
 
 /// 关机时关闭所有活动 WebSocket：标记关闭、入队关闭帧；队列满则直接断开。
@@ -1877,6 +1910,7 @@ impl WsWriter {
         max_frame: usize,
         max_pending: usize,
         deflate: bool,
+        scope: &str,
     ) -> std::io::Result<WsWriter> {
         let write_stream = stream.try_clone()?;
         let _ = write_stream.set_write_timeout(Some(Duration::from_secs(10)));
@@ -1891,6 +1925,7 @@ impl WsWriter {
             max_frame,
             max_pending,
             deflate,
+            scope,
         )
     }
 
@@ -1902,6 +1937,7 @@ impl WsWriter {
         max_frame: usize,
         max_pending: usize,
         deflate: bool,
+        scope: &str,
     ) -> std::io::Result<WsWriter> {
         let (tx, rx) = std::sync::mpsc::sync_channel(256);
         let tx = Arc::new(tx);
@@ -1918,7 +1954,7 @@ impl WsWriter {
         thread::Builder::new()
             .name("nebula-ws-writer".to_string())
             .spawn(move || ws_writer_loop(writer, rx, writer_inner))?;
-        register_ws_sender(&tx, &inner);
+        register_ws_sender(&tx, &inner, scope);
         Ok(WsWriter { tx, inner })
     }
 
@@ -2809,6 +2845,7 @@ fn handle_conn(
                         limits.ws_max_message,
                         limits.ws_max_queue,
                         plan.deflate,
+                        &path,
                     )
                     .map_err(|_| ())
                 })
@@ -3058,6 +3095,7 @@ fn handle_tls_conn(
                 limits.ws_max_message,
                 limits.ws_max_queue,
                 plan.deflate,
+                &path,
             ) {
                 Ok(w) => w,
                 Err(_) => return Ok(()),
@@ -3964,7 +4002,7 @@ mod target_tests {
         let addr = listener.local_addr().unwrap();
         let client = thread::spawn(move || TcpStream::connect(addr).unwrap());
         let (server, _) = listener.accept().unwrap();
-        let writer = WsWriter::with_limits(server, 1024, 64 * 1024, false).unwrap();
+        let writer = WsWriter::with_limits(server, 1024, 64 * 1024, false, "/test").unwrap();
         let weak = Arc::downgrade(&writer.inner);
         writer.finish();
         drop(writer);

@@ -61,6 +61,24 @@ pub const METHODS: &[TypeMethod] = &[
         call: map_keys,
     },
     TypeMethod {
+        kind: "对象",
+        name: "解析",
+        args: 2,
+        call: json_resolve,
+    },
+    TypeMethod {
+        kind: "列表",
+        name: "解析",
+        args: 2,
+        call: json_resolve,
+    },
+    TypeMethod {
+        kind: "文本",
+        name: "解析",
+        args: 2,
+        call: json_resolve,
+    },
+    TypeMethod {
         kind: "文本",
         name: "转PNG",
         args: 2,
@@ -201,6 +219,45 @@ fn map_keys(v: &Value, _args: &[Value]) -> Result<Value> {
         ))),
         _ => Err(err("对象.键列表 的接收者不是对象")),
     }
+}
+
+/// `$对象.解析 键路径 [默认值]$`：按 `.` 拆路径逐级取值；缺键返回默认值（无默认值返回空串）。
+///
+/// 接收者可以是对象 / 列表，也可以是 JSON 文本（按 `JSON解析` 规则先解析）；
+/// 默认值能解析成 JSON 时按结构返回（`0` → 整数、`true` → 布尔），否则按文本返回。
+fn json_resolve(v: &Value, args: &[Value]) -> Result<Value> {
+    let Some(key) = args.first() else {
+        return Err(err("解析 缺少键路径"));
+    };
+    let path = crate::util::any_to_string(key);
+    let default = |args: &[Value]| match args.get(1) {
+        Some(Value::Str(s)) => match serde_json::from_str::<serde_json::Value>(s) {
+            Ok(j) => crate::util::json_to_value(&j),
+            Err(_) => Value::Str(s.clone()),
+        },
+        Some(v) => v.clone(),
+        None => Value::Str(String::new()),
+    };
+    let mut cur = match v {
+        Value::Map(_) | Value::List(_) => v.clone(),
+        Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s) {
+            Ok(j) => crate::util::json_to_value(&j),
+            Err(_) => return Err(err("解析 的接收者不是对象、列表或 JSON 文本")),
+        },
+        _ => return Err(err("解析 的接收者不是对象、列表或 JSON 文本")),
+    };
+    for part in path.split('.') {
+        let next = match &cur {
+            Value::Map(m) => m.get(part).cloned(),
+            Value::List(l) => part.parse::<usize>().ok().and_then(|i| l.get(i)).cloned(),
+            _ => None,
+        };
+        match next {
+            Some(v) => cur = v,
+            None => return Ok(default(args)),
+        }
+    }
+    Ok(cur)
 }
 
 /// `$图片.转格式 [高] [宽]$`：高在前、宽在后，省略或 0 保持原尺寸。

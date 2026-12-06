@@ -4,7 +4,10 @@ use std::sync::atomic::{AtomicI8, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::error::{EngineError, Result};
-use crate::interp::{dic_run_entry, dic_run_instrs, dic_run_instrs_meta, run_for, run_for_indexed};
+use crate::interp::{
+    dic_run_entry, dic_run_instrs_boundary, dic_run_instrs_meta_boundary, run_for,
+    run_for_indexed,
+};
 use crate::model::{BuildValue, ExecCtx, SysState, HEADER_TRIGGER, INIT_TRIGGER, MAIN_TRIGGER};
 use crate::parser::build_dic;
 use crate::util::split_lines;
@@ -1229,7 +1232,7 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
         Some(e) => {
             let _dbg_src = crate::debug::enter_source(&e.source_path);
             let _source = enter_source_path(&e.source_path);
-            dic_run_instrs(&ctx, &e.compiled_instrs(data.fold_env()))
+            dic_run_instrs_boundary(&ctx, &e.compiled_instrs(data.fold_env()))
         }
         None => String::new(),
     };
@@ -1568,7 +1571,7 @@ fn call_entry_with_values_p(
     data.apply_resources(&ctx.val.scope);
     let _dbg_src = crate::debug::enter_source(&entry.source_path);
     let _source = enter_source_path(&entry.source_path);
-    dic_run_instrs_meta(&ctx, &instrs.instrs, instrs.skip_line)
+    dic_run_instrs_meta_boundary(&ctx, &instrs.instrs, instrs.skip_line)
 }
 
 /// 按函数名与实参个数查找词条（[call_func] 专用）。

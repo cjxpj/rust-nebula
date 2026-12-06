@@ -13,29 +13,25 @@ $引入 dto$
 如果尾
 小:$小写字母 %原%$
 是:false
-如果:%小%==true
+匹配:%小%
+如果是:true
     是:true
-如果尾
-如果:%小%==1
+如果是:1
     是:true
-如果尾
-如果:%小%==yes
+如果是:yes
     是:true
-如果尾
-如果:%小%==on
+如果是:on
     是:true
-如果尾
+结束
 %是%
 
 [函数]QQ节列表
-try=错:
-    列:$配置节 %配置目录%/QQ.yaml QQ$
-结束
-如果:%错%!=
+列:$!配置节 %配置目录%/QQ.yaml QQ$
+如果:%报错%!=
     []
     返回
 如果尾
-如果:$JSON判断 %列%$!=true
+如果:!$JSON判断 %列%$
     []
     返回
 如果尾
@@ -67,12 +63,10 @@ WS:$布尔值 %原% false$
 名:
 图:
 如果:$JSON判断 %状%$
-    在:$JSON解析 %状% online$
-    运:$JSON解析 %状% running$
-    如果:%在%==true
+    如果:%状.online%==true
         连:true
     如果尾
-    如果:%运%==true
+    如果:%状.running%==true
         连:true
     如果尾
     名:$JSON解析 %状% nickname$
@@ -98,7 +92,7 @@ WS:$布尔值 %原% false$
     节:QQ
 如果尾
 配:$JSON解析 %请求数据% config$
-如果:$JSON判断 %配%$!=true
+如果:!$JSON判断 %配%$
     配:{}
 如果尾
 原:$JSON解析 %配% open$
@@ -114,9 +108,6 @@ WS:$布尔值 %原% false$
 词:$JSON解析 %配% dic$
 路:$JSON解析 %配% path$
 号:$JSON解析 %配% appid$
-密:$JSON解析 %配% secret$
-注:$JSON解析 %配% remark$
-器:$JSON解析 %配% robot$
 码:$JSON解析 %配% ws_intents$
 如果:%码%==
     码:0
@@ -125,14 +116,14 @@ $写配置 %配置目录%/QQ.yaml %节%.启用 %开%$
 $写配置 %配置目录%/QQ.yaml %节%.词库 %词%$
 $写配置 %配置目录%/QQ.yaml %节%.访问路径 %路%$
 $写配置 %配置目录%/QQ.yaml %节%.APPID %号%$
-$写配置 %配置目录%/QQ.yaml %节%.密钥 %密%$
+$写配置 %配置目录%/QQ.yaml %节%.密钥 %配.secret%$
 $写配置 %配置目录%/QQ.yaml %节%.全量艾特兼容 %艾%$
 $写配置 %配置目录%/QQ.yaml %节%.过滤开头斜杠 %斜%$
 $写配置 %配置目录%/QQ.yaml %节%.调试打印 %调%$
 $写配置 %配置目录%/QQ.yaml %节%.WebSocket %WS%$
 $写配置 %配置目录%/QQ.yaml %节%.监听码 %码%$
-$写配置 %配置目录%/QQ.yaml %节%.备注 %注%$
-$写配置 %配置目录%/QQ.yaml %节%.Robot %器%$
+$写配置 %配置目录%/QQ.yaml %节%.备注 %配.remark%$
+$写配置 %配置目录%/QQ.yaml %节%.Robot %配.robot%$
 $写审计配置 panel.config.save %节%$
 重:@重载配置 %开% "%词%" "%路%"
 $重载机器人 qq %重%$

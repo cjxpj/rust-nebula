@@ -655,6 +655,74 @@ fn redundant_assign_output_requires_bare_single_use() {
     }
 }
 
+/// 别名在模块状态里已经定义（顶层或 `[f]初始化`）时，函数里赋值是在改模块状态，不能按纯别名提示 NEB0104。
+#[test]
+fn redundant_alias_assign_skips_module_state() {
+    for src in [
+        "\n线宽:1\n\n[函数]设置 宽度\n线宽:%宽度%\n结果:[%线宽%]\n\n[f]main\n$设置 3$\n",
+        "\n[f]初始化\n线宽:1\n\n[函数]设置 宽度\n线宽:%宽度%\n结果:[%线宽%]\n\n[f]main\n$设置 3$\n",
+    ] {
+        let d = build(src);
+        let hits: Vec<_> = d
+            .data
+            .warnings
+            .iter()
+            .filter(|w| w.code == "NEB0104")
+            .collect();
+        assert!(hits.is_empty(), "误报 NEB0104：{src:?} => {:?}", d.data.warnings);
+    }
+}
+
+/// `文:%路径%` 把函数参数复制成别名、后面只读 `%文%`：告警 NEB0104，改用参数后输出一致。
+#[test]
+fn redundant_alias_assign_warns() {
+    let src = "\n[函数]取 路径\n文:%路径%\n结果:[%文%]\n\n[f]main\n$取 甲$\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0104")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].level, "warning");
+    assert_eq!(hits[0].line, 3, "应指向赋值行：{:?}", hits[0]);
+    assert!(hits[0].text.contains("%路径%"), "{}", hits[0].text);
+
+    let inlined = "\n[函数]取 路径\n结果:[%路径%]\n\n[f]main\n$取 甲$\n";
+    assert_eq!(dic_run(&d, "main"), dic_run(&build(inlined), "main"));
+}
+
+/// 右值不是参数、参数被重新赋值、别名还要再改、下一行裸输出、别名未读取时都不报 NEB0104。
+#[test]
+fn redundant_alias_assign_skips_unsafe_cases() {
+    for src in [
+        // 右值不是词条参数
+        "\n[函数]取 路径\n临时:1\n文:%临时%\n结果:[%文%]\n\n[f]main\n$取 甲$\n",
+        // 参数后面被重新赋值
+        "\n[函数]取 路径\n文:%路径%\n路径:改\n结果:[%文%]\n\n[f]main\n$取 甲$\n",
+        // 别名后面还要继续修改
+        "\n[函数]取 路径\n文:%路径%\n%文%\n文:别的\n结果:[%文%]\n\n[f]main\n$取 甲$\n",
+        // 别名还有字段写入
+        "\n[函数]取 路径\n文:%路径%\n文.键:1\n结果:[%文%]\n\n[f]main\n$取 甲$\n",
+        // 下一行就是裸 `%文%` 输出：交给 NEB0092
+        "\n[函数]取 路径\n文:%路径%\n%文%\n\n[f]main\n$取 甲$\n",
+        // 别名赋值后从未读取
+        "\n[函数]取 路径\n文:%路径%\n结果:1\n\n[f]main\n$取 甲$\n",
+        // 别名在嵌套块里赋值，可能不执行
+        "\n[函数]取 路径\n如果:%路径%!=\n    文:%路径%\n如果尾\n结果:[%文%]\n\n[f]main\n$取 甲$\n",
+    ] {
+        let d = build(src);
+        let hits: Vec<_> = d
+            .data
+            .warnings
+            .iter()
+            .filter(|w| w.code == "NEB0104")
+            .collect();
+        assert!(hits.is_empty(), "误报 NEB0104：{src:?} => {hits:?}");
+    }
+}
+
 /// 结构块 `消:@{ … }` 紧接 `消.content::%容%`：块内直接子行展开后逐字等价，告警 NEB0094。
 #[test]
 fn member_after_struct_block_warns() {
@@ -905,7 +973,7 @@ fn redundant_true_compare_skips() {
     for src in [
         // 变量可能是文本 / 数字，真值判断与 ==true 不等价
         "\n[函数]检查 旗\n如果:%旗%==true\n    有\n如果尾\n无\n",
-        // `!=true` 没有对应的单目写法
+        // `!=true` 归 NEB0102
         "\n[函数]检查 旗\n如果:%旗%!=true\n    无\n如果尾\n有\n",
         // 已经省略
         "\n[函数]检查 路\n如果:$存在文件 %路%$\n    有\n如果尾\n无\n",
@@ -922,6 +990,68 @@ fn redundant_true_compare_skips() {
             .filter(|w| w.code == "NEB0098")
             .collect();
         assert!(hits.is_empty(), "误报 NEB0098：{src:?} => {hits:?}");
+    }
+}
+
+/// `如果:$函数$!=true`：等价写法是单目 `!`，告警 NEB0102。
+#[test]
+fn negated_true_compare_warns() {
+    let src = "\n[函数]检查 路\n如果:$存在文件 %路%$!=true\n    无\n如果尾\n有\n\n[f]main\n$检查 不存在.txt$\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0102")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 3, "应指向条件行：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("如果:!$存在文件 %路%$"),
+        "建议应给出单目 ! 的写法：{}",
+        hits[0].text
+    );
+
+    // 改成 `!` 前缀后输出应一致。
+    let simple = "\n[函数]检查 路\n如果:!$存在文件 %路%$\n    无\n如果尾\n有\n\n[f]main\n$检查 不存在.txt$\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(simple), "main"),
+        "`!=true` 与 `!` 前缀写法输出应一致"
+    );
+
+    // `否则如果:` / `条件循环:` 同样认。
+    let c = build("\n[函数]等 旗\n如果:%旗%==false\n    空转\n否则如果:$存在文件 无.txt$!=true\n    无\n如果尾\n有\n\n[f]main\n$等 true$\n");
+    let hits: Vec<_> = c
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0102")
+        .collect();
+    assert_eq!(hits.len(), 1, "否则如果 也要报：{:?}", hits);
+}
+
+/// `%变量%!=true`、比字面量、尾部不是 `$…$`、非 `!=` 的写法都不报 NEB0102。
+#[test]
+fn negated_true_compare_skips() {
+    for src in [
+        // 变量可能是文本 / 数字，`!` 的真值判断与 `!=true` 不等价
+        "\n[函数]检查 旗\n如果:%旗%!=true\n    无\n如果尾\n有\n",
+        // 比的是字面量
+        "\n[f]main\n如果:true!=true\n    无\n如果尾\n有\n",
+        // 尾部不是 `$…$`
+        "\n[f]main\n如果:%值%>3!=true\n    无\n如果尾\n有\n",
+        // 已经是单目 `!`
+        "\n[函数]检查 路\n如果:!$存在文件 %路%$\n    无\n如果尾\n有\n",
+    ] {
+        let d = build(src);
+        let hits: Vec<_> = d
+            .data
+            .warnings
+            .iter()
+            .filter(|w| w.code == "NEB0102")
+            .collect();
+        assert!(hits.is_empty(), "误报 NEB0102：{src:?} => {hits:?}");
     }
 }
 
@@ -1344,4 +1474,101 @@ fn redundant_assign_output_on_struct_ref_with_args() {
         dic_run(&build(with_return), "main"),
         dic_run(&build(direct), "main")
     );
+}
+
+/// 空变量：`空:` 之后没再赋值、又整行输出 `%空%`（NEB0105）；赋过非空值或当空实参时不报。
+#[test]
+fn empty_var_output_warns() {
+    // 失败分支只是把空值当输出：可以删掉变量直接 `返回`。
+    let src = "\n[函数]取 值\n空:\n如果:%值%==\n    %空%\n    返回\n如果尾\n%值%\n\n[f]main\n$取$\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0105")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报一次空变量：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 3, "应指向 `空:` 所在行：{:?}", hits[0]);
+    assert_eq!(dic_run(&d, "main"), "", "空输出本身不变");
+
+    // 同词条里赋过非空值：不是空占位。
+    let assigned = "\n[函数]取 值\n空:\n空:%值%\n%空%\n\n[f]main\n$取 甲$\n";
+    let d2 = build(assigned);
+    assert!(
+        !d2.data.warnings.iter().any(|w| w.code == "NEB0105"),
+        "{:?}",
+        d2.data.warnings
+    );
+
+    // `%空%` 当空实参（传给别的函数），不是整行输出：不报。
+    let arg = "\n[函数]接 甲 乙\n%甲%|%乙%\n\n[函数]取\n空:\n$接 %空% x$\n\n[f]main\n$取$\n";
+    let d3 = build(arg);
+    assert!(
+        !d3.data.warnings.iter().any(|w| w.code == "NEB0105"),
+        "{:?}",
+        d3.data.warnings
+    );
+}
+
+/// 默认值 + 同变量「非空覆盖」块：`x:0` / `如果:%源%!=` / `x:%源%` / `如果尾`（NEB0106）。
+#[test]
+fn default_then_if_override_warns_ternary() {
+    let src = "\n[函数]取 源\n百:0\n如果:%源%!=\n    百:%源%\n如果尾\n%百%\n\n[f]main\n$取 50$|$取$|\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0106")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 3, "应指向默认值所在行：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("百:[%源%?:0]"),
+        "应给出 elvis 改写：{}",
+        hits[0].text
+    );
+
+    // 与手写 elvis 输出一致：非空取源值，缺失回退 0。
+    let ternary = "\n[函数]取 源\n百:[%源%?:0]\n%百%\n\n[f]main\n$取 50$|$取$|\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(ternary), "main"),
+        "四行块与 elvis 写法应等价"
+    );
+}
+
+/// 默认值不是数值 0、条件不是非空判断、块里有额外语句时都不报 NEB0106。
+#[test]
+fn default_then_if_override_skips_unsafe() {
+    // 默认值是文本：源值 "0" 会走 elvis 回退，与原写法不同。
+    let text_default = "\n[函数]取 源\n百:无\n如果:%源%!=\n    百:%源%\n如果尾\n%百%\n\n[f]main\n$取 0$\n";
+    // 没加方括号的表达式不会被求值，存的是文本而不是 0。
+    let expr_default = "\n[函数]取 源\n百:0+1-1\n如果:%源%!=\n    百:%源%\n如果尾\n%百%\n\n[f]main\n$取 1$\n";
+    // `0.0` / `00` 也是原样文本，改成 elvis 后会统一成 `0`，展示层可能不同。
+    let decimal_default = "\n[函数]取 源\n百:0.0\n如果:%源%!=\n    百:%源%\n如果尾\n%百%\n\n[f]main\n$取 1$\n";
+    let padded_default = "\n[函数]取 源\n百:00\n如果:%源%!=\n    百:%源%\n如果尾\n%百%\n\n[f]main\n$取 1$\n";
+    // 带引号的 0 可能是原样文本，不能按数值 0 兜底。
+    let quoted_default = "\n[函数]取 源\n百:\"0\"\n如果:%源%!=\n    百:%源%\n如果尾\n%百%\n\n[f]main\n$取 1$\n";
+    // 条件不是 `!=` 空判断。
+    let other_cond = "\n[函数]取 源\n百:0\n如果:%源%==x\n    百:%源%\n如果尾\n%百%\n\n[f]main\n$取 x$\n";
+    // 块体还有别的语句。
+    let multi_stmt = "\n[函数]取 源\n百:0\n如果:%源%!=\n    百:%源%\n    %百%\n如果尾\n%百%\n\n[f]main\n$取 1$\n";
+    for (label, src) in [
+        ("文本默认值", text_default),
+        ("未求值表达式默认值", expr_default),
+        ("小数默认值", decimal_default),
+        ("补零默认值", padded_default),
+        ("带引号默认值", quoted_default),
+        ("其它条件", other_cond),
+        ("多语句块", multi_stmt),
+    ] {
+        let d = build(src);
+        assert!(
+            !d.data.warnings.iter().any(|w| w.code == "NEB0106"),
+            "误报 NEB0106（{label}）：{:?}",
+            d.data.warnings
+        );
+    }
 }

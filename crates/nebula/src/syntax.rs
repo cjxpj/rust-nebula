@@ -1143,6 +1143,16 @@ pub fn async_func_header(line: &str) -> Option<(String, String)> {
     Some((name.to_string(), params.to_string()))
 }
 
+/// 丢弃句柄的匿名任务块：`_#:[函数]` … `结束`；返回 `[函数]` 后面的参数文本。
+/// 任务创建后立即执行、不保留句柄，任务体不打印结果。
+pub fn discard_async_func_header(line: &str) -> Option<String> {
+    let rest = line.trim().strip_prefix("_#:")?.trim();
+    let params = rest
+        .strip_prefix("[函数]")
+        .or_else(|| rest.strip_prefix(FUNC_OPEN))?;
+    Some(params.trim().to_string())
+}
+
 /// 可控异步：`异步=变量:语句` / `异步=变量:函数名` 把任务对象存进变量，执行由对象方法触发。
 /// `=` 前只认类型关键字 `异步`；任务体直接写语句，不再带 `#:` 前缀。
 pub(crate) fn indent_async_assign(line: &str) -> Option<String> {
@@ -1387,7 +1397,10 @@ fn end_block_header(t: &str) -> Option<EndKind> {
     if t == "finally:" {
         return Some(EndKind::Finally);
     }
-    if indent_func_header(t).is_some() || async_func_header(t).is_some() {
+    if indent_func_header(t).is_some()
+        || async_func_header(t).is_some()
+        || discard_async_func_header(t).is_some()
+    {
         return Some(EndKind::Func);
     }
     if indent_json_header(t).is_some() {
@@ -2232,24 +2245,24 @@ fn normalize_indent_if_core(
         let tx_bad_rollback = tx_rollback_var(t).is_none()
             && (t == "回滚:" || (t.starts_with("回滚 ") && t.trim_end().ends_with(':')));
         let tx_branch = t == "提交:" || tx_rollback_var(t).is_some() || tx_bad_rollback;
-        let py_if = if in_match { None } else { python_if_header(t) };
-        let py_elif = if in_match {
-            None
-        } else {
-            python_elif_header(t)
-        };
-        let py_else = if in_match {
+        let py_if = python_if_header(t);
+        let py_elif = python_elif_header(t);
+        // 匹配体里的 `否则` 可能是匹配兜底分支，也可能是分支体内嵌套 `如果:` 的 else：
+        // 同缩进已经有打开的 `如果:` 时归 if，否则才按匹配兜底处理。
+        let open_if_here = stack.last().copied() == Some(indent);
+        let py_else = if in_match && !open_if_here {
             None
         } else {
             python_else_header(t)
         };
-        let is_branch = !in_match && (py_elif.is_some() || py_else.is_some());
-        let is_if = !in_match && (py_if.is_some() || is_bare_if(t));
+        let is_branch = py_elif.is_some() || py_else.is_some();
+        let is_if = py_if.is_some() || is_bare_if(t);
         let is_match = is_match_block_header(lines, i);
         let try_key = py_block.as_deref().and_then(indent_try_key);
         let loop_header = py_block.as_deref().and_then(indent_loop_header);
         let func_header = indent_func_header(t);
         let async_func = crate::syntax::async_func_header(t);
+        let discard_func = crate::syntax::discard_async_func_header(t);
         let json_header = indent_json_header(t);
 
         if let Some(&cur) = levels.last() {
@@ -2451,8 +2464,8 @@ fn normalize_indent_if_core(
             out.push(canonical.clone());
         } else if let Some(canonical) = &func_header {
             out.push(canonical.clone());
-        } else if async_func.is_some() {
-            // 保留 `异步=变量:[函数]` 原文，交给运行期按函数框任务处理。
+        } else if async_func.is_some() || discard_func.is_some() {
+            // 保留 `异步=变量:[函数]` / `_#:[函数]` 原文，交给运行期按函数框任务处理。
             out.push(t.to_string());
         } else if let Some(canonical) = &json_header {
             out.push(canonical.clone());
@@ -2477,7 +2490,7 @@ fn normalize_indent_if_core(
             } else {
                 frames.push((indent, closer));
             }
-        } else if func_header.is_some() || async_func.is_some() {
+        } else if func_header.is_some() || async_func.is_some() || discard_func.is_some() {
             frames.push((indent, FUNC_CLOSE));
         } else if json_header.is_some() {
             frames.push((indent, JSON_CLOSE));
@@ -2732,6 +2745,7 @@ fn indent_frame_kind(line: &str, in_match: bool, is_match_header: bool) -> Optio
     if is_loop_or_try
         || indent_func_header(line).is_some()
         || async_func_header(line).is_some()
+        || discard_async_func_header(line).is_some()
         || indent_json_header(line).is_some()
     {
         return Some(IndentFrameKind::Other);

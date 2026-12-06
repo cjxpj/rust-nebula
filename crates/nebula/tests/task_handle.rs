@@ -98,3 +98,42 @@ fn async_function_frame_block_runs_as_task() {
     assert!(out.contains("值=8"), "output was {out:?}");
     assert!(out.contains("状态2=成功"), "output was {out:?}");
 }
+
+#[test]
+fn discard_async_line_runs_immediately() {
+    // `_#:`：创建任务后立即执行、丢弃句柄；任务体照常运行，结果不回到调用方。
+    let src = "[f]main\n键:丢弃异步测试\n_#:$系统变量 %键% 已完成$\n值:\n循环:40\n    值=$系统变量 %键%$\n    如果:%值%==已完成\n        break\n    如果尾\n    $延迟 50$\n结束\n值%值%\n";
+    let out = run_src(src);
+    assert!(out.contains("值=已完成"), "output was {out:?}");
+}
+
+#[test]
+fn discard_async_block_runs_immediately() {
+    // `_#:[函数] … 结束`：块体任务立即执行、丢弃句柄，任务体不打印结果。
+    let src = "[f]main\n键:丢弃异步块测试\n_#:[函数]\n    $系统变量 %键% 已完成$\n结束\n值:\n循环:40\n    值=$系统变量 %键%$\n    如果:%值%==已完成\n        break\n    如果尾\n    $延迟 50$\n结束\n值%值%\n";
+    let out = run_src(src);
+    assert!(out.contains("值=已完成"), "output was {out:?}");
+}
+
+#[test]
+fn discard_async_block_keeps_later_entries() {
+    // 块后的空行仍是词条边界：后续 `[函数]` 不能被并进 `_#:[函数]` 所在的词条。
+    let src = "[f]main\n$后置$\n\n[函数]触发\n_#:[函数]\n    $延迟 10$\n结束\n\n[函数]后置\n后置函数在\n";
+    let out = run_src(src);
+    assert!(out.contains("后置函数在"), "后续词条被并进异步块: {out:?}");
+}
+
+#[test]
+fn task_inherits_session_scope() {
+    // 会话作用域（WS 注入的 ws / 访问数据）是线程局部的：任务线程要按创建时的快照读到。
+    let mut vars = std::collections::HashMap::new();
+    vars.insert(
+        "会话值".to_string(),
+        nebula::value::Value::Str("来自连接".to_string()),
+    );
+    nebula::value::set_session_scope(vars);
+    let src = "[f]main\n异步=t:$延迟 100$>>>%会话值%\n_:$t.执行$\n结果=$t.等待 2000$\n";
+    let out = run_src(src);
+    nebula::value::clear_session_scope();
+    assert!(out.contains("结果=来自连接"), "output was {out:?}");
+}

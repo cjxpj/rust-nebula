@@ -66,6 +66,8 @@ pub(crate) mod ui;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod ui_native;
 pub mod var;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod watch;
 pub mod xml;
 pub mod zip;
 
@@ -77,6 +79,16 @@ pub(crate) fn reg(
     f: impl Fn(&mut DicInputs) -> Result<Value> + Send + Sync + 'static,
 ) {
     crate::funcs::register(name, l, unlimited, f);
+}
+
+/// 注册「成功时没有返回值」的内置函数；lint 会提示调用处多余的 `_:`。
+pub(crate) fn reg_void(
+    name: &str,
+    l: u32,
+    unlimited: bool,
+    f: impl Fn(&mut DicInputs) -> Result<Value> + Send + Sync + 'static,
+) {
+    crate::funcs::register_void(name, l, unlimited, f);
 }
 
 /// 注册全部内置函数。引擎启动时调用一次。
@@ -131,6 +143,7 @@ pub fn register_all() {
         http::register();
         session::register();
         socket::register();
+        watch::register();
     }
 }
 

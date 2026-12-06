@@ -64,3 +64,33 @@ fn executor_injects_dic_functions() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 执行器注入的变量在子词库 `[变量]` 正文里同样可读（独立 / 继承）。
+#[test]
+fn executor_injected_vars_visible_in_lazy_variables() {
+    init();
+    let dir = std::env::temp_dir().join(format!("nebula_exec_lazy_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let child = dir.join("child.n");
+    std::fs::write(&child, "\n[变量]问候\n你好%名字%\n\n[f]main\n%问候%\n").unwrap();
+    let child_s = child.to_string_lossy().replace('\\', "/");
+
+    let src = format!(
+        "\n[f]main\ns:$创建执行$\n$s.设置变量 名字 张三$\nr:$s.执行文件 {} main$\n$r.结果$\n",
+        child_s
+    );
+    let d = NebulaDic::from_text("lazy_indep.n", &src);
+    assert_eq!(dic_run(&d, "main"), "你好张三");
+
+    // 继承：调用方变量随运行帧带进 `[变量]` 正文，注入值优先。
+    let src = format!(
+        "名字:李四\n\n[f]main\ns:$创建执行 继承$\n$s.设置变量 名字 张三$\nr:$s.执行文件 {} main$\n$r.结果$\n",
+        child_s
+    );
+    let d = NebulaDic::from_text("lazy_inherit.n", &src);
+    assert_eq!(dic_run(&d, "main"), "你好张三");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -112,21 +112,20 @@ $读文件 private/AI/skills.json []$
 
 // 保存自定义技能：id 为空新增，否则按 id 覆盖。
 [公开函数]保存技能 请求
-入:%请求%
-号:%入.id%
+号:%请求.id%
 号:$去除左右 %号%$
 如果:%号%==
     号:$新编号 sk$
 如果尾
 列:$自定义技能$
-如果:$JSON判断 %列%$!=true
+如果:!$JSON判断 %列%$
     列:[]
 如果尾
 项:@{
     id:%号%
-    name:%入.name%
-    description:%入.description%
-    content:%入.content%
+    name:%请求.name%
+    description:%请求.description%
+    content:%请求.content%
     builtin:false
 }
 数:$JSON长度 %列%$
@@ -154,7 +153,7 @@ $推送成功$
 [公开函数]删除技能 请求
 号:%请求.id%
 列:$自定义技能$
-如果:$JSON判断 %列%$!=true
+如果:!$JSON判断 %列%$
     列:[]
 如果尾
 数:$JSON长度 %列%$

@@ -88,6 +88,16 @@ pub fn register() {
     reg("WS等待", 2, false, |d| ws_call_method(d, "等待"));
     reg("WS请求", 3, false, |d| ws_call_method(d, "请求"));
     reg("WSPing", 1, false, |d| ws_call_method(d, "Ping"));
+    // WS广播：向指定路径前缀的所有服务端 WS 连接推送一条文本帧。
+    // 面板 / 事件监听等没有连接句柄的场景（如目录监视回调）用它主动通知所有页面。
+    reg("WS广播", 2, false, |d| {
+        let prefix = d.inputs.string(1);
+        if prefix.trim().is_empty() {
+            return Err(EngineError::new("WS广播：路径前缀不能为空"));
+        }
+        let sent = httpd::broadcast_ws_text(prefix.trim(), &d.inputs.string(2));
+        Ok(Value::Str(sent.to_string()))
+    });
 
     reg("注册路由", 5, false, |d| {
         register_route_value(&httpd::routes(), d, 1)

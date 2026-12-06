@@ -416,6 +416,7 @@ fn install_inner(
     txn: &mut InstallTxn,
 ) -> Result<InstallResult, String> {
     let prepared = prepare_source(spec, staging)?;
+    write_stage("正在安装");
     let src = prepared.src.clone();
     let fallback_name = prepared.fallback_name.clone();
     let manifest = read_manifest(&src).unwrap_or_else(|| Manifest {
@@ -602,6 +603,7 @@ fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
     if spec.is_empty() {
         return Err("缺少库来源".to_string());
     }
+    write_stage("正在解析来源");
     let local = Path::new(spec);
     if let Ok(md) = fs::symlink_metadata(local) {
         if md.is_dir() {
@@ -631,6 +633,7 @@ fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
                 .unwrap_or_else(|| "lib".to_string());
             let out = staging.join("src");
             if ext == "zip" {
+                write_stage("正在解压");
                 let raw = staging.join("unzip");
                 unzip_file(local, &raw)?;
                 let src = collapse_single_dir(&raw);
@@ -657,6 +660,7 @@ fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
         if spec.split('?').next().unwrap_or(spec).ends_with(".zip") {
             let raw = staging.join("unzip");
             let bytes = download_any(spec)?;
+            write_stage("正在解压");
             unzip_bytes(&bytes, &raw)?;
             let src = collapse_single_dir(&raw);
             let out = staging.join("src");
@@ -972,7 +976,9 @@ fn download_repo(
     for url in urls {
         let _ = fs::remove_dir_all(&raw);
         match download_any(&url) {
-            Ok(bytes) => match unzip_bytes(&bytes, &raw) {
+            Ok(bytes) => {
+                write_stage("正在解压");
+                match unzip_bytes(&bytes, &raw) {
                 Ok(_) => {
                     let repo_root = collapse_single_dir(&raw);
                     let src = if subdir.trim().is_empty() {
@@ -1002,7 +1008,8 @@ fn download_repo(
                     });
                 }
                 Err(e) => errors.push(format!("{url}（解压失败：{e}）")),
-            },
+                }
+            }
             Err(e) => errors.push(e),
         }
     }
@@ -1404,6 +1411,11 @@ fn write_progress(line: &str) {
     let _ = fs::write(path, line);
 }
 
+/// 覆盖写入当前阶段（面板队列在下载进度出现前显示「正在连接 / 正在解压」等状态）。
+pub(crate) fn write_stage(stage: &str) {
+    write_progress(&format!("状态|{stage}"));
+}
+
 /// 面板下载队列的暂停文件（环境变量传入）；文件存在时下载循环原地等待。
 fn pause_file() -> Option<PathBuf> {
     std::env::var("NEBULA_INSTALL_PAUSE_FILE")
@@ -1413,16 +1425,49 @@ fn pause_file() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// 暂停时阻塞下载线程，直到面板删掉暂停文件（继续）或进程被结束（取消）。
-fn wait_while_paused() {
-    let Some(path) = pause_file() else { return };
-    while path.exists() {
+/// 面板下载队列的取消文件（环境变量传入）；存在时暂停 / 下载循环立即退出。
+fn cancel_file() -> Option<PathBuf> {
+    std::env::var("NEBULA_INSTALL_CANCEL_FILE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// 暂停时阻塞下载线程，直到面板删掉暂停文件（继续）或出现取消文件（取消）。
+///
+/// 取消文件同时兜底「面板强杀失败」的情况：进程不会一直卡在暂停循环里，
+/// 而是下一轮检查就返回错误，由 `np` 正常收尾退出。
+fn wait_while_paused() -> Result<(), String> {
+    wait_pause_paths(pause_file(), cancel_file())
+}
+
+/// [wait_while_paused] 的可测试实现：暂停路径为空表示从未暂停。
+fn wait_pause_paths(pause: Option<PathBuf>, cancel: Option<PathBuf>) -> Result<(), String> {
+    let canceled = || cancel.as_ref().is_some_and(|path| path.exists());
+    if canceled() {
+        return Err("已取消".to_string());
+    }
+    let Some(pause) = pause else {
+        return Ok(());
+    };
+    while pause.exists() {
+        if canceled() {
+            return Err("已取消".to_string());
+        }
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
+    if canceled() {
+        return Err("已取消".to_string());
+    }
+    Ok(())
 }
 
 fn download_detailed(url: &str, timeout_secs: u64) -> Result<Vec<u8>, DownloadError> {
-    wait_while_paused();
+    wait_while_paused().map_err(|message| DownloadError {
+        message,
+        transport: false,
+    })?;
     let mut builder = download_agent()
         .timeout_connect(std::time::Duration::from_secs(DOWNLOAD_CONNECT_TIMEOUT_SECS))
         .timeout_read(std::time::Duration::from_secs(DOWNLOAD_READ_TIMEOUT_SECS));
@@ -1431,6 +1476,7 @@ fn download_detailed(url: &str, timeout_secs: u64) -> Result<Vec<u8>, DownloadEr
         builder = builder.timeout(std::time::Duration::from_secs(timeout_secs));
     }
     let agent = builder.build();
+    write_stage("正在连接");
     let resp = agent
         .get(url)
         .set(
@@ -1453,7 +1499,10 @@ fn download_detailed(url: &str, timeout_secs: u64) -> Result<Vec<u8>, DownloadEr
     let mut chunk = [0u8; 64 * 1024];
     let mut last = std::time::Instant::now();
     loop {
-        wait_while_paused();
+        wait_while_paused().map_err(|message| DownloadError {
+            message,
+            transport: false,
+        })?;
         let n = reader.read(&mut chunk).map_err(|e| DownloadError {
             message: format!("读取响应失败：{e}"),
             transport: true,
@@ -2296,6 +2345,48 @@ mod tests {
             &["库@2.0.0"],
         );
         install(src.to_str().unwrap(), &opts).expect("cycle install");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 暂停等待中写入取消文件：循环必须尽快返回错误，不能一直卡住。
+    #[test]
+    fn pause_wait_stops_when_cancel_file_appears() {
+        let base = temp_dir("pause_cancel");
+        let pause = base.join("task.pause");
+        let cancel = base.join("task.cancel");
+        fs::write(&pause, "1").unwrap();
+        let cancel_bg = cancel.clone();
+        let pause_bg = pause.clone();
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            fs::write(&cancel_bg, "1").unwrap();
+            let _ = fs::remove_file(&pause_bg);
+        });
+        let started = std::time::Instant::now();
+        let result = wait_pause_paths(Some(pause), Some(cancel));
+        assert_eq!(result, Err("已取消".to_string()));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "取消后暂停等待没有及时返回"
+        );
+        worker.join().unwrap();
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 暂停文件被删除且没有取消文件：循环正常返回，继续下载。
+    #[test]
+    fn pause_wait_resumes_after_pause_file_removed() {
+        let base = temp_dir("pause_resume");
+        let pause = base.join("task.pause");
+        fs::write(&pause, "1").unwrap();
+        let pause_bg = pause.clone();
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let _ = fs::remove_file(&pause_bg);
+        });
+        let result = wait_pause_paths(Some(pause), Some(base.join("task.cancel")));
+        assert_eq!(result, Ok(()));
+        worker.join().unwrap();
         let _ = fs::remove_dir_all(&base);
     }
 }

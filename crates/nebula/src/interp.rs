@@ -113,12 +113,19 @@ pub fn dic_run_line(ctx: &ExecCtx, body: &[String], line_nums: &[i64]) -> String
     dic_run_instrs(ctx, &instrs)
 }
 
+/// 同 [dic_run_line]，但按函数 / 词条边界执行：结束时运行 `结束执行` 登记的 defer。
+pub fn dic_run_line_boundary(ctx: &ExecCtx, body: &[String], line_nums: &[i64]) -> String {
+    let nodes = parse_body_with(body, line_nums);
+    let instrs = compile_with(&nodes, ctx.dic.fold_env());
+    dic_run_instrs_boundary(ctx, &instrs)
+}
+
 /// 执行一个词条（按该词条自己的 Nebula2 模式解析；字节码按词条缓存，行号沿用词条的 line_nums）。
 pub fn dic_run_entry(ctx: &ExecCtx, entry: &BuildDic) -> String {
     let instrs = entry.compiled_instrs_lines(ctx.dic.fold_env());
     let _frame = push_call_frame(&entry.trigger, entry.source_path.as_ref(), ctx.line());
     let _source = crate::runner::enter_source_path(&entry.source_path);
-    dic_run_instrs(ctx, &instrs)
+    dic_run_instrs_boundary(ctx, &instrs)
 }
 
 /// 以预编译指令执行。
@@ -126,9 +133,32 @@ pub fn dic_run_instrs(ctx: &ExecCtx, instrs: &[Instr]) -> String {
     dic_run_instrs_inner(ctx, instrs, None)
 }
 
-/// 同 [dic_run_instrs]，可传入预先算好的 skip_line（函数热路径复用字节码元信息）。
-pub(crate) fn dic_run_instrs_meta(ctx: &ExecCtx, instrs: &[Instr], skip_line: bool) -> String {
-    dic_run_instrs_inner(ctx, instrs, Some(skip_line))
+/// 按函数 / 词条边界执行预编译指令：结束（含报错退出）时按 LIFO 运行 `结束执行`。
+pub fn dic_run_instrs_boundary(ctx: &ExecCtx, instrs: &[Instr]) -> String {
+    let scope = crate::defer::enter();
+    let out = dic_run_instrs_inner(ctx, instrs, None);
+    let extra = scope.finish();
+    if extra.is_empty() {
+        out
+    } else {
+        format!("{out}{extra}")
+    }
+}
+
+/// 按函数 / 词条边界执行预编译指令，可传入预先算好的 skip_line。
+pub(crate) fn dic_run_instrs_meta_boundary(
+    ctx: &ExecCtx,
+    instrs: &[Instr],
+    skip_line: bool,
+) -> String {
+    let scope = crate::defer::enter();
+    let out = dic_run_instrs_inner(ctx, instrs, Some(skip_line));
+    let extra = scope.finish();
+    if extra.is_empty() {
+        out
+    } else {
+        format!("{out}{extra}")
+    }
 }
 
 fn dic_run_instrs_inner(ctx: &ExecCtx, instrs: &[Instr], skip_line: Option<bool>) -> String {
@@ -1848,7 +1878,7 @@ fn run_type_method(
     let _stack_frame = push_call_frame(&method_args[0], entry.source_path.as_ref(), ctx.line());
     let res = {
         let _dbg_frame = DebugFrameGuard::enter(&method_args[0]);
-        dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
+        dic_run_instrs_boundary(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
     };
     if child.stop() && !child.halted() {
         if let Some(Value::Error(e)) = child.val.scope.get("报错") {
@@ -2350,7 +2380,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                 let _stack_frame = push_call_frame(name, entry.source_path.as_ref(), ctx.line());
                 let res = {
                     let _dbg_frame = DebugFrameGuard::enter(name);
-                    dic_run_instrs_meta(&child, &cached.instrs, cached.skip_line)
+                    dic_run_instrs_meta_boundary(&child, &cached.instrs, cached.skip_line)
                 };
                 if child.halted() {
                     if let Some(bytes) = child.sys.take_ret_bytes() {
@@ -2757,7 +2787,7 @@ fn invoke_class_entry(
     let _stack_frame = push_call_frame(&method_args[0], entry.source_path.as_ref(), ctx.line());
     let res = {
         let _dbg_frame = DebugFrameGuard::enter(&method_args[0]);
-        dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
+        dic_run_instrs_boundary(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
     };
     // 方法体内的报错按普通函数调用的方式向调用方传播（含成员类型校验失败）；
     // `返回` 是正常收尾，不算错误。
@@ -2867,7 +2897,7 @@ fn run_script_ctor(
     let _stack_frame = push_call_frame(class_name, entry.source_path.as_ref(), ctx.line());
     let out = {
         let _dbg_frame = DebugFrameGuard::enter(class_name);
-        dic_run_instrs(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
+        dic_run_instrs_boundary(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
     };
     // 构造体内的报错按普通函数调用的方式向调用方传播（含成员类型校验失败）；
     // `返回` 是正常收尾，不算错误。
@@ -3133,7 +3163,7 @@ fn run_class_method(
         let _stack_frame = push_call_frame(&trigger, "", ctx.line());
         let res = {
             let _dbg_frame = DebugFrameGuard::enter(&trigger);
-            dic_run_line(&child, &text, &[])
+            dic_run_line_boundary(&child, &text, &[])
         };
         if capture_err && child.stop() {
             let ev = child
@@ -3585,6 +3615,14 @@ pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
 
 /// 带类型标注的赋值（`let 类型=名:值`）；`ty` 为 None 时与 [run_val_set] 等价。
 pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, ty: Option<&str>) {
+    // 任务体 / `#:` 链式语句：`结束执行 <语句>` 按 defer 登记，不当作赋值表达式。
+    if let Some(body) = value.trim().strip_prefix("结束执行 ") {
+        let body = body.trim();
+        if !body.is_empty() {
+            crate::defer::push(ctx, body.to_string(), ctx.line());
+        }
+        return;
+    }
     if let Some(raw) = crate::syntax::parse_raw_literal(value) {
         put_var_typed(ctx, decl, prefix, Value::Str(raw), ty);
         return;
@@ -3668,6 +3706,18 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
             }
         }
     }
+    // 单行 JSON 字面量（`变量:{ … }` 展开成的一行，或直接书写的单行 JSON）：按 JSON 框语义求值，
+    // 裸 %名% 保留原类型、带引号 "%名%" / "s%名%" 只注入字符串；类实例等非 JSON 值原样保留。
+    // 无占位符时保持原有文本处理，避免改变普通 JSON 文本赋值的行为。
+    let trimmed = value.trim();
+    let json_literal = (trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']'));
+    if json_literal && trimmed.contains('%') {
+        if let Some(v) = new_json_value(ctx, trimmed) {
+            put_var_typed(ctx, decl, prefix, v, ty);
+            return;
+        }
+    }
     let (rt, stop) = runs_val_typed(ctx, &value, prefix, decl, ty);
     if !stop && !ctx.stop() {
         put_var_typed(ctx, decl, prefix, Value::Str(rt), ty);
@@ -3688,6 +3738,31 @@ fn struct_copy(ctx: &ExecCtx, name: &str) -> Option<Value> {
         Value::Str(s) if crate::util::is_json(s) => Some(v),
         _ => None,
     }
+}
+
+/// `变量.字段:@…` 右值的结构实例：`@名` / `@名{}` / `@%变量%`。
+///
+/// 结构块 `键:@名{ … }` 展开成 `变量.键:@名`，这里按结构复制写入字段；
+/// 其它写法返回 None，仍走 `$JSON设置` 的文本路径。
+fn struct_ref_value(ctx: &ExecCtx, text: &str) -> Option<Value> {
+    let rest = text.trim().strip_prefix('@')?.trim();
+    if rest.starts_with('%') && rest.ends_with('%') && rest.len() > 2 {
+        let name = &rest[1..rest.len() - 1];
+        if name.is_empty() || name.contains('%') || name.chars().any(char::is_whitespace) {
+            return None;
+        }
+        let v = ctx.val.get(name)?;
+        return match &v {
+            Value::Map(_) | Value::List(_) => Some(v),
+            Value::Str(s) if crate::util::is_json(s) => Some(v),
+            _ => None,
+        };
+    }
+    let name = rest.strip_suffix("{}").unwrap_or(rest).trim();
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    struct_copy(ctx, name)
 }
 
 /// 裸行 `@结构体名 [参数...]`：直接输出实例（名称必须是当前作用域里的结构体常量）。
@@ -4336,6 +4411,10 @@ impl<'a> Runtime for Interp<'a> {
         self.ctx.set_stop(true);
     }
 
+    fn defer(&mut self, text: &str, line: i64) {
+        crate::defer::push(self.ctx, text.to_string(), line);
+    }
+
     fn loop_var_changed(&mut self, name: &str, cur: i64) -> (i64, bool, bool) {
         match self.ctx.val.scope.get(name) {
             Some(Value::Int(n)) => {
@@ -4660,6 +4739,15 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         return String::new();
     }
 
+    // `结束执行 <语句>`：登记到当前执行边界的 defer（函数 / 词条 / 函数框结束或报错时执行）。
+    if let Some(body) = text.strip_prefix("结束执行 ") {
+        let body = body.trim();
+        if !body.is_empty() {
+            crate::defer::push(ctx, body.to_string(), line);
+        }
+        return String::new();
+    }
+
     let assign = crate::syntax::lex_assign(text);
     let decl = assign.as_ref().map(|a| a.decl).unwrap_or(Decl::None);
     let (vt, mut vp, vs) = match &assign {
@@ -4685,6 +4773,17 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         };
         spawn_async_val_chain(ctx, parts);
         return String::new();
+    }
+
+    // `_#: 语句`：创建任务对象并立即执行、丢弃句柄；任务体不打印结果
+    // （等价 `异步=任务:语句` + `_:$任务.执行$`，但一行写完且不落变量）。
+    if let Some(body) = text.strip_prefix("_#:") {
+        let body = body.trim();
+        if !body.is_empty() {
+            let task = create_task(ctx, Decl::None, "_", body);
+            let _ = task.execute();
+            return String::new();
+        }
     }
 
     if text.starts_with("https://") || text.starts_with("http://") {
@@ -4774,9 +4873,17 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         };
         if let Some(txt) = json_text {
             if let Some(j) = is_json_result(&txt) {
-                let v = any_to_string(&runs_any(ctx, &text[value_at..]));
+                let raw = &text[value_at..];
                 let keys: Vec<String> = path.into_iter().map(String::from).collect();
-                let j2 = json_set_value(j, &keys, &v, str_);
+                // 结构块 `键:@名{ … }` 展开成 `变量.键:@名`：这里复制结构写入字段，
+                // 不能按普通文本存（否则字段会变成字面量 "@名"）。
+                let j2 = match struct_ref_value(ctx, raw) {
+                    Some(v) => json_set_value_any(j, &keys, &v, str_),
+                    None => {
+                        let v = any_to_string(&runs_any(ctx, raw));
+                        json_set_value(j, &keys, &v, str_)
+                    }
+                };
                 put_var(ctx, Decl::None, base, Value::Str(any_to_string(&j2)));
                 return String::new();
             }
@@ -4891,7 +4998,12 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     let depth_limit = crate::quota::effective_max_call_depth();
     // 租户作用域同样不跨线程，必须显式带入，否则异步写文件会落到应用根。
     let tenant = crate::tenant::current();
+    // 会话作用域（WS 注入的 ws / 访问数据）也是线程局部的：按创建时的快照带进任务线程。
+    let session = crate::value::session_scope_snapshot();
     let body = move || {
+        let _session = session
+            .as_ref()
+            .map(|vars| crate::value::enter_session_scope(vars.clone()));
         let _tenant = tenant.clone().map(crate::tenant::enter);
         let _inherit = crate::sandbox::enter_inherit(sandboxed);
         let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
@@ -4900,13 +5012,16 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
         if let Some(m) = module {
             child.val.scope.set_parent(Some(m));
         }
+        let defer_scope = crate::defer::enter();
         for part in parts {
             if part.is_empty() {
                 continue;
             }
             run_val_set(&child, "#", &part, Decl::None);
         }
-        let s = any_to_string(&child.val.scope.get("#").unwrap_or(Value::Null));
+        let defer_out = defer_scope.finish();
+        let mut s = any_to_string(&child.val.scope.get("#").unwrap_or(Value::Null));
+        s.push_str(&defer_out);
         if !s.is_empty() {
             println!("{}", escape_control_chars(&s));
         }
@@ -4918,8 +5033,8 @@ fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
 }
 
 /// 创建任务对象（`异步=变量:语句` / `异步=变量:函数名`）：只保存任务体，不立即执行；
-/// 调用 `$变量.执行$` 时才提交线程池。继承规则与异步 `#:` 一致（沙箱态、执行配额、调用深度、完整取消链）。
-fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
+/// 调用 `$变量.执行$` 时才提交线程池。继承规则与异步 `#:` 一致（沙箱态、执行配额、调用深度、完整取消链、会话作用域）。
+fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) -> Arc<crate::task::TaskHandle> {
     // `异步=变量:语句` 里的空格只是排版，任务体两侧和 `>>>` 分段两侧都去掉空白。
     let body = body.trim();
     let parts: Vec<String> = if body.contains(">>>") && is_json_result(body).is_none() {
@@ -4964,10 +5079,16 @@ fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
     cancel_tokens.push(token.clone());
     let depth_limit = crate::quota::effective_max_call_depth();
     let tenant = crate::tenant::current();
+    // 会话作用域同样是线程局部的：按任务创建时的快照带进执行线程，
+    // 这样任务体（含它调用的函数）里 `%ws%` / `%访问数据%` 仍可读。
+    let session = crate::value::session_scope_snapshot();
     let stop_token = token.clone();
     let handle = crate::task::TaskHandle::new(
         token.clone(),
         Box::new(move || {
+            let _session = session
+                .as_ref()
+                .map(|vars| crate::value::enter_session_scope(vars.clone()));
             let _tenant = tenant.clone().map(crate::tenant::enter);
             let _inherit = crate::sandbox::enter_inherit(sandboxed);
             let _quota = quota.as_ref().map(|q| crate::quota::enter(q.clone()));
@@ -4978,6 +5099,7 @@ fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
             }
             // 子作用域是父作用域的深拷贝，先清掉可能残留的报错，避免把旧错误当成本次失败。
             child.val.scope.set("报错", Value::Str(String::new()));
+            let defer_scope = crate::defer::enter();
             for part in &parts {
                 if part.is_empty() {
                     continue;
@@ -4987,6 +5109,8 @@ fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
                     break;
                 }
             }
+            // 任务体结束（含报错 / 取消）都执行 `结束执行` 登记的动作。
+            let defer_out = defer_scope.finish();
             if stop_token.load(Ordering::SeqCst) {
                 return crate::task::TaskOutcome::cancelled();
             }
@@ -5002,12 +5126,13 @@ fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) {
                     error
                 });
             }
-            crate::task::TaskOutcome::success(any_to_string(
-                &child.val.scope.get("#").unwrap_or(Value::Null),
-            ))
+            let mut out = any_to_string(&child.val.scope.get("#").unwrap_or(Value::Null));
+            out.push_str(&defer_out);
+            crate::task::TaskOutcome::success(out)
         }),
     );
-    put_var(ctx, decl, key, Value::Task(handle));
+    put_var(ctx, decl, key, Value::Task(handle.clone()));
+    handle
 }
 
 /// SplitValChain：按 >>> 分割（跳过 $...$ 内部）。
@@ -5337,7 +5462,7 @@ fn run_func_box(
     let _source = crate::runner::enter_source_path(&f.source_path);
     let _dbg_frame = DebugFrameGuard::enter(&f.default);
     let _stack_frame = push_call_frame(&f.default, f.source_path.as_ref(), ctx.line());
-    let res = dic_run_instrs(&child, &f.compiled_instrs(ctx.dic.fold_env()));
+    let res = dic_run_instrs_boundary(&child, &f.compiled_instrs(ctx.dic.fold_env()));
     // 函数值体内的报错按普通函数调用的方式向调用方传播（`返回` 是正常收尾）。
     if child.stop() && !child.halted() {
         if let Some(Value::Error(e)) = child.val.scope.get("报错") {
@@ -5455,6 +5580,16 @@ fn make_func_box(
 }
 
 fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
+    // `_#:[函数] … 结束`：函数框任务立即执行、丢弃句柄，任务体不打印结果。
+    if let Some(params) = crate::syntax::discard_async_func_header(text) {
+        let key = "__丢弃异步任务";
+        let f = make_func_box(ctx, key, &params, lines, line_nums);
+        ctx.val.scope.set(key, Value::Func(Arc::new(f)));
+        let task = create_task(ctx, Decl::None, key, &format!("${key}$"));
+        let _ = task.execute();
+        ctx.val.scope.remove_key(key);
+        return String::new();
+    }
     // `异步=变量:[函数] … 结束`：块体先做成函数框，再包成任务对象；调用 `.执行` 才运行。
     if let Some((name, params)) = crate::syntax::async_func_header(text) {
         let f = make_func_box(ctx, &name, &params, lines, line_nums);

@@ -1516,7 +1516,16 @@ fn first_space_outside_dollar(text: &str) -> Option<usize> {
                 chars.next();
             }
             '$' => in_dollar = !in_dollar,
-            _ if !in_dollar && c.is_whitespace() => return Some(i),
+            _ if !in_dollar && c.is_whitespace() => {
+                // `in` 运算符必须写空格（如 `键 in 对象`），这两处空格不算条件拆分。
+                if text[..i].ends_with(" in") {
+                    continue;
+                }
+                if c == ' ' && text[i + 1..].starts_with("in ") {
+                    continue;
+                }
+                return Some(i);
+            }
             _ => {}
         }
     }
@@ -2591,6 +2600,178 @@ fn check_unused_vars(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildW
     }
 }
 
+/// 空变量：`x:` 只声明为空、之后再也没有赋值，后面又整行 / 整段输出 `%x%`（NEB0105）。
+///
+/// 这种变量不承载任何值，输出只会得到空：失败 / 无内容的分支直接写 `返回`，
+/// 函数末尾直接结束即可。与 NEB0019 互补：那边管「赋了值没人读」，这里管「没人赋值却有人输出」。
+/// 只看同一个词条、只看 `%x%` 独占一行（或 `返回 %x%`）的写法：`x:` 会把变量重置成空文本，
+/// 同词条里没再赋非空值时，这些输出一定是空。`%x%` 当空实参（`$临时读 键 %x%$`）是另一回事，不报。
+fn check_empty_var_reads(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let mut decls: Vec<(String, usize)> = Vec::new();
+    for_each_code_line(lines, |idx, raw| {
+        let Some(a) = crate::syntax::lex_assign(raw.trim()) else {
+            return;
+        };
+        if a.op != crate::syntax::AssignOp::Value || !a.value.trim().is_empty() {
+            return;
+        }
+        // 块头 / 动态键 / 解构写法不是普通空变量。
+        for key in a.key.split(',') {
+            let key = key.trim();
+            if plain_read_target(key) && !is_block_key(key) {
+                decls.push((key.to_string(), idx));
+            }
+        }
+    });
+    for (name, idx) in decls {
+        if name == "_" || name == "忽" || is_system_var(&name) {
+            continue;
+        }
+        let (start, end) = entry_bounds(lines, idx);
+        // 同名参数本来就能直接读取，这行空赋值只是影子变量：交给未使用检查，不在这里报。
+        if entry_params(&lines.get(start).map(String::as_str).unwrap_or_default())
+            .iter()
+            .any(|p| p == &name)
+        {
+            continue;
+        }
+        // 同一词条里重新赋过非空值（普通赋值 / 复合赋值 / 原样文本）：不是空占位。
+        if (start..end).any(|k| k != idx && assigns_value(lines[k].trim(), &name)) {
+            continue;
+        }
+        // 只认「整行就是 %x%」或「返回 %x%」：这才是把空值当输出用、可以直接删掉的写法。
+        if !(idx + 1..end).any(|k| is_empty_output_line(lines[k].trim(), &name)) {
+            continue;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::EMPTY_VAR,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(&lines[idx]),
+            format!(
+                "`{name}` 在本词条里只声明为空（`{name}:`）、之后没再赋值，却被整行输出：看到的永远只是空；删掉这个变量，失败 / 无内容的分支直接写 `返回`，函数末尾直接结束，需要空实参时再单独处理"
+            ),
+        ));
+    }
+}
+
+/// 一行是否只是把 `name` 当空输出用：整行 `%name%`，或 `返回 %name%` / `return %name%`。
+fn is_empty_output_line(t: &str, name: &str) -> bool {
+    let bare = format!("%{name}%");
+    if t == bare {
+        return true;
+    }
+    let mut parts = t.split_whitespace();
+    let head = parts.next();
+    matches!(head, Some("返回") | Some("return"))
+        && parts.next() == Some(bare.as_str())
+        && parts.next().is_none()
+}
+
+/// 默认值赋值 + 同变量「非空覆盖」块（NEB0106）：
+///
+/// ```text
+/// 变量:0
+/// 如果:%源%!=
+///     变量:%源%
+/// 如果尾
+/// ```
+///
+/// 这四行就是 `变量:[%源%?:0]`：源为空时保留默认值，非空时取源值。
+/// 只认默认值恰好写成 `0`：elvis 把文本 `"0"` 也当假而回退到 0，与原写法输出一致；
+/// 默认值是空文本 / 其它文本 / `0.0` / `00` 时，兜底值或原文展示可能不同，不提示。
+/// 源值按文本取值——`[...]` 里的 elvis 不做结构复制，源值是对象 / 列表时保持原写法。
+fn check_default_if_ternary(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    for_each_code_line(lines, |idx, raw| {
+        let Some(a) = crate::syntax::lex_assign(raw.trim()) else {
+            return;
+        };
+        if a.op != crate::syntax::AssignOp::Value {
+            return;
+        }
+        let name = a.key.trim();
+        let default = a.value.trim();
+        if !plain_read_target(name) || !is_zero_literal(default) {
+            return;
+        }
+        // 四行必须紧挨着，且默认值与 `如果:` 同缩进、块体更深、`如果尾` 回到同缩进。
+        let (Some(if_line), Some(body_line), Some(close_line)) = (
+            lines.get(idx + 1),
+            lines.get(idx + 2),
+            lines.get(idx + 3),
+        ) else {
+            return;
+        };
+        let Some(cond) = if_line.trim().strip_prefix("如果:") else {
+            return;
+        };
+        let Some(src) = cond.trim().strip_suffix("!=").and_then(lone_percent_name) else {
+            return;
+        };
+        if close_line.trim() != "如果尾" {
+            return;
+        }
+        let Some(body) = crate::syntax::lex_assign(body_line.trim()) else {
+            return;
+        };
+        if body.op != crate::syntax::AssignOp::Value
+            || body.key.trim() != name
+            || body.value.trim() != format!("%{src}%")
+        {
+            return;
+        }
+        let if_indent = crate::diagnostic::indent_column(if_line);
+        if crate::diagnostic::indent_column(raw) != if_indent
+            || crate::diagnostic::indent_column(body_line) <= if_indent
+            || crate::diagnostic::indent_column(close_line) != if_indent
+        {
+            return;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::DEFAULT_IF_TERNARY,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(raw),
+            format!(
+                "`{name}:{default}` 后紧跟 `如果:%{src}%!=` / `{name}:%{src}%` / `如果尾`：源为空时取默认值、非空时取源值，\
+                 用 `[...]` 里的 elvis 可合并成 `{name}:[%{src}%?:{default}]`，四行变一行，源值按文本处理时两条路径结果一致"
+            ),
+        ));
+    });
+}
+
+/// `%名%` 形式且不含嵌套百分号时返回变量名。
+fn lone_percent_name(s: &str) -> Option<&str> {
+    let t = s.trim();
+    let name = t.strip_prefix('%')?.strip_suffix('%')?;
+    if name.is_empty() || name.contains('%') {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+/// 默认值是否就是文本 `0`。
+///
+/// 赋值不带方括号时不求值，`0.0` / `00` / `0+1-1` / `"0"` 存下的都是原文，
+/// 换成 elvis 兜底会变成 `0`，展示层可能出现差异；只认最标准的 `0`。
+fn is_zero_literal(raw: &str) -> bool {
+    raw.trim() == "0"
+}
+
+/// 一行是否给 `name` 赋了非空值：普通赋值有非空右值，或复合赋值 / 原样文本等改写形态。
+fn assigns_value(t: &str, name: &str) -> bool {
+    let Some(a) = crate::syntax::lex_assign(t) else {
+        return false;
+    };
+    if !a.key.split(',').any(|k| k.trim() == name) {
+        return false;
+    }
+    a.op != crate::syntax::AssignOp::Value || !a.value.trim().is_empty()
+}
+
 /// 收集本词库可静态确认的可调用名：词条函数、函数框变量、函数指针变量。
 fn collect_known_funcs(
     chajian_text: &HashMap<String, Vec<Arc<BuildDic>>>,
@@ -3054,7 +3235,18 @@ fn first_space_outside_literals(text: &str) -> Option<usize> {
                     i += next.len_utf8();
                 }
             }
-            _ if c.is_whitespace() => return Some(i),
+            _ if c.is_whitespace() => {
+                // `in` 运算符必须写空格（如 `键 in 对象`），这两处空格不算可读性告警。
+                if text[..i].ends_with(" in") {
+                    i += c.len_utf8();
+                    continue;
+                }
+                if c == ' ' && text[i + 1..].starts_with("in ") {
+                    i += c.len_utf8();
+                    continue;
+                }
+                return Some(i);
+            }
             _ => i += c.len_utf8(),
         }
     }
@@ -3168,6 +3360,208 @@ fn check_json_member_shortcut(
 /// JSON 键 / 变量名：字母、数字、下划线组成。
 fn plain_json_key(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// NEB0103：`变量:$JSON解析 %源% 固定键$` 的结果只读取一次时，读取处可直接写 `%源.键%`。
+///
+/// 结果被读取多次、结果变量还有复合赋值 / 字段写入、源变量之后被重新赋值时都不提示：
+/// 这几种写法下内联会改变取值时机或次数。相邻多行解析同一个源变量时视为一组解构，
+/// 整组都不提示（这种写法是成批取字段，逐行内联反而难读）。
+fn check_json_read_shortcut(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.is_empty() {
+        return;
+    }
+    let code_set: HashSet<usize> = code.iter().copied().collect();
+    let grouped = json_parse_groups(&code, lines);
+    let mut entry_start = 0usize;
+    for &idx in &code {
+        if grouped.contains(&idx) {
+            continue;
+        }
+        if !lines[idx].starts_with([' ', '\t'])
+            && crate::syntax::parse_entry_head(lines[idx].trim()).is_some()
+        {
+            entry_start = idx;
+        }
+        let t = lines[idx].trim();
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            continue;
+        };
+        if a.op != crate::syntax::AssignOp::Value {
+            continue;
+        }
+        let key = a.key.trim();
+        if !plain_read_target(key) {
+            continue;
+        }
+        let Some((base, path)) = json_parse_fixed_key(a.value.trim()) else {
+            continue;
+        };
+        if key_used_before(lines, entry_start, idx, key) {
+            continue;
+        }
+        // 下一行就是 `%key%` 输出时交给 NEB0092：那种改法不用内联点路径。
+        let output_like = format!("%{key}%");
+        if crate::syntax::next_code_line(lines, idx + 1).is_some_and(|l| l.trim() == output_like) {
+            continue;
+        }
+        let Some(read_idx) = json_read_once_line(lines, &code_set, idx + 1, key, &base) else {
+            continue;
+        };
+        // 只认「同一次运行」：赋值与唯一读取缩进相同，才不会被循环 / 分支带成多次执行。
+        if leading_width(&lines[read_idx]) != leading_width(&lines[idx]) {
+            continue;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::JSON_READ_SHORTCUT,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(&lines[idx]),
+            format!(
+                "`{key}` 只读取一次，可删掉这行赋值，把读取处的 `%{key}%` 改成 `%{base}.{path}%`"
+            ),
+        ));
+    }
+}
+
+/// 一行是否是 `变量:$JSON解析 %源% 固定键$`：返回源变量名。
+fn json_parse_line_source(line: &str) -> Option<String> {
+    let a = crate::syntax::lex_assign(line.trim())?;
+    if a.op != crate::syntax::AssignOp::Value {
+        return None;
+    }
+    json_parse_fixed_key(a.value.trim()).map(|(base, _)| base)
+}
+
+/// 相邻多行解析同一个源变量时整组跳过：成批取字段不逐行内联。
+fn json_parse_groups(code: &[usize], lines: &[String]) -> HashSet<usize> {
+    let mut grouped: HashSet<usize> = HashSet::new();
+    let mut i = 0usize;
+    while i < code.len() {
+        let Some(src) = json_parse_line_source(&lines[code[i]]) else {
+            i += 1;
+            continue;
+        };
+        let mut j = i + 1;
+        while j < code.len()
+            && code[j] == code[j - 1] + 1
+            && json_parse_line_source(&lines[code[j]]).as_deref() == Some(src.as_str())
+        {
+            j += 1;
+        }
+        if j - i >= 2 {
+            grouped.extend(code[i..j].iter().copied());
+        }
+        i = if j > i { j } else { i + 1 };
+    }
+    grouped
+}
+
+/// 右值是单个 `$JSON解析 %源% 固定键$`：返回（源变量名, 键路径）。
+fn json_parse_fixed_key(v: &str) -> Option<(String, String)> {
+    let call = v.strip_prefix('$')?.strip_suffix('$')?;
+    let (fname, rest) = call.split_once(char::is_whitespace)?;
+    if !matches!(fname.trim(), "JSON解析" | "json解析") {
+        return None;
+    }
+    let args: Vec<&str> = rest.split_whitespace().collect();
+    if args.len() != 2 {
+        return None;
+    }
+    let base = var_ref(args[0])?;
+    if !plain_json_key(base) {
+        return None;
+    }
+    let path = args[1].trim();
+    // 固定键路径：每段都是标识符 / 数字下标；`%变量%` 动态键不提示。
+    if path.is_empty() || !path.split('.').all(plain_json_key) {
+        return None;
+    }
+    Some((base.to_string(), path.to_string()))
+}
+
+/// 可内联的结果变量名：普通可写变量，排除块头 / 系统变量 / 路径与解构写法。
+fn plain_read_target(key: &str) -> bool {
+    !key.is_empty()
+        && !key.contains('%')
+        && !key.contains(',')
+        && !key.contains('.')
+        && !key.starts_with('*')
+        && key != "_"
+        && key != "忽"
+        && !key.chars().all(|c| c.is_ascii_digit())
+        && !(is_system_var(key) && !key.starts_with('_') && !key.ends_with('_'))
+        && !is_block_key(key)
+}
+
+/// `from` 之后结果变量唯一一次读取所在的行；以下情况返回 None：
+/// 读取不止一次、读取前结果变量已被重新赋值、读取前源变量被改写、
+/// 出现复合赋值或字段写入（需要结果变量本身继续存在）。
+fn json_read_once_line(
+    lines: &[String],
+    code: &HashSet<usize>,
+    from: usize,
+    key: &str,
+    base: &str,
+) -> Option<usize> {
+    let mut read_idx: Option<usize> = None;
+    for (i, raw) in lines.iter().enumerate().skip(from) {
+        let t = raw.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let reads = var_refs(t)
+            .iter()
+            .filter(|(_, seg)| var_base_name(seg) == Some(key))
+            .count();
+        if reads > 0 {
+            if read_idx.is_some() || reads > 1 {
+                return None;
+            }
+            read_idx = Some(i);
+        }
+        if !code.contains(&i) {
+            // 文本框内容按原样扫描插值，但里面的 `键:值` 只是文本，不算写入。
+            continue;
+        }
+        if crate::syntax::json_member_write_path(t)
+            .is_some_and(|(b, ..)| b == key || b == base)
+        {
+            // 结果变量的字段写入需要它本身继续存在；源变量的字段写入会改变内联取值。
+            return None;
+        }
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            continue;
+        };
+        let k = a.key.trim();
+        if k == key {
+            match a.op {
+                // 读取前的整体重新赋值：唯一那次读取拿到的已是新值。
+                crate::syntax::AssignOp::Value
+                | crate::syntax::AssignOp::RawText
+                | crate::syntax::AssignOp::New => {
+                    if read_idx.is_none() {
+                        return None;
+                    }
+                }
+                // 复合赋值先读旧值，无法简单内联。
+                _ => return None,
+            }
+        }
+        if k == base && read_idx.is_none() {
+            // 源变量在读取前被改写，`%源.键%` 会取到新值。
+            return None;
+        }
+    }
+    read_idx
+}
+
+/// 行首空白宽度（空格 / TAB 都按字节计），用于判断赋值与读取是否在同一次运行里。
+fn leading_width(line: &str) -> usize {
+    line.len() - line.trim_start().len()
 }
 
 /// `%名%` → `名`。
@@ -3456,6 +3850,199 @@ fn check_redundant_assign_output(
     }
 }
 
+/// NEB0104：`别名:%参数%` 只是把函数参数原样复制一份。
+///
+/// 只认右侧是所在词条声明的参数名。参数与别名在词条里都不再被重新赋值时，
+/// 后面每次读 `%别名%` 与直接读 `%参数%` 完全等价，这行赋值就是多余的。
+/// 别名在模块顶层已经定义时，这行改写的是模块状态，保留；
+/// 别名在嵌套块里赋值（不一定执行）时也保留。
+/// 下一行恰好是裸 `%别名%` 输出时交给 NEB0092；别名后面没有任何读取时交给 NEB0019。
+fn check_redundant_alias_assign(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.is_empty() {
+        return;
+    }
+    // 模块顶层（第一个词条前）与 `[f]初始化` 里建立的是模块状态。
+    let module_keys = module_scope_keys(lines);
+    for &idx in &code {
+        let t = lines[idx].trim();
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            continue;
+        };
+        if a.op != crate::syntax::AssignOp::Value {
+            continue;
+        }
+        let key = a.key.trim();
+        if !plain_read_target(key) {
+            continue;
+        }
+        let value = a.value.trim();
+        if !is_plain_var_ref(value) {
+            continue;
+        }
+        let Some(src) = var_ref(value) else {
+            continue;
+        };
+        if src == key || !src.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let (start, end) = entry_bounds(lines, idx);
+        let params = entry_params(&lines[start]);
+        if !params.iter().any(|p| p == src) {
+            continue;
+        }
+        // 别名在嵌套块里赋值时不一定执行，后面读取不能直接换成参数。
+        let body_indent = (start + 1..end)
+            .filter(|&k| !lines[k].trim().is_empty() && k != idx)
+            .map(|k| crate::lint::indent_width(&lines[k]))
+            .min()
+            .unwrap_or(0);
+        if crate::lint::indent_width(&lines[idx]) > body_indent {
+            continue;
+        }
+        // 别名是模块状态（`[f]初始化` / 顶层已建立），且不是本词条参数：
+        // 这行在改模块变量，删掉后其它词条会读到旧值，不能按「纯别名」处理。
+        if !params.iter().any(|p| p == key) && module_keys.contains(key) {
+            continue;
+        }
+        // 参数被重新赋值、或别名还要继续修改（含字段写入 / JSON 函数改写）时，
+        // 后面的读取与直接读参数不等价，保留。
+        if (start..end).any(|k| line_writes_var(lines[k].trim(), src)) {
+            continue;
+        }
+        if (start..end).any(|k| k != idx && line_writes_var(lines[k].trim(), key)) {
+            continue;
+        }
+        // 下一行就是 `%别名%` 输出时交给 NEB0092。
+        if crate::syntax::next_code_line(lines, idx + 1)
+            .is_some_and(|l| l.trim() == format!("%{key}%"))
+        {
+            continue;
+        }
+        // 后面没有任何读取：属于未使用变量（NEB0019）。
+        if !(idx + 1..end).any(|k| line_reads_key(lines[k].trim(), key)) {
+            continue;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::REDUNDANT_ALIAS_ASSIGN,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(&lines[idx]),
+            format!(
+                "`{t}` 只是把参数 `{value}` 原样复制成 `{key}`：`{src}` 在本词条里没有再赋值，后面读取 `%{key}%` 的地方直接写 `{value}` 即可，这行可以删掉；若后面还要单独修改 `{key}`，保留不动"
+            ),
+        ));
+    }
+}
+
+/// 模块级变量名：第一个词条前的顶层赋值，以及 `[f]初始化` 词条里的赋值。
+fn module_scope_keys(lines: &[String]) -> HashSet<String> {
+    let is_head = |k: usize| {
+        crate::lint::indent_width(&lines[k]) == 0
+            && crate::syntax::is_any_entry_head_line(&lines[k])
+    };
+    let mut keys = HashSet::new();
+    let first_head = (0..lines.len())
+        .find(|&k| is_head(k))
+        .unwrap_or(lines.len());
+    for line in &lines[..first_head] {
+        if let Some(a) = crate::syntax::lex_assign(line.trim()) {
+            keys.insert(a.key.trim().to_string());
+        }
+    }
+    let init_head = (0..lines.len()).find(|&k| {
+        is_head(k)
+            && crate::syntax::parse_entry_head(lines[k].trim())
+                .is_some_and(|h| h.name == "初始化")
+    });
+    if let Some(head) = init_head {
+        let end = (head + 1..lines.len())
+            .find(|&k| is_head(k))
+            .unwrap_or(lines.len());
+        for line in &lines[head + 1..end] {
+            if let Some(a) = crate::syntax::lex_assign(line.trim()) {
+                keys.insert(a.key.trim().to_string());
+            }
+        }
+    }
+    keys
+}
+
+/// 词条范围 `[start, end)`：由缩进 0 的 `[类别]名称` 词条头划分，找不到时取整段。
+fn entry_bounds(lines: &[String], idx: usize) -> (usize, usize) {
+    let is_head = |k: usize| {
+        crate::lint::indent_width(&lines[k]) == 0
+            && crate::syntax::is_any_entry_head_line(&lines[k])
+    };
+    let start = (0..idx).rev().find(|&k| is_head(k)).unwrap_or(0);
+    let end = (idx + 1..lines.len()).find(|&k| is_head(k)).unwrap_or(lines.len());
+    (start, end)
+}
+
+/// 词条头声明的参数名（`[函数]名 参数1 参数2=默认`）；非函数类词条返回空。
+fn entry_params(head: &str) -> Vec<String> {
+    let Some(h) = crate::syntax::parse_entry_head(head.trim()) else {
+        return Vec::new();
+    };
+    crate::inputs::parse_param_spec(&h.param)
+        .names
+        .into_iter()
+        .map(|p| p.name)
+        .collect()
+}
+
+/// 一行是否给变量写值：赋值 / 复合赋值 / 字段写入 / 循环绑定 / try 捕获 / JSON 函数改写。
+fn line_writes_var(t: &str, name: &str) -> bool {
+    if t.is_empty() {
+        return false;
+    }
+    if crate::syntax::json_member_write_path(t).is_some_and(|(base, ..)| base == name) {
+        return true;
+    }
+    for call in ["$JSON设置 %", "$JSON设置值 %", "$JSON追加 %", "$JSON追加字 %"] {
+        if let Some(rest) = t.split_once(call).map(|(_, rest)| rest) {
+            // 第一个实参是 `%变量%` / `%变量.字段%`：按变量基名判断有没有被改写。
+            if let Some(end) = rest.find('%') {
+                let base = rest[..end]
+                    .split(['.', '['])
+                    .next()
+                    .unwrap_or_default()
+                    .trim();
+                if base == name {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Some(rest) = t.strip_prefix("try=") {
+        if rest.trim_end_matches(':').trim() == name {
+            return true;
+        }
+    }
+    if let Some((kind, rest)) = loop_head_of(t) {
+        match kind {
+            "each" => {
+                if let Some((names, _)) = rest.split_once('=') {
+                    if names.split(',').any(|n| n.trim() == name) {
+                        return true;
+                    }
+                }
+            }
+            "loop" => {
+                if let Some((n, _)) = rest.split_once('=') {
+                    if n.trim() == name {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    crate::syntax::lex_assign(t).is_some_and(|a| a.key.trim() == name)
+}
+
 /// 结构块闭合后紧跟同一变量的字段写入：`变量:@{ … }` 紧接 `变量.键:值` / `变量.键::值`。
 ///
 /// 块内直接子行在展开期会被改写成 `路径.键:值`（见 syntax.rs 里 `frames.last()` 那条分支），
@@ -3702,16 +4289,13 @@ fn check_block_before_return(lines: &[String], dic_path: &str, warnings: &mut Ve
     }
 }
 
-/// 条件里的 `==true`：左值是 `$函数$` 调用或比较式时，结果本来就是布尔。
+/// 条件里的 `==true` / `!=true`：左值是 `$函数$` 调用时，结果本来就是布尔。
 ///
 /// `如果:X` 与 `如果:X==true` 只在 X 是布尔时等价：裸 `如果:%变量%` 只把 `true` / `1` 当真，
 /// 其余文本 / 数字（`abc`、`2`）都是假，和 `==true` 的字符串比较不是一回事。
 /// 所以只认左值收尾是 `$…$` 的写法（函数结果是 true / false），`%变量%==true` 一律不报。
-fn check_redundant_true_compare(
-    lines: &[String],
-    dic_path: &str,
-    warnings: &mut Vec<BuildWarning>,
-) {
+/// `!=true` 同理，等价写法是单目 `!`（NEB0102）。
+fn check_true_compare(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     const HEADS: [&str; 3] = ["否则如果:", "条件循环:", "如果:"];
     for_each_code_line(lines, |idx, raw| {
         let t = raw.trim();
@@ -3724,24 +4308,42 @@ fn check_redundant_true_compare(
         let Some(value) = rest.trim_end().strip_suffix("true") else {
             return;
         };
-        let Some(value) = value.trim_end().strip_suffix("==") else {
+        let value = value.trim_end();
+        let (negate, value) = if let Some(v) = value.strip_suffix("!=") {
+            (true, v.trim_end())
+        } else if let Some(v) = value.strip_suffix("==") {
+            (false, v.trim_end())
+        } else {
             return;
         };
-        let value = value.trim_end();
         // 只认 `$…$` 收尾：结果类型由函数保证是布尔；变量可能是文本 / 数字。
         if value.is_empty() || !value.ends_with('$') {
             return;
         }
+        let (code, text) = if negate {
+            (
+                crate::diagnostic::code::NEGATED_TRUE_COMPARE,
+                format!(
+                    "`{head}{value}!=true` 可以写成 `{head}!{value}`：`$函数$` 的结果本来就是 `true` / `false`，\
+                     `!=true` 与单目 `!` 等价，直接写 `{head}!{value}` 即可，两条路径结果一致"
+                ),
+            )
+        } else {
+            (
+                crate::diagnostic::code::REDUNDANT_TRUE_COMPARE,
+                format!(
+                    "`{head}{value}==true` 的 `==true` 是多余的：`$函数$` 的结果本来就是 `true` / `false`，\
+                     直接写 `{head}{value}` 即可，两条路径结果一致"
+                ),
+            )
+        };
         warnings.push(BuildWarning::new(
-            crate::diagnostic::code::REDUNDANT_TRUE_COMPARE,
+            code,
             "warning",
             dic_path,
             (idx + 1) as i64,
             crate::diagnostic::indent_column(raw),
-            format!(
-                "`{head}{value}==true` 的 `==true` 是多余的：`$函数$` 的结果本来就是 `true` / `false`，\
-                 直接写 `{head}{value}` 即可，两条路径结果一致"
-            ),
+            text,
         ));
     });
 }
@@ -5582,6 +6184,11 @@ fn build_dic_opts(
     if !var_scope.allow_unknown {
         check_unused_vars(lines, dic_path, &mut warnings);
     }
+    // 空变量：`x:` 只声明为空、之后没赋值却被 `%x%` 读取（直接空输出即可）。
+    // 只看本文件里这行空声明与同词条的读取，不依赖 allow_unknown 的整文件放行。
+    check_empty_var_reads(&raw_lines, dic_path, &mut warnings);
+    // 默认值 + 非空覆盖块：`x:0` / `如果:%源%!=` / `x:%源%` / `如果尾` 可合并成 elvis 三目。
+    check_default_if_ternary(&raw_lines, dic_path, &mut warnings);
     let has_ext = lines.iter().any(|l| {
         let t = l.trim();
         t.starts_with("//@扩展") || t.contains("$加载扩展")
@@ -5615,6 +6222,10 @@ fn build_dic_opts(
     check_compound_shortcut(lines, dic_path, &mut warnings);
     // 点路径提示：按原始源码行判断，块展开会把结构块的整段正文折叠掉，行号会对不上。
     check_json_member_shortcut(&raw_lines, dic_path, &mut warnings);
+    // 读侧点路径：`$JSON解析` 结果只读取一次时可内联成 `%源.键%`，同样按原始源码行判断。
+    check_json_read_shortcut(&raw_lines, dic_path, &mut warnings);
+    // 赋值只是复制参数：`别名:%参数%` 后面只读别名时，直接读参数即可。
+    check_redundant_alias_assign(&raw_lines, dic_path, &mut warnings);
     // 赋值只为输出：按原始源码行判断，块展开会把 `如果尾` 改写成注释，邻接会跨过块边界。
     check_redundant_assign_output(&raw_lines, dic_path, &json_fields, &mut warnings);
     // 块后紧跟字段写入：同样按原始源码行判断，展开后结构块正文已被折叠成 `变量:{…}`。
@@ -5624,7 +6235,7 @@ fn build_dic_opts(
     // 匿名块紧跟无值返回：`@{ … }` + `返回` 可合并成 `返回 @{ … }`。
     check_block_before_return(&raw_lines, dic_path, &mut warnings);
     // 条件里的 `==true`：左值是函数结果 / 比较式时本来就返回布尔，`==true` 多余。
-    check_redundant_true_compare(&raw_lines, dic_path, &mut warnings);
+    check_true_compare(&raw_lines, dic_path, &mut warnings);
     // `如果:[a==a]`：整对 `[]` 会被剥掉再按普通条件求值，方括号不是逻辑分组。
     check_cond_bracket_group(&raw_lines, dic_path, &mut warnings);
 

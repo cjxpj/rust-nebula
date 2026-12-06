@@ -30,6 +30,8 @@ pub trait Runtime {
         true
     }
     fn halt(&mut self);
+    /// `结束执行 <语句>`：登记到当前执行边界的 defer。
+    fn defer(&mut self, _text: &str, _line: i64) {}
     fn loop_var_changed(&mut self, name: &str, cur: i64) -> (i64, bool, bool);
     /// 按静态槽 ID 检查循环变量是否被改写。
     fn loop_var_changed_id(&mut self, id: u32, cur: i64) -> (i64, bool, bool);
@@ -707,6 +709,9 @@ pub(crate) fn run_with<R: Runtime>(
                 rt.halt();
                 rt.scope_reset();
                 return rt.output();
+            }
+            Op::Defer => {
+                rt.defer(&in_.text, in_.line);
             }
             Op::JsonBlock => {
                 let s = rt.json_block(&in_.text, &in_.lines);

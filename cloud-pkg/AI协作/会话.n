@@ -46,7 +46,7 @@ $排序 updated %出% true$
 // 消息数。
 [函数]消息数 会话
 列:%会话.messages%
-如果:$JSON判断 %列%$!=true
+如果:!$JSON判断 %列%$
     0
     返回
 如果尾
@@ -75,13 +75,12 @@ $读文件 %路% {}$
 
 // 新建会话：请求可带 title / dic_path / agent_id / model / context_mode / permission_mode。
 [公开函数]创建会话 请求
-入:%请求%
 号:$新编号 s$
 时:$现在秒$
 会:@{
     id:%号%
 }
-题:%入.title%
+题:%请求.title%
 如果:%题%==
     题:新任务
 如果尾
@@ -94,9 +93,9 @@ $读文件 %路% {}$
     created:%时%
     updated:%时%
     messages:[]
-    dic_path:%入.dic_path%
-    model:%入.model%
-    agent_id:%入.agent_id%
+    dic_path:%请求.dic_path%
+    model:%请求.model%
+    agent_id:%请求.agent_id%
     context_mode:auto
     permission_mode:auto
     auto_continue:$读配置 %配置文件% 自动继续 true$
@@ -114,8 +113,7 @@ $写文件 %路% %会%$
 
 // 补丁保存：只更新请求里出现的字段，未出现的保持原值。
 [公开函数]存补丁 请求
-入:%请求%
-号:%入.id%
+号:%请求.id%
 如果:%号%==
     $推送失败 "会话编号为空"$
     返回
@@ -139,8 +137,8 @@ $写文件 %路% %会%$
     reasoning_effort
 ]
 遍历:补丁序,补丁键=%补丁字段%
-    如果:$JSON存在 %入% %补丁键%$
-        补丁值:$JSON解析 %入% %补丁键%$
+    如果:$JSON存在 %请求% %补丁键%$
+        补丁值:$JSON解析 %请求% %补丁键%$
         会:$JSON设置 %会% %补丁键% "%补丁值%"$
     如果尾
 结束
@@ -232,7 +230,7 @@ $推送成功$
     返回
 如果尾
 列:%会.messages%
-如果:$JSON判断 %列%$!=true
+如果:!$JSON判断 %列%$
     列:[]
 如果尾
 列+:%消息%
@@ -251,7 +249,7 @@ $写文件 %路% %会%$
     返回
 如果尾
 列:%会.messages%
-如果:$JSON判断 %列%$!=true
+如果:!$JSON判断 %列%$
     列:[]
 如果尾
 数:$JSON长度 %列%$
@@ -271,7 +269,7 @@ $写文件 %路% %会%$
 // 最近一条 user 消息。
 [公开函数]最后用户消息 会话
 列:%会话.messages%
-如果:$JSON判断 %列%$!=true
+如果:!$JSON判断 %列%$
     {}
     返回
 如果尾
@@ -365,15 +363,15 @@ $创建文件夹 private/AI/sessions$
 
 // 导入会话：接受 {version,sessions:[...]} 或直接数组；返回导入数量。
 [公开函数]导入 文本
-如果:$JSON判断 %文本%$!=true
+如果:!$JSON判断 %文本%$
     $推送失败 "导入内容不是合法 JSON"$
     返回
 如果尾
 会:%文本.sessions%
-如果:$JSON判断 %会%$!=true
+如果:!$JSON判断 %会%$
     会:%文本%
 如果尾
-如果:$JSON判断 %会%$!=true
+如果:!$JSON判断 %会%$
     $推送失败 "导入内容缺少 sessions"$
     返回
 如果尾

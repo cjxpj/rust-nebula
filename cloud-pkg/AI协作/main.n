@@ -112,7 +112,7 @@ $脱敏 %模%$
 [函数]有效当前编号
 当:$当前模型编号$
 原:$原始模型列表$
-如果:$JSON判断 %原%$!=true
+如果:!$JSON判断 %原%$
     返回
 如果尾
 长:$JSON长度 %原%$
@@ -240,44 +240,42 @@ $JSON解析 %原% 0.id$
 
 // 脱敏模型项：移除 api_key，用 api_key_set 表示是否已配置。
 [函数]脱敏 模型
-项:%模型%
-钥:%项.api_key%
+钥:%模型.api_key%
 有:false
 如果:%钥%!=
     有:true
 如果尾
 @{
-    id:%项.id%
-    name:%项.name%
-    base_url:%项.base_url%
-    model:%项.model%
-    vision:%项.vision%
-    reasoning:%项.reasoning%
-    reasoning_effort:%项.reasoning_effort%
-    reasoning_model:%项.reasoning_model%
-    context_length:%项.context_length%
-    max_tokens:%项.max_tokens%
-    rate_limit:%项.rate_limit%
-    concurrency:%项.concurrency%
-    organization:%项.organization%
-    project:%项.project%
-    retries:%项.retries%
-    retry_delay:%项.retry_delay%
-    include_usage:%项.include_usage%
+    id:%模型.id%
+    name:%模型.name%
+    base_url:%模型.base_url%
+    model:%模型.model%
+    vision:%模型.vision%
+    reasoning:%模型.reasoning%
+    reasoning_effort:%模型.reasoning_effort%
+    reasoning_model:%模型.reasoning_model%
+    context_length:%模型.context_length%
+    max_tokens:%模型.max_tokens%
+    rate_limit:%模型.rate_limit%
+    concurrency:%模型.concurrency%
+    organization:%模型.organization%
+    project:%模型.project%
+    retries:%模型.retries%
+    retry_delay:%模型.retry_delay%
+    include_usage:%模型.include_usage%
     api_key_set:%有%
 }
 
 // 按编号从旧模型列表取已保存的 api_key 密文。
 [函数]旧密钥 列表 编号
 结:
-列:%列表%
-如果:$JSON判断 %列%$==false
+如果:$JSON判断 %列表%$==false
     返回
 如果尾
-长:$JSON长度 %列%$
+长:$JSON长度 %列表%$
 如果:%长%>0
     循环:i=%长%
-        项:$JSON解析 %列% %i%$
+        项:$JSON解析 %列表% %i%$
         id:%项.id%
         如果:%id%==%编号%
             结:%项.api_key%
@@ -318,10 +316,9 @@ $JSON解析 %原% 0.id$
 
 // 解析对话连接：按请求的 model_id / model 选中模型，解密密钥并整理请求参数。
 [函数]对话连接 请求
-入:%请求%
-个:%入.model_id%
+个:%请求.model_id%
 如果:%个%==
-    个:%入.model%
+    个:%请求.model%
 如果尾
 模:$请求模型 %个%$
 如果:%模%==
@@ -389,14 +386,13 @@ $客.流式对话带参 %请求% %回调% %上下文% %句柄$
     $配置失败 "配置不是合法 JSON"$
     返回
 如果尾
-入:%数据%
 原:$原始模型列表$
 旧列:%原%
 如果:$JSON判断 %旧列%$==false
     旧列:[]
 如果尾
 新列:[]
-列:%入.models%
+列:%数据.models%
 长:0
 如果:$JSON判断 %列%$
     长:$JSON长度 %列%$
@@ -450,7 +446,7 @@ $客.流式对话带参 %请求% %回调% %上下文% %句柄$
         新列+:%存项%
     结束
 如果尾
-当:%入.current_id%
+当:%数据.current_id%
 有当:false
 新长:$JSON长度 %新列%$
 如果:%新长%>0
@@ -468,17 +464,17 @@ $客.流式对话带参 %请求% %回调% %上下文% %句柄$
         当:$JSON解析 %新列% 0.id$
     如果尾
 如果尾
-超:$配置数值 %入.timeout% 120 1 3600$
-次:$配置数值 %入.auto_continue_max% 8 0 100$
+超:$配置数值 %数据.timeout% 120 1 3600$
+次:$配置数值 %数据.auto_continue_max% 8 0 100$
 存配置:@{
-    open:%入.open%
+    open:%数据.open%
     current_id:%当%
     timeout:%超%
-    inline_complete:%入.inline_complete%
-    approval_mode:%入.approval_mode%
-    auto_continue:%入.auto_continue%
+    inline_complete:%数据.inline_complete%
+    approval_mode:%数据.approval_mode%
+    auto_continue:%数据.auto_continue%
     auto_continue_max:%次%
-    default_agent_id:%入.default_agent_id%
+    default_agent_id:%数据.default_agent_id%
     models:%新列%
 }
 $写文件 private/AI/config.json %存配置%$

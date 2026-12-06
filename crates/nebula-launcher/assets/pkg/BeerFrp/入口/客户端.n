@@ -3,9 +3,7 @@
 [内部]连接成功
 键:%密钥%
 时:$当前时间$
-try=错:
-    $追加写文件 %工作目录%/private/system/frp-debug.log %时% 主连接建立$
-结束
+$!追加写文件 %工作目录%/private/system/frp-debug.log %时% 主连接建立$
 // 这一帧只是把密钥发出去：等收到服务端 message=connected 才算真正连上（令牌错误时服务端会拒绝并断开）。
 _:$临时写 BeerFrp/连接 false$
 空:
@@ -17,9 +15,7 @@ $打印 已连接服务端$
 [内部]断开连接
 空:
 时:$当前时间$
-try=错:
-    $追加写文件 %工作目录%/private/system/frp-debug.log %时% 主连接断开$
-结束
+$!追加写文件 %工作目录%/private/system/frp-debug.log %时% 主连接断开$
 _:$临时写 BeerFrp/连接 false$
 _:$临时写 BeerFrp/公网地址 %空%$
 // 最近错误不清空：断线原因（令牌错误 / 匿名被禁用）要留给面板显示，重连成功时再清。
@@ -35,7 +31,7 @@ _:$临时写 BeerFrp/心跳 %时间戳%$
 // 消息：服务端帧入口；普通 HTTP 请求转发到本地服务器，WS 流桥接到本地连接。
 [函数]消息
 原:%参数1%
-如果:$JSON判断 %原%$!=true
+如果:!$JSON判断 %原%$
     返回
 如果尾
 // 服务端拒绝（令牌错误 / 匿名连接被禁用）时会先回一帧 error 再断开：记下原因供面板显示。
@@ -58,9 +54,7 @@ _:$临时写 BeerFrp/心跳 %时间戳%$
 如果:%址%!=
     _:$临时写 BeerFrp/公网地址 %址%$
     // 匿名隧道每次重连都会换地址，日志滚掉就再也找不回来，落一份到文件里随时可查。
-    try=错:
-        $写文件 %工作目录%/private/system/BeerFrp地址.txt %址%$
-    结束
+    $!写文件 %工作目录%/private/system/BeerFrp地址.txt %址%$
     $打印 公网地址：%址%$
 如果尾
 号:%原.id%
@@ -70,18 +64,17 @@ _:$临时写 BeerFrp/心跳 %时间戳%$
 如果尾
 // WS 流按 id 桥接到本地连接，帧双向透传。
 路:%原.path%
-如果:%类%==ws
+匹配:%类%
+如果是:ws
     返回 $WS开始 %号% %路%$
     返回
-如果尾
-如果:%类%==ws_frame
+如果是:ws_frame
     $WS帧 %号% %原.body%$
     返回
-如果尾
-如果:%类%==ws_close
+如果是:ws_close
     $WS结束 %号%$
     返回
-如果尾
+结束
 方:%原.method%
 如果:%方%==
     返回
@@ -100,27 +93,22 @@ _:$临时写 BeerFrp/心跳 %时间戳%$
         i+:1
         小:$小写字母 %名%$
         跳:false
-        如果:%小%==content-length
+        匹配:%小%
+        如果是:content-length
             跳:true
-        如果尾
-        如果:%小%==host
+        如果是:host
             跳:true
-        如果尾
-        如果:%小%==connection
+        如果是:connection
             跳:true
-        如果尾
-        如果:%小%==transfer-encoding
+        如果是:transfer-encoding
             跳:true
-        如果尾
-        如果:%小%==upgrade
+        如果是:upgrade
             跳:true
-        如果尾
-        如果:%小%==keep-alive
+        如果是:keep-alive
             跳:true
-        如果尾
-        如果:%小%==proxy-connection
+        如果是:proxy-connection
             跳:true
-        如果尾
+        结束
         如果:%跳%!=true
             值:$JSON解析 %原头% %名%$
             头:$JSON设置值 %头% %名% %值%$
@@ -166,19 +154,17 @@ try=错:
             j+:1
             小2:$小写字母 %名2%$
             跳2:false
-            如果:%小2%==content-length
+            匹配:%小2%
+            如果是:content-length
                 跳2:true
-            如果尾
-            如果:%小2%==transfer-encoding
+            如果是:transfer-encoding
                 跳2:true
-            如果尾
-            如果:%小2%==connection
+            如果是:connection
                 跳2:true
-            如果尾
+            结束
             如果:%跳2%!=true
                 列:$JSON解析 %原回% %名2%$
-                值2:$JSON解析 %列% 0$
-                回头:$JSON设置值 %回头% %名2% %值2%$
+                回头:$JSON设置值 %回头% %名2% %列.0%$
             如果尾
         结束
     如果尾
@@ -264,17 +250,13 @@ try=错:
     $打印 WS 桥接失败：%号% 目标=%协%%路% 词库=%桥% 错误=%错.信息%$
     主:$临时读 BeerFrp/主连接 %空%$
     如果:%主%!=
-        try=错2:
-            $WS发送 %主% {"id":"%号%","status_code":-1}$
-        结束
+        $!WS发送 %主% {"id":"%号%","status_code":-1}$
     如果尾
     返回
 如果尾
 $打印 WS 桥接：%号% → %协%%路%$
 时:$当前时间$
-try=错3:
-    $追加写文件 %工作目录%/private/system/frp-debug.log %时% WS开始 %号%$
-结束
+$!追加写文件 %工作目录%/private/system/frp-debug.log %时% WS开始 %号%$
 // 就绪确认：服务端收到 101 才开始转发浏览器发来的帧（由 `消息` 里的 `返回 文案` 带出去）。
 {"id":"%号%","status_code":101}
 
@@ -284,9 +266,7 @@ W:$临时读 BeerFrp/ws/%号% %空%$
     返回
 如果尾
 文:$B64解码 %数据%$
-try=错:
-    $WS发送 %W% %文%$
-结束
+$!WS发送 %W% %文%$
 
 // WS结束：外部流关闭，只断开这条流自己的本地连接。
 // 一定要用句柄断开、不要用标签：标签查不到时会退化成空标签，误关主连接。

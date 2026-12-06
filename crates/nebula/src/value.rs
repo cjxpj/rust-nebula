@@ -430,6 +430,31 @@ fn session_scope_var_id(id: u32) -> Option<Value> {
     session_scope_var(&name_of_id(id)?)
 }
 
+/// 当前线程会话变量的快照；非会话线程返回 None。
+pub fn session_scope_snapshot() -> Option<HashMap<String, Value>> {
+    SESSION_SCOPE.with(|s| s.borrow().clone())
+}
+
+/// 会话作用域守卫：Drop 时恢复进入前的值。
+///
+/// 线程池线程会被复用，任务结束必须还原，否则下一条任务会读到上一条连接的变量。
+pub struct SessionScopeGuard {
+    previous: Option<HashMap<String, Value>>,
+}
+
+impl Drop for SessionScopeGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        SESSION_SCOPE.with(|s| *s.borrow_mut() = previous);
+    }
+}
+
+/// 在当前线程安装会话变量快照；返回的守卫离开作用域时恢复进入前的值。
+pub fn enter_session_scope(vars: HashMap<String, Value>) -> SessionScopeGuard {
+    let previous = SESSION_SCOPE.with(|s| s.replace(Some(vars)));
+    SessionScopeGuard { previous }
+}
+
 /// 静态槽名（赋值键 / 循环变量）：不含动态插值、指针、类成员，也不含多值解构的逗号。
 pub fn is_static_var_name(name: &str) -> bool {
     !name.is_empty()

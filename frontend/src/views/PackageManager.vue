@@ -7,7 +7,6 @@
           <h1 class="pm-title">扩展库</h1>
           <p class="pm-subtitle">管理本地词库，或从云端发现并安装新扩展</p>
         </div>
-        <ElButton :icon="Refresh" :loading="loading" @click="load">刷新列表</ElButton>
       </div>
       <div class="pm-stats">
         <div class="stat-item">
@@ -41,59 +40,17 @@
       </ElInput>
       <ElSegmented v-model="category" :options="categories" class="category-seg" />
       <div class="toolbar-right">
+        <ElBadge
+          :value="activeTasks.length"
+          :hidden="!activeTasks.length"
+          :max="99"
+          class="queue-trigger"
+        >
+          <ElButton :icon="Download" @click="queueVisible = true">下载队列</ElButton>
+        </ElBadge>
         <ElButton :icon="Download" @click="installVisible = true">安装库</ElButton>
         <ElCheckbox v-model="showCloud">显示云端库</ElCheckbox>
-      </div>
-    </section>
-
-    <!-- 下载队列：展示未完成的装库任务，支持暂停 / 继续 / 取消 -->
-    <section v-if="activeTasks.length" class="pm-queue">
-      <div class="queue-head">
-        <span class="queue-title">
-          <ElIcon :size="15"><Download /></ElIcon>
-          下载队列
-        </span>
-        <span class="queue-count">{{ activeTasks.length }} 个任务</span>
-      </div>
-      <div class="queue-list">
-        <div v-for="task in activeTasks" :key="task.id" class="queue-item">
-          <div class="queue-main">
-            <div class="queue-line">
-              <span class="queue-name" :title="task.source">{{ task.name || task.source }}</span>
-              <ElTag size="small" :type="taskTagType(task)" effect="plain">
-                {{ taskStateText(task) }}
-              </ElTag>
-            </div>
-            <ElProgress
-              :percentage="taskPercent(task)"
-              :indeterminate="task.percent < 0 && !task.paused"
-              :stroke-width="6"
-              :show-text="false"
-            />
-            <div class="queue-meta">{{ taskMeta(task) }}</div>
-          </div>
-          <div class="queue-ops">
-            <ElButton
-              link
-              size="small"
-              :icon="task.paused ? VideoPlay : VideoPause"
-              :loading="taskBusy[task.id] === 'pause'"
-              @click="toggleTaskPause(task)"
-            >
-              {{ task.paused ? '继续' : '暂停' }}
-            </ElButton>
-            <ElButton
-              link
-              size="small"
-              type="danger"
-              :icon="Close"
-              :loading="taskBusy[task.id] === 'cancel'"
-              @click="cancelTask(task)"
-            >
-              取消
-            </ElButton>
-          </div>
-        </div>
+        <ElButton :icon="Refresh" :loading="loading" @click="load">刷新列表</ElButton>
       </div>
     </section>
 
@@ -139,6 +96,7 @@
               </div>
               <div class="lib-tags">
                 <ElTag v-if="lib.local" size="small" type="success" effect="plain">已安装</ElTag>
+                <ElTag v-if="lib.builtin" size="small" type="info" effect="plain">内置</ElTag>
                 <ElTag
                   v-if="lib.cloud"
                   size="small"
@@ -247,6 +205,58 @@
       </template>
     </section>
 
+    <!-- 下载队列抽屉：展示未完成的装库任务，支持暂停 / 继续 / 取消 -->
+    <ElDrawer v-model="queueVisible" :size="queueDrawerSize" class="queue-drawer">
+      <template #header>
+        <span class="detail-drawer-title">下载队列</span>
+        <span v-if="activeTasks.length" class="queue-count">{{ activeTasks.length }} 个任务</span>
+      </template>
+      <div v-if="activeTasks.length" class="queue-list">
+        <div v-for="task in activeTasks" :key="task.id" class="queue-item">
+          <div class="queue-main">
+            <div class="queue-line">
+              <span class="queue-name" :title="task.source">{{ task.name || task.source }}</span>
+              <ElTag size="small" :type="taskTagType(task)" effect="plain">
+                {{ taskStateText(task) }}
+              </ElTag>
+            </div>
+            <ElProgress
+              :percentage="taskBarPercent(task)"
+              :indeterminate="taskIndeterminate(task)"
+              :stroke-width="6"
+              :show-text="false"
+            />
+            <div class="queue-meta">{{ taskMeta(task) }}</div>
+          </div>
+          <div class="queue-ops">
+            <ElButton
+              link
+              size="small"
+              :icon="task.paused ? VideoPlay : VideoPause"
+              :loading="taskBusy[task.id] === 'pause'"
+              @click="toggleTaskPause(task)"
+            >
+              {{ task.paused ? '继续' : '暂停' }}
+            </ElButton>
+            <ElButton
+              link
+              size="small"
+              type="danger"
+              :icon="Close"
+              :loading="taskBusy[task.id] === 'cancel'"
+              @click="cancelTask(task)"
+            >
+              取消
+            </ElButton>
+          </div>
+        </div>
+      </div>
+      <div v-else class="queue-empty">
+        <ElIcon :size="30"><Download /></ElIcon>
+        <span>暂无下载任务</span>
+      </div>
+    </ElDrawer>
+
     <!-- 详情抽屉 -->
     <ElDrawer v-model="detailVisible" :size="drawerSize" class="lib-detail">
       <template #header>
@@ -265,6 +275,7 @@
 
         <div class="detail-tags">
           <ElTag v-if="detailLib.local" size="small" type="success" effect="plain">已安装</ElTag>
+          <ElTag v-if="detailLib.builtin" size="small" type="info" effect="plain">内置</ElTag>
           <ElTag v-if="detailLib.cloud" size="small" type="warning" effect="plain">云端</ElTag>
           <ElTag v-if="detailLib.version" size="small" type="info">v{{ detailLib.version }}</ElTag>
         </div>
@@ -421,13 +432,15 @@ const pageSize = ref(12)
 
 const detailVisible = ref(false)
 const detailLib = ref(null)
+const queueVisible = ref(false)
 // 抽屉宽度：窄视口退成 92%，避免固定 460px 在手机上溢出。
 const viewportWidth = ref(window.innerWidth)
 const drawerSize = computed(() => (viewportWidth.value < 768 ? '92%' : '460px'))
+const queueDrawerSize = computed(() => (viewportWidth.value < 768 ? '92%' : '380px'))
 
-// 内置库随引擎发布、不可删除，库管理只展示用户自己安装的扩展库。
-const installedLibs = computed(() => libs.value.filter((lib) => !lib.builtin))
-const localCount = computed(() => installedLibs.value.length)
+// 本地库全部都要展示（含随启动器发布的内置库）：内置库不可删除，但同样算「已安装」。
+// 过滤掉内置库会让 pkg/ 里只剩内置库时整个列表变空，看起来就像已安装库消失了。
+const localCount = computed(() => libs.value.length)
 const cloudCount = computed(() => cloudLibs.value.length)
 
 // 本地库 + 云端库合并：同名视为同一个库（卡片取本地清单，再挂上云端标签与下载地址），
@@ -436,7 +449,7 @@ const mergedLibs = computed(() => {
   const builtinNames = new Set(
     libs.value.filter((lib) => lib.builtin).map((lib) => lib.name)
   )
-  const rows = installedLibs.value.map((lib) => ({
+  const rows = libs.value.map((lib) => ({
     ...lib,
     local: true,
     cloud: false,
@@ -545,6 +558,7 @@ function iconChar(lib) {
 }
 
 function statusText(lib) {
+  if (lib.builtin) return '内置库 · 随启动器发布，不可删除'
   if (lib.local && lib.cloud) return '本地已安装 · 云端可更新'
   if (lib.local) return '本地已安装'
   return '云端 · 未下载'
@@ -666,6 +680,17 @@ function taskPercent(task) {
   return Number.isFinite(p) && p > 0 ? Math.min(100, p) : 0
 }
 
+// 总大小未知（服务端没给 Content-Length）时 percent = -1：进度条用一段滑块做不定进度动画。
+// ElProgress 的 indeterminate 只移动 left，宽度为 0 时不可见，所以这里给一个有宽度的值。
+function taskBarPercent(task) {
+  if (taskIndeterminate(task)) return 25
+  return taskPercent(task)
+}
+
+function taskIndeterminate(task) {
+  return Number(task.percent) < 0 && !task.paused
+}
+
 function taskStateText(task) {
   if (task.paused) return '已暂停'
   return task.state || '等待中'
@@ -678,8 +703,19 @@ function taskTagType(task) {
 
 function taskMeta(task) {
   if (task.state === '排队') return '等待下载'
+  if (task.paused) return '已暂停'
+  // np 侧在联网 / 解压 / 安装阶段写 `状态|…`，优先显示，避免一直停在 0 B 像卡死。
+  if (task.note && task.state === '下载中') {
+    return task.bytes ? `${task.note} · ${fmtSize(task.bytes)}` : task.note
+  }
+  const p = Number(task.percent)
   const got = fmtSize(task.bytes)
-  return task.total ? `${got} / ${fmtSize(task.total)}` : got
+  if (Number(task.total) > 0) {
+    const pct = Number.isFinite(p) && p > 0 ? ` · ${Math.round(Math.min(100, p))}%` : ''
+    return `${got} / ${fmtSize(task.total)}${pct}`
+  }
+  if (task.state === '下载中') return task.bytes ? `已下载 ${got}` : '正在连接…'
+  return got
 }
 
 function startTaskTimer() {
@@ -710,6 +746,19 @@ function settlePending(task) {
   }
 }
 
+// 任务在后端队列里彻底消失（如服务重启）时，清掉卡片 loading，避免按钮一直转圈。
+function dropPending(id, message) {
+  const info = pendingInstalls.get(id)
+  if (!info) return
+  pendingInstalls.delete(id)
+  if (info.libName) {
+    const next = { ...cloudInstalling.value }
+    delete next[info.libName]
+    cloudInstalling.value = next
+  }
+  if (message) ElMessage.warning(message)
+}
+
 // 拉取队列：同步进度，检测「进行中 → 已完成」的转换并刷新本地库列表。
 async function refreshTasks() {
   if (taskFetching) {
@@ -723,17 +772,28 @@ async function refreshTasks() {
     const list = Array.isArray(d?.tasks) ? d.tasks : []
     tasks.value = list
     let finishedAny = false
+    const seen = new Set()
     for (const task of list) {
+      seen.add(task.id)
       const was = taskPrevFinished.get(task.id)
       if (was === false && task.finished) finishedAny = true
       taskPrevFinished.set(task.id, !!task.finished)
       if (task.finished) settlePending(task)
     }
+    // 本页发起、但已不在后端队列里的任务：后端重启会丢队列，不能让按钮永远转圈。
+    const now = Date.now()
+    for (const id of [...pendingInstalls.keys()]) {
+      const info = pendingInstalls.get(id)
+      if (seen.has(id) || now - (info?.since || 0) < 15000) continue
+      dropPending(id, '下载任务已丢失，请重新发起')
+    }
     if (finishedAny) await load()
-    if (activeTasks.value.length) startTaskTimer()
+    // 只要还有未完成任务或本页正等待结果，就保持轮询；单次请求失败不能把定时器停掉。
+    if (activeTasks.value.length || pendingInstalls.size) startTaskTimer()
     else stopTaskTimer()
   } catch (e) {
     console.error('加载下载队列失败:', e)
+    if (activeTasks.value.length || pendingInstalls.size) startTaskTimer()
   } finally {
     taskFetching = false
     if (taskFetchQueued) {
@@ -759,7 +819,9 @@ async function install() {
     source.value = ''
     installVisible.value = false
     if (d?.queued) {
-      pendingInstalls.set(d.queued, { title: v })
+      pendingInstalls.set(d.queued, { title: v, since: Date.now() })
+      // 先启动轮询：首次拉取失败也不会让任务永远停在「排队中」。
+      startTaskTimer()
       await refreshTasks()
     } else {
       ElMessage.success('已安装：' + (d?.installed || v))
@@ -786,7 +848,10 @@ async function installCloud(lib) {
         title: lib.title || lib.name,
         libName: lib.name,
         cloud: true,
+        since: Date.now(),
       })
+      // 先启动轮询：首次拉取失败也不会让卡片按钮一直转圈。
+      startTaskTimer()
       await refreshTasks()
     } else {
       ElMessage.success('已下载：' + (d?.installed || lib.title || lib.name))
@@ -902,6 +967,8 @@ function onResize() {
 onMounted(() => {
   load()
   // 页面打开时先同步一次队列：可能有上一页发起的任务还在跑。
+  // 定时器先开起来，首次同步失败也会继续重试，不会把页面卡在旧状态。
+  startTaskTimer()
   refreshTasks()
   window.addEventListener('resize', onResize)
 })
@@ -1020,32 +1087,32 @@ onUnmounted(() => {
 }
 
 /* 下载队列 */
-.pm-queue {
-  margin-bottom: 16px;
-  padding: 14px 16px;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 12px;
-}
-
-.queue-head {
+.queue-drawer :deep(.el-drawer__header) {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
+  gap: 10px;
+  margin-bottom: 0;
+  padding: 18px 20px 12px;
 }
 
-.queue-title {
-  display: inline-flex;
+.queue-drawer :deep(.el-drawer__body) {
+  padding: 12px 20px 20px;
+}
+
+.queue-empty {
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 12px;
+  padding: 72px 24px;
+  color: var(--el-text-color-secondary);
   font-size: 13px;
-  font-weight: 600;
-  color: var(--el-text-color-regular);
 }
 
 .queue-count {
   font-size: 12px;
+  font-weight: 400;
   color: var(--el-text-color-secondary);
 }
 

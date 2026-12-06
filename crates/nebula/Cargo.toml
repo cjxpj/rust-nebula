@@ -134,6 +134,8 @@ hickory-resolver = "0.26"
 comrak = "0.56"
 # 通用套接字原语（词库实现二进制协议）：TLS 客户端 + PEM CA 解析。
 rustls-pemfile = "2"
+# 目录监视（`监视目录` + 句柄的 `停止`）：Windows ReadDirectoryChangesW、Linux inotify、macOS FSEvents。
+notify = "8"
 
 # WebSocket 客户端 + 邮件 SMTP 的 TLS 后端：
 #  - 桌面（Windows / macOS）：系统 TLS（native-tls → schannel / Security）；

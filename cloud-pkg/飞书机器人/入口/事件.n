@@ -51,24 +51,21 @@ QQ:%原.event.sender.sender_id.open_id%
                 列号:%c%
                 段:$JSON解析 %行% %列号%$
                 标:%段.tag%
-                如果:%标%==text
+                匹配:%标%
+                如果是:text
                     值:%段.text%
                     文:%文%%值%
-                如果尾
-                如果:%标%==at
+                如果是:at
                     名:%段.user_name%
                     文:%文%@%名%%空格%
-                如果尾
-                如果:%标%==img
+                如果是:img
                     键2:%段.image_key%
                     文:%文%[img=%键2%]
-                如果尾
-                如果:%标%==emotion
+                如果是:emotion
                     文:%文%[表情]
-                如果尾
-                如果:%标%==code_block
+                如果是:code_block
                     文:%文%[code_block=,code=]
-                如果尾
+                结束
             结束
         结束
     如果尾

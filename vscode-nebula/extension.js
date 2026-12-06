@@ -36,6 +36,14 @@ let retryTimer = null;
 let disposed = false;
 let debugSessions = 0;
 
+// 语言服务器运行副本：Windows 下正在运行的 exe 会被系统锁定，cargo 重建时无法覆盖
+// target/release。启动前把可执行文件复制到临时目录运行，源文件保持可写；源文件
+// 变化（重建完成）后自动热重启，换成新副本。
+let watchedExec = null;
+let watchedStamp = '';
+let hotTimer = null;
+let hotRestarting = false;
+
 const openUris = new Map(); // uri 字符串 -> TextDocument
 const pendingChanges = new Map(); // uri 字符串 -> timer
 const publishOnce = new Set(); // 允许下一次 publishDiagnostics 落盘的 uri
@@ -90,6 +98,169 @@ function isFile(file) {
     return fs.statSync(file).isFile();
   } catch {
     return false;
+  }
+}
+
+/** 源文件的版本标记：修改时间 + 字节数；读不到时返回 null（重建途中被临时移走）。 */
+function fileStamp(file) {
+  try {
+    const stat = fs.statSync(file);
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return null;
+  }
+}
+
+function copyRoot() {
+  return path.join(os.tmpdir(), 'nebula-lsp');
+}
+
+/** 清掉除当前副本外的旧目录；旧进程还在用时删除会失败，忽略即可。 */
+function pruneCopies(keep) {
+  let names;
+  try {
+    names = fs.readdirSync(copyRoot());
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const dir = path.join(copyRoot(), name);
+    if (dir === keep) {
+      continue;
+    }
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (_) {
+      // 正在运行的旧副本会锁住 exe，下次启动再清理。
+    }
+  }
+}
+
+/**
+ * 返回可安全运行的可执行文件路径。
+ *
+ * Windows 下运行中的 exe 不能被覆盖，直接 spawn `target/release/nebula-launcher.exe`
+ * 会让 `cargo build` 一直报「文件被占用」。这里按「修改时间 + 大小」复制一份到临时
+ * 目录再运行，源文件随即可被重建；同一版本只复制一次。
+ */
+function prepareExecutable(exe) {
+  if (process.platform !== 'win32' || !exe) {
+    return exe;
+  }
+  const stamp = fileStamp(exe);
+  if (!stamp) {
+    return exe;
+  }
+  const base = path.basename(exe, path.extname(exe));
+  const dir = path.join(copyRoot(), `${base}-${stamp.replace(/[^0-9A-Za-z._-]/g, '_')}`);
+  const copy = path.join(dir, path.basename(exe));
+  let valid = false;
+  try {
+    valid = fs.statSync(copy).size === fs.statSync(exe).size;
+  } catch (_) {
+    valid = false;
+  }
+  if (!valid) {
+    const tmp = `${copy}.${process.pid}.tmp`;
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(exe, tmp);
+      try {
+        fs.renameSync(tmp, copy);
+      } catch (_) {
+        // 另一路（如 lint）刚好先复制好了，直接用它的结果。
+        fs.rmSync(tmp, { force: true });
+      }
+    } catch (error) {
+      log(`复制语言服务器失败，直接运行原文件：${error.message}`);
+      return exe;
+    }
+    if (!isFile(copy)) {
+      return exe;
+    }
+  }
+  pruneCopies(dir);
+  return copy;
+}
+
+/** 盯住源可执行文件；重建完成（mtime / 大小变化）后自动热重启语言服务器。 */
+function watchExecutable(exe) {
+  if (disposed || !exe || watchedExec === exe) {
+    return;
+  }
+  stopWatchingExecutable();
+  watchedExec = exe;
+  watchedStamp = fileStamp(exe) || '';
+  try {
+    fs.watchFile(exe, { interval: 1200 }, (curr) => {
+      const stamp = curr && curr.mtimeMs ? `${curr.mtimeMs}:${curr.size}` : '';
+      if (!stamp || stamp === watchedStamp) {
+        return;
+      }
+      watchedStamp = stamp;
+      log(`检测到语言服务器更新：${exe}`);
+      scheduleHotRestart();
+    });
+  } catch (error) {
+    log(`无法监听语言服务器更新：${error.message}`);
+  }
+}
+
+function stopWatchingExecutable() {
+  if (watchedExec) {
+    try {
+      fs.unwatchFile(watchedExec);
+    } catch (_) {
+      // 已经退出或路径失效，忽略。
+    }
+  }
+  watchedExec = null;
+  watchedStamp = '';
+}
+
+function scheduleHotRestart() {
+  if (hotTimer) {
+    clearTimeout(hotTimer);
+  }
+  hotTimer = setTimeout(() => {
+    hotTimer = null;
+    hotRestart();
+  }, 600);
+  if (hotTimer.unref) {
+    hotTimer.unref();
+  }
+}
+
+/** 用新副本替换旧语言服务器，编辑器里的诊断 / 补全不需要重开窗口。 */
+async function hotRestart() {
+  if (disposed || hotRestarting || !cfg().get('lsp.enabled', true)) {
+    return;
+  }
+  if (starting) {
+    // 首次启动还没完成，等它落地后再换新版本。
+    scheduleHotRestart();
+    return;
+  }
+  hotRestarting = true;
+  try {
+    if (client) {
+      try {
+        await client.stop();
+      } catch (_) {
+        // 旧进程可能刚好退出，继续启动新副本。
+      }
+    }
+    client = null;
+    serverReady = false;
+    retryCount = 0;
+    openUris.clear();
+    updateStatus();
+    await ensureServer();
+    log('语言服务器已热更新');
+  } catch (error) {
+    log(`语言服务器热更新失败：${error.message}`);
+  } finally {
+    hotRestarting = false;
   }
 }
 
@@ -386,7 +557,8 @@ async function ensureServer() {
     return starting;
   }
   starting = (async () => {
-    const exe = findCli();
+    const source = findCli();
+    const exe = prepareExecutable(source);
     const c = new LspClient({
       command: exe,
       args: ['lsp'],
@@ -396,10 +568,11 @@ async function ensureServer() {
       onExit: onServerExit,
     });
     client = c;
-    log(`启动语言服务器：${exe} lsp`);
+    log(`启动语言服务器：${exe} lsp${source !== exe ? `（源 ${source}）` : ''}`);
     if (!c.start()) {
       throw new Error(`无法启动 ${exe}`);
     }
+    watchExecutable(source);
     const root = workspaceRoot();
     await c.initialize({
       processId: process.pid,
@@ -460,7 +633,8 @@ async function requestOr(method, params, document, fallback) {
 // ---------------------------------------------------------------------------
 
 function execFile(exe, args, options) {
-  return runProcess(exe, args, { cwd: workspaceRoot(), ...(options || {}) });
+  // 走运行副本，避免 lint / fmt 这类一次性子进程短暂锁住 target 里的 exe。
+  return runProcess(prepareExecutable(exe), args, { cwd: workspaceRoot(), ...(options || {}) });
 }
 
 function targetPathFor(document) {
@@ -1204,7 +1378,7 @@ function registerDebug(context) {
   context.subscriptions.push(
     vscode.debug.registerDebugAdapterDescriptorFactory('nebula', {
       createDebugAdapterDescriptor(session) {
-        const exe = findCli();
+        const exe = prepareExecutable(findCli());
         const cwd = (session.configuration && session.configuration.cwd) || workspaceRoot();
         log(`启动 DAP 适配器：${exe} dap --stdio（cwd=${cwd || '默认'}）`);
         return new vscode.DebugAdapterExecutable(exe, ['dap', '--stdio'], cwd ? { cwd } : {});
@@ -1369,6 +1543,11 @@ function activate(context) {
 
 async function deactivate() {
   disposed = true;
+  stopWatchingExecutable();
+  if (hotTimer) {
+    clearTimeout(hotTimer);
+    hotTimer = null;
+  }
   for (const pending of pendingChanges.values()) {
     clearTimeout(pending.timer);
   }

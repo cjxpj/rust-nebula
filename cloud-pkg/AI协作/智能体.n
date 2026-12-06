@@ -82,8 +82,7 @@ $读文件 private/AI/agents.json []$
 
 // 保存自定义智能体：id 为空新增，否则按 id 覆盖。
 [公开函数]保存智能体 请求
-入:%请求%
-号:%入.id%
+号:%请求.id%
 号:$去除左右 %号%$
 如果:%号%==
     号:$新编号 ag$
@@ -94,20 +93,20 @@ $读文件 private/AI/agents.json []$
     返回
 如果尾
 列:$自定义智能体$
-如果:$JSON判断 %列%$!=true
+如果:!$JSON判断 %列%$
     列:[]
 如果尾
 项:@{
     id:%号%
-    name:%入.name%
-    system:%入.system%
-    prompt:%入.prompt%
-    skills:%入.skills%
-    model:%入.model%
-    context_mode:%入.context_mode%
-    reasoning_mode:%入.reasoning_mode%
-    reasoning_effort:%入.reasoning_effort%
-    reasoning_model:%入.reasoning_model%
+    name:%请求.name%
+    system:%请求.system%
+    prompt:%请求.prompt%
+    skills:%请求.skills%
+    model:%请求.model%
+    context_mode:%请求.context_mode%
+    reasoning_mode:%请求.reasoning_mode%
+    reasoning_effort:%请求.reasoning_effort%
+    reasoning_model:%请求.reasoning_model%
     builtin:false
 }
 数:$JSON长度 %列%$
@@ -139,7 +138,7 @@ $推送成功$
     返回
 如果尾
 列:$自定义智能体$
-如果:$JSON判断 %列%$!=true
+如果:!$JSON判断 %列%$
     列:[]
 如果尾
 数:$JSON长度 %列%$

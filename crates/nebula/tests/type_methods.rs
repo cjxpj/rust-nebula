@@ -14,6 +14,21 @@ fn text_length_counts_chars_and_keeps_int() {
     assert!(out.contains("int:5"), "长度应保留整数类型: {out}");
 }
 
+/// `$对象.解析 键 [默认值]$`：JSON 文本 / 对象按 `.` 路径取值，缺键回落到默认值。
+#[test]
+fn json_resolve_key_and_default() {
+    let out = run("\n[f]main\na:{\"a\":\"a\",\"n\":7}\nhit:$a.解析 a$\nmiss:$a.解析 zzz 默认值$\nnum:$a.解析 n 0$\n%hit%|%miss%|%num%\n");
+    assert!(out.contains("a|默认值|7"), "解析应命中 a、缺省默认值、按结构返回整数: {out}");
+}
+
+/// 对象 / 列表接收者按路径解析，嵌套路径逐级下降。
+#[test]
+fn json_resolve_nested_path() {
+    let src = "\n[JSON]容器\n内层:?\n\n[f]main\nm:$创建JSON 容器 {\"内层\":{\"x\":1}}$\nv:$m.解析 内层.x$\n%v%\n";
+    let out = run(src);
+    assert!(out.contains('1'), "嵌套路径应取到 1: {out}");
+}
+
 /// `$列表.数量$` / `$对象.键列表$` 直接作用在真实结构上。
 #[test]
 fn list_count_and_map_keys() {

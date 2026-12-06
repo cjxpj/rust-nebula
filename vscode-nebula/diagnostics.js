@@ -33,6 +33,8 @@ const FIX_CODES = new Set([
   'NEB0098', // ==true
   'NEB0099', // 条件方括号
   'NEB0100', // 触发词锚点
+  'NEB0102', // !=true → ! 前缀
+  'T3-010', // 单调用 try 折叠成 $!
 ]);
 
 function rangeOf(value) {

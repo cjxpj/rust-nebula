@@ -283,6 +283,25 @@ impl Server {
             }
             out.push(item);
         }
+        // lint 规则（T3-*）与编译诊断一起发布：单行 try、危险调用等才能边写边提示，
+        // 而不是只有手动执行 `nebula lint` 才看得到。行号列号同样按当前文档算。
+        let web = path.to_ascii_lowercase().ends_with(".wn");
+        for f in crate::lint::lint_text(text, web) {
+            let line_no = f.line.saturating_sub(1);
+            let line = line_at(text, line_no).unwrap_or("");
+            let start = utf16_offset(line, f.column.saturating_sub(1));
+            let end = utf16_len(line).max(start + 1);
+            out.push(json!({
+                "range": range(line_no, start, line_no, end),
+                "severity": match f.severity {
+                    crate::lint::Severity::Error => 1,
+                    crate::lint::Severity::Warning => 2,
+                },
+                "code": f.code,
+                "source": "nebula",
+                "message": f.message
+            }));
+        }
         out
     }
 

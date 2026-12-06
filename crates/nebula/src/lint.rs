@@ -80,6 +80,30 @@ pub const RULES: &[Rule] = &[
         help: "不要关闭一键隔离或 CSRF；需要进程执行 / 高危能力时在执行器上显式开启并记录原因。",
         severity: Severity::Warning,
     },
+    Rule {
+        code: "T3-009",
+        title: "多余地丢弃无返回值的调用",
+        help: "`写文件`、`创建文件夹` 等只产生副作用的内置函数成功时返回空；`_:` 前缀没有意义，直接写 `$函数 ...$` 即可。",
+        severity: Severity::Warning,
+    },
+    Rule {
+        code: "T3-010",
+        title: "单行 try 可改用 $!",
+        help: "try 块只有一条函数调用时，可写 `变量:$!函数 参数$`；错误会写入 `%报错%`，不再写入 try 变量。`nebula fix` 会自动折叠块并把后续 `%变量…%` 引用改成 `%报错…%`，改写不安全时保持原样。",
+        severity: Severity::Warning,
+    },
+    Rule {
+        code: "T3-011",
+        title: "一次性任务可改用 _#:",
+        help: "任务对象只执行一次且丢弃句柄时，用 `_#:语句` 或 `_#:[函数]` … `结束` 更直接；任务体同样不打印结果。",
+        severity: Severity::Warning,
+    },
+    Rule {
+        code: "T3-012",
+        title: "同变量连续如果判断可改用匹配",
+        help: "连续多个「如果:%变量%==值」块判断同一变量时，改用「匹配:%变量%」块：分支写「如果是:值」，末尾只写一个「结束」。",
+        severity: Severity::Warning,
+    },
 ];
 
 /// 查找规则元数据。
@@ -142,6 +166,9 @@ pub fn lint_text(text: &str, _web: bool) -> Vec<Finding> {
     }
     check_recursion(&lines, &mut out);
     check_swallowed_errors(&lines, &mut out);
+    check_single_call_try(&lines, &mut out);
+    check_one_shot_task(&lines, &mut out);
+    check_repeated_if(&lines, &mut out);
 
     out.retain(|f| {
         suppressions
@@ -170,7 +197,7 @@ fn prepare(text: &str) -> Vec<Line<'_>> {
 }
 
 /// 分离行尾注释；跳过双引号字符串与 $...$ 内置调用里的 //。
-fn split_comment(line: &str) -> (&str, Option<&str>) {
+pub(crate) fn split_comment(line: &str) -> (&str, Option<&str>) {
     let mut in_dollar = false;
     let mut in_quote = false;
     for (i, ch) in line.char_indices() {
@@ -194,7 +221,7 @@ fn split_comment(line: &str) -> (&str, Option<&str>) {
     (line, None)
 }
 
-fn indent_width(line: &str) -> usize {
+pub(crate) fn indent_width(line: &str) -> usize {
     line.chars()
         .take_while(|c| *c == ' ' || *c == '\t')
         .map(|c| if c == '\t' { 4 } else { 1 })
@@ -286,6 +313,32 @@ fn check_line(line: &Line<'_>, out: &mut Vec<Finding>) {
     check_secret(trimmed, line, out);
     check_raw(trimmed, line, out);
     check_escape_hatch(trimmed, line, out);
+    check_void_discard(trimmed, line, out);
+}
+
+/// `_:$写文件 ...$`：函数成功时没有返回值，`_:` 只是把空串再丢掉一次。
+fn check_void_discard(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
+    let Some(rest) = code.strip_prefix("_:$") else {
+        return;
+    };
+    // 只处理整行就是一次调用的情况（`_:$函数 ...$`）；链式 >>> 或行尾拼接不在此列。
+    if code.len() <= 4 || !code.ends_with('$') || code[3..code.len() - 1].contains(">>>") {
+        return;
+    }
+    let name: String = rest
+        .chars()
+        .take_while(|c| !c.is_whitespace() && *c != '$')
+        .collect();
+    if name.is_empty() || !crate::funcs::is_void(&name) {
+        return;
+    }
+    add(
+        out,
+        line,
+        "T3-009",
+        0,
+        &format!("「{name}」成功时没有返回值，`_:` 多余；直接写 `${name} ...$`。"),
+    );
 }
 
 fn check_process(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
@@ -633,6 +686,232 @@ fn check_swallowed_errors(lines: &[Line<'_>], out: &mut Vec<Finding>) {
     }
 }
 
+/// try 块只有一条函数调用语句：可改成 `$!` 形式，少一层块。
+fn check_single_call_try(lines: &[Line<'_>], out: &mut Vec<Finding>) {
+    for (i, line) in lines.iter().enumerate() {
+        let Some(var) = try_var(line.code) else {
+            continue;
+        };
+        let end = block_end(lines, i);
+        let body: Vec<&Line<'_>> = lines[i + 1..end]
+            .iter()
+            .filter(|l| !l.code.trim().is_empty())
+            .collect();
+        if body.len() != 1 || !is_single_call_statement(body[0].code) {
+            continue;
+        }
+        add(
+            out,
+            line,
+            "T3-010",
+            0,
+            &format!(
+                "try 块只有一条函数调用，可写成 `$!函数 参数$`；错误会写入 `%报错%`，不再写入 `%{}%`。",
+                var
+            ),
+        );
+    }
+}
+
+/// 一行是否能直接加 `!` 变成捕获调用：跳过控制块头、已经带 `$!` 的写法和不含调用的语句。
+pub(crate) fn is_single_call_statement(code: &str) -> bool {
+    let t = code.trim();
+    if t.is_empty() || t.contains("$!") {
+        return false;
+    }
+    for head in [
+        "如果:",
+        "否则如果:",
+        "否则",
+        "如果尾",
+        "循环:",
+        "遍历:",
+        "条件循环:",
+        "匹配:",
+        "try=",
+        "JSON:",
+        "返回",
+        "跳出",
+        "中断",
+        "#:",
+        "_#:",
+    ] {
+        if t.starts_with(head) {
+            return false;
+        }
+    }
+    t.matches('$').count() >= 2
+}
+
+/// `异步=名:[函数]` / `异步=名:语句` 后紧跟 `_:$名.执行$`，且全程没有等待 / 取消 / 查状态：
+/// 任务对象只用于一次性后台执行，可直接换成 `_#:` 写法。
+fn check_one_shot_task(lines: &[Line<'_>], out: &mut Vec<Finding>) {
+    for (i, line) in lines.iter().enumerate() {
+        let Some((name, is_block)) = async_task_header(line.code) else {
+            continue;
+        };
+        let exec_at = if is_block {
+            let end = block_end(lines, i);
+            (end + 1..lines.len()).find(|&j| !lines[j].code.trim().is_empty())
+        } else {
+            (i + 1..lines.len()).find(|&j| !lines[j].code.trim().is_empty())
+        };
+        let Some(exec_at) = exec_at else {
+            continue;
+        };
+        if lines[exec_at].code.trim() != format!("_:${name}.执行$") {
+            continue;
+        }
+        if task_object_used(lines, &name) {
+            continue;
+        }
+        let message = if is_block {
+            format!("任务对象 `{name}` 只执行一次且丢弃句柄，可改用 `_#:[函数]` … `结束`。")
+        } else {
+            format!("任务对象 `{name}` 只执行一次且丢弃句柄，可改用 `_#:语句`。")
+        };
+        add(out, line, "T3-011", 0, &message);
+    }
+}
+
+/// 解析 `异步=名:体`；返回（任务名, 是否 `[函数]` 块头）。
+fn async_task_header(code: &str) -> Option<(String, bool)> {
+    let rest = code.trim().strip_prefix("异步=")?;
+    let (name, body) = rest.split_once(':')?;
+    let name = name.trim();
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let body = body.trim();
+    if body.is_empty() {
+        return None;
+    }
+    Some((name.to_string(), body.starts_with("[函数]")))
+}
+
+/// 任务对象是否被等待 / 取消 / 查状态 / 传给别处；有则不建议改成丢弃写法。
+fn task_object_used(lines: &[Line<'_>], name: &str) -> bool {
+    let member = format!("${name}.");
+    let var = format!("%{name}%");
+    lines.iter().any(|l| {
+        let code = l.code;
+        (code.contains(&member)
+            && (code.contains(".等待") || code.contains(".取消") || code.contains(".状态")))
+            || code.contains(&var)
+    })
+}
+
+/// 同一变量连续用多个独立的 `如果:%变量%==值` 块做分派：可合并成一个 `匹配` 块。
+fn check_repeated_if(lines: &[Line<'_>], out: &mut Vec<Finding>) {
+    let mut reported = HashSet::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if reported.contains(&i) {
+            i += 1;
+            continue;
+        }
+        let Some((var, members)) = if_chain_members(lines, i) else {
+            i += 1;
+            continue;
+        };
+        // 分支体改写同一变量时，各分支会按新值继续判断；合并成一个 `匹配` 不等价。
+        if members.len() >= 2 && !members.iter().any(|&m| if_body_writes(lines, m, var)) {
+            for &member in &members {
+                reported.insert(member);
+            }
+            add(
+                out,
+                &lines[members[0]],
+                "T3-012",
+                0,
+                &format!(
+                    "连续 {} 个「如果:%{}%==…」块判断同一变量，改用「匹配:%{}%」+「如果是:值」。",
+                    members.len(),
+                    var,
+                    var
+                ),
+            );
+        }
+        i += 1;
+    }
+}
+
+/// 从 `start` 起收集被 `如果尾` 隔开、同一缩进下判断同一变量的连续如果块行号。
+fn if_chain_members<'a>(lines: &[Line<'a>], start: usize) -> Option<(&'a str, Vec<usize>)> {
+    let var = if_dispatch_var(&lines[start])?;
+    let indent = lines[start].indent;
+    let mut members = vec![start];
+    let mut current = start;
+    loop {
+        let end = block_end(lines, current);
+        let mut k = end;
+        while k < lines.len() && lines[k].code.trim().is_empty() {
+            k += 1;
+        }
+        if k >= lines.len()
+            || lines[k].indent != indent
+            || !lines[k].code.trim().starts_with("如果尾")
+        {
+            break;
+        }
+        let mut next = k + 1;
+        while next < lines.len() && lines[next].code.trim().is_empty() {
+            next += 1;
+        }
+        if next >= lines.len() {
+            break;
+        }
+        match if_dispatch_var(&lines[next]) {
+            Some(next_var) if next_var == var && lines[next].indent == indent => {
+                members.push(next);
+                current = next;
+            }
+            _ => break,
+        }
+    }
+    Some((var, members))
+}
+
+/// 解析 `如果:%变量%==值` 这类单变量等值判断；混合条件或比较运算不在此列。
+fn if_dispatch_var<'a>(line: &Line<'a>) -> Option<&'a str> {
+    let cond = line.code.trim_start().strip_prefix("如果:")?.trim();
+    // `&&` / `||` / `且` / `或` 混进条件时，改写成匹配分支并不等价。
+    if cond.contains('&') || cond.contains('|') || cond.contains("且") || cond.contains("或") {
+        return None;
+    }
+    let rest = cond.strip_prefix('%')?;
+    let end = rest.find('%')?;
+    let var = &rest[..end];
+    if var.is_empty() || var.contains('%') {
+        return None;
+    }
+    let value = rest[end + 1..].trim_start().strip_prefix("==")?.trim_start();
+    // 右侧是变量引用时无法直接写成匹配分支（`%名%` 在模式里是绑定），不提示。
+    if value.is_empty() || value.starts_with('%') {
+        return None;
+    }
+    Some(var)
+}
+
+/// 如果块体是否改写匹配变量（赋值 / 复合赋值 / 字段写入 / JSON 改写）。
+fn if_body_writes(lines: &[Line<'_>], header: usize, var: &str) -> bool {
+    let end = block_end(lines, header);
+    lines[header + 1..end].iter().any(|line| {
+        let t = line.code.trim();
+        let Some(rest) = t.strip_prefix(var) else {
+            return false;
+        };
+        rest.starts_with(':')
+            || rest.starts_with('.')
+            || [ "+:", "-:", "*:", "/:", "%:" ]
+                .iter()
+                .any(|op| rest.starts_with(op))
+            || t.starts_with(&format!("$JSON设置 %{var}%"))
+            || t.starts_with(&format!("$JSON设置值 %{var}%"))
+            || t.starts_with(&format!("$JSON追加 %{var}%"))
+    })
+}
+
 fn function_name(code: &str) -> Option<&str> {
     let t = code.trim_start();
     let rest = t
@@ -708,7 +987,7 @@ fn contains_call(body: &[Line<'_>], name: &str) -> bool {
     })
 }
 
-fn try_var(code: &str) -> Option<&str> {
+pub(crate) fn try_var(code: &str) -> Option<&str> {
     let t = code.trim();
     let rest = t.strip_prefix("try=")?;
     let var = rest.trim_end_matches(':').trim();
@@ -854,6 +1133,60 @@ mod tests {
     fn suppression_line_and_next_line_work() {
         let text = "$创建Shell终端 x$ // lint-disable-line T3-001 测试\n// lint-disable-next-line T3-002 测试\nSQL:select * from t where id = %id%\n";
         assert!(codes(text).is_empty());
+    }
+
+    #[test]
+    fn redundant_discard_of_void_builtin_is_flagged() {
+        crate::init();
+        assert!(codes("_:$写文件 a.txt 数据$\n").contains(&"T3-009"));
+        assert!(codes("_:$创建文件夹 private/x$\n").contains(&"T3-009"));
+        // 有返回值 / 未知函数不提示。
+        assert!(!codes("_:$读文件 a.txt$\n").contains(&"T3-009"));
+        assert!(!codes("_:$t.执行$\n").contains(&"T3-009"));
+    }
+
+    #[test]
+    fn single_call_try_suggests_bang_call() {
+        assert!(codes("try=错:\n    $计算 1 + 1$\n结束\n").contains(&"T3-010"));
+        assert!(codes("try=错列:\n    列:$JSON解析 %索% libs$\n结束\n").contains(&"T3-010"));
+        // 多条语句、非调用语句、已经是 $! 都不提示。
+        assert!(!codes("try=错:\n    a:1\n    b:2\n结束\n").contains(&"T3-010"));
+        assert!(!codes("try=错:\n    a:1\n结束\n").contains(&"T3-010"));
+        assert!(!codes("try=错:\n    列:$!JSON解析 %索% libs$\n结束\n").contains(&"T3-010"));
+    }
+
+    #[test]
+    fn one_shot_task_suggests_discard_async() {
+        assert!(codes("异步=t:$计算 1 + 1$\n_:$t.执行$\n").contains(&"T3-011"));
+        assert!(codes("异步=包:[函数]\n    果:$计算 1 + 1$\n结束\n_:$包.执行$\n").contains(&"T3-011"));
+        // 有等待 / 取消 / 查状态时不提示。
+        assert!(!codes("异步=t:$计算 1 + 1$\n_:$t.执行$\n$t.等待 1000$\n").contains(&"T3-011"));
+        // 执行前还有其它语句：不是紧邻的一次性写法。
+        assert!(!codes("异步=t:$计算 1 + 1$\n尾:1\n_:$t.执行$\n").contains(&"T3-011"));
+    }
+
+    #[test]
+    fn repeated_same_var_if_suggests_match() {
+        let text = "如果:%名%==甲\n    果:1\n如果尾\n如果:%名%==乙\n    果:2\n如果尾\n如果:%名%==丙\n    果:3\n如果尾\n";
+        assert!(codes(text).contains(&"T3-012"));
+        // 两个分支也是「多个」，一并提示。
+        assert!(codes("如果:%名%==甲\n    果:1\n如果尾\n如果:%名%==乙\n    果:2\n如果尾\n")
+            .contains(&"T3-012"));
+        // 不同变量、比较运算、中间夹其它语句、单个判断块都不提示。
+        assert!(!codes("如果:%甲%==1\n    果:1\n如果尾\n如果:%乙%==1\n    果:2\n如果尾\n")
+            .contains(&"T3-012"));
+        assert!(!codes("如果:%甲%>1\n    果:1\n如果尾\n如果:%甲%<9\n    果:2\n如果尾\n")
+            .contains(&"T3-012"));
+        assert!(!codes("如果:%甲%==1\n    果:1\n如果尾\n尾:1\n如果:%甲%==2\n    果:2\n如果尾\n")
+            .contains(&"T3-012"));
+        assert!(!codes("如果:%甲%==1\n    果:1\n否则如果:%甲%==2\n    果:2\n如果尾\n")
+            .contains(&"T3-012"));
+        // 分支体改写同一变量（后续分支按新值判断）时不能合并成匹配。
+        assert!(!codes("如果:%对%==center\n    对:中\n如果尾\n如果:%对%==中\n    x:1\n如果尾\n")
+            .contains(&"T3-012"));
+        // 右侧是变量引用时无法写成匹配分支（`%名%` 是绑定），不提示。
+        assert!(!codes("如果:%甲%==%乙%\n    x:1\n如果尾\n如果:%甲%==%丙%\n    x:2\n如果尾\n")
+            .contains(&"T3-012"));
     }
 
     #[test]

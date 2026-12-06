@@ -169,7 +169,7 @@ pub fn register() {
         funcv.set("触发词", Value::Str(trigger.clone()));
         funcv.set("触发", Value::Str(tstr));
         let ctx = child_ctx(d.dic.clone(), d.v.root().clone(), funcv, owner);
-        let out = crate::interp::dic_run_line(&ctx, &text, &[]);
+        let out = crate::interp::dic_run_line_boundary(&ctx, &text, &[]);
         Ok(Value::Str(out))
     });
 

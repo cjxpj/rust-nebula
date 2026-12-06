@@ -112,6 +112,32 @@ c:ok
     assert!(out.contains("\"b\":{\"c\":\"ok\"}"), "嵌套对象应写入: {out:?}");
 }
 
+/// 字段里嵌套命名结构块：`键:@结构体名{ … }` 应复制结构写入字段，而不是存成字面量文本。
+#[test]
+fn struct_block_nested_named_struct_field() {
+    let src = "
+[JSON]错误
+status::error
+error:?
+
+[JSON]响应
+id:?
+data:?
+
+[f]main
+@响应{
+id:null
+data:@错误{
+error:测试
+}
+}
+";
+    let out = run_src(src);
+    assert!(out.contains("\"id\":null"), "id 应写成 null: {out:?}");
+    assert!(out.contains("\"error\":\"测试\""), "嵌套结构字段应写入: {out:?}");
+    assert!(!out.contains("@错误"), "字段不能退化成结构体名字面量: {out:?}");
+}
+
 /// 块内可写多行 JSON：`键:{ … }` 把块内行拼成一段 JSON 文本。
 #[test]
 fn struct_block_inline_json_body() {

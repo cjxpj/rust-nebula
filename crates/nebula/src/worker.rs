@@ -300,6 +300,8 @@ fn execute(req: &WorkerRequest) -> WorkerResponse {
         });
     }
     let _caps = crate::sandbox::enter_exec_caps(req.allow_process_exec, req.allow_caps);
+    // 注入变量写在运行帧上；子词库的 `[变量]` 正文以该帧为父帧，才能读到这些注入值。
+    let _getter_root = crate::template::enter_getter_root(dic.data.clone(), p.clone());
     let output = crate::runner::dic_run_with_p_cancel(&dic, trigger, p, &cancel);
     let cancelled = state.swap(RUN_FINISHED, Ordering::SeqCst) == RUN_CANCELLED;
     if cancelled {

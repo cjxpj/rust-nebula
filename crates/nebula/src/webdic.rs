@@ -10,7 +10,7 @@ use regex::Regex;
 use crate::error::Result;
 use crate::http_types::{HttpRequest, HttpResponse};
 use crate::inputs::DicInputs;
-use crate::interp::dic_run_line;
+use crate::interp::dic_run_line_boundary;
 use crate::model::{BuildValue, ExecCtx, NasFunc, SingleValue, SysState};
 use crate::runner::{dic_run, NebulaDic};
 use crate::util::{any_to_string, base64_encode, is_json, json_to_value, value_to_json};
@@ -455,7 +455,7 @@ fn run_block(
     let (body, line_nums, _) = crate::syntax::normalize_indent_if(lines, &[], 1);
     let _func_index =
         crate::template::enter_func_index(dic.get_func_index(), dic.clone(), ctx.val.root());
-    let out = dic_run_line(&ctx, &body, &line_nums);
+    let out = dic_run_line_boundary(&ctx, &body, &line_nums);
     (out, ctx.val.scope.get_all())
 }
 

@@ -1,11 +1,11 @@
 
 // 读取项目记忆（全局，独立于会话记忆）。
 [公开函数]读取记忆
-_:$创建文件夹 private/AI$
+$创建文件夹 private/AI$
 $读文件 private/AI/memory.md$
 
 // 保存项目记忆。
 [公开函数]保存记忆 文本
-_:$创建文件夹 private/AI$
-_:$写文件 private/AI/memory.md %文本%$
+$创建文件夹 private/AI$
+$写文件 private/AI/memory.md %文本%$
 $推送成功$

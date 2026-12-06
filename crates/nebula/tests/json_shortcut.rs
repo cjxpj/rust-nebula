@@ -1,4 +1,5 @@
 //! NEB0093：`$JSON设置` / `$JSON设置值` 的键是固定名时提示改用点路径赋值。
+//! NEB0103：`$JSON解析` 的结果只读取一次时提示把读取处改成 `%源.键%`。
 
 use nebula::runner::check_dic;
 
@@ -7,6 +8,15 @@ fn codes(src: &str) -> Vec<String> {
         .unwrap_or_default()
         .into_iter()
         .filter(|w| w.code == "NEB0093")
+        .map(|w| w.text)
+        .collect()
+}
+
+fn read_codes(src: &str) -> Vec<String> {
+    check_dic("t.n", src)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|w| w.code == "NEB0103")
         .map(|w| w.text)
         .collect()
 }
@@ -114,4 +124,230 @@ fn line_number_points_at_source_line_across_struct_block() {
         .find(|w| w.code == "NEB0093")
         .expect("应报一条 NEB0093");
     assert_eq!(w.line, 7, "行号应指回原始源码: {w:?}");
+}
+
+/// 结果只读取一次：提示把读取处改成 `%源.键%`。
+#[test]
+fn json_read_used_once_is_warned() {
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+路:$JSON解析 %体% path$
+用:%路%
+",
+    );
+    assert_eq!(msgs.len(), 1, "应报一条: {msgs:?}");
+    assert!(msgs[0].contains("%体.path%"), "建议应带点路径: {msgs:?}");
+}
+
+/// 多级固定键同样提示。
+#[test]
+fn json_read_multi_level_key_is_warned() {
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+值:$JSON解析 %体% a.b$
+用:%值%
+",
+    );
+    assert_eq!(msgs.len(), 1, "应报一条: {msgs:?}");
+    assert!(msgs[0].contains("%体.a.b%"), "建议应带完整路径: {msgs:?}");
+}
+
+/// 结果被读取多次：内联会重复取值，不提示。
+#[test]
+fn json_read_used_many_times_is_not_warned() {
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+路:$JSON解析 %体% path$
+甲:%路%
+乙:%路%
+",
+    );
+    assert!(msgs.is_empty(), "多次读取不应报: {msgs:?}");
+}
+
+/// 动态键 / 非标识符键不提示（内联后键名会被当成字面量或拆错路径）。
+#[test]
+fn json_read_dynamic_or_unsafe_key_is_not_warned() {
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+键:path
+路:$JSON解析 %体% %键%$
+用:%路%
+",
+    );
+    assert!(msgs.is_empty(), "动态键不应报: {msgs:?}");
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+路:$JSON解析 %体% a-b$
+用:%路%
+",
+    );
+    assert!(msgs.is_empty(), "非标识符键不应报: {msgs:?}");
+}
+
+/// 结果变量之后还有复合赋值 / 字段写入时不提示。
+#[test]
+fn json_read_with_later_writes_is_not_warned() {
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+路:$JSON解析 %体% path$
+路+:x
+用:%路%
+",
+    );
+    assert!(msgs.is_empty(), "复合赋值不应报: {msgs:?}");
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+路:$JSON解析 %体% path$
+路.x:1
+用:%路%
+",
+    );
+    assert!(msgs.is_empty(), "字段写入不应报: {msgs:?}");
+}
+
+/// 源变量在读取前被重新赋值：内联会取到新值，不提示。
+#[test]
+fn json_read_after_source_reassign_is_not_warned() {
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+路:$JSON解析 %体% path$
+体:{}
+用:%路%
+",
+    );
+    assert!(msgs.is_empty(), "源变量改写后不应报: {msgs:?}");
+}
+
+/// 下一行直接输出时交给 NEB0092，不重复提示。
+#[test]
+fn json_read_before_plain_output_defers_to_neb0092() {
+    let ws = check_dic(
+        "t.n",
+        "
+[f]m
+体:{}
+路:$JSON解析 %体% path$
+%路%
+",
+    )
+    .unwrap_or_default();
+    assert!(
+        ws.iter().all(|w| w.code != "NEB0103"),
+        "相邻输出应交给 NEB0092: {ws:?}"
+    );
+}
+
+/// 赋值在循环外、读取在循环内：缩进不同，会变成多次执行，不提示。
+#[test]
+fn json_read_inside_loop_after_outer_assign_is_not_warned() {
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+路:$JSON解析 %体% path$
+循环:i=2
+    用:%路%
+结束
+",
+    );
+    assert!(msgs.is_empty(), "跨缩进的循环读取不应报: {msgs:?}");
+}
+
+/// 条件里的读取也算读取：`如果:%x%==` + 之后再用一次，共两次，不提示。
+#[test]
+fn json_read_in_condition_counts_as_read() {
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+时:$JSON解析 %体% timeout$
+如果:%时%==
+    时:0
+如果尾
+用:%时%
+",
+    );
+    assert!(msgs.is_empty(), "条件读取应计入次数: {msgs:?}");
+}
+
+/// 赋值与读取在同一层（同一次运行）时照常提示。
+#[test]
+fn json_read_same_indent_inside_loop_is_warned() {
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+循环:i=2
+    路:$JSON解析 %体% path$
+    用:%路%
+结束
+",
+    );
+    assert_eq!(msgs.len(), 1, "同层循环内应报一条: {msgs:?}");
+}
+
+/// 相邻多行解析同一个源变量视为成批解构，整组不提示。
+#[test]
+fn adjacent_json_reads_from_same_source_are_grouped() {
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+路:$JSON解析 %体% path$
+触:$JSON解析 %体% trigger$
+时:$JSON解析 %体% timeout$
+用:%路%-%触%-%时%
+",
+    );
+    assert!(msgs.is_empty(), "成批解构不应逐行提示: {msgs:?}");
+}
+
+/// 中间夹了别的代码行就不再算同一组，单次读取照常提示。
+#[test]
+fn separated_json_reads_are_not_grouped() {
+    let msgs = read_codes(
+        "
+[f]m
+体:{}
+路:$JSON解析 %体% path$
+甲:中间
+触:$JSON解析 %体% trigger$
+用:%触%
+",
+    );
+    assert_eq!(msgs.len(), 1, "只应提示未成组的单次读取: {msgs:?}");
+    assert!(msgs[0].contains("%触%"), "应提示 `触`: {msgs:?}");
+}
+
+/// 相邻但源变量不同，不属于同一组，仍按单次读取提示。
+#[test]
+fn adjacent_json_reads_from_different_sources_are_not_grouped() {
+    let msgs = read_codes(
+        "
+[f]m
+甲:{}
+乙:{}
+路:$JSON解析 %甲% path$
+触:$JSON解析 %乙% trigger$
+用:%路%-%触%
+",
+    );
+    assert_eq!(msgs.len(), 2, "不同源应各自提示: {msgs:?}");
 }

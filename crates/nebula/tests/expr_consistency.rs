@@ -129,3 +129,21 @@ fn non_expression_brackets_are_preserved() {
     assert!(out.contains("数字=-9"), "output was {out:?}");
     assert!(out.contains("列表=[1,2]"), "output was {out:?}");
 }
+
+/// `in` 对对象按「键是否存在」判断，对列表仍按成员判断。
+#[test]
+fn in_operator_checks_object_keys() {
+    let src = "\n[f]main\n\
+体::{\"content\":\"你好\",\"path\":\"a.n\"}\n\
+如果:content in %体%\n    有键\n否则\n    无键\n如果尾\n\
+如果:missing in %体%\n    误中\n否则\n    没键\n如果尾\n\
+表::[\"甲\",\"乙\"]\n\
+如果:甲 in %表%\n    在表\n否则\n    不在表\n如果尾\n";
+    let out = run_src(src);
+    assert!(out.contains("有键"), "output was {out:?}");
+    assert!(!out.contains("无键"), "output was {out:?}");
+    assert!(out.contains("没键"), "output was {out:?}");
+    assert!(!out.contains("误中"), "output was {out:?}");
+    assert!(out.contains("在表"), "output was {out:?}");
+    assert!(!out.contains("不在表"), "output was {out:?}");
+}

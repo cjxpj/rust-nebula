@@ -50,6 +50,8 @@ pub enum Op {
     Guard,
     ScopePush,
     ScopePop,
+    /// `结束执行 <语句>`：登记到当前执行边界的 defer，边界结束时 LIFO 执行。
+    Defer,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -590,6 +592,16 @@ impl Compiler {
                 let mut in_ = Instr::new(Op::Line);
                 in_.line = line;
                 in_.text = text.to_string();
+                self.emit(in_);
+            }
+            _ if text.starts_with("结束执行 ") => {
+                let body = text["结束执行 ".len()..].trim();
+                if body.is_empty() {
+                    return;
+                }
+                let mut in_ = Instr::new(Op::Defer);
+                in_.line = line;
+                in_.text = body.to_string();
                 self.emit(in_);
             }
             ">终止循环" | ">中断" => {
@@ -1656,22 +1668,33 @@ pub(crate) const MATCH_CASE_SEP: char = '\u{1f}';
 
 fn split_match_branches(children: &[Node]) -> Vec<(String, Vec<Node>)> {
     let mut branches: Vec<(String, Vec<Node>)> = Vec::new();
+    // 分支体里的 `如果:` 是扁平 if 链（`如果尾` 闭合）：它内部的 `否则` 属于这个 if，
+    // 不能当成匹配的兜底分支，否则后续语句会被切进不可达的默认分支里。
+    // 更深的 `匹配:` 是独立 Block，嵌套 match 的分支头不会出现在这一层。
+    let mut if_depth = 0usize;
     for n in children {
         if let Node::Stmt(s) = n {
-            if is_match_default(&s.text) {
-                branches.push((String::new(), Vec::new()));
-                continue;
-            }
-            if let Some(val) = match_case_value(&s.text) {
-                if let Some(last) = branches.last_mut() {
-                    if last.1.is_empty() && !last.0.is_empty() {
-                        last.0.push(MATCH_CASE_SEP);
-                        last.0.push_str(&val);
-                        continue;
-                    }
+            let t = s.text.trim();
+            if inline_if_start(t).is_some() {
+                if_depth += 1;
+            } else if inline_is_endif(t) {
+                if_depth = if_depth.saturating_sub(1);
+            } else if if_depth == 0 {
+                if is_match_default(t) {
+                    branches.push((String::new(), Vec::new()));
+                    continue;
                 }
-                branches.push((val, Vec::new()));
-                continue;
+                if let Some(val) = match_case_value(&s.text) {
+                    if let Some(last) = branches.last_mut() {
+                        if last.1.is_empty() && !last.0.is_empty() {
+                            last.0.push(MATCH_CASE_SEP);
+                            last.0.push_str(&val);
+                            continue;
+                        }
+                    }
+                    branches.push((val, Vec::new()));
+                    continue;
+                }
             }
         }
         if branches.is_empty() {

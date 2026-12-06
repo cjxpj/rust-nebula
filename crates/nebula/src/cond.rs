@@ -322,6 +322,13 @@ fn contains_json(a: &str, c: &str) -> bool {
     if let Ok(serde_json::Value::Array(arr)) = serde_json::from_str::<serde_json::Value>(c) {
         return arr.iter().any(|v| json_elem_equals(v, a));
     }
+    // 对象按键判断：`键 in 对象`；反向 `对象 in 键` 与列表一样按对称处理。
+    if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(c) {
+        return obj.contains_key(a);
+    }
+    if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(a) {
+        return obj.contains_key(c);
+    }
     false
 }
 

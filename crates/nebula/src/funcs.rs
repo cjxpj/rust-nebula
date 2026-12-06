@@ -22,6 +22,8 @@ fn bump_generation() {
 pub struct FuncDef {
     pub l: u32,
     pub unlimited: bool,
+    /// 成功时只产生副作用、没有返回值（如 `写文件`）；供 lint 提示多余的 `_:`。
+    pub void: bool,
     pub func: NasFunc,
     pub owner: Option<Arc<str>>,
 }
@@ -55,6 +57,7 @@ pub fn register(
     let def = FuncDef {
         l,
         unlimited,
+        void: false,
         func: std::sync::Arc::new(func),
         owner: None,
     };
@@ -64,6 +67,39 @@ pub fn register(
         .global
         .insert(name.to_string(), def);
     bump_generation();
+}
+
+/// 注册一个「成功时没有返回值」的内置函数（只产生副作用）。
+pub fn register_void(
+    name: &str,
+    l: u32,
+    unlimited: bool,
+    func: impl Fn(&mut DicInputs) -> Result<Value> + Send + Sync + 'static,
+) {
+    let def = FuncDef {
+        l,
+        unlimited,
+        void: true,
+        func: std::sync::Arc::new(func),
+        owner: None,
+    };
+    registry()
+        .lock()
+        .unwrap()
+        .global
+        .insert(name.to_string(), def);
+    bump_generation();
+}
+
+/// 是否为「成功时没有返回值」的全局内置函数；未注册或未知都按 `false`。
+pub fn is_void(name: &str) -> bool {
+    registry()
+        .lock()
+        .unwrap()
+        .global
+        .get(name)
+        .map(|def| def.void)
+        .unwrap_or(false)
 }
 
 /// 注册一个库私有函数：只有 owner 相同的调用方可见，同名时覆盖全局函数。
@@ -77,6 +113,7 @@ pub fn register_owned(
     let def = FuncDef {
         l,
         unlimited,
+        void: false,
         func: std::sync::Arc::new(func),
         owner: Some(Arc::from(owner)),
     };
@@ -99,6 +136,7 @@ pub fn register_all(defs: Vec<(&str, u32, bool, NasFunc)>) {
             FuncDef {
                 l,
                 unlimited,
+                void: false,
                 func,
                 owner: None,
             },

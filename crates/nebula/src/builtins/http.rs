@@ -10,7 +10,7 @@ use crate::model::{DicClass, NasFunc};
 use crate::runner::{dic_run_with_p, NebulaDic};
 use crate::value::{Val, Value};
 
-use super::{err, reg};
+use super::{err, reg, reg_void};
 
 /// 设置响应 Cookie：`$设置cookie 名称 值 [有效期秒] [路径] [HttpOnly] [SameSite] [Secure]$`。
 /// 默认 HttpOnly、SameSite=Lax；HTTPS 请求自动加 Secure。同名覆盖。
@@ -103,7 +103,7 @@ pub fn register() {
         Ok(Value::Str(String::new()))
     });
 
-    reg("设置cookie", 7, false, set_cookie);
+    reg_void("设置cookie", 7, false, set_cookie);
 
     reg("响应状态", 1, false, |d| {
         let code = d.inputs.int(1).clamp(0, 65535) as u16;
@@ -723,9 +723,22 @@ fn run_child(
     let (output, p_vars) = if event_mode {
         let ep = Val::arc();
         ep.reset(base_p.get_all());
+        // 事件模式重建局部变量表，注入变量同样要带进来。
+        for (k, v) in injected {
+            ep.set(k, v.clone());
+        }
+        // 事件执行不走 run_ctx，需要自己登记词库作用域，子词库的 `[变量]` 才能命中自己。
+        let _dic_scope = crate::template::enter_func_index(
+            dic.data.get_func_index(),
+            dic.data.clone(),
+            g.clone(),
+        );
+        let _getter_root = crate::template::enter_getter_root(dic.data.clone(), ep.clone());
         let out = crate::runner::dic_run_event_with_p(&dic, mode, trigger, ep.clone());
         (out, ep.get_all())
     } else {
+        // 注入变量写在运行帧上；`[变量]` 正文以运行帧为父帧，才能读到这些注入值。
+        let _getter_root = crate::template::enter_getter_root(dic.data.clone(), p.clone());
         let out = dic_run_with_p(&dic, trigger, p.clone());
         (out, p.get_all())
     };

@@ -113,6 +113,25 @@ fn isolated_file_execution_receives_scalar_args() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 隔离执行时注入的标量变量同样能被 `[变量]` 正文读到。
+#[test]
+fn isolated_lazy_variable_reads_injected_arg() {
+    let _serial = serial();
+    init();
+    worker_program();
+    let dir = temp_dir("lazy");
+    let child = dir.join("child.n");
+    std::fs::write(&child, "\n[变量]问候\n你好%名字%\n\n[f]main\n%问候%\n").unwrap();
+    let child_s = child.to_string_lossy().replace('\\', "/");
+    let src = format!(
+        "\n[f]main\ns:$创建执行$\n$s.设置隔离 true$\n$s.设置变量 名字 张三$\nr:$s.执行文件 {} main$\n$r.结果$\n",
+        child_s
+    );
+    let d = NebulaDic::from_text("main-iso-lazy.n", &src);
+    assert_eq!(dic_run(&d, "main"), "你好张三");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 父进程对象不能跨进程：隔离下带「注入函数」的执行被显式拒绝，关闭隔离时注入照常生效。
 #[test]
 fn isolation_rejects_parent_injection() {

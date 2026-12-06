@@ -1005,3 +1005,26 @@ fn ws_connection_vars_are_per_connection() {
     srv.close();
 }
 
+/// `broadcast_ws_text` 只发给路径前缀匹配的连接，用于目录监视等没有连接句柄的主动推送。
+#[test]
+fn broadcast_ws_text_reaches_matching_scope() {
+    nebula::init();
+    let path = format!("/bcast_{}", std::process::id());
+    let (port, srv) = start_ws_server(&path, "\n[内部]连接成功\nwelcome\n", "bcast");
+    let mut c = TestClient::connect(port, &path);
+    let (op, payload) = c.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(payload, b"welcome");
+
+    let sent = httpd::broadcast_ws_text(&path, "{\"type\":\"file_changed\"}");
+    assert_eq!(sent, 1, "应命中本路径的 1 个连接");
+    let (op, payload) = c.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(
+        String::from_utf8_lossy(&payload),
+        "{\"type\":\"file_changed\"}"
+    );
+
+    srv.close();
+}
+

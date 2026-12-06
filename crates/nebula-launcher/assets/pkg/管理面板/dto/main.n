@@ -118,8 +118,10 @@ bytes:0
 total:0
 exit:0
 err:?
+note:?
 finished:false
 paused:false
+started:0
 
 [JSON]安装任务结果
 tasks:?
