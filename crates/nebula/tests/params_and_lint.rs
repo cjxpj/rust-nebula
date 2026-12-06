@@ -1572,3 +1572,42 @@ fn default_then_if_override_skips_unsafe() {
         );
     }
 }
+
+/// 空声明紧跟同变量非空赋值：`文:` / `文:值` 的第一行是多余预赋值（NEB0107）；
+/// 复合赋值 / 右值读自身 / 缩进不同 / 显式声明时不报。
+#[test]
+fn redundant_empty_decl_warns() {
+    let src = "\n[函数]取 值\n文:\n文:%值%\n%文%\n\n[f]main\n$取 甲$\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0107")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 3, "应指向空声明所在行：{:?}", hits[0]);
+
+    // 删掉空声明后运行结果不变。
+    let direct = "\n[函数]取 值\n文:%值%\n%文%\n\n[f]main\n$取 甲$\n";
+    assert_eq!(dic_run(&d, "main"), dic_run(&build(direct), "main"));
+
+    // 复合赋值读旧值、右值读自身、缩进不同、显式 let 声明：保留空重置，不报。
+    let compound = "\n[函数]取 值\n文:\n文+:%值%\n%文%\n\n[f]main\n$取 甲$\n";
+    let self_ref = "\n[函数]取 值\n文:旧\n文:%文%%值%\n%文%\n\n[f]main\n$取 甲$\n";
+    let nested = "\n[函数]取 值\n文:\n如果:%值%!=\n    文:%值%\n如果尾\n%文%\n\n[f]main\n$取 甲$\n";
+    let declared = "\n[函数]取 值\nlet 文:\n文:%值%\n%文%\n\n[f]main\n$取 甲$\n";
+    for (label, src) in [
+        ("复合赋值", compound),
+        ("右值读自身", self_ref),
+        ("缩进不同", nested),
+        ("显式声明", declared),
+    ] {
+        let d = build(src);
+        assert!(
+            !d.data.warnings.iter().any(|w| w.code == "NEB0107"),
+            "误报 NEB0107（{label}）：{:?}",
+            d.data.warnings
+        );
+    }
+}

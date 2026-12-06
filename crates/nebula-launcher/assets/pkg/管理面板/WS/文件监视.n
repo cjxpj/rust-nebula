@@ -3,7 +3,7 @@
 帧:@{
     type::file_changed
     data:@{
-        paths::%事件%
+        paths:%事件%
     }
 }
 _:$WS广播 /nebula %帧%$

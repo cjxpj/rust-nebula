@@ -2656,6 +2656,72 @@ fn check_empty_var_reads(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
     }
 }
 
+/// 空声明紧跟同变量非空赋值（NEB0107）：
+///
+/// ```text
+/// 文:
+/// 文:$!事.发送 %类型% %请求数据%$
+/// ```
+///
+/// 空声明只把变量重置为空、下一行立刻覆盖成非空值，中间没有任何读取，第一行是多余的预赋值。
+/// 只认相邻两行（中间不隔空行 / 注释）、同缩进、两行都没有显式 `let` / `var` 声明；
+/// 下一行是复合赋值（会读旧值）、或右值引用了同名变量时不报。
+fn check_redundant_empty_decl(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    for_each_code_line(lines, |idx, raw| {
+        let Some(a) = crate::syntax::lex_assign(raw.trim()) else {
+            return;
+        };
+        if a.op != crate::syntax::AssignOp::Value || !a.value.trim().is_empty() {
+            return;
+        }
+        // 显式声明可能影响作用域（`let` / `var`），删掉这行会改语义。
+        if a.decl != crate::syntax::Decl::None {
+            return;
+        }
+        let key = a.key.trim();
+        if !plain_read_target(key) || is_block_key(key) || is_system_var(key) {
+            return;
+        }
+        let Some(next) = lines.get(idx + 1) else {
+            return;
+        };
+        let Some(b) = crate::syntax::lex_assign(next.trim()) else {
+            return;
+        };
+        if b.decl != crate::syntax::Decl::None || b.key.trim() != key || b.value.trim().is_empty() {
+            return;
+        }
+        // 复合赋值会读旧值；普通赋值 / 原样文本 / 实例化都会直接覆盖。
+        if !matches!(
+            b.op,
+            crate::syntax::AssignOp::Value
+                | crate::syntax::AssignOp::RawText
+                | crate::syntax::AssignOp::New
+        ) {
+            return;
+        }
+        // 右值引用同名变量（`%key%` / `%key.字段%`）：空重置会改变取值。
+        if b.value.contains(&format!("%{key}")) {
+            return;
+        }
+        // 缩进不同：下一行可能在块里（不一定执行），空重置可能是有意为之。
+        if crate::diagnostic::indent_column(next) != crate::diagnostic::indent_column(raw) {
+            return;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::REDUNDANT_EMPTY_DECL,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(raw),
+            format!(
+                "`{key}:` 是多余的预赋值：下一行 `{}` 立刻覆盖成非空值，期间没有任何读取，删掉本行输出与作用域都不变",
+                next.trim()
+            ),
+        ));
+    });
+}
+
 /// 一行是否只是把 `name` 当空输出用：整行 `%name%`，或 `返回 %name%` / `return %name%`。
 fn is_empty_output_line(t: &str, name: &str) -> bool {
     let bare = format!("%{name}%");
@@ -6187,6 +6253,8 @@ fn build_dic_opts(
     // 空变量：`x:` 只声明为空、之后没赋值却被 `%x%` 读取（直接空输出即可）。
     // 只看本文件里这行空声明与同词条的读取，不依赖 allow_unknown 的整文件放行。
     check_empty_var_reads(&raw_lines, dic_path, &mut warnings);
+    // 空声明紧跟同变量非空赋值：`x:` / `x:值` 里第一行是多余的预赋值。
+    check_redundant_empty_decl(&raw_lines, dic_path, &mut warnings);
     // 默认值 + 非空覆盖块：`x:0` / `如果:%源%!=` / `x:%源%` / `如果尾` 可合并成 elvis 三目。
     check_default_if_ternary(&raw_lines, dic_path, &mut warnings);
     let has_ext = lines.iter().any(|l| {

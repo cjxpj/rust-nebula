@@ -8,7 +8,7 @@ use nebula::http_types::{RouteRegistry, WsHandler};
 use nebula::inputs::{Args, DicInputs};
 use nebula::model::{BuildValue, SingleValue};
 use nebula::value::DicVal;
-use nebula::{funcs, httpd, ws, Value};
+use nebula::{dic_run, funcs, httpd, ws, NebulaDic, Value};
 
 fn s(x: &str) -> Value {
     Value::Str(x.to_string())
@@ -488,19 +488,15 @@ fn create_ws_validates_arguments_and_returns_object() {
     assert!((f.func)(&mut d).is_err(), "非法子协议应报错");
 }
 
+/// 旧的 WS 前缀操作函数已移除：统一改走连接对象方法，只保留 WS连接 / WS广播。
 #[test]
-fn ws_send_rejects_non_ws_object_and_close_accepts_tag() {
+fn ws_prefixed_operation_functions_are_removed() {
     nebula::init();
-
-    let send = funcs::get_func("WS发送").expect("ws_send 未注册");
-    let mut d = inputs(vec![s("WS发送"), s("not-a-ws"), s("hi")]);
-    assert!((send.func)(&mut d).is_err(), "参数非 WS 对象应报错");
-
-    let close = funcs::get_func("WS断开").expect("ws_close 未注册");
-    let mut d = inputs(vec![s("WS断开"), s("not-a-ws")]);
-    assert!((close.func)(&mut d).is_ok(), "未知标签应静默成功");
-    let mut d = inputs(vec![s("WS断开"), s("")]);
-    assert!((close.func)(&mut d).is_err(), "空标签应报错");
+    for name in ["WS发送", "WS断开", "WS等待", "WS请求", "WSPing"] {
+        assert!(funcs::get_func(name).is_none(), "{name} 应已移除");
+    }
+    assert!(funcs::get_func("WS连接").is_some(), "WS连接 应保留");
+    assert!(funcs::get_func("WS广播").is_some(), "WS广播 应保留");
 }
 
 #[test]
@@ -567,6 +563,49 @@ fn create_ws_server_end_to_end() {
     srv.close();
 }
 
+/// `$创建WS` 第 2 参支持函数值：每条消息调用该函数，输出即回帧。
+#[test]
+fn create_ws_accepts_function_value() {
+    nebula::init();
+    let port = free_port();
+    let d = NebulaDic::from_text(
+        "ws_func.n",
+        "\n[f]main\n$创建WS /fws_func %函数@处理%$\n\n[函数]处理 文本\n收到：%文本%|%ws.旧%|%类型%\n$ws.设置变量 旧 %文本%$\n",
+    );
+    dic_run(&d, "main");
+
+    let srv = httpd::create(&format!("127.0.0.1:{}", port), httpd::routes());
+    srv.start().unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+
+    let mut c = TestClient::connect(port, "/fws_func");
+    c.send_text("甲");
+    let (op, p) = c.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(String::from_utf8_lossy(&p), "收到：甲||文本消息");
+
+    c.send_text("乙");
+    let (op, p) = c.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(
+        String::from_utf8_lossy(&p),
+        "收到：乙|甲|文本消息",
+        "同一连接的 ws 变量应跨消息保留"
+    );
+
+    c.send(0x2, "丙".as_bytes());
+    let (op, p) = c.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(
+        String::from_utf8_lossy(&p),
+        "收到：丙|乙|二进制消息",
+        "二进制消息也应调用函数值"
+    );
+
+    c.send(0x8, b"");
+    srv.close();
+}
+
 /// `设置心跳` 开启后，对端不回 Pong 的连接应在超时后收到 1001。
 #[test]
 fn create_ws_heartbeat_closes_unresponsive_client() {
@@ -602,11 +641,11 @@ fn create_ws_heartbeat_closes_unresponsive_client() {
     srv.close();
 }
 
-/// 会话词库里的 $WS断开连接$（文档命令）应关闭当前连接，与引擎注入的 $断开连接$ 等价。
+/// 会话词库里的 `$ws.断开连接$` 应关闭当前连接（与引擎注入的 `$断开连接$` 等价）。
 #[test]
-fn ws_session_command_closes_connection() {
+fn ws_session_object_closes_connection() {
     nebula::init();
-    let (port, srv) = start_ws_server("/bye_cmd", "\n[函数]消息\n$WS断开连接$\n", "bye_cmd");
+    let (port, srv) = start_ws_server("/bye_cmd", "\n[函数]消息\n$ws.断开连接$\n", "bye_cmd");
     let mut c = TestClient::connect(port, "/bye_cmd");
     c.send_text("bye");
     let (op, _payload) = c.read_frame();
@@ -660,7 +699,7 @@ fn ws_client_connect_returns_handle() {
     srv.close();
 }
 
-/// 客户端发送/接收往返：ws_connect + ws_send 触发服务端回包，客户端收到后落文件； ws_close 应即时返回（不阻塞）。
+/// 客户端发送/接收往返：WS连接 + 句柄 `发送` 触发服务端回包，客户端收到后落文件；句柄 `断开连接` 应即时返回（不阻塞）。
 #[test]
 fn ws_client_send_receive_and_close() {
     nebula::init();
@@ -689,9 +728,7 @@ fn ws_client_send_receive_and_close() {
     call_method(&obj, "启动", &[]);
     std::thread::sleep(Duration::from_millis(200));
 
-    let send = funcs::get_func("WS发送").unwrap();
-    let mut d = inputs(vec![s("WS发送"), obj.clone(), s("hi")]);
-    assert!((send.func)(&mut d).is_ok(), "ws_send 应成功且不阻塞");
+    call_method(&obj, "发送", &["hi"]);
 
     let mut ok = false;
     for _ in 0..40 {
@@ -707,9 +744,7 @@ fn ws_client_send_receive_and_close() {
     }
     assert!(ok, "客户端未收到服务端 `ho` 回包");
 
-    let close = funcs::get_func("WS断开").unwrap();
-    let mut d = inputs(vec![s("WS断开"), obj]);
-    assert!((close.func)(&mut d).is_ok(), "ws_close 应成功且不阻塞");
+    call_method(&obj, "断开连接", &[]);
 
     srv.close();
 }
@@ -839,9 +874,7 @@ fn ws_client_auto_reconnect_when_server_appears() {
     }
     assert!(ok, "自动重连后未完成消息往返");
 
-    let close = funcs::get_func("WS断开").unwrap();
-    let mut d = inputs(vec![s("WS断开"), obj]);
-    assert!((close.func)(&mut d).is_ok(), "ws_close 应成功且不阻塞");
+    call_method(&obj, "断开连接", &[]);
     srv.close();
 }
 
@@ -1001,6 +1034,36 @@ fn ws_connection_vars_are_per_connection() {
         "1",
         "不同连接的 ws 变量必须互相隔离"
     );
+
+    srv.close();
+}
+
+/// `$WS广播` 返回成功推送的连接数（整数）。
+#[test]
+fn ws_broadcast_returns_count() {
+    nebula::init();
+    let path = format!("/bcast_cnt_{}", std::process::id());
+    let (port, srv) = start_ws_server(&path, "\n[内部]连接成功\nwelcome\n", "bcast_cnt");
+    let mut c = TestClient::connect(port, &path);
+    let (op, payload) = c.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(payload, b"welcome");
+
+    let f = funcs::get_func("WS广播").unwrap();
+    let mut d = inputs(vec![s("WS广播"), s("/none_match"), s("x")]);
+    match (f.func)(&mut d) {
+        Ok(Value::Int(n)) => assert_eq!(n, 0, "无匹配连接时应返回 0"),
+        other => panic!("无匹配连接返回值异常：{:?}", other),
+    }
+
+    let mut d = inputs(vec![s("WS广播"), s(&path), s("hello")]);
+    match (f.func)(&mut d) {
+        Ok(Value::Int(n)) => assert_eq!(n, 1, "应命中 1 个连接"),
+        other => panic!("广播返回值异常：{:?}", other),
+    }
+    let (op, payload) = c.read_frame();
+    assert_eq!(op, 0x1);
+    assert_eq!(payload, b"hello");
 
     srv.close();
 }

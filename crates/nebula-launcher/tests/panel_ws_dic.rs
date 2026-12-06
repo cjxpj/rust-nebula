@@ -8,9 +8,13 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{json, Value as Json};
+
+/// 用例会改写进程级布局，串行执行避免互相覆盖。
+static SERIAL: Mutex<()> = Mutex::new(());
 
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
@@ -220,6 +224,7 @@ fn warm_up_libs() {
 
 #[test]
 fn dic_ws_panel_basic_protocol() {
+    let _guard = SERIAL.lock().unwrap();
     nebula::init();
     let (root, dic_path) = prepare_app_dir("basic");
     warm_up_libs();
@@ -1121,6 +1126,84 @@ fn dic_ws_panel_basic_protocol() {
     // 断开
     c.sock.write_all(&client_frame(0x8, b"")).unwrap();
     let _ = c.sock.flush();
+}
+
+/// 资源管理器实时刷新链路：面板 `[广播函数]服务器启动` 启动目录监视，
+/// 新建文件后通过 `$WS广播$` 把 `file_changed` 推给 `/nebula` 连接。
+#[test]
+fn panel_file_watch_pushes_file_changed() {
+    let _guard = SERIAL.lock().unwrap();
+    nebula::init();
+    let (root, dic_path) = prepare_app_dir("watch");
+    warm_up_libs();
+
+    let port = free_port();
+    let create = nebula::funcs::get_func("创建服务器").unwrap();
+    let mut inputs = nebula::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula::model::BuildValue::new()),
+        nebula::value::DicVal::new(),
+        nebula::inputs::Args {
+            list: vec![
+                nebula::Value::Str("创建服务器".into()),
+                nebula::Value::Str(format!("127.0.0.1:{port}")),
+            ],
+        },
+        std::sync::Arc::new(nebula::model::SingleValue::new()),
+    );
+    let srv = (create.func)(&mut inputs).expect("创建服务器失败");
+    let nebula::Value::Class(cls) = &srv else {
+        panic!("服务器应是对象");
+    };
+    let start = cls.fn_map.get("启动").unwrap().clone();
+    let mut inputs = nebula::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula::model::BuildValue::new()),
+        nebula::value::DicVal::new(),
+        nebula::inputs::Args {
+            list: vec![nebula::Value::Str("启动".into())],
+        },
+        std::sync::Arc::new(nebula::model::SingleValue::new()),
+    );
+    (start)(&mut inputs).expect("启动失败");
+    std::thread::sleep(Duration::from_millis(100));
+
+    // 等价 start.n 里的 `广播 $服务器启动 %服务器%$`：执行面板广播函数。
+    let ws_dic = nebula::NebulaDic::from_file(&dic_path).expect("加载 WS 词库失败");
+    let has_broadcast = ws_dic
+        .data
+        .dic_funcs
+        .get("广播函数")
+        .map(|list| list.iter().any(|e| e.trigger == "服务器启动"))
+        .unwrap_or(false);
+    assert!(has_broadcast, "WS 词库里没有 [广播函数]服务器启动");
+    let has_watch_cb = ws_dic
+        .data
+        .dic_funcs
+        .get("函数")
+        .map(|list| list.iter().any(|e| e.trigger == "文件变化"))
+        .unwrap_or(false);
+    assert!(has_watch_cb, "WS 词库里没有 [函数]文件变化");
+    let seed = nebula::value::Val::arc();
+    let out = nebula::runner::call_broadcast_func_value(&ws_dic, "服务器启动", &srv, seed);
+    assert!(
+        !out.contains("监视目录"),
+        "服务器启动里监视目录出错：{out}"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+
+    let mut c = TestClient::connect(port, "/nebula");
+    fs::write(root.join("实时.txt"), "x").unwrap();
+
+    let (op, payload) = c.read_frame();
+    assert_eq!(op, 0x1, "期望文本帧");
+    let frame: Json = serde_json::from_slice(&payload).unwrap();
+    assert_eq!(frame["type"], json!("file_changed"), "收到帧：{frame}");
+    let paths = frame["data"]["paths"].as_array().cloned().unwrap_or_default();
+    assert!(
+        paths.iter().any(|p| p.as_str().unwrap_or("").contains("实时.txt")),
+        "事件里没有新文件：{frame}"
+    );
+
+    let _ = fs::remove_dir_all(&root);
 }
 
 

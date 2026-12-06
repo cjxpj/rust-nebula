@@ -42,6 +42,8 @@ pub mod misc;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mongo;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod mail;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod net;
 pub mod rand;
 pub mod regexp;
@@ -140,6 +142,7 @@ pub fn register_all() {
         debug_session::register();
         dns::register();
         ext::register();
+        mail::register();
         http::register();
         session::register();
         socket::register();

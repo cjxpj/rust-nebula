@@ -95,6 +95,8 @@ pub mod code {
     pub const EMPTY_VAR: &str = "NEB0105";
     /// 默认值赋值后紧跟同变量「非空覆盖」块：可合并成 `[...]` 里的 elvis。
     pub const DEFAULT_IF_TERNARY: &str = "NEB0106";
+    /// 空声明 `变量:` 紧跟同变量非空赋值：第一行是多余的预赋值，删掉即可。
+    pub const REDUNDANT_EMPTY_DECL: &str = "NEB0107";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -170,6 +172,7 @@ pub mod code {
         REDUNDANT_ALIAS_ASSIGN,
         EMPTY_VAR,
         DEFAULT_IF_TERNARY,
+        REDUNDANT_EMPTY_DECL,
     ];
 }
 
@@ -351,6 +354,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::REDUNDANT_ALIAS_ASSIGN, severity: Severity::Warning, title: "赋值只是复制参数", hint: "赋值右侧是单个函数参数、左值在本词条里只被读取、且参数与左值之后都没有再赋值时，这行只是给参数起个别名：把后面读取 `%左值%` 的地方直接换成 `%参数%`，删掉赋值即可。参数被重新赋值、左值还有复合赋值 / 字段写入 / `$JSON设置$` 之类的修改、或左值只在下一行裸输出（交给 NEB0092）时不提示。" },
     CodeInfo { code: code::EMPTY_VAR, severity: Severity::Warning, title: "无用变量", hint: "`变量:` 只是把它赋成空文本，本词条里之后再没赋过值，后面却整行输出 `%变量%`（或 `返回 %变量%`）：看到的永远只是空。删掉这个变量，失败 / 无内容的分支直接写 `返回`，函数末尾直接结束即可。`%变量%` 当空实参（`$临时读 键 %变量%$`）属于另一件事，不报；变量在别处赋过非空值也不报。" },
     CodeInfo { code: code::DEFAULT_IF_TERNARY, severity: Severity::Warning, title: "默认值可改用三目", hint: "`变量:0` 后紧跟 `如果:%源%!=` / `变量:%源%` / `如果尾` 时，源为空取默认、非空取源值，正好是 `[...]` 里的 elvis：合并成 `变量:[%源%?:0]`，四行变一行，空文本 / 缺失回退、其余原样取值（按文本）。只建议默认值写成标准 `0` 的兜底：源值文本 `\"0\"` 会被 elvis 当假而回退到 0，和原来「保留 0」输出一致；默认值为空文本 / 其它文本时两者可能不同，不提示。`0.0` / `00` / `0+1-1` / `\"0\"` 这些赋值原文可能被展示，也不当标准 0；源值是对象 / 列表（Map / List）时 `[...]` 会转成文本、不做结构复制，保持原写法。" },
+    CodeInfo { code: code::REDUNDANT_EMPTY_DECL, severity: Severity::Warning, title: "多余的预赋值", hint: "`变量:` 的空声明下一行就重新赋值为非空（`变量:值`）：第一行只把变量重置为空、随即被覆盖，中间没有任何读取，属于多余的预赋值，直接删掉即可，输出与作用域都不变。下一行是复合赋值（`+:` / `-:` 等，会读旧值）、右值引用了同名变量（`%变量%` / `%变量.字段%`）、两行缩进不同（下一行可能在块里、不一定执行）、或声明用了显式 `let` / `var`（作用域可能受声明影响）时不提示。" },
 ];
 
 /// 按诊断码查静态元信息。

@@ -54,6 +54,7 @@
           >
             <div class="vsc-files-bar">
               <ElSwitch
+                v-if="aiCollaborationAvailable"
                 class="vsc-mode-switch"
                 :model-value="workspaceMode"
                 inline-prompt
@@ -966,6 +967,24 @@ const workspaceMode = ref(
       : 'ide',
 )
 provide('workspaceMode', workspaceMode)
+// SOLO（AI 协作）依赖 pkg/AI协作 库：库不存在时隐藏左上角的模式切换并退回 IDE
+const aiCollaborationAvailable = ref(true)
+
+async function loadAiCollaborationAvailable() {
+  try {
+    const data = await apiPost({ type: 'pkg_list' }, { noRetry: true })
+    const libs = Array.isArray(data?.libs) ? data.libs : []
+    aiCollaborationAvailable.value = libs.some((lib) => lib && lib.name === 'AI协作')
+  } catch (e) {
+    // 查询失败时保留入口，避免因网络抖动误隐藏已有功能
+    console.error('检测 AI 协作库失败:', e)
+    return
+  }
+  if (!aiCollaborationAvailable.value && workspaceMode.value === 'solo') {
+    workspaceMode.value = 'ide'
+  }
+}
+
 // 首次进入就是 SOLO 时立刻预取 AI 面板，避免停靠区空着等模块
 if (workspaceMode.value === 'solo') preloadAIChat()
 
@@ -3229,6 +3248,8 @@ onMounted(async () => {
     else if (msg.type === 'ai_file_changed' || msg.type === 'file_changed') refreshFileExplorerSilently()
   })
   await loadPluginMenus()
+  // 检测 AI 协作库是否已安装（不阻塞其余页面恢复，结果回来再收起入口 / 退回 IDE）
+  loadAiCollaborationAvailable()
   // 恢复上次打开的文件标签（含数据库标签）
   const restoredFileIds = []
   const savedFileTabs = Array.isArray(savedWorkspace.fileTabs) ? savedWorkspace.fileTabs : []
@@ -3279,9 +3300,9 @@ onMounted(async () => {
   if (!isMobile.value && page === 'file-manager') page = ''
   // 手机端不提供 AI 协作：URL 残留 ai-chat 时回到文件管理
   if (isMobile.value && page === 'ai-chat') page = ''
-  // AI 协作改为左侧常驻面板：URL 残留 ai-chat 时进入 SOLO 并回到默认页
+  // AI 协作改为左侧常驻面板：URL 残留 ai-chat 时进入 SOLO 并回到默认页（库不存在则不进 SOLO）
   if (!isMobile.value && page === 'ai-chat') {
-    workspaceMode.value = 'solo'
+    if (aiCollaborationAvailable.value) workspaceMode.value = 'solo'
     page = ''
   }
   // 旧链接里的 temp-dic 由 openPage 映射成一份新的内存临时词库

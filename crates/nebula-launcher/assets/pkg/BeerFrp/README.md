@@ -1,6 +1,6 @@
 # BeerFrp
 
-BeerWebFrp 隧道客户端：连上服务端后，把公网 `/api/ws` 下发的 HTTP 请求反向代理到本地服务器。
+连上服务端后，把公网 `/api/ws` 下发的 HTTP 请求反向代理到本地服务器。
 
 - 版本：0.1.10
 - 地址：github.com/cjxpj/rust-nebula/BeerFrp

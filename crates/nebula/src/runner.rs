@@ -1569,6 +1569,12 @@ fn call_entry_with_values_p(
         caller_p: None,
     };
     data.apply_resources(&ctx.val.scope);
+    // 广播函数 / 函数值入口也要切换函数表：否则函数体里的 `%函数@名%` 取不到同库函数。
+    let _func_index = crate::template::enter_func_index(
+        data.get_func_index(),
+        data.clone(),
+        ctx.val.root(),
+    );
     let _dbg_src = crate::debug::enter_source(&entry.source_path);
     let _source = enter_source_path(&entry.source_path);
     dic_run_instrs_meta_boundary(&ctx, &instrs.instrs, instrs.skip_line)

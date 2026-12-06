@@ -17,9 +17,6 @@ use crate::value::{Val, Value};
 use crate::ws::{WsConn, WsError, WsMessage};
 use crate::Result;
 
-static WS_TAGS: std::sync::LazyLock<Mutex<HashMap<String, std::sync::mpsc::Sender<WsClientCmd>>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
-
 type ServerMethod = Arc<dyn Fn(&mut DicInputs, &str) -> Result<Value> + Send + Sync>;
 
 static OBJECT_METHODS: std::sync::OnceLock<Mutex<Vec<(String, ServerMethod)>>> =
@@ -83,11 +80,6 @@ pub fn register() {
     });
 
     reg("WS连接", 4, false, ws_connect);
-    reg("WS发送", 2, false, |d| ws_call_method(d, "发送"));
-    reg("WS断开", 1, false, ws_close);
-    reg("WS等待", 2, false, |d| ws_call_method(d, "等待"));
-    reg("WS请求", 3, false, |d| ws_call_method(d, "请求"));
-    reg("WSPing", 1, false, |d| ws_call_method(d, "Ping"));
     // WS广播：向指定路径前缀的所有服务端 WS 连接推送一条文本帧。
     // 面板 / 事件监听等没有连接句柄的场景（如目录监视回调）用它主动通知所有页面。
     reg("WS广播", 2, false, |d| {
@@ -96,7 +88,8 @@ pub fn register() {
             return Err(EngineError::new("WS广播：路径前缀不能为空"));
         }
         let sent = httpd::broadcast_ws_text(prefix.trim(), &d.inputs.string(2));
-        Ok(Value::Str(sent.to_string()))
+        // 返回成功入队的连接数，便于调用方判断有没有页面在接收。
+        Ok(Value::Int(sent as i64))
     });
 
     reg("注册路由", 5, false, |d| {
@@ -667,9 +660,24 @@ fn set_route(srv: &Arc<HttpServer>, d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(String::new()))
 }
 
+/// WS 会话入口：词库文件，或注册时传入的函数值（`%函数@名%`）。
+#[derive(Clone)]
+enum WsSession {
+    File(String),
+    Func(WsFuncHandler),
+}
+
+/// 函数值会话：保存注册点的词库、作用域与函数值，每条消息调用该函数。
+#[derive(Clone)]
+struct WsFuncHandler {
+    dic: Arc<crate::model::BuildValue>,
+    scope: crate::value::DicVal,
+    func: Arc<crate::model::FuncBox>,
+}
+
 struct WsState {
     path: String,
-    file: String,
+    session: WsSession,
     cors: bool,
     protocols: Vec<String>,
     /// 该路由是否允许协商 permessage-deflate；创建时跟随 settings::WS_DEFLATE，可被对象方法覆盖。
@@ -770,7 +778,28 @@ fn parse_ws_protocols(value: Value) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// 创建WS：注册一个 WebSocket 监听路径并返回 WS 对象；事件触发走词库执行。
+/// 解析 WS 会话入口参数：词库路径（字符串）或函数值（`%函数@名%`）。
+fn parse_ws_session(d: &DicInputs, func: &str) -> Result<WsSession> {
+    match d.inputs.get_cloned(2) {
+        Value::Func(f) => Ok(WsSession::Func(WsFuncHandler {
+            dic: d.dic.clone(),
+            scope: d.v.clone(),
+            func: f,
+        })),
+        Value::Ptr(_) => Err(EngineError::new(format!(
+            "{func}：函数值请用 `%函数@函数名%` 取得"
+        ))),
+        _ => {
+            let p = crate::builtins::expand_at_path(&d.inputs.string(2));
+            if p.is_empty() {
+                return Err(EngineError::new(format!("{func}：词库路径不能为空")));
+            }
+            Ok(WsSession::File(p))
+        }
+    }
+}
+
+/// 创建WS：注册一个 WebSocket 监听路径并返回 WS 对象；事件触发走词库 / 函数值执行。
 fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
     let mut addr = d.inputs.string(1);
     if addr.is_empty() {
@@ -779,10 +808,7 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
     if !addr.starts_with('/') {
         addr = format!("/{}", addr);
     }
-    let dic_path = crate::builtins::expand_at_path(&d.inputs.string(2));
-    if dic_path.is_empty() {
-        return Err(EngineError::new("创建WS：词库路径不能为空"));
-    }
+    let session = parse_ws_session(d, "创建WS")?;
     let cors = if d.inputs.len_ok(&["3", "4"]) {
         d.inputs.bool(3)
     } else {
@@ -791,7 +817,7 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
     let protocols = parse_ws_protocols(d.inputs.get_cloned(4))?;
 
     // 会话词库只登记路径：默认模板由 `pkg/初始化` 加载，引擎不再按缺失自动释放。
-    let state = install_ws_route(routes, &addr, &dic_path, cors, protocols.clone());
+    let state = install_ws_route(routes, &addr, session, cors, protocols.clone());
     let allow_deflate = crate::settings::bool_of("WS_DEFLATE", crate::settings::WS_DEFLATE);
 
     let local = Val::arc();
@@ -875,7 +901,7 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
                 if p.is_empty() {
                     return Err(EngineError::new("WS设置词库路径：路径不能为空"));
                 }
-                st.lock().unwrap().file = p;
+                st.lock().unwrap().session = WsSession::File(p);
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
@@ -955,14 +981,14 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
 fn install_ws_route(
     routes: &Arc<RouteRegistry>,
     path: &str,
-    dic_path: &str,
+    session: WsSession,
     cors: bool,
     protocols: Vec<String>,
 ) -> Arc<Mutex<WsState>> {
     let allow_deflate = crate::settings::bool_of("WS_DEFLATE", crate::settings::WS_DEFLATE);
     let state = Arc::new(Mutex::new(WsState {
         path: path.to_string(),
-        file: dic_path.to_string(),
+        session,
         cors,
         protocols,
         allow_deflate,
@@ -984,23 +1010,18 @@ fn register_ws_method(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
     if !path.starts_with('/') {
         path = format!("/{}", path);
     }
-    let dic_path = crate::builtins::expand_at_path(&d.inputs.string(2))
-        .trim()
-        .to_string();
-    if dic_path.is_empty() {
-        return Err(EngineError::new("服务器.注册WS：会话词库路径不能为空"));
-    }
+    let session = parse_ws_session(d, "服务器.注册WS")?;
     let cors = if d.inputs.len_ok(&["3", "4"]) {
         d.inputs.bool(3)
     } else {
         true
     };
     let protocols = parse_ws_protocols(d.inputs.get_cloned(4))?;
-    install_ws_route(routes, &path, &dic_path, cors, protocols);
+    install_ws_route(routes, &path, session, cors, protocols);
     Ok(Value::Str(String::new()))
 }
 
-/// 在路由表登记一个 WS 监听路径，连接建立后按当前词库路径执行词库。
+/// 在路由表登记一个 WS 监听路径，连接建立后按当前会话入口执行词库 / 函数值。
 fn register_ws_route(routes: &Arc<RouteRegistry>, path: &str, state: Arc<Mutex<WsState>>) {
     let (protocols, allow_deflate) = {
         let guard = state.lock().unwrap();
@@ -1009,13 +1030,19 @@ fn register_ws_route(routes: &Arc<RouteRegistry>, path: &str, state: Arc<Mutex<W
     routes.register_ws_full(
         path,
         Arc::new(move |conn: WsConn, req: &HttpRequest| {
-            let file = state.lock().unwrap().file.clone();
+            let session = state.lock().unwrap().session.clone();
             let writer = httpd::current_ws_writer();
-            ws_serve(conn, &file, req, writer, state.clone());
+            ws_serve(conn, session, req, writer, state.clone());
         }),
         protocols,
         allow_deflate,
     );
+}
+
+/// 一条连接的会话执行器：词库模式持有加载后的词库，函数值模式持有回调。
+struct WsSessionRun {
+    dic: Option<NebulaDic>,
+    func: Option<WsFuncHandler>,
 }
 
 /// WS 处理函数退出（含 panic）时停止心跳并回收写线程。
@@ -1036,7 +1063,7 @@ impl Drop for WsRunGuard {
 /// WS 连接处理：
 fn ws_serve(
     mut conn: WsConn,
-    file: &str,
+    session: WsSession,
     req: &HttpRequest,
     writer: Option<WsWriter>,
     state: Arc<Mutex<WsState>>,
@@ -1069,10 +1096,28 @@ fn ws_serve(
     // 都跑同一个实例。
     // 加载后先跑一次「初始化 + 头部」：页面类词库每次执行都会跑，会话词库存活时间更长，
     // 更需要这份状态（`$引入` 库的模块变量、库入口 [f]初始化 建的索引都在这里落地）。
-    let mut session = NebulaDic::from_file(file).ok();
-    if let Some(d) = session.as_ref() {
-        let _ = crate::runner::dic_run_script(d);
-    }
+    let mut session = match session {
+        WsSession::File(file) => {
+            let dic = NebulaDic::from_file(&file).ok();
+            if let Some(d) = dic.as_ref() {
+                let _ = crate::runner::dic_run_script(d);
+            }
+            WsSessionRun { dic, func: None }
+        }
+        WsSession::Func(h) => {
+            // 函数值模式没有词库生命周期，只按连接复制一份编译产物用于注入 `$断开连接$`。
+            let mut data = (*h.dic).detached();
+            inject_ws_closer(&mut data, &writer);
+            WsSessionRun {
+                dic: None,
+                func: Some(WsFuncHandler {
+                    dic: Arc::new(data),
+                    scope: h.scope,
+                    func: h.func,
+                }),
+            }
+        }
+    };
 
     let out = run_ws_private_trigger(&mut session, req, &writer, ws_obj.as_ref(), "连接成功");
     if !out.is_empty() {
@@ -1139,36 +1184,76 @@ fn ws_serve(
 }
 
 /// 以 [内部] 触发词执行会话词库，返回输出（同一连接的实例由 session 持有）。
+/// 函数值模式没有 `[内部]` 词条，连接事件不回调（需要生命周期时用会话词库）。
 fn run_ws_private_trigger(
-    session: &mut Option<NebulaDic>,
+    session: &mut WsSessionRun,
     req: &HttpRequest,
     writer: &Option<WsWriter>,
     ws_obj: Option<&Value>,
     trigger: &str,
 ) -> String {
-    let Some(dic) = session.as_mut() else {
+    let Some(dic) = session.dic.as_mut() else {
         return String::new();
     };
-    inject_ws_context(dic, req, writer, ws_obj);
+    inject_ws_session_vars(req, ws_obj);
+    inject_ws_closer(dic.build_mut(), writer);
     dic_run_private(dic, trigger)
 }
 
 /// 以 [函数]消息 派发一条 WS 消息：调用会话词库的全局函数 消息，实参为消息原文 （词库内 %参数1% / %括号0% 即原文），并把消息类型写入 P 的「类型」。
+/// 函数值模式直接调用注册时的函数值，实参为消息原文，「类型」通过同名变量传入。
 fn run_ws_message(
-    session: &mut Option<NebulaDic>,
+    session: &mut WsSessionRun,
     req: &HttpRequest,
     writer: &Option<WsWriter>,
     ws_obj: Option<&Value>,
     text: &str,
     typ: &str,
 ) -> String {
-    let Some(dic) = session.as_mut() else {
+    inject_ws_session_vars(req, ws_obj);
+    if let Some(h) = session.func.as_ref() {
+        return call_ws_func(h, vec![Value::Str(text.to_string())], "类型", typ);
+    }
+    let Some(dic) = session.dic.as_mut() else {
         return String::new();
     };
-    inject_ws_context(dic, req, writer, ws_obj);
+    inject_ws_closer(dic.build_mut(), writer);
     let p = Val::arc();
     p.set("类型", Value::Str(typ.to_string()));
     call_func_with_p(dic, "消息", &[text.to_string()], p)
+}
+
+/// 调用函数值会话：以注册点作用域为种子，注入消息类型后执行，返回输出文本。
+fn call_ws_func(h: &WsFuncHandler, args: Vec<Value>, var: &str, value: &str) -> String {
+    // WS 线程没有正在执行的词库调用，需自行计入调用层级，避免递归无上限。
+    let _depth = match crate::interp::enter_call_depth() {
+        Ok(guard) => guard,
+        Err(limit) => {
+            crate::logger::log(
+                crate::logger::Level::Error,
+                "websocket",
+                &format!("WS 函数回调调用层级超限：{limit}"),
+                &[],
+            );
+            return String::new();
+        }
+    };
+    let scope = Val::arc();
+    scope.reset(h.scope.scope.get_all_chain());
+    scope.set(var, Value::Str(value.to_string()));
+    let scope = crate::value::DicVal { scope };
+    match crate::interp::call_func_value(&h.dic, &scope, &h.func, args) {
+        Ok(v) => crate::util::any_to_string(&v),
+        Err(e) => {
+            crate::logger::log(
+                crate::logger::Level::Error,
+                "websocket",
+                &format!("WS 函数回调出错：{e}"),
+                &[],
+            );
+            String::new()
+        }
+    }
 }
 
 /// 协议级自动心跳：按 `设置心跳` 的间隔发 Ping；超过超时收不到任何帧则关闭连接（1001）。
@@ -1246,40 +1331,34 @@ fn close_ws(conn: &mut WsConn, writer: &Option<WsWriter>, code: u16, reason: &st
     }
 }
 
-/// 向会话词库注入 WS 上下文：
+/// 向会话词库注入 WS 上下文变量：
 /// - 访问数据：连接元信息 JSON（路径 / 来源 / GET / 请求头 / IP / Host）
 /// - ws：本连接的连接对象（每条连接一个实例，变量写在这里跨消息保留）
 ///
-/// 两者写进线程会话作用域而不是词库根：库函数的调用帧父链只到库模块，
+/// 写进线程会话作用域而不是词库根：库函数的调用帧父链只到库模块，
 /// 读不到会话词库根，只有会话作用域才能在任意函数里按名字取到。
-fn inject_ws_context(
-    dic: &mut NebulaDic,
-    req: &HttpRequest,
-    writer: &Option<WsWriter>,
-    ws_obj: Option<&Value>,
-) {
+fn inject_ws_session_vars(req: &HttpRequest, ws_obj: Option<&Value>) {
     let mut vars = HashMap::new();
     vars.insert("访问数据".to_string(), Value::Str(ws_access_json(req)));
     if let Some(obj) = ws_obj {
         vars.insert("ws".to_string(), obj.clone());
     }
     crate::value::set_session_scope(vars);
+}
+
+/// 把 `$断开连接$` 注入会话词库（引擎内部名；服务端会话另可直接用 `$ws.断开连接$`）。
+fn inject_ws_closer(dic: &mut crate::model::BuildValue, writer: &Option<WsWriter>) {
     let Some(w0) = writer else {
         return;
     };
     let w = w0.clone();
-    {
-        let bv = dic.build_mut();
-        // 会话词库里两种写法等价：$断开连接$（引擎内部名）与文档命令 $WS断开连接$。
-        let closer = |w: WsWriter| -> NasFunc {
-            Arc::new(move |_d: &mut DicInputs| {
-                let _ = w.send_close_with(1000, "closed by app");
-                Ok(Value::Str(String::new()))
-            })
-        };
-        bv.my_func.insert("断开连接".to_string(), closer(w.clone()));
-        bv.my_func.insert("WS断开连接".to_string(), closer(w));
-    }
+    let closer = |w: WsWriter| -> NasFunc {
+        Arc::new(move |_d: &mut DicInputs| {
+            let _ = w.send_close_with(1000, "closed by app");
+            Ok(Value::Str(String::new()))
+        })
+    };
+    dic.my_func.insert("断开连接".to_string(), closer(w));
 }
 
 /// 构造 WS 连接句柄对象（可用对象）。
@@ -1314,7 +1393,7 @@ fn ws_handle_value(local: Arc<Val>, writer: &WsWriter) -> Value {
             Arc::new(move |d: &mut DicInputs| {
                 let msg = d.inputs.string(1);
                 w.send_text(&msg)
-                    .map_err(|e| EngineError::new(format!("WS发送失败：{}", e)))?;
+                    .map_err(|e| EngineError::new(format!("发送失败：{}", e)))?;
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
@@ -1702,11 +1781,6 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                 };
                 // 会话词库只按路径执行：默认模板由 `pkg/初始化` 加载，引擎不再自动释放。
                 let inject_json = serde_json::to_string(&inject).unwrap_or_default();
-                if let Some(tag) = inject.get("标签").map(|t| t.trim().to_string()) {
-                    if !tag.is_empty() {
-                        WS_TAGS.lock().unwrap().insert(tag, tx.clone());
-                    }
-                }
                 let rx = rx_slot.lock().unwrap().take();
                 // 接收线程不继承父线程的 thread-local，显式把取消链带过去，
                 // 宿主取消后读循环才能退出并 close 收件箱。
@@ -1997,7 +2071,7 @@ fn ws_client_loop(
     }
 }
 
-/// 自动重连的后台线程：连接 → 读循环 → 断线退避重连（上限 5 秒），直到用户 WS断开。
+/// 自动重连的后台线程：连接 → 读循环 → 断线退避重连（上限 5 秒），直到用户调用 `$对象.断开连接$`。
 fn ws_client_auto(
     url: String,
     path: String,
@@ -2118,7 +2192,7 @@ fn load_ws_dic(
     }
     {
         let bv = dic.build_mut();
-        // 会话词库里两种写法等价：$断开连接$（引擎内部名）与文档命令 $WS断开连接$。
+        // 客户端会话词库没有 ws 对象，关闭连接用引擎内部名 `$断开连接$`。
         let closer = |tx: std::sync::mpsc::Sender<WsClientCmd>| -> NasFunc {
             Arc::new(move |_d: &mut DicInputs| {
                 let _ = tx.send(WsClientCmd::Close);
@@ -2127,8 +2201,6 @@ fn load_ws_dic(
         };
         bv.my_func
             .insert("断开连接".to_string(), closer(tx.clone()));
-        bv.my_func
-            .insert("WS断开连接".to_string(), closer(tx.clone()));
     }
     Some(dic)
 }
@@ -2177,40 +2249,4 @@ fn run_ws_client_message(
         }
         None => String::new(),
     }
-}
-
-/// WS断开 <WS对象|标签>：对象直接关闭；标签则按 $WS连接 注入变量里的 标签 查表断开（用于跨执行 / 按账号回收连接，不必持有句柄）。
-fn ws_close(d: &mut DicInputs) -> Result<Value> {
-    if matches!(d.inputs.get_cloned(1), Value::Class(_)) {
-        return ws_call_method(d, "断开连接");
-    }
-    let tag = d.inputs.string(1);
-    let tag = tag.trim();
-    if tag.is_empty() {
-        return Err(EngineError::new("WS断开：需要 WS 对象或标签"));
-    }
-    if let Some(tx) = WS_TAGS.lock().unwrap().remove(tag) {
-        let _ = tx.send(WsClientCmd::Close);
-    }
-    Ok(Value::Str(String::new()))
-}
-
-/// WS发送 / WS断开：把参数转交给 WS 句柄对象对应方法（连接句柄封装在对象闭包内）。
-fn ws_call_method(d: &mut DicInputs, method: &str) -> Result<Value> {
-    let obj = d.inputs.get_cloned(1);
-    let Value::Class(cls) = obj else {
-        return Err(EngineError::new("参数1 WS数据错误"));
-    };
-    let Some(f) = cls.fn_map.get(method).cloned() else {
-        return Err(EngineError::new("参数1 WS数据错误"));
-    };
-    let mut list = vec![Value::Str(method.to_string())];
-    list.extend(d.inputs.list.iter().skip(2).cloned());
-    let mut di = DicInputs::new(
-        d.dic.clone(),
-        d.v.clone(),
-        crate::inputs::Args { list },
-        d.output.clone(),
-    );
-    f(&mut di)
 }
