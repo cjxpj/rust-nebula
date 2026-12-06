@@ -381,6 +381,8 @@ import {
 
 // 打开配置：HomeView 提供，把 pkg_open_config 返回的 page 信息登记后打开标签页。
 const openConfigPage = inject('openConfigPage', null)
+// 打开标签页：库文档随库下载到 pkg/<库>/文档库/，直接用面板的 doc-lib 标签读本地文档。
+const navigate = inject('navigate', null)
 
 // 云端库列表本地缓存：打开面板先显示上次结果，后台再拉最新索引。
 const CLOUD_CACHE_KEY = 'nebula_pkg_cloud_cache'
@@ -615,13 +617,10 @@ function fmtTime(ts) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-// 打开该库的文档目录：内置库在 crates/nebula-launcher/assets/pkg/，云端库在 cloud-pkg/。
+// 打开该库的文档：库文档随库一起下载到 pkg/<库>/文档库/，用面板的 doc-lib 标签页直接读本地文档。
 function openDocs(lib) {
   if (!lib.docs) return
-  const base = lib.cloud
-    ? 'https://github.com/cjxpj/rust-nebula/tree/main/cloud-pkg/'
-    : 'https://github.com/cjxpj/rust-nebula/tree/main/crates/nebula-launcher/assets/pkg/'
-  window.open(base + encodeURIComponent(lib.name) + '/%E6%96%87%E6%A1%A3%E5%BA%93', '_blank')
+  if (navigate) navigate('doc-lib:' + lib.name)
 }
 
 // 本地库优先：pkg_list 一返回就结束整页 loading，云端库改为后台异步加载。

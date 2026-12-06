@@ -390,6 +390,18 @@ fn dic_ws_panel_basic_protocol() {
         "DLL 内存注入未生效：{mem2}"
     );
 
+    // 四个文档接口都走后台线程按 id 回推；这里验证 search / watch 也能正常回包。
+    let hits = c.call("doc_search", json!({ "q": "外部正文" }));
+    assert!(
+        hits["hits"].as_array().is_some_and(|a| !a.is_empty()),
+        "doc_search 异步回包失败：{hits}"
+    );
+    let watched = c.call("doc_watch", json!({ "doc": "外部/内存.md", "rev": "" }));
+    assert!(
+        watched["rev"].as_str().is_some_and(|s| !s.is_empty()),
+        "doc_watch 异步回包失败：{watched}"
+    );
+
     // 面板密码：首次保存（未设口令时无需旧密码）→ 新连接必须用新密码校验 → 重置随机密码
     assert_eq!(
         c.call(

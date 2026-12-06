@@ -1,8 +1,8 @@
 //! 面板菜单与库配置入口回归。
 //!
-//! 扩展库不再在启动时往左侧菜单注入条目：左侧只保留资源管理器 / 运行调试 / 库管理，
+//! 扩展库不再在启动时往左侧菜单注入条目：菜单里只有面板自己的内置页面，
 //! 各库配置页由库管理卡片的「打开配置」按需执行 `入口/配置.n` 后打开。
-//! 这里钉住「菜单为空」「库列表能识别配置入口」「打开配置能执行配置入口」三件事。
+//! 这里钉住「菜单只有内置项」「库列表能识别配置入口」「打开配置能执行配置入口」三件事。
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -37,7 +37,11 @@ fn panel_ws_dic(assets: &std::path::Path) -> nebula::runner::NebulaDic {
     dic_of(&assets.join("pkg").join("管理面板").join("WS").join("main.n"))
 }
 
-/// 导航菜单：扩展库不再登记菜单项，只剩空列表（面板自己的页面也不在菜单里）。
+/// 导航菜单：面板内置项带 source:panel 标记，扩展库注入的项没有。
+///
+/// 用数据自带的来源标记判断，不从源码反推 id 清单：面板以后加菜单项只要走 加面板分组项
+/// 就自动合法，不会误报；库若用 加菜单项/加分组项/加菜单项JSON 注入，该项没有 source，
+/// 这里会红。
 #[test]
 fn panel_menu_has_no_library_items() {
     let _guard = SERIAL.lock().unwrap();
@@ -50,9 +54,15 @@ fn panel_menu_has_no_library_items() {
     let v: serde_json::Value =
         serde_json::from_str(&out).unwrap_or_else(|e| panic!("导航菜单 返回的不是合法 JSON（{e}）：{out}"));
     let items = v["items"].as_array().cloned().unwrap_or_default();
-    assert!(items.is_empty(), "左侧菜单不应再由库注入条目：{v}");
-    let groups = v["groups"].as_array().cloned().unwrap_or_default();
-    assert!(groups.is_empty(), "「设置」分组应移除：{v}");
+    assert!(!items.is_empty(), "面板内置菜单不应为空：{v}");
+    for item in &items {
+        let id = item["id"].as_str().unwrap_or("");
+        assert_eq!(
+            item["source"].as_str(),
+            Some("panel"),
+            "菜单项 {id} 缺 source:panel 标记（疑似扩展库注入）：{v}"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(&app);
 }

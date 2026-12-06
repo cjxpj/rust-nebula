@@ -27,16 +27,16 @@ $写文件 %面主%/private/面板/sdk.json %面文%$
 [f]初始化
 // 「设置」分组的内置菜单：必须最先登记 —— 后面的数据库 / 密码初始化一旦抛错会中断本函数，
 // 菜单就全丢了（面板左侧只剩各库自己用 $JSON追加 登记的那几项）。
-$加分组项 basic-ai AI配置 设置 1 Setting$
-$加分组项 opui-panel 面板配置 设置 2 Setting$
-$加分组项 package-manager 库管理 设置 3 Box$
-$加分组项 sys-status 系统状态 设置 8 Odometer$
-$加分组项 doc-view 查看文档 设置 9 Document$
-$加分组项 rt-terminal 在线终端 设置 10 Files$
-$加分组项 ngrok-panel Ngrok 设置 11 Cloudy$
-$加分组项 beerfrp-panel BeerFrp 设置 12 Connection$
-$加分组项 vscode-plugin VSCode插件 设置 13 Cpu$
-$加分组项 rt-security 安全检查 设置 15 Setting$
+$加面板分组项 basic-ai AI配置 设置 1 Setting$
+$加面板分组项 opui-panel 面板配置 设置 2 Setting$
+$加面板分组项 package-manager 库管理 设置 3 Box$
+$加面板分组项 sys-status 系统状态 设置 8 Odometer$
+$加面板分组项 doc-view 查看文档 设置 9 Document$
+$加面板分组项 rt-terminal 在线终端 设置 10 Files$
+$加面板分组项 ngrok-panel Ngrok 设置 11 Cloudy$
+$加面板分组项 beerfrp-panel BeerFrp 设置 12 Connection$
+$加面板分组项 vscode-plugin VSCode插件 设置 13 Cpu$
+$加面板分组项 rt-security 安全检查 设置 15 Setting$
 面原:$db_读 panel opui$
 面关:0
 文档路径:/docs

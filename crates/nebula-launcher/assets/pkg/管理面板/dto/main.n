@@ -7,11 +7,13 @@ icon:?
 order:?
 
 // 导航菜单项：左侧导航的顶层菜单项结构。
+// source：panel = 面板内置；库经 加菜单项/加菜单项JSON 登记的不带此字段。
 [JSON]导航菜单项
 id:?
 title:?
 icon:?
 order:?
+source:?
 
 // 导航菜单分组项：挂在分组下的菜单项结构（图标末位）。
 [JSON]导航菜单分组项
@@ -20,6 +22,7 @@ title:?
 group:?
 order:?
 icon:?
+source:?
 
 // 导航菜单数据：左侧导航的最终输出结构。
 [JSON]导航菜单数据
