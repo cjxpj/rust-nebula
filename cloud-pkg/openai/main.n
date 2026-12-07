@@ -271,15 +271,15 @@ $对话内部 %自己.连接% %求%$
 头:{"Content-Type":"application/json"}
 钥:%连接.api_key%
 如果:%钥%!=
-    头:$JSON设置值 %头% Authorization "Bearer %钥%"$
+    头:$JSON设置文本 %头% Authorization "Bearer %钥%"$
 如果尾
 组:%连接.organization%
 如果:%组%!=
-    头:$JSON设置值 %头% OpenAI-Organization "%组%"$
+    头:$JSON设置文本 %头% OpenAI-Organization "%组%"$
 如果尾
 项:%连接.project%
 如果:%项%!=
-    头:$JSON设置值 %头% OpenAI-Project "%项%"$
+    头:$JSON设置文本 %头% OpenAI-Project "%项%"$
 如果尾
 额:%连接.headers%
 如果:$JSON判断 %额%$
@@ -289,7 +289,7 @@ $对话内部 %自己.连接% %求%$
         循环:i=%键数%
             键:$JSON解析 %键表% %i%$
             值:$JSON解析 %额% %键%$
-            头:$JSON设置值 %头% %键% "%值%"$
+            头:$JSON设置文本 %头% %键% "%值%"$
         结束
     如果尾
 如果尾

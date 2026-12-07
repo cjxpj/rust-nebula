@@ -177,7 +177,7 @@ $字典写 %响应字典% %序% %原.data%$
 如果:%账%==
     返回
 如果尾
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.GroupListGet::GroupListGet
 体.0.GroupId::0
 $调试日志 获取群列表 账号=%账%$
@@ -553,7 +553,7 @@ $回复 %出%$
 群:%secluded当前GroupId%
 员:%secluded当前Uin%
 号:%secluded当前MsgId%
-头:$JSON设置值 {} Account %账%$
+头:$JSON设置文本 {} Account %账%$
 头.MsgId::%号%
 如果:%伙%!=
     头.Friend::Friend
@@ -586,15 +586,15 @@ $发体 %体%$
 如果尾
 体:$JSON追加 [] %头%$
 如果:%文%!=
-    行:$JSON设置值 {} Text %文%$
+    行:$JSON设置文本 {} Text %文%$
     体+:%行%
 如果尾
 如果:%艾%!=
-    行:$JSON设置值 {} AtUin %艾%$
+    行:$JSON设置文本 {} AtUin %艾%$
     体+:%行%
 如果尾
 如果:%图%!=
-    行:$JSON设置值 {} Img %图%$
+    行:$JSON设置文本 {} Img %图%$
     体+:%行%
 如果尾
 %体%

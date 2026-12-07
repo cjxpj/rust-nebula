@@ -114,7 +114,7 @@ $发报 %报%$
     SilkEncode::SilkEncode
     ProgressPush::%纳%
 }
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.Group::Group
 体.0.GroupId::%参数1%
 体+:%行%
@@ -142,7 +142,7 @@ $发体 %体%$
 如果:%参数4%!=
     行.Img::%参数4%
 如果尾
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.Group::Group
 体.0.GroupId::%参数1%
 体+:%行%
@@ -188,7 +188,7 @@ $请求 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.Group::Group
 体.0.GroupId::%参数1%
 体.0.Withdraw::%参数2%
@@ -203,7 +203,7 @@ $请求 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.Group::Group
 体.0.GroupId::%参数1%
 体.0.GroupProhibit::GroupProhibit
@@ -223,7 +223,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.Group::Group
 体.0.GroupId::%参数1%
 体.0.GroupMemberExit::GroupMemberExit
@@ -239,7 +239,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.Group::Group
 体.0.GroupId::%参数1%
 体.0.GroupMemberJoin::GroupMemberJoin
@@ -255,7 +255,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.GroupId::%参数1%
 体.0.GroupModifyName::GroupModifyName
 体.0.GroupName::%参数2%
@@ -290,12 +290,12 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.Group::Group
 体.0.GroupId::%参数1%
 体.0.GroupModifyAdmin::GroupModifyAdmin
 体.0.Uin::%参数2%
-体:$JSON设置值 %体% 0 %键% %键%$
+体:$JSON设置文本 %体% 0 %键% %键%$
 $发体 %体%$
 
 // 拍一拍 <群号> <QQ>
@@ -307,7 +307,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.Group::Group
 体.0.GroupId::%参数1%
 体.0.GroupBeatABeat::GroupBeatABeat
@@ -320,7 +320,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.GroupId::%参数1%
 体.0.GroupClockin::GroupClockin
 $发体 %体%$
@@ -357,12 +357,12 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.GroupId::%参数1%
 体.0.GroupNotify::GroupNotify
 体.0.MsgId::%参数2%
 体.0.Code::%参数3%
-体:$JSON设置值 %体% 0 %键% %键%$
+体:$JSON设置文本 %体% 0 %键% %键%$
 如果:%键%==No
     如果:%参数5%!=
         体.0.Text::%参数5%
@@ -379,7 +379,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.Group::Group
 体.0.GroupId::%参数1%
 体.0.GrayTip::GrayTip
@@ -392,7 +392,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.UserAddFriend::UserAddFriend
 体.0.Uin::%参数1%
 如果:%参数2%!=
@@ -406,7 +406,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.UserDelFriend::UserDelFriend
 体.0.Uin::%参数1%
 $发体 %体%$
@@ -420,7 +420,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.FriendSetRemark::FriendSetRemark
 体.0.Uin::%参数1%
 体.0.Name::%参数2%
@@ -432,7 +432,7 @@ $发体 %体%$
 如果:%账%==
     返回
 如果尾
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.FriendListGet::FriendListGet
 $请求 %体%$
 
@@ -442,7 +442,7 @@ $请求 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.GroupMemberListGet::GroupMemberListGet
 体.0.GroupId::%参数1%
 $请求 %体%$
@@ -453,7 +453,7 @@ $请求 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.GroupMemberListGetInactive::GroupMemberListGetInactive
 体.0.GroupId::%参数1%
 $请求 %体%$
@@ -464,7 +464,7 @@ $请求 %体%$
 如果:%账%==
     返回
 如果尾
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.UserInfoGet::UserInfoGet
 $请求 %体%$
 
@@ -477,7 +477,7 @@ $请求 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.GroupId::%参数1%
 体.0.GroupReceivingMode::GroupReceivingMode
 体.0.Value::%参数2%
@@ -510,12 +510,12 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.Group::Group
 体.0.GroupId::%参数1%
 体.0.GroupTodos::GroupTodos
 体.0.MsgId::%参数2%
-体:$JSON设置值 %体% 0 %键% %键%$
+体:$JSON设置文本 %体% 0 %键% %键%$
 $发体 %体%$
 
 // Xml卡片 <群号> <Xml内容>
@@ -527,7 +527,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.GroupId::%参数1%
 体.0.Xml::%参数2%
 $发体 %体%$
@@ -541,7 +541,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.GroupId::%参数1%
 体.0.Json::%参数2%
 $发体 %体%$
@@ -555,7 +555,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.Qzone::Qzone
 体.0.Like::Like
 体.0.Uin::%参数1%
@@ -652,7 +652,7 @@ $写文件 %路径% %合%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.All::All
 体.0.Group::Group
 体.0.GroupId::%参数1%
@@ -666,7 +666,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.All::All
 体.0.Group::Group
 体.0.GroupId::%参数1%
@@ -686,7 +686,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.Group::Group
 体.0.GroupId::%参数1%
 体.0.MsgId::%参数2%
@@ -699,7 +699,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.GroupCreate::GroupCreate
 体.0.GroupName::%参数1%
 $请求 %体%$
@@ -716,7 +716,7 @@ $请求 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.FavoriteCard::FavoriteCard
 体.0.Uin::%参数1%
 体.0.Uid::%参数2%
@@ -729,7 +729,7 @@ $发体 %体%$
     返回
 如果尾
 账:$当前账号$
-体:$JSON设置值 [] 0 Account %账%$
+体:$JSON设置文本 [] 0 Account %账%$
 体.0.UserJoinGroup::UserJoinGroup
 体.0.GroupId::%参数1%
 如果:%参数2%!=

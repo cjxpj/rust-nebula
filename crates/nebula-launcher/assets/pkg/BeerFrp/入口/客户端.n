@@ -111,7 +111,7 @@ _:$临时写 BeerFrp/心跳 %时间戳%$
         结束
         如果:%跳%!=true
             值:$JSON解析 %原头% %名%$
-            头:$JSON设置值 %头% %名% %值%$
+            头:$JSON设置文本 %头% %名% %值%$
         如果尾
     结束
 如果尾
@@ -164,7 +164,7 @@ try=错:
             结束
             如果:%跳2%!=true
                 列:$JSON解析 %原回% %名2%$
-                回头:$JSON设置值 %回头% %名2% %列.0%$
+                回头:$JSON设置文本 %回头% %名2% %列.0%$
             如果尾
         结束
     如果尾
@@ -182,30 +182,30 @@ try=错:
             是br:true
         如果尾
         如果:%位js%!=-1
-            回头:$JSON设置值 %回头% Content-Type text/javascript$
+            回头:$JSON设置文本 %回头% Content-Type text/javascript$
         否则如果:%位css%!=-1
-            回头:$JSON设置值 %回头% Content-Type text/css$
+            回头:$JSON设置文本 %回头% Content-Type text/css$
         否则如果:%位html%!=-1
-            回头:$JSON设置值 %回头% Content-Type text/html$
+            回头:$JSON设置文本 %回头% Content-Type text/html$
             是br:false
         否则如果:%位json%!=-1
-            回头:$JSON设置值 %回头% Content-Type application/json$
+            回头:$JSON设置文本 %回头% Content-Type application/json$
         否则如果:%位woff2%!=-1
-            回头:$JSON设置值 %回头% Content-Type font/woff2$
+            回头:$JSON设置文本 %回头% Content-Type font/woff2$
         否则如果:%位woff%!=-1
-            回头:$JSON设置值 %回头% Content-Type font/woff$
+            回头:$JSON设置文本 %回头% Content-Type font/woff$
         如果尾
         // 隧道回传会丢掉这个头，浏览器会把 brotli 流当明文解析（语法错误/白屏）。
         // 面板产物里 assets/* 每个文件都有 .br，请求又带着 br，这里补回来。
         如果:%是br%==true
-            回头:$JSON设置值 %回头% Content-Encoding br$
+            回头:$JSON设置文本 %回头% Content-Encoding br$
         如果尾
         // 面板产物带内容 hash，可以长期缓存：首次经隧道下载慢，之后走浏览器缓存秒开，
         // 不必每次都把 monorepo 级别的 JS 重新搬一遍。
         如果:%位assets%!=-1
             // 注意：参数里不能出现逗号，词库会按逗号/空格切参数（曾因此把 5 个参数传给 3 参函数）。
             缓存:public, max-age=31536000, immutable
-            回头:$JSON设置值 %回头% Cache-Control %缓存%$
+            回头:$JSON设置文本 %回头% Cache-Control %缓存%$
         如果尾
 结束
 如果:%错%!=

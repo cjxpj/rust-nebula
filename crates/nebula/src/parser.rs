@@ -3388,7 +3388,7 @@ fn check_json_member_shortcut(
         };
         let str_ = match fname {
             "JSON设置" => false,
-            "JSON设置值" => true,
+            "JSON设置文本" => true,
             _ => return,
         };
         let args: Vec<&str> = rest.split_whitespace().collect();
@@ -3634,9 +3634,9 @@ fn var_ref(s: &str) -> Option<&str> {
     s.strip_prefix('%')?.strip_suffix('%').filter(|x| !x.is_empty())
 }
 
-/// 拆 `$计算 %名% <op> 操作数$`（+ - * /）与 `$JSON追加[字] %名% 值$`；只认单个变量。
+/// 拆 `$计算 %名% <op> 操作数$`（+ - * /）与 `$JSON追加[字符] %名% 值$`；只认单个变量。
 ///
-/// `$JSON追加字` 按文本追加，对应 `+::`；`$JSON追加` 会解析右值结构，对应 `+:`。
+/// `$JSON追加文本` 按文本追加，对应 `+::`；`$JSON追加` 会解析右值结构，对应 `+:`。
 fn parse_shortcut_value(v: &str) -> Option<(String, &'static str, String)> {
     if let Some(inner) = v.strip_prefix("$计算") {
         let inner = inner.trim_start().strip_suffix('$')?;
@@ -3668,7 +3668,7 @@ fn parse_shortcut_value(v: &str) -> Option<(String, &'static str, String)> {
         }
         return Some((name.to_string(), op, operand.to_string()));
     }
-    let (rest, op) = if let Some(rest) = v.strip_prefix("$JSON追加字") {
+    let (rest, op) = if let Some(rest) = v.strip_prefix("$JSON追加文本") {
         (rest, "+::")
     } else {
         (v.strip_prefix("$JSON追加")?, "+:")
@@ -4066,7 +4066,7 @@ fn line_writes_var(t: &str, name: &str) -> bool {
     if crate::syntax::json_member_write_path(t).is_some_and(|(base, ..)| base == name) {
         return true;
     }
-    for call in ["$JSON设置 %", "$JSON设置值 %", "$JSON追加 %", "$JSON追加字 %"] {
+    for call in ["$JSON设置 %", "$JSON设置文本 %", "$JSON追加 %", "$JSON追加文本 %"] {
         if let Some(rest) = t.split_once(call).map(|(_, rest)| rest) {
             // 第一个实参是 `%变量%` / `%变量.字段%`：按变量基名判断有没有被改写。
             if let Some(end) = rest.find('%') {
@@ -6828,7 +6828,7 @@ $set:{"年龄":19}
         assert!(calc[1].contains("n*:2"), "{}", calc[1]);
         assert!(calc[2].contains("n/:2"), "{}", calc[2]);
         assert!(calc[3].contains("n+:%步%"), "{}", calc[3]);
-        let json = hits("[函数]入口\n列:[]\n列:$JSON追加字 %列% %值%$\n列:$JSON追加 %列% %条%$\n");
+        let json = hits("[函数]入口\n列:[]\n列:$JSON追加文本 %列% %值%$\n列:$JSON追加 %列% %条%$\n");
         assert_eq!(json.len(), 2, "{:?}", json);
         assert!(json[0].contains("列+::%值%"), "{}", json[0]);
         assert!(json[1].contains("列+:%条%"), "{}", json[1]);

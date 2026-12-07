@@ -379,7 +379,7 @@ fn diagnostics_ignore_warnings_from_imported_libraries() {
     std::fs::write(lib.join("nebula.ini"), "名称 = 库C\n").unwrap();
     std::fs::write(
         lib.join("main.n"),
-        "\n[公开函数]坏\n体:{}\n体:$JSON设置值 %体% cmd \"发送\"$\n",
+        "\n[公开函数]坏\n体:{}\n体:$JSON设置文本 %体% cmd \"发送\"$\n",
     )
     .unwrap();
     let start = root.join("start");
@@ -666,7 +666,7 @@ fn formatting_returns_a_full_document_edit() {
 #[test]
 fn diagnostics_carry_quick_fix_for_json_shortcut() {
     let mut server = nebula::lsp::Server::new();
-    let note = open(&mut server, "\n[f]m\n体:{}\n体:$JSON设置值 %体% cmd \"发送\"$\n");
+    let note = open(&mut server, "\n[f]m\n体:{}\n体:$JSON设置文本 %体% cmd \"发送\"$\n");
     let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
     let diag = diagnostics
         .iter()
@@ -698,7 +698,7 @@ fn diagnostics_carry_quick_fix_for_loop_zero_start() {
 #[test]
 fn code_action_offers_quick_fix_for_json_shortcut() {
     let mut server = nebula::lsp::Server::new();
-    open(&mut server, "\n[f]m\n体:{}\n体:$JSON设置值 %体% cmd \"发送\"$\n");
+    open(&mut server, "\n[f]m\n体:{}\n体:$JSON设置文本 %体% cmd \"发送\"$\n");
     let res = request(
         &mut server,
         "textDocument/codeAction",
@@ -724,7 +724,7 @@ fn code_action_offers_quick_fix_for_json_shortcut() {
 #[test]
 fn code_action_is_limited_to_requested_line() {
     let mut server = nebula::lsp::Server::new();
-    open(&mut server, "\n[f]m\n体:{}\n体:$JSON设置值 %体% cmd \"发送\"$\n");
+    open(&mut server, "\n[f]m\n体:{}\n体:$JSON设置文本 %体% cmd \"发送\"$\n");
     let res = request(
         &mut server,
         "textDocument/codeAction",

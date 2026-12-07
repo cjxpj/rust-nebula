@@ -217,7 +217,7 @@ fn split_decl(text: &str) -> (Decl, &str) {
 /// JSON 点路径成员赋值 `变量.字段:值` / `变量.字段::值`：返回变量名、字段路径、值起始下标与是否按字符串存。
 ///
 /// 字段名只接受字母 / 数字 / 下划线，避免把普通文本里的点号误当成赋值。
-/// `::` 对应 `$JSON设置值`（值照常求值，只按字符串写入），`:` 对应 `$JSON设置`。
+/// `::` 对应 `$JSON设置文本`（值照常求值，只按字符串写入），`:` 对应 `$JSON设置`。
 pub fn json_member_write_path(text: &str) -> Option<(&str, Vec<&str>, usize, bool)> {
     let colon = text.find(':')?;
     if colon <= 1 {

@@ -32,7 +32,7 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text.as_bytes()).unwrap();
 }
 
-const SRC: &str = "\n[f]m\n体:{}\n体:$JSON设置值 %体% cmd \"发送\"$\n";
+const SRC: &str = "\n[f]m\n体:{}\n体:$JSON设置文本 %体% cmd \"发送\"$\n";
 
 #[test]
 fn fixes_json_shortcut_in_place() {
@@ -43,7 +43,7 @@ fn fixes_json_shortcut_in_place() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("体.cmd::发送"), "修正后：{text:?}");
-    assert!(!text.contains("$JSON设置值"), "旧写法应已替换：{text:?}");
+    assert!(!text.contains("$JSON设置文本"), "旧写法应已替换：{text:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

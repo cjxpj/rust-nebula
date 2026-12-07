@@ -242,7 +242,7 @@ fn is_json_fn(d: &mut DicInputs) -> crate::error::Result<Value> {
     Ok(Value::Bool(ok))
 }
 
-/// JSON设置 / JSON设置值：参数 2.. 每个参数是一层键（不再按 . 拆分），最后一个参数是值。
+/// JSON设置 / JSON设置文本：参数 2.. 每个参数是一层键（不再按 . 拆分），最后一个参数是值。
 fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Value> {
     let input = d.inputs.get_cloned(1);
     let obj = match &input {
@@ -266,7 +266,7 @@ fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Val
     ))))
 }
 
-/// JSON追加 / JSON追加字
+/// JSON追加 / JSON追加文本
 fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Value> {
     let input = d.inputs.get_cloned(1);
     let mut obj = match &input {
@@ -776,10 +776,10 @@ pub fn register() {
     reg("json解析", 2, true, query_json);
     reg("JSON判断", 1, false, is_json_fn);
     reg("JSON设置", 3, true, |d| json_set_impl(d, false));
-    reg("JSON设置值", 3, true, |d| json_set_impl(d, true));
+    reg("JSON设置文本", 3, true, |d| json_set_impl(d, true));
     reg("JSON键删", 2, false, json_key_delete);
     reg("JSON追加", 3, false, |d| json_add_impl(d, false));
-    reg("JSON追加字", 3, false, |d| json_add_impl(d, true));
+    reg("JSON追加文本", 3, false, |d| json_add_impl(d, true));
     reg("JSON删", 2, false, json_delete);
     reg("JSON存在", 2, false, json_is_key);
     reg("JSON长度", 1, false, json_len);

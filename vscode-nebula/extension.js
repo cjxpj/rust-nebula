@@ -1048,7 +1048,7 @@ function registerProviders(context) {
     vscode.languages.registerCodeActionsProvider(selector, {
       async provideCodeActions(document, range, context) {
         const actions = [];
-        // 引擎给的修复：诊断里带 data.fix，直接套用（如 `$JSON设置值` → 点路径）。
+        // 引擎给的修复：诊断里带 data.fix，直接套用（如 `$JSON设置文本` → 点路径）。
         // 当前位置没有 Nebula 诊断时不必问服务器，省一次整文件检查。
         const hasNebula = (context.diagnostics || []).some((d) =>
           String(d.source || '').startsWith('nebula')

@@ -907,7 +907,7 @@ fn if_body_writes(lines: &[Line<'_>], header: usize, var: &str) -> bool {
                 .iter()
                 .any(|op| rest.starts_with(op))
             || t.starts_with(&format!("$JSON设置 %{var}%"))
-            || t.starts_with(&format!("$JSON设置值 %{var}%"))
+            || t.starts_with(&format!("$JSON设置文本 %{var}%"))
             || t.starts_with(&format!("$JSON追加 %{var}%"))
     })
 }

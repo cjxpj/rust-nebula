@@ -440,7 +440,7 @@ const DIC_CMDS_FLAT = [
   '创建mysql', '打开sqlite', '读sqlite', '写sqlite', '关闭数据库',
   'db_写', 'db_读', 'db_删除', 'db_删除文件', 'db_删除文件夹',
   'db_添加', 'db_减少', 'db_设置', 'db_查询', 'db_查询排名', 'db_清空经济系统',
-  'JSON解析', 'JSON判断', 'JSON设置', 'JSON设置值', 'JSON追加', 'JSON追加字',
+  'JSON解析', 'JSON判断', 'JSON设置', 'JSON设置文本', 'JSON追加', 'JSON追加文本',
   'JSON删', 'JSON存在', 'JSON长度', 'JSON全部键', 'JSON美化', 'JSON重名解析',
   'JSON查找文本', 'JSON模糊查找文本', 'JSON正则查找文本', 'JSON拆分',
   'HTML解析', 'HTML文本', 'HTML编码', 'HTML解码', 'MD转HTML',

@@ -486,12 +486,12 @@ mod tests {
     fn extracts_json_shortcut_and_keeps_indent() {
         let w = warn(
             crate::diagnostic::code::JSON_MEMBER_SHORTCUT,
-            "`体:$JSON设置值 %体% cmd \"发送\"$` 的键是固定名，可直接写 `体.cmd::发送`",
+            "`体:$JSON设置文本 %体% cmd \"发送\"$` 的键是固定名，可直接写 `体.cmd::发送`",
         );
         let fix = suggestion(&w).expect("应可修正");
-        assert_eq!(fix.old, "体:$JSON设置值 %体% cmd \"发送\"$");
+        assert_eq!(fix.old, "体:$JSON设置文本 %体% cmd \"发送\"$");
         assert_eq!(fix.new, "体.cmd::发送");
-        let (text, applied) = apply("\n    体:$JSON设置值 %体% cmd \"发送\"$\r\n", &[fix]);
+        let (text, applied) = apply("\n    体:$JSON设置文本 %体% cmd \"发送\"$\r\n", &[fix]);
         assert_eq!(applied.len(), 1);
         assert_eq!(text, "\n    体.cmd::发送\r\n");
     }

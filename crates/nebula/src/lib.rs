@@ -186,7 +186,7 @@ pub const VERSION: &str = "0.3.1";
 /// 库的 `nebula.ini` 写 `适配版本 = N` 声明自己按哪一代能力编写：
 /// N 小于本值时说明库落后于引擎，N 大于本值说明库要求更新的引擎。
 /// 与 `VERSION` 解耦——产品版本号频繁发布，但适配号只在词库 API 破坏性变更时动。
-pub const LIB_ADAPTER_VERSION: u32 = 1;
+pub const LIB_ADAPTER_VERSION: u32 = 2;
 
 use std::sync::Once;
 static INIT: Once = Once::new();

@@ -127,7 +127,7 @@ nv:$JSON解析 %n% v$
     assert_eq!(out, "9|2|3|[1,2]|4|2|2|9|2|2|7", "got {:?}", out);
 }
 
-/// `+::` 追加时右值一律按纯文本存（等同 `$JSON追加字`），不解析成 JSON 结构。
+/// `+::` 追加时右值一律按纯文本存（等同 `$JSON追加文本`），不解析成 JSON 结构。
 #[test]
 fn json_append_raw_text_shortcut() {
     nebula::init();
@@ -221,7 +221,7 @@ b:$JSON解析 %a% x.y$
 a:$JSON设置 %a% x z 9$
 n:$JSON解析 %a% x z$
 c::{}
-c:$JSON设置值 %c% x.y 1$
+c:$JSON设置文本 %c% x.y 1$
 d:$JSON解析 %c% x.y$
 e::{"k":{"v":1}}
 e2:$JSON删 %e% k.v$
