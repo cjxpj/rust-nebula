@@ -378,14 +378,14 @@
 
         <main class="vsc-editor">
           <aside
-            v-if="!isMobile && workspaceMode === 'solo'"
+            v-if="!isMobile && aiCollaborationAvailable && workspaceMode === 'solo'"
             class="vsc-ai-dock"
             :style="{ width: aiDockWidth + 'px' }"
           >
             <component :is="AiChatView" v-if="AiChatView" panel-only />
           </aside>
           <div
-            v-if="!isMobile && workspaceMode === 'solo'"
+            v-if="!isMobile && aiCollaborationAvailable && workspaceMode === 'solo'"
             class="vsc-ai-resizer"
             @mousedown="startAiDockResize"
           ></div>
@@ -967,8 +967,8 @@ const workspaceMode = ref(
       : 'ide',
 )
 provide('workspaceMode', workspaceMode)
-// SOLO（AI 协作）依赖 pkg/AI协作 库：库不存在时隐藏左上角的模式切换并退回 IDE
-const aiCollaborationAvailable = ref(true)
+// SOLO（AI 协作）依赖 pkg/AI协作 库：未确认安装前不显示入口，检测到没装时隐藏并退回 IDE
+const aiCollaborationAvailable = ref(false)
 
 async function loadAiCollaborationAvailable() {
   try {
@@ -976,17 +976,17 @@ async function loadAiCollaborationAvailable() {
     const libs = Array.isArray(data?.libs) ? data.libs : []
     aiCollaborationAvailable.value = libs.some((lib) => lib && lib.name === 'AI协作')
   } catch (e) {
-    // 查询失败时保留入口，避免因网络抖动误隐藏已有功能
+    // 查询失败时保持隐藏：宁可晚一点出现，也不要在库缺失时露出打不开的入口
     console.error('检测 AI 协作库失败:', e)
     return
   }
-  if (!aiCollaborationAvailable.value && workspaceMode.value === 'solo') {
-    workspaceMode.value = 'ide'
+  if (!aiCollaborationAvailable.value) {
+    if (workspaceMode.value === 'solo') workspaceMode.value = 'ide'
+    return
   }
+  // 已安装且当前就是 SOLO：立刻预取 AI 面板，避免停靠区空着等模块
+  if (workspaceMode.value === 'solo') preloadAIChat()
 }
-
-// 首次进入就是 SOLO 时立刻预取 AI 面板，避免停靠区空着等模块
-if (workspaceMode.value === 'solo') preloadAIChat()
 
 // 左侧 AI 面板宽度（拖动右侧分隔条调整）
 // 停靠栏不能把编辑区挤成 0：窄窗口下自动收窄，给编辑区留出最小宽度。
@@ -3244,12 +3244,13 @@ let offMenuPush = null
 onMounted(async () => {
   offMenuPush = onPush((msg) => {
     if (msg.type === 'menu_update') loadPluginMenus()
-    // AI 工作台写盘 / 服务端目录监视推送：立即刷新资源管理器。
-    else if (msg.type === 'ai_file_changed' || msg.type === 'file_changed') refreshFileExplorerSilently()
+    // AI 工作台写盘 / 服务端目录结构变化：立即刷新资源管理器；纯内容写入不刷树。
+    else if (msg.type === 'ai_file_changed') refreshFileExplorerSilently()
+    else if (msg.type === 'file_changed' && Array.isArray(msg.data?.paths) && msg.data.paths.length) refreshFileExplorerSilently()
   })
   await loadPluginMenus()
-  // 检测 AI 协作库是否已安装（不阻塞其余页面恢复，结果回来再收起入口 / 退回 IDE）
-  loadAiCollaborationAvailable()
+  // 先确认 AI 协作库是否已安装：入口与 SOLO 停靠区都依赖它，避免恢复时闪出打不开的面板
+  await loadAiCollaborationAvailable()
   // 恢复上次打开的文件标签（含数据库标签）
   const restoredFileIds = []
   const savedFileTabs = Array.isArray(savedWorkspace.fileTabs) ? savedWorkspace.fileTabs : []
@@ -3610,6 +3611,11 @@ onUnmounted(() => {
   padding: 0 6px 6px 10px;
 }
 
+/* 模式切换隐藏时刷新按钮仍靠右，不跟着往左跑 */
+.vsc-files-bar > .vsc-icon-btn {
+  margin-left: auto;
+}
+
 .vsc-files-path {
   flex: 1;
   min-width: 0;
@@ -3622,7 +3628,6 @@ onUnmounted(() => {
 
 .vsc-mode-switch {
   flex-shrink: 0;
-  margin-right: auto;
   --el-switch-on-color: var(--el-color-primary, #409eff);
   --el-switch-off-color: #4a505a;
 }

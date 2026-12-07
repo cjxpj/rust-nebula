@@ -141,14 +141,14 @@ fn json_read_used_once_is_warned() {
     assert!(msgs[0].contains("%体.path%"), "建议应带点路径: {msgs:?}");
 }
 
-/// 多级固定键同样提示。
+/// 多层固定键同样提示。
 #[test]
 fn json_read_multi_level_key_is_warned() {
     let msgs = read_codes(
         "
 [f]m
 体:{}
-值:$JSON解析 %体% a.b$
+值:$JSON解析 %体% a b$
 用:%值%
 ",
     );

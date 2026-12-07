@@ -127,7 +127,7 @@ $对话内部 %自己.连接% %求%$
     $失败 "模型列表返回非 JSON"$
     返回
 如果尾
-错文:$JSON解析 %应% error.message$
+错文:$JSON解析 %应% error message$
 如果:%错文%==
     错文:$JSON解析 %应% error$
 如果尾
@@ -324,7 +324,7 @@ $!a.发送$
     返回
 如果尾
 详:$a.全部内容$
-码:$JSON解析 %详% Res.Status$
+码:$JSON解析 %详% Res Status$
 体:$a.内容$
 出.status:%码%
 出.body:%体%
@@ -363,7 +363,7 @@ $!a.发送$
 // 错误摘要：把 HTTP 状态码与响应体整理成一行。
 [函数]错误摘要 码 体
 如果:$JSON判断 %体%$
-    消:$JSON解析 %体% error.message$
+    消:$JSON解析 %体% error message$
     如果:%消%!=
         HTTP %码%：%消%
         返回
@@ -472,7 +472,7 @@ $JSON美化 %体%$
     $失败 %息%$
     返回
 如果尾
-错文:$JSON解析 %应% error.message$
+错文:$JSON解析 %应% error message$
 如果:%错文%==
     错文:$JSON解析 %应% error$
 如果尾
@@ -480,15 +480,15 @@ $JSON美化 %体%$
     $失败 %错文%$
     返回
 如果尾
-内:$JSON解析 %应% choices.0.message.content$
-思:$JSON解析 %应% choices.0.message.reasoning_content$
+内:$JSON解析 %应% choices 0 message content$
+思:$JSON解析 %应% choices 0 message reasoning_content$
 如果:%思%==
-    思:$JSON解析 %应% choices.0.message.reasoning$
+    思:$JSON解析 %应% choices 0 message reasoning$
 如果尾
-调:$JSON解析 %应% choices.0.message.tool_calls$
-消:$JSON解析 %应% choices.0.message$
+调:$JSON解析 %应% choices 0 message tool_calls$
+消:$JSON解析 %应% choices 0 message$
 用:$JSON解析 %应% usage$
-终:$JSON解析 %应% choices.0.finish_reason$
+终:$JSON解析 %应% choices 0 finish_reason$
 出:@{
     status:ok
     content::%内%
@@ -686,14 +686,14 @@ $流.关闭$
     %状%
     返回
 如果尾
-块:$JSON解析 %据% choices.0.delta.content$
-思块:$JSON解析 %据% choices.0.delta.reasoning_content$
+块:$JSON解析 %据% choices 0 delta content$
+思块:$JSON解析 %据% choices 0 delta reasoning_content$
 如果:%思块%==
-    思块:$JSON解析 %据% choices.0.delta.reasoning$
+    思块:$JSON解析 %据% choices 0 delta reasoning$
 如果尾
-终块:$JSON解析 %据% choices.0.finish_reason$
+终块:$JSON解析 %据% choices 0 finish_reason$
 用块:$JSON解析 %据% usage$
-调块:$JSON解析 %据% choices.0.delta.tool_calls$
+调块:$JSON解析 %据% choices 0 delta tool_calls$
 调数:0
 如果:$JSON判断 %调块%$
     调数:$JSON长度 %调块%$
@@ -726,7 +726,7 @@ $流.关闭$
         如果:%id%!=
             旧id:%id%
         如果尾
-        名:$JSON解析 %个% function.name$
+        名:$JSON解析 %个% function name$
         如果:%名%!=
             旧名:%名%
         如果尾

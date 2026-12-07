@@ -852,7 +852,18 @@ async function deleteSkill(s) {
 
 const builtinSkillOptions = computed(() => skills.value.filter((s) => s.builtin))
 
-onMounted(() => {
+// 左侧「AI协作」菜单直接打开本页时，先执行库的 入口/配置.n：
+// 让 AI协作 按需加载并注册面板事件，避免配置请求早于事件注册而报「未知的接口类型」。
+async function ensureAiCollaborationLoaded() {
+  try {
+    await apiPost({ type: 'pkg_open_config', data: { name: 'AI协作' } }, { noRetry: true })
+  } catch (e) {
+    // 库不存在或面板不支持按需加载：继续走原有配置读取，由页面自行提示失败
+  }
+}
+
+onMounted(async () => {
+  await ensureAiCollaborationLoaded()
   loadConfig()
   loadAgents()
   loadMemory()

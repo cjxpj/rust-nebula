@@ -140,10 +140,10 @@ ff超时:%值%
 如果尾
 文:%结.标准输出%
 出.path::%路%
-出.format_name:$JSON解析 %文% format.format_name$
-出.duration:$JSON解析 %文% format.duration$
-出.size:$JSON解析 %文% format.size$
-出.bit_rate:$JSON解析 %文% format.bit_rate$
+出.format_name:$JSON解析 %文% format format_name$
+出.duration:$JSON解析 %文% format duration$
+出.size:$JSON解析 %文% format size$
+出.bit_rate:$JSON解析 %文% format bit_rate$
 出.streams:$JSON解析 %文% streams$
 出.raw::%文%
 %出%

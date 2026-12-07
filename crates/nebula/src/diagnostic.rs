@@ -87,7 +87,7 @@ pub mod code {
     pub const LIB_ADAPTER_MISMATCH: &str = "NEB0101";
     /// 条件里的 `!=true` 可写成单目 `!`：函数结果本身就是布尔。
     pub const NEGATED_TRUE_COMPARE: &str = "NEB0102";
-    /// `$JSON解析 %源% 固定键$` 的结果只读取一次：读取处可直接写 `%源.键%`。
+    /// `$JSON解析 %源% 键…$`（每层一个参数）的结果只读取一次：读取处可直接写 `%源.键%`。
     pub const JSON_READ_SHORTCUT: &str = "NEB0103";
     /// 赋值右侧是函数参数、左值只是别名：后面读取处可直接用参数。
     pub const REDUNDANT_ALIAS_ASSIGN: &str = "NEB0104";
@@ -350,7 +350,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::TRIGGER_ANCHOR, severity: Severity::Warning, title: "触发词不必写 `^` / `$`", hint: "触发词匹配的是整条消息：正则分支由引擎自己包成 `^…$`，纯文本触发词直接全等比较。所以 `^开猜$` 与 `开猜` 命中范围完全相同，手写的锚点是冗余的；触发词里带 `|` 交替时还会被拆成各自贴边的分支（`^甲|乙$` 变成前缀 / 后缀都能命中），去掉锚点即可。" },
     CodeInfo { code: code::LIB_ADAPTER_MISMATCH, severity: Severity::Warning, title: "库适配版本与引擎不一致", hint: "库根 nebula.ini 的 `适配版本 = N` 声明它按哪一代引擎能力编写，当前引擎适配号见 `%适配版本%`。N 小于引擎适配号说明库没跟上引擎更新，请更新库；N 大于引擎适配号说明库要求更新的引擎，请升级引擎。只在破坏性变更时递增适配号，与产品版本号无关。" },
     CodeInfo { code: code::NEGATED_TRUE_COMPARE, severity: Severity::Warning, title: "`!=true` 可写成 `!`", hint: "条件以 `$函数$` 收尾时结果本来就是 `true` / `false`：`如果:$检查$!=true` 与 `如果:!$检查$` 完全等价，改写成单目 `!` 前缀即可。`%变量%!=true` 不报：裸 `!%变量%` 只把 `true` / `1` 当真（`1` 取反是假），和 `!=true` 的字符串比较不是一回事，改写会改语义；比字面量、尾部不是 `$…$` 的写法也不报。" },
-    CodeInfo { code: code::JSON_READ_SHORTCUT, severity: Severity::Warning, title: "可用点路径取值", hint: "右值是单个 `$JSON解析 %源% 固定键$`、结果变量在词条里只被读取一次时，读取处可直接写 `%源.键%`，删掉这行赋值。键来自 `%变量%`、键含非标识符字符、结果被读取多次、结果变量还有复合赋值 / 字段写入、或源变量之后被重新赋值时不提示：内联后取值时机变了。`%源.键%` 返回文本视图（Map / List 会转成文本），需要保留真实结构继续传参时保留 `$JSON解析$`。相邻多行 `$JSON解析 %同一源% …$` 视为成批取字段，整组不提示。" },
+    CodeInfo { code: code::JSON_READ_SHORTCUT, severity: Severity::Warning, title: "可用点路径取值", hint: "右值是单个 `$JSON解析 %源% 键…$`（每层一个参数）、结果变量在词条里只被读取一次时，读取处可直接写 `%源.键%`，删掉这行赋值。键来自 `%变量%`、键含非标识符字符、结果被读取多次、结果变量还有复合赋值 / 字段写入、或源变量之后被重新赋值时不提示：内联后取值时机变了。`%源.键%` 返回文本视图（Map / List 会转成文本），需要保留真实结构继续传参时保留 `$JSON解析$`。相邻多行 `$JSON解析 %同一源% …$` 视为成批取字段，整组不提示。" },
     CodeInfo { code: code::REDUNDANT_ALIAS_ASSIGN, severity: Severity::Warning, title: "赋值只是复制参数", hint: "赋值右侧是单个函数参数、左值在本词条里只被读取、且参数与左值之后都没有再赋值时，这行只是给参数起个别名：把后面读取 `%左值%` 的地方直接换成 `%参数%`，删掉赋值即可。参数被重新赋值、左值还有复合赋值 / 字段写入 / `$JSON设置$` 之类的修改、或左值只在下一行裸输出（交给 NEB0092）时不提示。" },
     CodeInfo { code: code::EMPTY_VAR, severity: Severity::Warning, title: "无用变量", hint: "`变量:` 只是把它赋成空文本，本词条里之后再没赋过值，后面却整行输出 `%变量%`（或 `返回 %变量%`）：看到的永远只是空。删掉这个变量，失败 / 无内容的分支直接写 `返回`，函数末尾直接结束即可。`%变量%` 当空实参（`$临时读 键 %变量%$`）属于另一件事，不报；变量在别处赋过非空值也不报。" },
     CodeInfo { code: code::DEFAULT_IF_TERNARY, severity: Severity::Warning, title: "默认值可改用三目", hint: "`变量:0` 后紧跟 `如果:%源%!=` / `变量:%源%` / `如果尾` 时，源为空取默认、非空取源值，正好是 `[...]` 里的 elvis：合并成 `变量:[%源%?:0]`，四行变一行，空文本 / 缺失回退、其余原样取值（按文本）。只建议默认值写成标准 `0` 的兜底：源值文本 `\"0\"` 会被 elvis 当假而回退到 0，和原来「保留 0」输出一致；默认值为空文本 / 其它文本时两者可能不同，不提示。`0.0` / `00` / `0+1-1` / `\"0\"` 这些赋值原文可能被展示，也不当标准 0；源值是对象 / 列表（Map / List）时 `[...]` 会转成文本、不做结构复制，保持原写法。" },

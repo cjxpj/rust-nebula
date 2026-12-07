@@ -48,7 +48,7 @@ $读文件 private/AI/agents.json []$
     结束
 如果尾
 如果:%有默%!=true
-    默:$JSON解析 %出% 0.id$
+    默:$JSON解析 %出% 0 id$
 如果尾
 @{
     list:%出%

@@ -27,7 +27,6 @@ pub mod enums;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ext;
 pub mod extra;
-pub mod figlet;
 pub mod file;
 pub mod flow;
 #[cfg(not(target_arch = "wasm32"))]

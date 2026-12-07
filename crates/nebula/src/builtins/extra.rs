@@ -243,14 +243,6 @@ pub fn register() {
         Ok(Value::Str(pin_yin(&d.inputs.string(1))))
     });
 
-    reg("炫酷文字", 2, false, |d| {
-        let font = d.inputs.string_default(2, "standard");
-        match crate::builtins::figlet::render(&d.inputs.string(1), &font) {
-            Ok(s) => Ok(Value::Str(s)),
-            Err(e) => Err(crate::builtins::err(e)),
-        }
-    });
-
     reg("哈基米加密", 2, false, |d| {
         let text = d.inputs.string(1);
         let token = d.inputs.string_default(2, "cjxpj");

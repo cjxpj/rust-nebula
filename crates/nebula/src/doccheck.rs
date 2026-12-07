@@ -262,7 +262,7 @@ fn extra_json(e: &ExtraFunc) -> serde_json::Value {
 
 /// 扫描文档并与注册表对比。
 ///
-/// `paths` 为空时检查 `pkg/管理面板/文档/函数`。目录只扫描直接子文件里的 `.md`；
+/// `paths` 为空时检查 `pkg/管理面板/文档/函数`。目录会递归扫描子目录里的 `.md`；
 /// 传入文件则按文本解析。读取失败、路径不存在、没有可检查的 `.md` 都会返回
 /// 错误字符串，由 CLI 转成退出码 2。
 pub fn scan(paths: &[PathBuf]) -> Result<Report, String> {
@@ -376,17 +376,19 @@ fn collect_doc_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
         if !meta.is_dir() {
             return Err(format!("{}：不是普通文件或目录", path.display()));
         }
-        let rd = std::fs::read_dir(path).map_err(|e| format!("{}：{e}", path.display()))?;
-        let mut dir_files = Vec::new();
-        for entry in rd {
-            let entry = entry.map_err(|e| format!("{}：{e}", path.display()))?;
-            let p = entry.path();
-            if p.is_file() && is_markdown(&p) {
-                dir_files.push(p);
+        let mut stack = vec![path.clone()];
+        while let Some(dir) = stack.pop() {
+            let rd = std::fs::read_dir(&dir).map_err(|e| format!("{}：{e}", dir.display()))?;
+            for entry in rd {
+                let entry = entry.map_err(|e| format!("{}：{e}", dir.display()))?;
+                let p = entry.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.is_file() && is_markdown(&p) {
+                    files.push(p);
+                }
             }
         }
-        dir_files.sort();
-        files.extend(dir_files);
     }
     files.sort();
     files.dedup();

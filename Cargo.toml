@@ -41,11 +41,6 @@ zstd = "0.13"
 quick-xml = "0.42"
 toml = "0.8"
 
-# 上游 figlet-rs 1.0.0 固定 zip 0.6（间接引入有告警的 zip 0.6.6）；
-# 用本地 fork 只升级 zip 依赖，源码与许可证见 vendor/figlet-rs。
-[patch.crates-io]
-figlet-rs = { path = "vendor/figlet-rs" }
-
 # 关闭增量编译：本机（Windows 文件锁 / 安全软件）下 rustc 写增量缓存会失败，
 # 报 `error copying object file ... metadata.rmeta ... os error 32`；缓存写入不完整后，
 # 下一次编译读取该缓存时 rustc 1.96 会在 encode_metadata 里 ICE（no entry found for key）。

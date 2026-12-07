@@ -2,13 +2,14 @@
 //!
 //! 用法：
 //! ```text
-//! 监视:$监视目录 %函数@监视% <目录|留空为整个工作目录> <排除文件>$
+//! 监视:$监视目录 %函数@监视% <目录|留空为整个工作目录> <排除文件> [含内容] [内容排除]$
 //! $监视.停止$
 //! ```
 //!
-//! * 回调函数值按 1 个参数执行：`%参数1%`（或函数声明的第一个参数）= 相对路径 JSON 数组。
-//! * 回调里还能读 `%监视事件%`（同参数）、`%监视路径%`、`%监视目录%`。
-//! * 只保留结构变化（新建 / 删除 / 改名），写入内容产生的 `Modify(Data)` 不触发。
+//! * 回调函数值按 1 个参数执行：`%参数1%`（或函数声明的第一个参数）= 结构变化路径 JSON 数组。
+//! * 回调里还能读 `%监视事件%`（同参数）、`%监视写入%`（内容可能变化的路径）、`%监视路径%`、`%监视目录%`。
+//! * 默认只保留结构变化（新建 / 删除 / 改名）；第 4 参为 true 时把写入内容（`Modify(Data)`）
+//!   也收进 `%监视写入%`，第 5 参可单独排除高频写入路径。
 //! * 事件按 250ms 静默窗口合并后执行一次回调。
 
 use std::collections::{BTreeSet, HashMap};
@@ -29,13 +30,15 @@ use crate::model::{BuildValue, DicClass, FuncBox, NasFunc};
 use crate::value::{DicVal, Val, Value};
 
 pub fn register() {
-    reg("监视目录", 3, false, start_watch);
+    reg("监视目录", 5, false, start_watch);
 }
 
 fn start_watch(d: &mut DicInputs) -> crate::Result<Value> {
     let callback = d.inputs.get_cloned(1);
     let dir = resolve_path(d, &d.inputs.string(2));
     let ignores = parse_ignores(&d.inputs.string(3));
+    let include_data = d.inputs.bool(4);
+    let data_ignores = parse_ignores(&d.inputs.string(5));
     let Value::Func(func) = callback else {
         return Err(err("监视目录：第 1 个参数需要函数值（%函数@名%）"));
     };
@@ -75,6 +78,8 @@ fn start_watch(d: &mut DicInputs) -> crate::Result<Value> {
                 scope,
                 cap,
                 ignores,
+                include_data,
+                data_ignores,
             )
         })
         .map_err(|e| err(format!("监视目录：启动监听线程失败：{e}")))?;
@@ -129,6 +134,8 @@ fn watch_loop(
     scope: DicVal,
     cap: ScopeSnapshot,
     ignores: Vec<String>,
+    include_data: bool,
+    data_ignores: Vec<String>,
 ) {
     let mut pending: Vec<Event> = Vec::new();
     while !stop.load(Ordering::SeqCst) {
@@ -136,7 +143,17 @@ fn watch_loop(
             Ok(ev) => pending.push(ev),
             Err(RecvTimeoutError::Timeout) => {
                 if !pending.is_empty() {
-                    flush(&dir, &func, &dic, &scope, &cap, &ignores, &pending);
+                    flush(
+                        &dir,
+                        &func,
+                        &dic,
+                        &scope,
+                        &cap,
+                        &ignores,
+                        include_data,
+                        &data_ignores,
+                        &pending,
+                    );
                     pending.clear();
                 }
             }
@@ -152,13 +169,17 @@ fn flush(
     scope: &DicVal,
     cap: &ScopeSnapshot,
     ignores: &[String],
+    include_data: bool,
+    data_ignores: &[String],
     events: &[Event],
 ) {
-    let mut paths: BTreeSet<String> = BTreeSet::new();
+    let mut structural: BTreeSet<String> = BTreeSet::new();
+    let mut written: BTreeSet<String> = BTreeSet::new();
     for ev in events {
-        if !is_structural(&ev.kind) {
+        let Some(class) = classify(&ev.kind) else {
             continue;
-        }
+        };
+        let removed = matches!(ev.kind, EventKind::Remove(_));
         for p in &ev.paths {
             let Ok(rel) = p.strip_prefix(dir) else {
                 continue;
@@ -167,26 +188,70 @@ fn flush(
             if rel.is_empty() || is_ignored(&rel, ignores) {
                 continue;
             }
-            paths.insert(rel);
+            match class {
+                EventClass::Structural => {
+                    structural.insert(rel.clone());
+                    // 删除不会让已打开的文件出现新内容，不必通知编辑器重载。
+                    if !removed {
+                        written.insert(rel);
+                    }
+                }
+                EventClass::Content => {
+                    if !include_data || is_ignored(&rel, data_ignores) {
+                        continue;
+                    }
+                    written.insert(rel);
+                }
+            }
         }
     }
-    if paths.is_empty() {
+    if structural.is_empty() && written.is_empty() {
         return;
     }
+    let structural_json = json_paths(&structural);
+    let written_json = json_paths(&written);
+    let first = structural
+        .iter()
+        .next()
+        .or_else(|| written.iter().next())
+        .cloned()
+        .unwrap_or_default();
+    run_callback(
+        func,
+        dic,
+        scope,
+        cap,
+        dir,
+        &structural_json,
+        &written_json,
+        &first,
+    );
+}
+
+fn json_paths(paths: &BTreeSet<String>) -> String {
     let list: Vec<serde_json::Value> = paths
         .iter()
         .map(|p| serde_json::Value::String(p.clone()))
         .collect();
-    let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string());
-    let first = paths.iter().next().cloned().unwrap_or_default();
-    run_callback(func, dic, scope, cap, dir, &json, &first);
+    serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string())
 }
 
-fn is_structural(kind: &EventKind) -> bool {
-    matches!(
-        kind,
-        EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
-    )
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EventClass {
+    Structural,
+    Content,
+}
+
+fn classify(kind: &EventKind) -> Option<EventClass> {
+    match kind {
+        EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_)) => {
+            Some(EventClass::Structural)
+        }
+        EventKind::Modify(ModifyKind::Data(_)) | EventKind::Modify(ModifyKind::Any) => {
+            Some(EventClass::Content)
+        }
+        _ => None,
+    }
 }
 
 fn normalize_rel(path: &Path) -> String {
@@ -226,9 +291,13 @@ fn run_callback(
     cap: &ScopeSnapshot,
     dir: &Path,
     json: &str,
+    written: &str,
     first: &str,
 ) {
     scope.root().set("监视事件", Value::Str(json.to_string()));
+    scope
+        .root()
+        .set("监视写入", Value::Str(written.to_string()));
     scope.root().set("监视路径", Value::Str(first.to_string()));
     scope
         .root()

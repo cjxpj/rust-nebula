@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick, defineAsyncComponent, inject } from 'vue'
 import { Search, Folder, Document, Plus, MoreFilled, Lock, Refresh, Close, Menu, VideoPlay, Loading, Files } from '@element-plus/icons-vue'
-import { apiPost } from '@/api.js'
+import { apiPost, onPush } from '@/api.js'
 import { uploadFileTo } from '@/fileUpload.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { isDbFile, isDbSidecar, isDbOpenable, dbMainPath } from '@/utils/dbFile.js'
@@ -28,7 +28,7 @@ const runRequest = inject('runRequest', null)
 
 // 传入 filePath 时作为单文件编辑器使用（HomeView 顶部标签栏管理每个文件标签）
 // active 表示这个文件标签当前是否可见：HomeView 用 v-show 常驻隐藏标签，
-// 隐藏时必须停掉磁盘轮询，否则切到别的页面后仍会定时读文件。
+// 隐藏时挂起推送重载，切到别的页面后不会再去读磁盘文件。
 const props = defineProps({
   filePath: { type: String, default: '' },
   active: { type: Boolean, default: true },
@@ -989,7 +989,7 @@ function detectLanguage(path) {
 
 const editLanguage = computed(() => detectLanguage(editPath.value))
 
-// raw=true 时跳过词库编译诊断，仅做原始读取，供轮询比对使用（避免反复编译词库）
+// raw=true 时跳过词库编译诊断，仅做原始读取，供外部变更比对使用（避免反复编译词库）
 async function readEditFile(path, raw = false) {
   if (!raw && isDicFile(path)) {
     const data = await apiPost({ type: 'dic_get_content', data: { path } })
@@ -1041,7 +1041,6 @@ function selectEditTab(path) {
   if (editVisible.value && editPath.value === path) return
   applyEditTab(tab)
   pushEditHistory()
-  startEditPolling()
 }
 
 async function openEditDialog(path) {
@@ -1061,7 +1060,6 @@ async function openEditDialog(path) {
   editTabs.value.push(tab)
   applyEditTab(tab)
   pushEditHistory()
-  startEditPolling()
   try {
     const { content, binary } = await readEditFile(path)
     const current = findEditTab(path)
@@ -1092,10 +1090,6 @@ async function openEditDialog(path) {
     }
   }
 }
-
-const EDIT_POLL_MS = 2000
-let editPollTimer = null
-let editPolling = false
 
 // ===== 手机端编辑页：返回关闭前检查未保存修改 =====
 let editHistoryActive = false
@@ -1142,7 +1136,6 @@ async function confirmCloseEditTab(tab) {
 // 关闭编辑区（保留已打开的文件标签，返回资源管理器后可再次打开）
 function hideEditor() {
   editVisible.value = false
-  stopEditPolling()
   leaveEditHistory()
 }
 
@@ -1158,7 +1151,6 @@ async function closeEditTab(tab) {
   if (next) {
     if (editVisible.value) {
       applyEditTab(next)
-      startEditPolling()
       pushEditHistory()
     } else {
       // 编辑区已收起：只更新当前标签，不重新打开编辑器
@@ -1202,7 +1194,6 @@ async function onEditPopState() {
   const next = editTabs.value[editTabs.value.length - 1]
   if (next) {
     applyEditTab(next)
-    startEditPolling()
     history.pushState({ nebulaEdit: true }, '')
     editHistoryActive = true
   } else {
@@ -1210,10 +1201,9 @@ async function onEditPopState() {
   }
 }
 
-async function pollEditFile() {
+// 服务端推送内容变化后，按路径重读当前编辑文件；有未保存改动时只标记，不覆盖输入。
+async function reloadEditFromPush() {
   if (!props.active || !editVisible.value || editLoading.value || editSaving.value || editBinary.value) return
-  if (editPolling) return
-  editPolling = true
   const path = editPath.value
   try {
     const { content, binary } = await readEditFile(path, true)
@@ -1237,20 +1227,6 @@ async function pollEditFile() {
       ElMessage({ message: '文件已在外部更新，已自动重新加载', type: 'info', grouping: true })
     }
   } catch {
-  } finally {
-    editPolling = false
-  }
-}
-
-function startEditPolling() {
-  stopEditPolling()
-  editPollTimer = setInterval(pollEditFile, EDIT_POLL_MS)
-}
-
-function stopEditPolling() {
-  if (editPollTimer) {
-    clearInterval(editPollTimer)
-    editPollTimer = null
   }
 }
 
@@ -1271,11 +1247,6 @@ async function reloadEditFromDisk() {
     ElMessage.error('重新加载失败: ' + (e.message || '未知错误'))
   }
 }
-
-watch([editVisible, () => props.active], ([visible, active]) => {
-  if (visible && active) startEditPolling()
-  else stopEditPolling()
-})
 
 // 手机端编辑页右上角「更多」菜单
 async function onEditCommand(cmd) {
@@ -1765,22 +1736,16 @@ async function closeDesktopTab(tab) {
   removeTabByPath(tab.path)
 }
 
-const DESKTOP_POLL_MS = 5000
-let desktopPollTimer = null
-let desktopPolling = false
-
-// 轮询当前标签对应的磁盘文件，处理外部修改
-async function pollDesktopTab() {
+// 服务端推送内容变化后，按路径重读已打开的文件标签；有未保存改动时只标记，不覆盖输入。
+async function reloadDesktopTabFromPush(tab) {
   // 隐藏的文件标签（HomeView 用 v-show 常驻）不再访问磁盘
   if (!props.active) return
-  const tab = activeTab.value
-  // 数据库标签有浏览器自己的实时刷新，别用文本方式轮询二进制文件
-  if (!tab || tab.db || tab.image || isMobile.value || tab.loading || tab.saving || tab.binary || desktopPolling) return
-  desktopPolling = true
+  // 数据库 / 图片等标签有自己的实时刷新，不走文本重读
+  if (!tab || tab.db || tab.image || tab.loading || tab.saving || tab.binary) return
   const path = tab.path
   try {
     const { content, binary } = await readEditFile(path, true)
-    if (activeTab.value !== tab || binary) return
+    if (!desktopTabs.value.includes(tab) || binary) return
     if (content === tab.loadedContent) {
       if (!isTabDirty(tab)) tab.externalChanged = false
       return
@@ -1807,8 +1772,6 @@ async function pollDesktopTab() {
       ElMessage({ message: '文件已在外部更新，已自动重新加载', type: 'info', grouping: true })
     }
   } catch {
-  } finally {
-    desktopPolling = false
   }
 }
 
@@ -2301,7 +2264,64 @@ function onFileSavedElsewhere(e) {
   if (editPath.value === path) editLoadedContent.value = content
 }
 
+// ===== 外部文件变化推送：内容变化按路径重载已打开的文件 =====
+let offFilePush = null
+let pushReloadTimer = null
+let pushReloading = false
+let pushReloadPaths = new Set()
+
+function normalizePushPath(path) {
+  return String(path || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '')
+}
+
+function queuePushReload(paths) {
+  for (const p of paths) {
+    const rel = normalizePushPath(p)
+    if (rel) pushReloadPaths.add(rel)
+  }
+  if (!pushReloadPaths.size || pushReloadTimer) return
+  pushReloadTimer = setTimeout(flushPushReload, 80)
+}
+
+async function flushPushReload() {
+  pushReloadTimer = null
+  if (pushReloading) {
+    pushReloadTimer = setTimeout(flushPushReload, 80)
+    return
+  }
+  // 隐藏的标签页先攒着，切回来再读盘
+  if (!props.active) return
+  const paths = pushReloadPaths
+  pushReloadPaths = new Set()
+  if (!paths.size) return
+  pushReloading = true
+  try {
+    const currentEdit = editPath.value
+    if (editVisible.value && currentEdit && paths.has(normalizePushPath(currentEdit))) {
+      await reloadEditFromPush()
+    }
+    for (const tab of [...desktopTabs.value]) {
+      if (paths.has(normalizePushPath(tab.path))) await reloadDesktopTabFromPush(tab)
+    }
+  } finally {
+    pushReloading = false
+  }
+  if (pushReloadPaths.size) queuePushReload([])
+}
+
+function onFilePush(msg) {
+  if (!msg || msg.type !== 'file_changed') return
+  const modified = Array.isArray(msg.data?.modified) ? msg.data.modified : []
+  if (modified.length) queuePushReload(modified)
+}
+
+// 切回可见标签时补上隐藏期间攒下的变化
+watch(() => props.active, (active) => {
+  if (active && pushReloadPaths.size) queuePushReload([])
+})
+
 onMounted(() => {
+  offFilePush = onPush(onFilePush)
   window.addEventListener(FILE_SAVED_EVENT, onFileSavedElsewhere)
   if (singleMode.value) {
     // 单文件编辑器模式兜底：数据库文件不能按文本读，落到数据库浏览器。
@@ -2313,7 +2333,6 @@ onMounted(() => {
     if (isMobile.value) loadEntries(false, 1)
     window.addEventListener('popstate', onEditPopState)
   }
-  desktopPollTimer = setInterval(pollDesktopTab, DESKTOP_POLL_MS)
 })
 
 // 电脑端 ↔ 手机端切换：电脑端固定用左侧单栏，手机端补齐第二栏
@@ -2328,7 +2347,15 @@ watch(isMobile, (mobile) => {
 
 onBeforeUnmount(() => {
   window.removeEventListener(FILE_SAVED_EVENT, onFileSavedElsewhere)
-  stopEditPolling()
+  if (offFilePush) {
+    offFilePush()
+    offFilePush = null
+  }
+  if (pushReloadTimer) {
+    clearTimeout(pushReloadTimer)
+    pushReloadTimer = null
+  }
+  pushReloadPaths.clear()
   for (const d of bpListeners) {
     try {
       d.dispose()
@@ -2339,10 +2366,6 @@ onBeforeUnmount(() => {
   bpListeners = []
   debugEditor = null
   window.removeEventListener('popstate', onEditPopState)
-  if (desktopPollTimer) {
-    clearInterval(desktopPollTimer)
-    desktopPollTimer = null
-  }
   cancelLongPress()
   loadMoreObservers.forEach((o) => o && o.disconnect())
   document.removeEventListener('click', onDocumentClick)

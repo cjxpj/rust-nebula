@@ -26,13 +26,22 @@ fn miss_runs_header_and_init_without_body() {
     );
 }
 
-/// `JSON取键` 按字面键取值：路径里的 `.` 不能当层级分隔符。
+/// 只传一个键时整串就是字面键：键里的 `.` 不拆分（文件锁表这类路径键靠它）。
 #[test]
-fn json_get_literal_key_keeps_dots() {
+fn json_single_key_is_literal() {
     nebula::init();
-    let src = "\n[f]main\n体:{\"private/locked.txt\":\"abc\"}\n值:$JSON取键 %体% private/locked.txt$\n%值%\n";
+    let src = "\n[f]main\n体:{\"private/locked.txt\":\"abc\"}\n值:$JSON解析 %体% private/locked.txt$\n%值%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "abc");
+}
+
+/// 参数 2.. 每个是一层键：对象按键取、列表按数字下标取。
+#[test]
+fn json_multi_arg_reads_nested() {
+    nebula::init();
+    let src = "\n[f]main\n体:{\"a\":{\"b\":[{\"c\":\"命中\"}]}}\n值:$JSON解析 %体% a b 0 c$\n%值%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "命中");
 }
 
 /// 规范块头：如果:条件 / 遍历:数据 / 条件循环:条件 都能按缩进正常执行。
@@ -86,7 +95,7 @@ b+:3
 v:$JSON解析 %b% 2$
 c::{"x":1}
 c.deep.v:[1,2]
-d:$JSON解析 %c% deep.v$
+d:$JSON解析 %c% deep v$
 e::[1]
 循环:i=3
     e+:1
@@ -109,8 +118,8 @@ n.arr:[1,2]
 v9:7
 n.v:%v9%
 nx:$JSON解析 %n% x$
-ny:$JSON解析 %n% deep.y$
-na:$JSON解析 %n% arr.1$
+ny:$JSON解析 %n% deep y$
+na:$JSON解析 %n% arr 1$
 nv:$JSON解析 %n% v$
 %x%|%y%|%v%|%d%|%l%|%gy%|%hl%|%nx%|%ny%|%na%|%nv%
 "#;
@@ -200,7 +209,7 @@ fn bracket_ternary_and_logic_evaluate() {
     assert_eq!(dic_run(&d, "main"), "是|1|1?是:否");
 }
 
-/// JSON 写函数按参数分层，键里的 . 不再拆分；读 / 删 / 追加仍按 . 拆分。
+/// JSON解析 / JSON设置 按参数分层（键里的 . 不拆分）；删 / 追加 / 存在 仍按 . 拆分。
 #[test]
 fn json_paths_follow_syntax_separator() {
     nebula::init();
@@ -210,7 +219,7 @@ a::{}
 a:$JSON设置 %a% x.y 1$
 b:$JSON解析 %a% x.y$
 a:$JSON设置 %a% x z 9$
-n:$JSON解析 %a% x.z$
+n:$JSON解析 %a% x z$
 c::{}
 c:$JSON设置值 %c% x.y 1$
 d:$JSON解析 %c% x.y$
@@ -219,7 +228,7 @@ e2:$JSON删 %e% k.v$
 f:$JSON存在 %e2% k.v$
 g::{"k":{"v":1}}
 g2:$JSON追加 %g% k.v 2$
-h:$JSON解析 %g2% k.v$
+h:$JSON解析 %g2% k v$
 i::{"k":{"v":1}}
 j1:$JSON存在 %i% k.v$
 i2:$JSON删 %i% k.v$
@@ -233,7 +242,7 @@ m.d::true
     let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
     assert_eq!(
         out,
-        r#"{"x.y":1,"x":{"z":9}}||9|{"x.y":"1"}||false|{"k":{"v":2}}|2|true|false|{"a":1,"b":"","c":9,"d":"true"}"#,
+        r#"{"x.y":1,"x":{"z":9}}|1|9|{"x.y":"1"}|1|false|{"k":{"v":2}}|2|true|false|{"a":1,"b":"1","c":9,"d":"true"}"#,
         "got {:?}",
         out
     );

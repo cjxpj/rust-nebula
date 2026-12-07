@@ -31,7 +31,7 @@ fn sample_json() -> J {
 fn parse_dic() -> NebulaDic {
     NebulaDic::from_text(
         "bench_json_parse.n",
-        "\n[f]main\n名字:$JSON解析 %json% items.0.name$\n%名字%\n",
+        "\n[f]main\n名字:$JSON解析 %json% items 0 name$\n%名字%\n",
     )
 }
 

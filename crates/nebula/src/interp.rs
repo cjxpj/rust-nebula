@@ -3601,6 +3601,43 @@ fn assign_multi(ctx: &ExecCtx, decl: Decl, keys: &str, call: &str) {
     }
 }
 
+/// 是否为单行 JSON 数组字面量：`[]` 或顶层含逗号的 `[...]`。
+///
+/// 单元素 `[x]` 仍按表达式 / 字符串字面量处理（`["文本"]` 是文本，不是列表），
+/// 避免改变 `[%变量%]`、`[1]` 这类原有写法。
+fn is_json_array_literal(text: &str) -> bool {
+    let t = text.trim();
+    let Some(inner) = t.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+        return false;
+    };
+    if inner.trim().is_empty() {
+        return true;
+    }
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in inner.chars() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '[' | '{' => depth += 1,
+            ']' | '}' => depth -= 1,
+            ',' if depth == 0 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// 是否为 Null 字面量表达式：`[空]` 或带空白的 `[ 空 ]`。
 fn is_null_literal_expr(s: &str) -> bool {
     s.trim()
@@ -3706,13 +3743,12 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
             }
         }
     }
-    // 单行 JSON 字面量（`变量:{ … }` 展开成的一行，或直接书写的单行 JSON）：按 JSON 框语义求值，
+    // 单行 JSON 字面量（`变量:{ … }` / `变量:[ … ]`）：按 JSON 框语义求值，
     // 裸 %名% 保留原类型、带引号 "%名%" / "s%名%" 只注入字符串；类实例等非 JSON 值原样保留。
-    // 无占位符时保持原有文本处理，避免改变普通 JSON 文本赋值的行为。
     let trimmed = value.trim();
     let json_literal = (trimmed.starts_with('{') && trimmed.ends_with('}'))
         || (trimmed.starts_with('[') && trimmed.ends_with(']'));
-    if json_literal && trimmed.contains('%') {
+    if json_literal {
         if let Some(v) = new_json_value(ctx, trimmed) {
             put_var_typed(ctx, decl, prefix, v, ty);
             return;
@@ -4937,6 +4973,14 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             return String::new();
         }
         if vs.starts_with('[') && vs.ends_with(']') {
+            // 空数组 / 顶层带逗号的数组按 JSON 数组字面量存真实 List；
+            // 其余 `[表达式]` 仍走算术求值（单元素 `["文本"]` 是字符串字面量）。
+            if is_json_array_literal(&vs) {
+                if let Some(v) = new_json_value(ctx, &vs) {
+                    put_var_typed(ctx, decl, &vp, v, typed);
+                    return String::new();
+                }
+            }
             let c = count_text(ctx, &any_to_string(&runs(ctx, &vs)));
             put_var_typed(ctx, decl, &vp, c, typed);
             return String::new();

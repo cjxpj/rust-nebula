@@ -52,6 +52,23 @@ fn typed_compound_value_accepts_json_text() {
     assert!(out.contains("数量=2"), "output was {out:?}");
 }
 
+/// 单行 JSON 字面量直接存真实结构；单元素 `["文本"]` / `[1]` 仍是原表达式语义。
+#[test]
+fn single_line_json_literal_is_real_structure() {
+    let src = "\n[f]main\na:[]\nb:{}\nc:[1,2]\nd:{\"x\":1}\ne:[\"x\"]\nf:[1]\ng:{\n}\nh:{\n\"x\":1\n}\n%TYPE@a%|%TYPE@b%|%TYPE@c%|%TYPE@d%|%e%|%f%|%TYPE@g%|%TYPE@h%\n";
+    assert_eq!(
+        run_src(src),
+        "[]interface {}|map[string]interface {}|[]interface {}|map[string]interface {}|x|1|map[string]interface {}|map[string]interface {}"
+    );
+}
+
+/// 单行 `[]` 可直接作为真实列表追加并参与拼接。
+#[test]
+fn single_line_empty_list_supports_append_and_join() {
+    let src = "\n[f]main\nlet 行们:[]\n行们+:甲\n行们+:乙\n\x24字符拼接 , %行们%\x24\n";
+    assert_eq!(run_src(src), "甲,乙");
+}
+
 #[test]
 fn old_typed_decl_form_reports_diagnostic() {
     let w = warnings(&["[f]main", "let a:整数:1", "%a%"]);

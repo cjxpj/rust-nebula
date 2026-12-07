@@ -645,7 +645,7 @@ $连接取 心跳::%自己.节%$
 如果是:9
     $自己.WS失效 %编%$
 如果是:10
-    心:$JSON解析 %原% d.heartbeat_interval$
+    心:$JSON解析 %原% d heartbeat_interval$
     如果:%心%!=
         $连接存 心跳::%自己.节% %心%$
         如果:%调%==true

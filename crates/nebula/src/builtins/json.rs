@@ -179,17 +179,19 @@ impl<'de> Visitor<'de> for DupVisitor {
     }
 }
 
-/// JSON解析 / json解析
+/// JSON解析 / json解析：参数 1 是 JSON，参数 2.. 每个参数是一层键（字面键，不按 . 拆分）。
 fn query_json(d: &mut DicInputs) -> crate::error::Result<Value> {
-    if d.inputs.len() != 2 {
+    let len = d.inputs.len();
+    if len < 2 {
         return Err(err("参数错误"));
     }
+    let keys: Vec<String> = (2..=len).map(|i| d.inputs.string(i)).collect();
     let input = d.inputs.get_cloned(1);
     if matches!(input, Value::Map(_) | Value::List(_)) {
         let mut cur = input;
-        for key in split_path(d, &d.inputs.string(2)) {
+        for key in &keys {
             cur = match cur {
-                Value::Map(m) => match m.get(&key) {
+                Value::Map(m) => match m.get(key.as_str()) {
                     Some(v) => v.clone(),
                     None => return Ok(str_value(String::new())),
                 },
@@ -211,13 +213,13 @@ fn query_json(d: &mut DicInputs) -> crate::error::Result<Value> {
         Some(v) => crate::util::json_to_value(&v),
         None => return Err(err("不是json格式")),
     };
-    for key in split_path(d, &d.inputs.string(2)) {
+    for key in &keys {
         let cur = std::mem::replace(&mut obj, Value::Null);
         obj = match cur {
             Value::Str(s) => {
                 return Ok(str_value(s));
             }
-            Value::Map(m) => match m.get(&key) {
+            Value::Map(m) => match m.get(key.as_str()) {
                 Some(v) => v.clone(),
                 None => return Ok(str_value(String::new())),
             },
@@ -373,29 +375,6 @@ fn json_delete(d: &mut DicInputs) -> crate::error::Result<Value> {
 }
 
 /// JSON存在
-/// JSON取键：按**字面键**取值，不把键里的 `.` 当路径分隔符。
-/// 文件锁 / 文件表这类「键本身是路径」的结构必须用它；`JSON解析` 会按 `.` 拆路径。
-fn json_get_literal(d: &mut DicInputs) -> crate::error::Result<Value> {
-    if d.inputs.len() != 2 {
-        return Err(err("参数错误"));
-    }
-    let Some(obj) = json_input(d, 1) else {
-        return Ok(str_value(String::new()));
-    };
-    let key = d.inputs.string(2);
-    match obj {
-        Value::Map(m) => Ok(m
-            .get(key.as_str())
-            .cloned()
-            .unwrap_or_else(|| str_value(String::new()))),
-        Value::List(l) => match key.parse::<usize>().ok().and_then(|i| l.get(i).cloned()) {
-            Some(v) => Ok(v),
-            None => Ok(str_value(String::new())),
-        },
-        _ => Ok(str_value(String::new())),
-    }
-}
-
 fn json_is_key(d: &mut DicInputs) -> crate::error::Result<Value> {
     let Some(obj) = json_input(d, 1) else {
         return Ok(Value::Bool(false));
@@ -793,13 +772,12 @@ fn json_schema_of_type(d: &mut DicInputs) -> crate::error::Result<Value> {
 }
 
 pub fn register() {
-    reg("JSON解析", 2, false, query_json);
-    reg("json解析", 2, false, query_json);
+    reg("JSON解析", 2, true, query_json);
+    reg("json解析", 2, true, query_json);
     reg("JSON判断", 1, false, is_json_fn);
     reg("JSON设置", 3, true, |d| json_set_impl(d, false));
     reg("JSON设置值", 3, true, |d| json_set_impl(d, true));
     reg("JSON键删", 2, false, json_key_delete);
-    reg("JSON取键", 2, false, json_get_literal);
     reg("JSON追加", 3, false, |d| json_add_impl(d, false));
     reg("JSON追加字", 3, false, |d| json_add_impl(d, true));
     reg("JSON删", 2, false, json_delete);

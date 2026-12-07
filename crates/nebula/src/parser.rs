@@ -3428,7 +3428,7 @@ fn plain_json_key(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// NEB0103：`变量:$JSON解析 %源% 固定键$` 的结果只读取一次时，读取处可直接写 `%源.键%`。
+/// NEB0103：`变量:$JSON解析 %源% 键…$`（每层一个参数）的结果只读取一次时，读取处可直接写 `%源.键%`。
 ///
 /// 结果被读取多次、结果变量还有复合赋值 / 字段写入、源变量之后被重新赋值时都不提示：
 /// 这几种写法下内联会改变取值时机或次数。相邻多行解析同一个源变量时视为一组解构，
@@ -3493,7 +3493,7 @@ fn check_json_read_shortcut(lines: &[String], dic_path: &str, warnings: &mut Vec
     }
 }
 
-/// 一行是否是 `变量:$JSON解析 %源% 固定键$`：返回源变量名。
+/// 一行是否是 `变量:$JSON解析 %源% 键…$`：返回源变量名。
 fn json_parse_line_source(line: &str) -> Option<String> {
     let a = crate::syntax::lex_assign(line.trim())?;
     if a.op != crate::syntax::AssignOp::Value {
@@ -3526,7 +3526,7 @@ fn json_parse_groups(code: &[usize], lines: &[String]) -> HashSet<usize> {
     grouped
 }
 
-/// 右值是单个 `$JSON解析 %源% 固定键$`：返回（源变量名, 键路径）。
+/// 右值是单个 `$JSON解析 %源% 键…$`：返回（源变量名, 键路径）。
 fn json_parse_fixed_key(v: &str) -> Option<(String, String)> {
     let call = v.strip_prefix('$')?.strip_suffix('$')?;
     let (fname, rest) = call.split_once(char::is_whitespace)?;
@@ -3534,19 +3534,18 @@ fn json_parse_fixed_key(v: &str) -> Option<(String, String)> {
         return None;
     }
     let args: Vec<&str> = rest.split_whitespace().collect();
-    if args.len() != 2 {
+    if args.len() < 2 {
         return None;
     }
     let base = var_ref(args[0])?;
     if !plain_json_key(base) {
         return None;
     }
-    let path = args[1].trim();
-    // 固定键路径：每段都是标识符 / 数字下标；`%变量%` 动态键不提示。
-    if path.is_empty() || !path.split('.').all(plain_json_key) {
+    // 固定键：每层都是标识符 / 数字下标；`%变量%` 动态键不提示。
+    if !args[1..].iter().all(|k| plain_json_key(k)) {
         return None;
     }
-    Some((base.to_string(), path.to_string()))
+    Some((base.to_string(), args[1..].join(".")))
 }
 
 /// 可内联的结果变量名：普通可写变量，排除块头 / 系统变量 / 路径与解构写法。
