@@ -1,10 +1,77 @@
 //! 全局广播函数：`[广播函数]名称` 注册后，`广播 $名称 数据$` 异步调用全部同名函数。
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::runner::NebulaDic;
 use crate::value::Value;
+
+/// 启动广播名：`start.n` 用它把服务器对象发给各库，各库在这期间编译词库、注册路由。
+const STARTUP_BROADCAST: &str = "服务器启动";
+
+/// 启动广播里仍在执行的处理器数。
+///
+/// 处理器各自起线程、要先把词库编译完才注册路由（大库首次编译要数秒），
+/// 这段时间服务器已经在监听，先打开 WebUI 的请求会全部落到 404。
+/// HTTP 侧据此在启动期等待路由注册完成（见 `httpd::wait_startup_route`）。
+static STARTUP_INFLIGHT: AtomicUsize = AtomicUsize::new(0);
+
+/// 启动窗口：从执行启动词库 `main` 开始，到启动广播的处理器全部结束。
+/// 服务器在 `main` 里就监听，此时路由一条都还没注册，所以要先把窗口前移到执行前。
+static STARTUP_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// 启动词库的 `main` 是否已执行完：用来区分「广播还没开始」与「广播已经结束」。
+static STARTUP_MAIN_DONE: AtomicBool = AtomicBool::new(false);
+
+fn is_startup(name: &str) -> bool {
+    name.trim() == STARTUP_BROADCAST
+}
+
+/// 进入启动窗口：执行启动词库前调用。
+pub fn begin_startup_phase() {
+    STARTUP_MAIN_DONE.store(false, Ordering::Release);
+    STARTUP_ACTIVE.store(true, Ordering::Release);
+}
+
+/// 离开启动窗口：启动词库的 `main` 执行完时调用；启动广播还在跑就等它自己结束。
+pub fn end_startup_phase() {
+    STARTUP_MAIN_DONE.store(true, Ordering::Release);
+    if STARTUP_INFLIGHT.load(Ordering::Acquire) == 0 {
+        STARTUP_ACTIVE.store(false, Ordering::Release);
+    }
+}
+
+/// 启动是否仍在进行（启动词库 / 各库注册路由尚未完成）。
+pub fn startup_pending() -> bool {
+    STARTUP_ACTIVE.load(Ordering::Acquire) || STARTUP_INFLIGHT.load(Ordering::Acquire) > 0
+}
+
+/// 归还一个在途计数：饱和减，异常路径下也不会减成负数、让进程一直停在「启动中」。
+fn leave_startup() {
+    let mut n = STARTUP_INFLIGHT.load(Ordering::Acquire);
+    while n > 0 {
+        match STARTUP_INFLIGHT.compare_exchange_weak(n, n - 1, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => {
+                if n == 1 && STARTUP_MAIN_DONE.load(Ordering::Acquire) {
+                    STARTUP_ACTIVE.store(false, Ordering::Release);
+                }
+                return;
+            }
+            Err(cur) => n = cur,
+        }
+    }
+}
+
+/// 处理器退出（含提前返回 / panic）时归还启动广播的在途计数。
+struct StartupGuard;
+
+impl Drop for StartupGuard {
+    fn drop(&mut self) {
+        leave_startup();
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Handler {
@@ -23,6 +90,9 @@ fn handlers() -> &'static Mutex<Vec<Handler>> {
 /// 清空注册表（启动词库重新执行前调用，避免旧进程状态残留）。
 pub fn clear() {
     handlers().lock().unwrap().clear();
+    // 启动窗口随新的启动词库重置；上一轮还在跑的处理线程仍计入在途，不会提前结束窗口。
+    STARTUP_ACTIVE.store(false, Ordering::Release);
+    STARTUP_MAIN_DONE.store(false, Ordering::Release);
 }
 
 /// 注册一个广播函数；同一 (名称, 文件, 词条, 库) 只保留一次。
@@ -106,14 +176,29 @@ pub fn emit(name: &str, data: &Value) -> usize {
     for h in &list {
         let h = h.clone();
         let data = data.clone();
-        let _ = std::thread::Builder::new()
+        // 启动广播先在投递处计数：`广播` 返回后 `startup_pending()` 必须已为真，
+        // 否则启动期的请求会在这段空档里被判成 404。
+        let startup = is_startup(&h.name);
+        if startup {
+            STARTUP_INFLIGHT.fetch_add(1, Ordering::AcqRel);
+        }
+        let spawned = std::thread::Builder::new()
             .name(format!("nebula-broadcast-{}", name))
             .spawn(move || run_handler(h, data));
+        if spawned.is_err() && startup {
+            leave_startup();
+        }
     }
     list.len()
 }
 
 fn run_handler(h: Handler, data: Value) {
+    // 计数在 emit 里加，这里只负责退出时归还。
+    let _inflight = if is_startup(&h.name) {
+        Some(StartupGuard)
+    } else {
+        None
+    };
     let Ok(dic) = NebulaDic::from_file(&h.file) else {
         return;
     };

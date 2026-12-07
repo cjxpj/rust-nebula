@@ -2962,6 +2962,9 @@ fn prepare_ws(
     if !version_ok {
         return reject(400, b"Unsupported WebSocket version");
     }
+    // 启动期：WS 端点同样在 `[广播函数]服务器启动` 里注册，先等它出现再判未命中，
+    // 否则面板刚打开时首个握手会拿到 404。
+    wait_startup_route(|| server.routes.find_ws_route(path).is_some());
     let Some(route) = server.routes.find_ws_route(path) else {
         return Err((HttpResponse::not_found(), HashMap::new()));
     };
@@ -3176,6 +3179,35 @@ fn handle_tls_conn(
     }
 }
 
+/// 启动期等待路由注册的上限：`广播 $服务器启动` 的处理器要先把词库编译完才注册路由，
+/// 大库首次编译 + 多个库并行可能要数秒；超过上限就按当前真实结果分发。
+const STARTUP_ROUTE_WAIT: Duration = Duration::from_millis(10_000);
+/// 启动期轮询间隔。
+const STARTUP_ROUTE_POLL: Duration = Duration::from_millis(20);
+
+/// 内置运维端点：它们不进路由表，启动期不能跟着等，否则健康检查会被启动拖住。
+fn is_ops_path(path: &str) -> bool {
+    matches!(path, "/healthz" | "/readyz" | "/metrics")
+}
+
+/// 启动期路由等待：启动未结束时轮询，直到目标路由出现（正常分发）、
+/// 启动全部结束（确实没注册，按 404 处理）或超时为止。
+///
+/// 服务器在启动词库 `main` 里就监听，而路由要等各库 `[广播函数]服务器启动`
+/// 编译完词库才注册；词库编译慢时先打开的 WebUI 会全部拿到 404，这里把这几秒等掉。
+fn wait_startup_route(ready: impl Fn() -> bool) {
+    if ready() || !crate::broadcast::startup_pending() {
+        return;
+    }
+    let deadline = Instant::now() + STARTUP_ROUTE_WAIT;
+    while Instant::now() < deadline && crate::broadcast::startup_pending() {
+        thread::sleep(STARTUP_ROUTE_POLL);
+        if ready() {
+            return;
+        }
+    }
+}
+
 /// 路由/网页词库/静态回退 + 词库设置的响应状态、头与原始正文。
 fn dispatch_request(
     server: &Arc<HttpServer>,
@@ -3210,6 +3242,11 @@ fn dispatch_inner(
     }
 
     let mut req = req.clone();
+    // 启动期：库还在 `[广播函数]服务器启动` 里编译词库、注册路由，先等目标路由出现再分发，
+    // 否则词库编译慢时先打开的 WebUI 会被判成 404（页面、静态资源与 WS 握手同理）。
+    if !is_ops_path(&req.path) {
+        wait_startup_route(|| server.routes.find_with_params(&req.method, &req.path).is_some());
+    }
     let allowed = server.routes.allowed_methods(&req.path);
     let mut extra: HashMap<String, String> = HashMap::new();
 

@@ -36,7 +36,11 @@ fn run_prepared(dic: &crate::runner::NebulaDic) -> Result<String> {
         "适配版本",
         Value::Str(crate::LIB_ADAPTER_VERSION.to_string()),
     );
-    Ok(crate::runner::dic_run(dic, "main"))
+    // 启动窗口从这里开始：`main` 里就会启动服务器，而各库的路由要等广播处理完才注册。
+    crate::broadcast::begin_startup_phase();
+    let out = crate::runner::dic_run(dic, "main");
+    crate::broadcast::end_startup_phase();
+    Ok(out)
 }
 
 /// 引入错误直接终止启动：缺库（含库内嵌套引入）不能静默跳过，否则运行期才炸。
@@ -91,7 +95,10 @@ pub fn boot_libraries(libs: &[String], server_addr: &str) -> Result<String> {
     src.push_str("$\n");
     let dic = crate::runner::NebulaDic::from_text("库管理.n", &src);
     crate::broadcast::register_from_dic(&dic);
-    Ok(crate::runner::dic_run(&dic, "main"))
+    crate::broadcast::begin_startup_phase();
+    let out = crate::runner::dic_run(&dic, "main");
+    crate::broadcast::end_startup_phase();
+    Ok(out)
 }
 
 /// 库名只允许平铺裸名（不含路径分隔符），禁止路径逃逸与命令注入。
