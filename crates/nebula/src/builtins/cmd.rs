@@ -545,7 +545,6 @@ fn default_process_options() -> ParsedProcessOptions {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn process_scalar(v: &Value) -> Option<String> {
     match v {
         Value::Str(_) | Value::Int(_) | Value::Float(_) | Value::Bool(_) => {
@@ -555,7 +554,6 @@ fn process_scalar(v: &Value) -> Option<String> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn parse_process_args(v: &Value) -> Result<Vec<String>, String> {
     let items = match v {
         Value::Null => return Ok(Vec::new()),
