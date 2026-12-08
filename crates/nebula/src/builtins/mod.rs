@@ -2,6 +2,7 @@ use crate::error::{EngineError, Result};
 use crate::inputs::DicInputs;
 use crate::value::Value;
 
+pub mod archive;
 pub mod array;
 pub mod auth;
 #[cfg(not(target_arch = "wasm32"))]
@@ -11,6 +12,7 @@ pub mod channel;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod classes;
 pub mod cmd;
+pub mod collections;
 pub mod config;
 pub mod crypto;
 #[cfg(not(target_arch = "wasm32"))]
@@ -44,6 +46,7 @@ pub mod mongo;
 pub mod mail;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod net;
+pub mod path;
 pub mod rand;
 pub mod regexp;
 #[cfg(not(target_arch = "wasm32"))]
@@ -53,6 +56,7 @@ pub mod session;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod socket;
 pub mod string;
+pub mod stream;
 pub mod sync;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sys;
@@ -62,6 +66,7 @@ pub mod time;
 pub mod toml_doc;
 pub mod type_methods;
 pub mod types;
+pub mod tztext;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod ui;
 #[cfg(not(target_arch = "wasm32"))]
@@ -94,6 +99,8 @@ pub(crate) fn reg_void(
 
 /// 注册全部内置函数。引擎启动时调用一次。
 pub fn register_all() {
+    #[cfg(not(target_arch = "wasm32"))]
+    archive::register();
     log::register();
     memory::register();
     var::register();
@@ -104,6 +111,7 @@ pub fn register_all() {
     math::register();
     array::register();
     string::register();
+    stream::register();
     table::register();
     testing::register();
     regexp::register();
@@ -115,8 +123,11 @@ pub fn register_all() {
     config::register();
     info::register();
     cmd::register();
+    collections::register();
     time::register();
+    tztext::register();
     rand::register();
+    path::register();
     zip::register();
     crypto::register();
     #[cfg(not(target_arch = "wasm32"))]
@@ -152,6 +163,26 @@ pub fn register_all() {
 /// 便捷：构造错误。
 pub(crate) fn err(msg: impl Into<String>) -> EngineError {
     EngineError::new(msg)
+}
+
+/// 回调真值：布尔 / 数值按值判断，文本按 `false` / `0` / `null` / 空串为假。
+///
+/// 注意这与表达式 `[...]` 的真值（`count.rs::truthy`，PHP 风格、文本不 trim）不同：
+/// 这里服务的是「回调返回值当条件」的数组 / 流式高阶函数，两套语义各有历史约定，勿合并。
+pub(crate) fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::Int(i) => *i != 0,
+        Value::Float(f) => *f != 0.0,
+        Value::Null => false,
+        other => {
+            let t = crate::util::any_to_string(other);
+            !matches!(
+                t.trim(),
+                "" | "false" | "False" | "FALSE" | "0" | "null" | "NULL" | "Null"
+            )
+        }
+    }
 }
 
 /// 词库路径（虚拟路径 / 绝对路径）→ 资源根目录：属于某个库（`pkg/<库名>/...`，

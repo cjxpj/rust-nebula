@@ -74,6 +74,16 @@ pub fn register() {
         Ok(Value::Str(crate::layout::program_file()))
     });
 
+    // ==== 经济系统：wasm 目标的兜底实现 ====
+    //
+    // 非 wasm 下 `db.rs` 会注册同名的 `db_*`（mod.rs 里 `db` 模块带
+    // `#[cfg(not(target_arch = "wasm32"))]`），而 `db::register()` 在 `misc::register()` 之后执行，
+    // 同名直接覆盖 —— 所以下面这 6 个（db_添加 / db_减少 / db_设置 / db_查询 / db_查询排名 /
+    // db_清空经济系统）实际只在 wasm 生效。
+    //
+    // 别当「重复定义」删掉：wasm 没有 SQLite，删了这组函数在网页端会整组消失。
+    // 代价是数据只落在进程内 map（`money_store`）、不落盘，与 db.rs 的持久化实现并不等价，
+    // 属有意取舍；要统一语义请先给 wasm 补一套持久化存储。
     reg("db_添加", 3, false, |d| {
         let typ = d.inputs.string(1);
         let account = d.inputs.string(2);
@@ -137,6 +147,7 @@ pub fn register() {
             m,
         ))))
     });
+    // wasm 兜底（同一组，见上方「经济系统」块注释）。
     reg("db_查询排名", 3, false, |d| {
         let typ = d.inputs.string(1);
         if typ.is_empty() {
@@ -198,6 +209,7 @@ pub fn register() {
             list,
         ))))
     });
+    // wasm 兜底（同一组，见上方「经济系统」块注释）。
     reg("db_清空经济系统", 1, false, |d| {
         let typ = d.inputs.string(1);
         let mut map = money_store().lock().unwrap();

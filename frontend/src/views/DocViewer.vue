@@ -944,7 +944,13 @@ const docGroups = computed(() => {
     }
     g.subgroups[j].docs.push(d)
   }
-  return groups.map((g) => ({ name: g.name, docs: g.docs, subgroups: g.subgroups }))
+  // 子分组按名称排序，保证跨平台稳定（目录条目顺序在不同文件系统下不一致）。
+  // 渲染顺序仍是直属文档在前、子分组在后，与既有「扩展库 → 库名」的层级保持一致。
+  return groups.map((g) => ({
+    name: g.name,
+    docs: g.docs,
+    subgroups: g.subgroups.slice().sort((a, b) => a.name.localeCompare(b.name, 'zh')),
+  }))
 })
 
 // ===== 左侧「文档」分组折叠 =====

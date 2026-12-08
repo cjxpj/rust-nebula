@@ -5,7 +5,9 @@
 //! 收敛成一个原语，返回前端调试面板直接可用的 JSON。
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{json, Value as Json};
 
@@ -236,6 +238,129 @@ pub fn register() {
         }
         Ok(Value::Str(resp.to_string()))
     });
+
+    // 词库回归测试：发现并运行 [测试] 词条，返回逐条结果。参数：路径 过滤词 超时秒。
+    // 与 `调试执行` 共用路径校验（拒绝对路径 / .. / 非 .n）；测试词条用 with_tests 编译，
+    // 否则发布编译会剥离 [测试]。逐条独立执行，一条失败不影响下一条。
+    reg("测试词库", 3, false, |d| {
+        let path = d.inputs.string(1).trim().to_string();
+        let filter = d.inputs.string(2).trim().to_string();
+        let timeout_secs = d.inputs.string(3).trim().parse::<u64>().unwrap_or(30);
+        let full = resolve_rel(&path).map_err(EngineError::new)?;
+        // 加载仍用原始相对路径：[测试] 词条的 source_path 与相对引入都按它解析，
+        // 传绝对路径会让 dic_funcs 的归属判定走到另一分支，发现不到测试词条。
+        // 但相对路径是按进程 cwd 读的，必须确认它与刚才校验过的 app_dir 路径是同一个文件，
+        // 否则 cwd 下的同名 .n 会成为绕过边界校验的入口。
+        ensure_same_file(&path, &full)?;
+        let full_str = path.clone();
+        // with_tests 会禁用编译缓存，所以整个词库只编译一次，各条测试复用同一份只读产物；
+        // 每条测试的作用域由 `dic_run_test` 内部新建，互不影响。
+        let dic = Arc::new(
+            crate::NebulaDic::from_file_with_tests(&full_str)
+                .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?,
+        );
+        if dic.data.warnings.iter().any(|w| w.level == "error") {
+            return Ok(Value::Str(
+                json!({
+                    "tests": [], "total": 0, "passed": 0, "failed": 0,
+                    "compileError": compile_error_text(&dic.data.warnings, &full_str),
+                })
+                .to_string(),
+            ));
+        }
+        // `*` 表示全部：词库里空字符串实参 `""` 会让整行原样输出，不能让调用方传空。
+        let all = filter.is_empty() || filter == "*";
+        let names: Vec<String> = crate::runner::dic_list_tests(&dic)
+            .into_iter()
+            .filter(|n| all || n.contains(&filter))
+            .collect();
+        let timeout = Duration::from_secs(timeout_secs.max(1).min(3600));
+        let mut results = Vec::new();
+        for name in &names {
+            // 每条测试单独线程 + 超时：死循环测试不能拖死 AI 整个工具循环。
+            let dic = dic.clone();
+            let n = name.clone();
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::runner::dic_run_test(&dic, &n));
+            });
+            let outcome = rx.recv_timeout(timeout).ok().flatten();
+            results.push(match outcome {
+                Some(o) => json!({
+                    "name": o.name,
+                    "passed": o.passed,
+                    "error": o.error,
+                    "output": o.output,
+                    "duration_ms": o.duration_ms,
+                    "timedOut": false,
+                }),
+                None => json!({
+                    "name": name,
+                    "passed": false,
+                    "error": format!("测试超时（{} 秒）", timeout.as_secs()),
+                    "output": "",
+                    "duration_ms": 0,
+                    "timedOut": true,
+                }),
+            });
+        }
+        let failed = results.iter().filter(|r| !r["passed"].as_bool().unwrap_or(false)).count();
+        Ok(Value::Str(
+            json!({
+                "tests": results,
+                "total": results.len(),
+                "passed": results.len() - failed,
+                "failed": failed,
+                "compileError": "",
+            })
+            .to_string(),
+        ))
+    });
+
+    // 词库规则检查：复用 CLI lint 的同一套规则（T1-xxx / T2-xxx / T3-xxx）。
+    // 参数：路径 内联源码（可空） strict（true 时追加静默失效检查）；内联模式走虚拟路径，不读磁盘。
+    reg("词库规则检查", 3, false, |d| {
+        let path = d.inputs.string(1).trim().to_string();
+        let inline = d.inputs.string(2);
+        let strict = d.inputs.bool(3);
+        let (text, display) = if !inline.is_empty() {
+            let rel = if path.is_empty() { "private/ai_check.n".to_string() } else { path.clone() };
+            (inline, rel)
+        } else {
+            let full = resolve_rel(&path).map_err(EngineError::new)?;
+            let body = std::fs::read_to_string(&full)
+                .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?;
+            (body, path)
+        };
+        let findings = if strict {
+            crate::lint::lint_text_strict(&text, false)
+        } else {
+            crate::lint::lint_text(&text, false)
+        };
+        let rows: Vec<Json> = findings
+            .iter()
+            .map(|f| {
+                json!({
+                    "code": f.code,
+                    "level": f.severity.as_str(),
+                    "line": f.line,
+                    "column": f.column,
+                    "message": f.message,
+                    "snippet": f.snippet,
+                })
+            })
+            .collect();
+        let errors = rows.iter().filter(|r| r["level"] == "error").count();
+        Ok(Value::Str(
+            json!({
+                "path": display,
+                "findings": rows,
+                "count": findings.len(),
+                "errors": errors,
+            })
+            .to_string(),
+        ))
+    });
 }
 
 /// 纯文本词库：本文件没有带正文的词条、也没有函数 / 词条头定义（例如整份文件只写一行 `ok`）。
@@ -306,6 +431,21 @@ pub(crate) fn resolve_rel(rel: &str) -> Result<PathBuf, String> {
         return Err("词库路径不合法".to_string());
     }
     Ok(base.join(p))
+}
+
+/// 确认「按 cwd 读的相对路径」与「按数据目录校验的绝对路径」是同一个文件。
+///
+/// `resolve_rel` 把边界锁定在数据目录内，但 `NebulaDic::from_file_opts` 会先按进程 cwd
+/// 读相对路径。cwd 下若存在同名 `.n`，校验的是数据目录、加载的却是另一个文件，
+/// 边界校验就会被绕过。任一侧读不到时不做判断，交给后续加载报错。
+fn ensure_same_file(raw: &str, app_abs: &Path) -> Result<(), EngineError> {
+    if let (Ok(cwd_abs), Ok(app_abs)) = (std::fs::canonicalize(raw), std::fs::canonicalize(app_abs))
+    {
+        if cwd_abs != app_abs {
+            return Err(EngineError::new("词库路径必须指向数据目录内的文件"));
+        }
+    }
+    Ok(())
 }
 
 /// 把错误级编译诊断拼成多行文本：带诊断码、文件与行列位置，便于直接定位。

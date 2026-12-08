@@ -351,4 +351,54 @@
             }
         }
     }
+    @{
+        type::function
+        function:@{
+            name::test_dic
+            description::运行 .n 词库的 [测试] 词条，返回每条通过/失败与输出。AI 改完词库后必须调用本工具验证，不要只看编译诊断。
+            parameters:@{
+                type::object
+                properties:@{
+                    path:@{
+                        type::string
+                        description::词库路径
+                    }
+                    filter:@{
+                        type::string
+                        description::可选：只运行名称含此词的测试
+                    }
+                    timeout:@{
+                        type::integer
+                        description::可选：每条测试超时秒数，默认 30
+                    }
+                }
+                required:@[
+                    path
+                ]
+            }
+        }
+    }
+    @{
+        type::function
+        function:@{
+            name::lint_dic
+            description::对词库执行规则检查（T1/T2/T3 系列，含 strict 静默失效提示：JSON 写法写反、实参含逗号分号、文本框未闭合），返回告警与错误；与 check_dic 的编译诊断互补。
+            parameters:@{
+                type::object
+                properties:@{
+                    path:@{
+                        type::string
+                        description::词库路径
+                    }
+                    content:@{
+                        type::string
+                        description::可选：要检查的源码，留空则读文件
+                    }
+                }
+                required:@[
+                    path
+                ]
+            }
+        }
+    }
 ]

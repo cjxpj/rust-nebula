@@ -104,6 +104,42 @@ pub const RULES: &[Rule] = &[
         help: "连续多个「如果:%变量%==值」块判断同一变量时，改用「匹配:%变量%」块：分支写「如果是:值」，末尾只写一个「结束」。",
         severity: Severity::Warning,
     },
+    Rule {
+        code: "T3-013",
+        title: "JSON: 框里把字段写成冒号形式",
+        help: "`JSON:` 框只认 `键=值`（文本）与 `键:=值`（按类型）；写成 `键:值` 会被静默丢弃。改为 `键=值` 或 `键:=值`。",
+        severity: Severity::Warning,
+    },
+    Rule {
+        code: "T3-014",
+        title: "@{} 块里把字段写成等号形式",
+        help: "`@{}` 块只认 `键:值` / `键::值`；写成 `键=值` 不算字段，会被带变量名前缀原样输出。改为 `键:值`（按 JSON）或 `键::值`（文本）。`[JSON]` 结构体的同类写法由编译期 NEB0000 报 error。",
+        severity: Severity::Warning,
+    },
+    Rule {
+        code: "T3-015",
+        title: "$...$ 实参含逗号或分号",
+        help: "`$...$` 实参按空格切分，逗号与分号在插值前被切碎并静默失效。用多个实参、`$字符拼接$` 或数组变量替代。",
+        severity: Severity::Warning,
+    },
+    Rule {
+        code: "T3-016",
+        title: "文本框未闭合",
+        help: "`\"\"\"` / `'''` 文本框跨到文件末尾仍未闭合：其间的 `如果尾` / `结束` 会被吞进文本，块永不收尾且全部内容原样输出。补上独立的闭合定界符行。",
+        severity: Severity::Warning,
+    },
+    Rule {
+        code: "T3-017",
+        title: "少传实参（严格模式）",
+        help: "函数调用的实参个数少于本文件声明的参数个数：缺失参数会被当空值且不报错。补齐实参，或把该参数写成带默认值的形式。跨库函数不猜。",
+        severity: Severity::Warning,
+    },
+    Rule {
+        code: "T3-018",
+        title: "表达式里的未定义变量",
+        help: "`[...]` 表达式引用了全篇未赋值、也未声明为函数参数的 `%变量%`：未定义变量会原样保留成字面量并被当成真值参与运算，可能让判断反向。先用 `变量:0` 兜底，或写 `%?变量%` 显式允许未定义。",
+        severity: Severity::Warning,
+    },
 ];
 
 /// 查找规则元数据。
@@ -144,11 +180,11 @@ impl Suppress {
     }
 }
 
-struct Line<'a> {
-    no: usize,
-    raw: &'a str,
-    code: &'a str,
-    comment: Option<&'a str>,
+pub(super) struct Line<'a> {
+    pub(super) no: usize,
+    pub(super) raw: &'a str,
+    pub(super) code: &'a str,
+    pub(super) comment: Option<&'a str>,
     indent: usize,
 }
 
@@ -180,7 +216,11 @@ pub fn lint_text(text: &str, _web: bool) -> Vec<Finding> {
     out
 }
 
-fn prepare(text: &str) -> Vec<Line<'_>> {
+/// 严格模式检查（`--strict` / AI 工具用）。实现见 `lint/strict.rs`。
+mod strict;
+pub use strict::lint_text_strict;
+
+pub(super) fn prepare(text: &str) -> Vec<Line<'_>> {
     text.lines()
         .enumerate()
         .map(|(i, raw)| {
@@ -998,7 +1038,7 @@ pub(crate) fn try_var(code: &str) -> Option<&str> {
     }
 }
 
-fn add(out: &mut Vec<Finding>, line: &Line<'_>, code: &'static str, offset: usize, message: &str) {
+pub(super) fn add(out: &mut Vec<Finding>, line: &Line<'_>, code: &'static str, offset: usize, message: &str) {
     // offset 来自字节扫描，可能落在多字节字符中间；回退到最近的字符边界。
     let mut end = offset.min(line.code.len());
     while end > 0 && !line.code.is_char_boundary(end) {

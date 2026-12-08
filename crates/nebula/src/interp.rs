@@ -393,9 +393,18 @@ fn resolve_call_args(ctx: &ExecCtx, args: &Args) -> Args {
 
 /// 用真实的参数列表覆盖 run_trigger_interp 按空格切分出的 参数1..。
 fn apply_positional_args(ctx: &ExecCtx, raw_args: &[String], funcv: &Val) {
-    for (i, raw) in raw_args.iter().enumerate() {
-        let v = eval_arg_text(ctx, raw);
-        funcv.set(&format!("参数{}", i + 1), v);
+    let values: Vec<Value> = raw_args.iter().map(|s| Value::Str(s.clone())).collect();
+    apply_positional_args_values(ctx, &values, funcv);
+}
+
+/// Value 版本：结构化实参（List / Map / Func 等）不再被 `string_after_list` 抹成空串。
+fn apply_positional_args_values(ctx: &ExecCtx, values: &[Value], funcv: &Val) {
+    for (i, v) in values.iter().enumerate() {
+        let resolved = match v {
+            Value::Str(s) => eval_arg_text(ctx, s),
+            other => other.clone(),
+        };
+        funcv.set(&format!("参数{}", i + 1), resolved);
     }
 }
 
@@ -1097,6 +1106,18 @@ pub fn split_with_escape(s: &str) -> Vec<String> {
 fn eval_arg_text(ctx: &ExecCtx, text: &str) -> Value {
     if let Some(raw) = raw_arg_text(text) {
         return Value::Str(raw);
+    }
+    // 纯 `%变量%` 实参：保留 List / Map / Func 等结构化值，避免文本化后再解析导致
+    // 含空格 / 引号 / 方括号的值被切碎或整行退化。标量仍保持原有文本语义。
+    if text.starts_with('%') && text.ends_with('%') && text.len() > 2 {
+        let name = &text[1..text.len() - 1];
+        if crate::value::is_plain_render_name(name) {
+            if let Some(v @ (Value::List(_) | Value::Map(_) | Value::Func(_) | Value::Bytes(_))) =
+                ctx.val.get(name)
+            {
+                return v.clone();
+            }
+        }
     }
     if !text.contains('[') && !text.contains('%') {
         return Value::Str(text.to_string());
@@ -2341,7 +2362,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     funcv.set("触发", Value::Str(fname.to_string()));
                     funcv.set("触发词", Value::Str(text.clone()));
                     run_trigger_eval(ctx, &text, fname, &funcv);
-                    apply_positional_args(ctx, &args.string_after_list(1), &funcv);
+                    apply_positional_args_values(ctx, &args.list[1..], &funcv);
                     if let Some(cap) = crate::inputs::rule_max(cap_rule) {
                         for i in args.list.len()..=cap {
                             funcv.set(&format!("参数{}", i), Value::Str(String::new()));

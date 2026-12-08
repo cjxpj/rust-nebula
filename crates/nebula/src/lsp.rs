@@ -933,9 +933,12 @@ impl Server {
             .find(|(n, _)| n == name)
         {
             let display = format!("{}{}{}", "$", name, "$");
-            return Some(format!(
-                "**{display}**\n\n内置函数，参数规则：{rule}。"
-            ));
+            let mut text = format!("**{display}**\n\n内置函数，参数规则：{rule}。");
+            if let Some(hint) = builtin_doc_hint(name) {
+                text.push_str("\n\n");
+                text.push_str(&hint);
+            }
+            return Some(text);
         }
         keyword_help(name).map(|help| format!("**{name}**\n\n{help}"))
     }
@@ -1052,6 +1055,33 @@ fn keyword_help(name: &str) -> Option<&'static str> {
         .into_iter()
         .find(|(label, _, _, _)| label.trim_end_matches(':') == key)
         .map(|(_, _, _, help)| help)
+}
+
+/// 内置函数在面板文档里的位置：首次调用时扫描 `pkg/管理面板/文档/函数` 并缓存，
+/// 找不到（例如未安装面板库）时返回 None，不影响悬停的其他内容。
+///
+/// 只给文件名与标题、不给行号：文档一改行号就漂移，而悬停内容不该有会过期的数字。
+fn builtin_doc_hint(name: &str) -> Option<String> {
+    use std::sync::OnceLock;
+
+    static INDEX: OnceLock<BTreeMap<String, Vec<crate::doccheck::DocRef>>> = OnceLock::new();
+    let index = INDEX.get_or_init(|| {
+        let dir = crate::layout::app_dir_path()
+            .join("pkg")
+            .join("管理面板")
+            .join("文档")
+            .join("函数");
+        crate::doccheck::scan(&[dir])
+            .map(|report| report.index)
+            .unwrap_or_default()
+    });
+    let hit = index.get(name)?.first()?;
+    let file = hit
+        .file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| hit.file.display().to_string());
+    Some(format!("详见面板文档《{}》/ {}", file, hit.title))
 }
 
 fn entry_display(head: &crate::syntax::EntryHead) -> String {

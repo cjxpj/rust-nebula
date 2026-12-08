@@ -10,6 +10,7 @@ use crate::value::Value;
 
 use super::super::err;
 use super::super::reg;
+use super::super::truthy;
 
 /// 读取数组参数：结构化列表或 JSON 数组文本。
 fn list_arg(d: &DicInputs, i: usize) -> Result<Vec<Value>> {
@@ -45,23 +46,6 @@ fn func_arg(d: &DicInputs, i: usize) -> Result<Arc<FuncBox>> {
 /// 调用回调并返回结构化结果。
 fn call(d: &mut DicInputs, f: &Arc<FuncBox>, args: Vec<Value>) -> Result<Value> {
     crate::interp::call_func_value(&d.dic, &d.v, f, args).map_err(err)
-}
-
-/// 回调用真值：布尔 / 数值按值判断，文本按 `false` / `0` / `null` / 空串为假。
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Bool(b) => *b,
-        Value::Int(i) => *i != 0,
-        Value::Float(f) => *f != 0.0,
-        Value::Null => false,
-        other => {
-            let t = crate::util::any_to_string(other);
-            !matches!(
-                t.trim(),
-                "" | "false" | "False" | "FALSE" | "0" | "null" | "NULL" | "Null"
-            )
-        }
-    }
 }
 
 /// 排序键比较：两侧都能当数字时按数值，否则按文本。

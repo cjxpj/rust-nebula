@@ -48,7 +48,7 @@ fn print_help() {
     println!("Nebula 命令行工具");
     println!("用法：nebula fmt [--check] [--web] <文件或目录>...");
     println!("      nebula fix [--check] [--json] <文件或目录>...");
-    println!("      nebula lint [--json] [--n] [--wn] [--deny CODE[,CODE]] [--max-warnings N] [--web] [文件或目录]...");
+    println!("      nebula lint [--json] [--n] [--wn] [--strict] [--deny CODE[,CODE]] [--max-warnings N] [--web] [文件或目录]...");
     println!("      nebula doc [--check] [--json] [路径...]");
     println!("      nebula doc --index [--json] [路径...]");
     println!("      nebula test [--filter REGEX] [--timeout MS] [--retries N] [--jobs N] [--coverage] [--lcov FILE] [--min-coverage PCT] [--json] <文件或目录>...");
@@ -67,6 +67,7 @@ fn print_help() {
     println!("  不给路径时从启动词库开始，沿 $引入 索引整棵依赖树（含 lib/）做全量预检");
     println!("  --json         lint/test/doc 输出 JSON");
     println!("  --index        doc：输出函数名到文档文件/标题的映射");
+    println!("  --strict       追加静默失效检查（JSON 写法写反、实参含逗号分号等）");
     println!("  --deny CODE    把指定 lint 规则提升为错误（可重复，T3-001,T3-002）");
     println!("  --max-warnings N  lint 警告数超过 N 时退出码为 1");
     println!("                 lint 同时报告编译期 error / warning（NEB*，依赖解析类除外），error 计为错误");

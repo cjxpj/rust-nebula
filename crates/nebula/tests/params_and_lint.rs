@@ -1611,3 +1611,19 @@ fn redundant_empty_decl_warns() {
         );
     }
 }
+
+/// `%变量%` 实参是结构化列表时按值传递：元素里的空格不会被当成实参分隔符。
+#[test]
+fn structured_list_arg_is_passed_by_value() {
+    let src = "\n[函数]吃列表 列表\n返回 %列表%\n\n[f]main\n源:[\"a b\",\"c\"]\n$吃列表 %源%$\n";
+    let out = dic_run(&build(src), "main");
+    assert_eq!(out, "[\"a b\",\"c\"]", "got {:?}", out);
+}
+
+/// 同一个坑的文本形态：传纯文本变量时仍按原有语义插值，不做结构复制。
+#[test]
+fn plain_text_arg_still_interpolates() {
+    let src = "\n[函数]吃文本 文本\n返回 %文本%\n\n[f]main\n源:你好\n$吃文本 %源%$\n";
+    let out = dic_run(&build(src), "main");
+    assert_eq!(out, "你好", "got {:?}", out);
+}

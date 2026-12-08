@@ -24,6 +24,7 @@ struct LintOptions {
     web: bool,
     only_n: bool,
     only_wn: bool,
+    strict: bool,
     deny: HashSet<String>,
     max_warnings: Option<usize>,
 }
@@ -49,6 +50,7 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
             "--web" => opts.web = true,
             "--n" => opts.only_n = true,
             "--wn" => opts.only_wn = true,
+            "--strict" => opts.strict = true,
             "--deny" => {
                 i += 1;
                 let Some(value) = args.get(i) else {
@@ -135,7 +137,12 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
             }
         };
         let path_text = path.display().to_string();
-        let mut items: Vec<Item> = nebula::lint::lint_text(&text, opts.web)
+        let findings = if opts.strict {
+            nebula::lint::lint_text_strict(&text, opts.web)
+        } else {
+            nebula::lint::lint_text(&text, opts.web)
+        };
+        let mut items: Vec<Item> = findings
             .into_iter()
             .map(|mut finding| {
                 if opts.deny.contains(finding.code) {
