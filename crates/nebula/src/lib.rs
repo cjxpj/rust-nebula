@@ -66,6 +66,7 @@ pub mod runner;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runtime_bus;
 pub mod shared_state;
+pub mod storage;
 pub mod task;
 pub mod template;
 pub mod util;
@@ -166,10 +167,6 @@ pub mod worker_client;
 pub mod ffi;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sdk;
-/// wasm 导出入口：`dic_run` / `run_dic`（仅 wasm32 目标）。
-#[cfg(target_arch = "wasm32")]
-pub mod wasm_api;
-
 /// 单元测试共享辅助（仅测试构建）。
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_support;

@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// 用户函数/函数值/类方法的默认最大调用层级。
 pub const DEFAULT_MAX_CALL_DEPTH: usize = 64;
@@ -56,7 +56,7 @@ pub struct Quota {
     max_fuel: u64,
     fuel_left: AtomicU64,
     max_wall: Option<Duration>,
-    started: Instant,
+    started: f64,
     max_output: usize,
     max_memory_bytes: usize,
     max_depth: usize,
@@ -91,7 +91,7 @@ impl Quota {
             max_fuel,
             fuel_left: AtomicU64::new(max_fuel),
             max_wall: (max_wall_ms > 0).then(|| Duration::from_millis(max_wall_ms)),
-            started: Instant::now(),
+            started: crate::util::monotonic_secs(),
             max_output,
             max_memory_bytes: 0,
             max_depth: DEFAULT_MAX_CALL_DEPTH,
@@ -247,7 +247,8 @@ impl Quota {
 
     /// 已消耗的墙钟时间：总耗时减去调试暂停耗时，未调试时与总耗时相同。
     pub fn wall_used(&self) -> Duration {
-        self.started.elapsed().saturating_sub(Duration::from_nanos(
+        let elapsed = (crate::util::monotonic_secs() - self.started).max(0.0);
+        Duration::from_secs_f64(elapsed).saturating_sub(Duration::from_nanos(
             self.paused_nanos.load(Ordering::Relaxed),
         ))
     }
@@ -569,7 +570,7 @@ mod tests {
     fn sleep_stops_when_wall_budget_is_exhausted() {
         let q = Arc::new(Quota::new(0, 50, 0));
         let _g = enter(q.clone());
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         let err = sleep_ms(5_000).unwrap_err();
         assert!(started.elapsed() < Duration::from_millis(1_000));
         assert!(err.contains("执行时长"), "{err}");
@@ -584,7 +585,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(30));
             token.store(true, Ordering::Relaxed);
         });
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         let err = sleep_ms(5_000).unwrap_err();
         assert!(started.elapsed() < Duration::from_millis(1_000));
         assert_eq!(err, "执行已取消");

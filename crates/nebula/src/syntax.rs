@@ -257,7 +257,7 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
         None => (None, body),
     };
     let mut i = scan_key_prefix_dyn(body, decl != Decl::None);
-    // 多值解构 `a,b,c:$函数$`：逗号后紧跟纯变量名时并入键名，其余情况保持原扫描结果。
+    // 多值赋值 `a,b,c:…`：逗号后紧跟纯变量名时并入键名，其余情况保持原扫描结果。
     if body.as_bytes().get(i) == Some(&b',') {
         let mut j = i;
         while body.as_bytes().get(j) == Some(&b',') {
@@ -302,15 +302,14 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
         Some(v) => (AssignOp::New, v),
         None => (op, value.to_string()),
     };
-    // 多值解构只支持 `a,b,c:$调用$`：键必须是逗号分隔的纯变量名，值必须是整段 `$...$`。
+    // 多值赋值键必须是逗号分隔的纯变量名：右值整段 `$调用$` 时按 JSON 数组解构
+    // （`a,b,c:$函数$`），其余右值同值多赋（`a,b,c:0`）。
     if key.contains(',') {
-        let call = value.trim();
         let keys_ok = key.split(',').all(|k| {
             let k = k.trim();
             !k.is_empty() && k.chars().all(|c| c.is_alphanumeric() || c == '_')
         });
-        let call_ok = call.len() > 2 && call.starts_with('$') && call.ends_with('$');
-        if op != AssignOp::Value || !keys_ok || !call_ok {
+        if op != AssignOp::Value || !keys_ok {
             return None;
         }
     }
@@ -3079,7 +3078,7 @@ mod tests {
     }
 
     #[test]
-    fn lex_assign_multi_value_destructure() {
+    fn lex_assign_multi_value() {
         let a = lex_assign("a,b,c:$函数$").unwrap();
         assert_eq!(a.op, AssignOp::Value);
         assert_eq!(a.key, "a,b,c");
@@ -3087,10 +3086,18 @@ mod tests {
         let d = lex_assign("let 甲,乙:$函数$").unwrap();
         assert_eq!(d.decl, Decl::Let);
         assert_eq!(d.key, "甲,乙");
-        // 值不是整段 $...$ 的不算多值解构，整行按普通文本处理。
-        assert!(lex_assign("a,b:文本").is_none());
+        // 同值多赋：右值不是整段 $...$ 时每个变量都赋同一个值。
+        let s = lex_assign("横,纵,宽,高:0").unwrap();
+        assert_eq!(s.op, AssignOp::Value);
+        assert_eq!(s.key, "横,纵,宽,高");
+        assert_eq!(s.value, "0");
+        assert_eq!(lex_assign("a,b:").unwrap().value, "");
+        // 逗号后不是纯变量名的不算多值赋值，整行按普通文本处理。
         assert!(lex_assign("a, b:$函数$").is_none());
         assert!(lex_assign("a,b,$函数$").is_none());
+        // 复合赋值不支持多值。
+        assert!(lex_assign("a,b+:1").is_none());
+        assert!(lex_assign("a,b::文本").is_none());
     }
 
     #[test]

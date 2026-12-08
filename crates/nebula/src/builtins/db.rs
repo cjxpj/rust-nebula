@@ -621,26 +621,12 @@ fn resolve_sqlite_path(d: &DicInputs, raw: &str) -> Result<PathBuf> {
 }
 
 /// 打开当前词库的账号数据库（data.db）；db_* / 经济系统共用。
-fn open_dic_db(d: &DicInputs) -> Result<Connection> {
-    let base = database_dir(d);
-    std::fs::create_dir_all(&base).map_err(|e| err(format!("数据库初始化失败: {}", e)))?;
-    open_sqlite(&base.join("data.db")).map_err(|e| err(format!("数据库初始化失败: {}", e)))
-}
-
 fn ensure_fs_table(conn: &Connection, table: &str) -> rusqlite::Result<()> {
     let sql = format!(
         "CREATE TABLE IF NOT EXISTS \"{}\" (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)",
         table
     );
     conn.execute(&sql, [])?;
-    Ok(())
-}
-
-fn ensure_money_table(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS \"money\" (type TEXT NOT NULL, account TEXT NOT NULL, balance INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (type, account))",
-        [],
-    )?;
     Ok(())
 }
 
@@ -707,197 +693,6 @@ fn str_list_json(items: Vec<String>) -> Value {
     Value::Str(any_to_string(&Value::list(
         items.into_iter().map(Value::Str).collect(),
     )))
-}
-
-fn money_balance(conn: &Connection, typ: &str, account: &str) -> i64 {
-    conn.query_row(
-        "SELECT balance FROM \"money\" WHERE type=?1 AND account=?2",
-        params_from_iter([
-            SqlValue::Text(typ.to_string()),
-            SqlValue::Text(account.to_string()),
-        ]),
-        |row| row.get::<_, i64>(0),
-    )
-    .unwrap_or(0)
-}
-
-fn db_money_add(d: &mut DicInputs) -> Result<Value> {
-    let conn = open_dic_db(d)?;
-    ensure_money_table(&conn).map_err(|e| err(e.to_string()))?;
-    let typ = d.inputs.string(1);
-    let account = d.inputs.string(2);
-    let amount = d.inputs.int(3);
-    if typ.is_empty() || account.is_empty() {
-        return Err(err("类型和账号不能为空"));
-    }
-    conn.execute(
-        "INSERT INTO \"money\" (type, account, balance) VALUES (?1, ?2, ?3) ON CONFLICT(type, account) DO UPDATE SET balance = balance + excluded.balance",
-        params_from_iter([
-            SqlValue::Text(typ.clone()),
-            SqlValue::Text(account.clone()),
-            SqlValue::Integer(amount),
-        ]),
-    )
-    .map_err(|e| err(e.to_string()))?;
-    Ok(Value::Str(money_balance(&conn, &typ, &account).to_string()))
-}
-
-fn db_money_sub(d: &mut DicInputs) -> Result<Value> {
-    let conn = open_dic_db(d)?;
-    ensure_money_table(&conn).map_err(|e| err(e.to_string()))?;
-    let typ = d.inputs.string(1);
-    let account = d.inputs.string(2);
-    let amount = d.inputs.int(3);
-    if typ.is_empty() || account.is_empty() {
-        return Err(err("类型和账号不能为空"));
-    }
-    conn.execute(
-        "INSERT INTO \"money\" (type, account, balance) VALUES (?1, ?2, ?3) ON CONFLICT(type, account) DO UPDATE SET balance = balance - excluded.balance",
-        params_from_iter([
-            SqlValue::Text(typ.clone()),
-            SqlValue::Text(account.clone()),
-            SqlValue::Integer(amount),
-        ]),
-    )
-    .map_err(|e| err(e.to_string()))?;
-    Ok(Value::Str(money_balance(&conn, &typ, &account).to_string()))
-}
-
-fn db_money_set(d: &mut DicInputs) -> Result<Value> {
-    let conn = open_dic_db(d)?;
-    ensure_money_table(&conn).map_err(|e| err(e.to_string()))?;
-    let typ = d.inputs.string(1);
-    let account = d.inputs.string(2);
-    let balance = d.inputs.int(3);
-    if typ.is_empty() || account.is_empty() {
-        return Err(err("类型和账号不能为空"));
-    }
-    conn.execute(
-        "INSERT INTO \"money\" (type, account, balance) VALUES (?1, ?2, ?3) ON CONFLICT(type, account) DO UPDATE SET balance = excluded.balance",
-        params_from_iter([
-            SqlValue::Text(typ.clone()),
-            SqlValue::Text(account.clone()),
-            SqlValue::Integer(balance),
-        ]),
-    )
-    .map_err(|e| err(e.to_string()))?;
-    Ok(Value::Str(money_balance(&conn, &typ, &account).to_string()))
-}
-
-fn db_money_query(d: &mut DicInputs) -> Result<Value> {
-    let conn = open_dic_db(d)?;
-    ensure_money_table(&conn).map_err(|e| err(e.to_string()))?;
-    let typ = d.inputs.string(1);
-    if typ.is_empty() {
-        return Err(err("类型不能为空"));
-    }
-    let account = d.inputs.string(2);
-    if account.is_empty() {
-        let mut m: IndexMap<String, Value> = IndexMap::new();
-        let mut stmt = conn
-            .prepare("SELECT account, balance FROM \"money\" WHERE type=?1 ORDER BY account ASC")
-            .map_err(|e| err(e.to_string()))?;
-        let rows = stmt
-            .query_map(params_from_iter([SqlValue::Text(typ)]), |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })
-            .map_err(|e| err(e.to_string()))?;
-        for r in rows.flatten() {
-            m.insert(r.0, Value::Int(r.1));
-        }
-        return Ok(Value::Str(any_to_string(&Value::map(m))));
-    }
-
-    let balance = money_balance(&conn, &typ, &account);
-    let rank: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM \"money\" WHERE type=?1 AND (balance > ?2 OR (balance = ?2 AND account < ?3))",
-            params_from_iter([
-                SqlValue::Text(typ),
-                SqlValue::Integer(balance),
-                SqlValue::Text(account),
-            ]),
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
-    let mut m: IndexMap<String, Value> = IndexMap::new();
-    m.insert("余额".to_string(), Value::Int(balance));
-    m.insert("排名".to_string(), Value::Int(rank + 1));
-    Ok(Value::Str(any_to_string(&Value::map(m))))
-}
-
-fn db_money_rank(d: &mut DicInputs) -> Result<Value> {
-    let conn = open_dic_db(d)?;
-    ensure_money_table(&conn).map_err(|e| err(e.to_string()))?;
-    let typ = d.inputs.string(1);
-    if typ.is_empty() {
-        return Err(err("类型不能为空"));
-    }
-    let all = d.inputs.len() < 2;
-    let mut page = d.inputs.int(2);
-    if page < 1 {
-        page = 1;
-    }
-    let mut count = d.inputs.int(3);
-    if count < 1 {
-        count = 10;
-    }
-
-    let mut rank: i64 = 1;
-    let (sql, params) = if all {
-        (
-            "SELECT account, balance FROM \"money\" WHERE type=?1 ORDER BY balance DESC, account ASC"
-                .to_string(),
-            vec![SqlValue::Text(typ)],
-        )
-    } else {
-        let offset = (page - 1) * count;
-        rank = offset + 1;
-        (
-            "SELECT account, balance FROM \"money\" WHERE type=?1 ORDER BY balance DESC, account ASC LIMIT ?2 OFFSET ?3"
-                .to_string(),
-            vec![
-                SqlValue::Text(typ),
-                SqlValue::Integer(count),
-                SqlValue::Integer(offset),
-            ],
-        )
-    };
-
-    let mut stmt = conn.prepare(&sql).map_err(|e| err(e.to_string()))?;
-    let rows = stmt
-        .query_map(params_from_iter(params), |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })
-        .map_err(|e| err(e.to_string()))?;
-
-    let mut list: Vec<Value> = Vec::new();
-    for r in rows.flatten() {
-        let mut m: IndexMap<String, Value> = IndexMap::new();
-        m.insert("余额".to_string(), Value::Int(r.1));
-        m.insert("排名".to_string(), Value::Int(rank));
-        m.insert("账号".to_string(), Value::Str(r.0));
-        list.push(Value::map(m));
-        rank += 1;
-    }
-    Ok(Value::Str(any_to_string(&Value::list(list))))
-}
-
-fn db_money_clear(d: &mut DicInputs) -> Result<Value> {
-    let conn = open_dic_db(d)?;
-    ensure_money_table(&conn).map_err(|e| err(e.to_string()))?;
-    let typ = d.inputs.string(1);
-    if typ.is_empty() {
-        conn.execute("DELETE FROM \"money\"", [])
-            .map_err(|e| err(e.to_string()))?;
-    } else {
-        conn.execute(
-            "DELETE FROM \"money\" WHERE type=?1",
-            params_from_iter([SqlValue::Text(typ)]),
-        )
-        .map_err(|e| err(e.to_string()))?;
-    }
-    Ok(Value::Str(String::new()))
 }
 
 fn db_delete_fs(d: &mut DicInputs) -> Result<Value> {
@@ -2768,12 +2563,6 @@ pub fn register() {
     reg("db_删除文件", 1, false, db_delete_fs);
     reg("db_删除文件夹", 1, false, db_delete_fs);
 
-    reg("db_添加", 3, false, db_money_add);
-    reg("db_减少", 3, false, db_money_sub);
-    reg("db_设置", 3, false, db_money_set);
-    reg("db_查询", 2, false, db_money_query);
-    reg("db_查询排名", 3, false, db_money_rank);
-    reg("db_清空经济系统", 1, false, db_money_clear);
 
     // 数据库浏览（管理面板「数据库」页）：直接面向 sqlite 文件，带表名 / 可编辑标记。
     // 与 `$读sqlite`（键值表语义）不同，这里是可以执行任意 SQL 的浏览接口。

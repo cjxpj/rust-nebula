@@ -2505,6 +2505,7 @@ dependencies = [
  "image",
  "include_dir",
  "indexmap",
+ "js-sys",
  "libc",
  "libloading",
  "markup5ever_rcdom",

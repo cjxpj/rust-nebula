@@ -3622,6 +3622,34 @@ fn assign_multi(ctx: &ExecCtx, decl: Decl, keys: &str, call: &str) {
     }
 }
 
+/// 同值多赋 `a,b,c:值`：右值只求值一次，按普通赋值语义写入每个变量。
+fn assign_same(ctx: &ExecCtx, decl: Decl, keys: &str, value: &str) {
+    let names: Vec<&str> = keys
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    // `_` 写入会被丢弃、读不回来，用第一个真实变量求值后再复制。
+    let Some(anchor) = names.iter().find(|name| **name != "_") else {
+        if let Some(first) = names.first() {
+            run_val_set(ctx, first, value, decl);
+        }
+        return;
+    };
+    run_val_set(ctx, anchor, value, decl);
+    if ctx.stop() {
+        return;
+    }
+    let Some(v) = ctx.val.get(anchor) else {
+        return;
+    };
+    for name in &names {
+        if *name != *anchor {
+            put_var(ctx, decl, name, v.clone());
+        }
+    }
+}
+
 /// 是否为单行 JSON 数组字面量：`[]` 或顶层含逗号的 `[...]`。
 ///
 /// 单元素 `[x]` 仍按表达式 / 字符串字面量处理（`["文本"]` 是文本，不是列表），
@@ -4950,6 +4978,17 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     if vt == 6 {
         // 声明式类型标注（`let 类型=名:值`）；`let 类型=名:` 只声明、不校验空值。
         let typed = assign.as_ref().and_then(|a| a.ty.as_deref());
+        // 多值赋值：右值整段 `$...$` 按 JSON 数组解构（a,b,c:$函数$）；
+        // 其余右值（a,b,c:0）为同值多赋，右值只求值一次后写入每个变量。
+        if vp.contains(',') {
+            let call = vs.trim();
+            if call.len() > 2 && call.starts_with('$') && call.ends_with('$') {
+                assign_multi(ctx, decl, &vp, &vs);
+            } else {
+                assign_same(ctx, decl, &vp, &vs);
+            }
+            return String::new();
+        }
         // 原始字面量必须最先处理：内容里的 >>> / -> / [ ] 都不参与后续语法拆分。
         if !vp.is_empty() {
             if let Some(raw) = crate::syntax::parse_raw_literal(&vs) {
@@ -4973,11 +5012,6 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         }
         if vs.is_empty() {
             put_var(ctx, decl, &vp, Value::Str(String::new()));
-            return String::new();
-        }
-        // 多值解构：a,b,c:$函数$——函数只需调用一次，返回 JSON 数组按序写入变量。
-        if vp.contains(',') {
-            assign_multi(ctx, decl, &vp, &vs);
             return String::new();
         }
         if vs.contains(">>>") && is_json_result(&vs).is_none() {

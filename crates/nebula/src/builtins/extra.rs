@@ -4,6 +4,7 @@ use chacha20poly1305::ChaCha20Poly1305;
 use hkdf::Hkdf;
 use num_bigint::{BigInt, Sign};
 use num_traits::{ToPrimitive, Zero};
+#[cfg(not(target_arch = "wasm32"))]
 use pinyin::ToPinyinMulti;
 use rand::RngCore;
 use sha2::Sha256;
@@ -11,7 +12,8 @@ use sha2::Sha256;
 use crate::builtins::reg;
 use crate::value::Value;
 
-/// 中文转拼音（pinyin.Tone2 + 多音字）。
+/// 中文转拼音（pinyin.Tone2 + 多音字）。依赖拼音表，只在非 wasm 编译。
+#[cfg(not(target_arch = "wasm32"))]
 fn pin_yin(text: &str) -> String {
     let mut out: Vec<Vec<String>> = Vec::new();
     for multi in text.to_pinyin_multi().flatten() {
@@ -239,6 +241,7 @@ fn hajimi_decrypt(data: &str, token: &str) -> String {
 }
 
 pub fn register() {
+    #[cfg(not(target_arch = "wasm32"))]
     reg("中文转拼音", 1, false, |d| {
         Ok(Value::Str(pin_yin(&d.inputs.string(1))))
     });

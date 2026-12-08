@@ -6,7 +6,7 @@ use rusqlite::types::ValueRef;
 
 use crate::value::Value;
 
-const GLOBAL_TABLE: &str = "fs_files";
+pub(crate) const GLOBAL_TABLE: &str = "fs_files";
 
 /// 数据根：由宿主装载插件时下发（`<词库根>/_data`）。
 ///
@@ -193,6 +193,33 @@ pub fn keys(prefix: &str) -> Vec<String> {
         .into_iter()
         .filter(|k| prefix.is_empty() || k.starts_with(prefix))
         .collect()
+}
+
+/// 按前缀导出键与值（一次查表，供排名 / 统计这类需要全量的场景）。
+///
+/// 逐键 `get` 会变成 N 次查表；这里把边界压到 1 次，结果按 key 升序。
+pub fn snapshot(prefix: &str) -> Vec<(String, Value)> {
+    with_conn(|c| Ok(list_pairs(c, GLOBAL_TABLE)))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(k, _)| prefix.is_empty() || k.starts_with(prefix))
+        .map(|(k, text)| (k, value_from_text(&text)))
+        .collect()
+}
+
+fn list_pairs(conn: &rusqlite::Connection, table: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let sql = format!("SELECT key, data FROM \"{}\" ORDER BY key", table);
+    if let Ok(mut stmt) = conn.prepare(&sql) {
+        if let Ok(mut rows) = stmt.query([]) {
+            while let Ok(Some(row)) = rows.next() {
+                if let (Ok(k), Ok(d)) = (row.get_ref(0), row.get_ref(1)) {
+                    out.push((cell_text(k), cell_text(d)));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// 删除指定表中的记录（供 $db_删除 <表名> <key>$）。
@@ -510,6 +537,73 @@ mod tests {
         delete_in("fs_files", "b/1").unwrap();
         assert!(get("b/1").is_none());
         assert!(delete_in("bad name!", "x").is_err());
+
+        *test_dir_override().lock().unwrap() = None;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 同一个契约，两个后端跑同一套断言（这里跑桌面后端，内存后端见 storage 的测试）。
+    #[test]
+    fn global_backend_satisfies_storage_contract() {
+        use crate::storage::Backend;
+
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("backend");
+        *test_dir_override().lock().unwrap() = Some(dir.to_string_lossy().into_owned());
+
+        let be = crate::storage::GlobalBackend;
+        assert!(!be.volatile());
+        assert!(be.get("k/缺失").is_none());
+
+        be.put("k/a", &Value::Int(1)).unwrap();
+        be.put("k/b", &Value::Str("二".into())).unwrap();
+        be.put("other/x", &Value::Int(9)).unwrap();
+
+        assert_eq!(be.get("k/a").unwrap().to_json(), Value::Int(1).to_json());
+        assert_eq!(
+            be.get("k/b").unwrap().to_json(),
+            Value::Str("二".to_string()).to_json()
+        );
+        assert_eq!(be.keys("k/"), vec!["k/a".to_string(), "k/b".to_string()]);
+        assert_eq!(be.snapshot("k/").len(), 2);
+
+        be.del("k/a").unwrap();
+        assert!(be.get("k/a").is_none());
+        assert_eq!(be.keys("k/"), vec!["k/b".to_string()]);
+
+        *test_dir_override().lock().unwrap() = None;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 旧 `money` 表的数据在迁移后必须原样可读，且重复迁移不叠加。
+    #[test]
+    fn legacy_money_table_migrates_into_kv_once() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("money_migrate");
+        *test_dir_override().lock().unwrap() = Some(dir.to_string_lossy().into_owned());
+
+        execute_batch(
+            "CREATE TABLE money (type TEXT NOT NULL, account TEXT NOT NULL, \
+             balance INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (type, account))",
+        )
+        .unwrap();
+        execute_batch("INSERT INTO money(type, account, balance) VALUES('金币','甲',100)").unwrap();
+        execute_batch("INSERT INTO money(type, account, balance) VALUES('金币','乙',-5)").unwrap();
+
+        crate::builtins::money::migrate_legacy().unwrap();
+
+        let key = "money/金币\u{1f}甲";
+        assert_eq!(get(key).unwrap().to_json(), Value::Int(100).to_json());
+        assert_eq!(
+            get("money/金币\u{1f}乙").unwrap().to_json(),
+            Value::Int(-5).to_json()
+        );
+        assert_eq!(snapshot("money/").len(), 2);
+
+        // 幂等：再跑一次不会把余额翻倍，也不会丢标记。
+        crate::builtins::money::migrate_legacy().unwrap();
+        assert_eq!(get(key).unwrap().to_json(), Value::Int(100).to_json());
+        assert_eq!(snapshot("money/").len(), 2);
 
         *test_dir_override().lock().unwrap() = None;
         let _ = std::fs::remove_dir_all(&dir);

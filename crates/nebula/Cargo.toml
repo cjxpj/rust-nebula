@@ -74,19 +74,15 @@ hmac = "0.12"
 sha1 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 
-# 完整复刻新增：图片 / 配置 / 加密
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "ico"] }
+# 完整复刻新增：配置 / 加密
+# 二维码生成：纯 Rust、体积很小，wasm 下保留
+qrcode = { version = "0.14", default-features = false }
 # 系统状态（CPU / 内存 / 磁盘）：与启动器共用同一版本，避免重复加载 sysinfo
 sysinfo = "0.32"
 rand_chacha = "0.3"
 chacha20poly1305 = "0.10"
 hkdf = "0.12"
-pinyin = "0.10"
 
-# 画布文本渲染
-ab_glyph = "0.2"
-# 二维码生成
-qrcode = { version = "0.14", default-features = false }
 # HTML5 全量命名实体表（含无分号形式与多码点实体）
 entities = "1.0"
 
@@ -96,6 +92,12 @@ entities = "1.0"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # C ABI 宿主回调的内存释放（约定由宿主用 C malloc 分配）
 libc = "0.2"
+# 图片 / 画布字体 / 拼音：只在非 wasm 注册（体积占大头，wasm 产物裁掉）。
+# 对应的内置函数在 wasm 下不存在，调用会报「不是内置函数」。
+# 二维码不在这里：它只需要 `qrcode`，wasm 下也提供（返回模块矩阵）。
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "ico"] }
+ab_glyph = "0.2"
+pinyin = "0.10"
 # Cranelift JIT（可选编译；仅 `jit` 特性启用时参与构建）
 cranelift-codegen = { version = "0.136", optional = true }
 cranelift-frontend = { version = "0.136", optional = true }
@@ -185,8 +187,11 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.2", features = ["js"] }
 uuid = { version = "1", features = ["v4", "js"] }
-# wasm 导出入口（dic_run / run_dic）由 `src/wasm_api.rs` 提供。
+# 宿主要给 JS 的是 `wasm/` 独立工程（wasm-pack 构建），引擎侧不导出 wasm 绑定：
+# `wasm/src/lib.rs` 是唯一导出层，函数体调本 crate 的公开 API。
 wasm-bindgen = "0.2"
+# 宿主存储后端注入需要读 JS 对象属性并调用其方法。
+js-sys = "0.3"
 
 # 执行器子进程隔离 worker：由引擎以隐藏参数 --nebula-internal=exec-worker 启动，
 # 不面向用户直接调用。

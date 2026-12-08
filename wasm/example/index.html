@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nebula wasm 存储示例</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    max-width: 760px; margin: 32px auto; padding: 0 16px;
+  }
+  h1 { font-size: 18px; font-weight: 500; }
+  p { color: #6b7280; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+  button {
+    font: inherit; padding: 7px 14px; border-radius: 8px;
+    border: 1px solid #d1d5db; background: #fff; cursor: pointer;
+  }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button:not(:disabled):hover { background: #f3f4f6; }
+  pre {
+    background: #111827; color: #e5e7eb; padding: 14px; border-radius: 10px;
+    min-height: 240px; white-space: pre-wrap; word-break: break-word; font-size: 12.5px;
+  }
+  .err { color: #fca5a5; }
+  .ok  { color: #86efac; }
+  @media (prefers-color-scheme: dark) {
+    button { background: #1f2937; border-color: #374151; color: #e5e7eb; }
+    button:not(:disabled):hover { background: #374151; }
+    p { color: #9ca3af; }
+  }
+</style>
+</head>
+<body>
+  <h1>Nebula wasm 存储示例</h1>
+  <p>
+    验证「注入宿主后端 → 经济系统落盘 → 刷新后仍在」。按顺序点击；
+    第 ① 步必须在注入之前做，否则刷新页面重来。
+    <br>本页需通过 HTTP 打开（ES module + wasm 不能走 file://）：
+    <code>cd wasm &amp;&amp; python -m http.server 8000</code>，然后访问
+    <code>http://localhost:8000/example/</code>。
+  </p>
+
+  <div class="row">
+    <button id="btn-uninjected">① 测试未注入（应报错）</button>
+    <button id="btn-inject">② 注入 IndexedDB 后端</button>
+  </div>
+  <div class="row">
+    <button id="btn-add" disabled>③ 写入：金币 甲 +100</button>
+    <button id="btn-query" disabled>④ 查询余额</button>
+    <button id="btn-clear" disabled>⑤ 清空</button>
+  </div>
+
+  <pre id="log"></pre>
+
+<script type="module">
+const logEl = document.getElementById('log');
+let wasm = null;
+let backend = null;
+
+function log(msg, cls) {
+  const line = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = msg;
+  logEl.appendChild(line);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+// 懒加载：4.5 MiB 的 wasm 只在第一次需要时下载，避免拖慢首屏。
+async function loadWasm() {
+  if (wasm) return wasm;
+  log('加载 wasm 产物…');
+  const mod = await import('../pkg/nebula_wasm.js');
+  await mod.default();
+  wasm = mod;
+  log('wasm 就绪', 'ok');
+  return wasm;
+}
+
+// 用一个最小词库把 db_* 跑起来；返回函数输出。
+function run(script) {
+  const content = `\n[f]main\n${script}`;
+  return wasm.dic_run('main.n', content, 'main');
+}
+
+function enable(ids, on) {
+  for (const id of ids) document.getElementById(id).disabled = !on;
+}
+
+document.getElementById('btn-uninjected').addEventListener('click', async () => {
+  try {
+    const mod = await loadWasm();
+    const out = run('值:$db_添加 金币 甲 100$\n返回 %值%');
+    // 引擎把执行期错误作为**输出文本**返回（桌面 CLI 同款约定），不会抛异常，
+    // 所以这里必须看输出内容，不能只靠 try/catch。
+    if (out.includes('未启用持久化存储')) {
+      log('符合预期，未注入时报错：' + out, 'ok');
+    } else {
+      log('意外：未注入后端却返回了「' + out + '」', 'err');
+    }
+  } catch (e) {
+    log('加载失败：' + (e?.message ?? e), 'err');
+  }
+});
+
+document.getElementById('btn-inject').addEventListener('click', async () => {
+  try {
+    const mod = await loadWasm();
+    const { createIndexedDbBackend } = await import('../host/storage.browser.js');
+    backend = await createIndexedDbBackend();
+    mod.set_storage_backend(backend);
+    log('已注入 IndexedDB 后端', 'ok');
+    enable(['btn-add', 'btn-query', 'btn-clear'], true);
+  } catch (e) {
+    log('注入失败：' + (e?.message ?? e), 'err');
+  }
+});
+
+document.getElementById('btn-add').addEventListener('click', () => {
+  try {
+    const out = run('值:$db_添加 金币 甲 100$\n返回 %值%');
+    log('写入后余额：' + out, 'ok');
+  } catch (e) {
+    log('写入失败：' + (e?.message ?? e), 'err');
+  }
+});
+
+document.getElementById('btn-query').addEventListener('click', () => {
+  try {
+    const out = run('返回 $db_查询 金币 甲$');
+    log('查询结果：' + out);
+  } catch (e) {
+    log('查询失败：' + (e?.message ?? e), 'err');
+  }
+});
+
+document.getElementById('btn-clear').addEventListener('click', () => {
+  try {
+    run('$db_清空经济系统 金币$');
+    log('已清空', 'ok');
+  } catch (e) {
+    log('清空失败：' + (e?.message ?? e), 'err');
+  }
+});
+
+// 刷新后如果曾经注入过，这里只提示下一步，不自动注入（保持 ① 的可测性）。
+log('就绪。先点 ① 验证未注入会报错，再点 ② 注入后端。');
+</script>
+</body>
+</html>

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use crate::model::{BuildDic, BuildValue};
 use crate::settings;
@@ -76,13 +76,42 @@ impl DicCacheStats {
 /// 依赖文件的轻量签名：长度 + 修改时间。
 type DepSig = Option<(u64, Option<SystemTime>)>;
 
+/// 单调时间点，单位秒。
+///
+/// wasm32-unknown-unknown 没有时钟：`Instant::now()` / `SystemTime::now()` 调用即 panic
+/// （std 的 "time not implemented on this platform"）。缓存只需要「过了多久」，
+/// 所以统一抽象成秒级浮点：桌面端以首次取值为基准保持单调，wasm 端取 JS 的 `Date.now()`
+/// （系统时间被调整时可能不单调，对 TTL 这种粗粒度判断足够）。
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+struct Ticks(f64);
+
+impl Ticks {
+    fn now() -> Self {
+        Ticks(crate::util::monotonic_secs())
+    }
+
+    /// 距 `earlier` 过去了多少秒；时钟回拨时返回 0。
+    fn secs_since(self, earlier: Ticks) -> f64 {
+        (self.0 - earlier.0).max(0.0)
+    }
+}
+
+// `Ticks::now()` 只产出有限值，`Eq` / `Ord` 是安全的；NaN 兜底成相等。
+impl Eq for Ticks {}
+
+impl Ord for Ticks {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.partial_cmp(&other.0).unwrap_or(std::cmp::Ordering::Equal)
+    }
+}
+
 struct Entry {
     /// 归一化词库路径（磁盘缓存与落盘都使用它）。
     path: String,
     /// 依赖文件签名；命中时用于发现依赖变更。
     deps_sig: Vec<(String, DepSig)>,
     /// 上次复核依赖签名的时间；命中期间按配置间隔节流。
-    deps_checked: Instant,
+    deps_checked: Ticks,
     /// 依赖内容哈希；落盘时写入磁盘缓存的 `deps`。
     deps_hash: HashMap<String, String>,
     /// 落盘目录（插入时确定，避免每次命中重复计算）。
@@ -95,8 +124,8 @@ struct Entry {
     /// 当前 TTL 窗口内的命中次数。
     hits: u32,
     /// 当前 TTL 窗口起点。
-    window_start: Instant,
-    last_used: Instant,
+    window_start: Ticks,
+    last_used: Ticks,
     /// 提升到常驻层后的命中次数。
     resident_hits: u32,
     /// 是否已经写入磁盘缓存。
@@ -224,12 +253,17 @@ fn finish_persist() {
 }
 
 /// 等待后台落盘队列清空（测试与宿主退出前使用）。
+#[cfg(not(target_arch = "wasm32"))]
 pub fn flush_persist() {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while PERSIST_PENDING.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+    let deadline = Ticks::now().0 + 10.0;
+    while PERSIST_PENDING.load(Ordering::Acquire) > 0 && Ticks::now().0 < deadline {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+
+/// wasm 单线程、没有后台落盘队列，无需（也无法）等待。
+#[cfg(target_arch = "wasm32")]
+pub fn flush_persist() {}
 
 /// 缓存格式版本：内部行表示（如匹配块标记）变更时递增，旧缓存自动失效。
 /// 只按内容指纹做键时，引擎升级后仍会命中改动前写下的字节码，容易出现新旧表示混用。
@@ -262,7 +296,7 @@ fn deps_unchanged(sigs: &[(String, DepSig)]) -> bool {
 pub fn lookup(path: &str, main_hash: &str) -> Option<Arc<BuildValue>> {
     let cfg = get_config();
     let key = cache_key(path, main_hash);
-    let now = Instant::now();
+    let now = Ticks::now();
     let mut persist = None;
 
     let data = {
@@ -271,11 +305,11 @@ pub fn lookup(path: &str, main_hash: &str) -> Option<Arc<BuildValue>> {
             .entries
             .get(&key)
             .map(|e| {
-                if !e.resident && now.duration_since(e.last_used) > cfg.ttl {
+                if !e.resident && now.secs_since(e.last_used) > cfg.ttl.as_secs_f64() {
                     return true;
                 }
                 // 依赖复核按间隔节流：绝大多数命中不产生文件 IO。
-                now.duration_since(e.deps_checked) >= cfg.dep_check && !deps_unchanged(&e.deps_sig)
+                now.secs_since(e.deps_checked) >= cfg.dep_check.as_secs_f64() && !deps_unchanged(&e.deps_sig)
             })
             .unwrap_or(false);
         if stale {
@@ -285,12 +319,12 @@ pub fn lookup(path: &str, main_hash: &str) -> Option<Arc<BuildValue>> {
             g.misses += 1;
             return None;
         };
-        if now.duration_since(e.deps_checked) >= cfg.dep_check {
+        if now.secs_since(e.deps_checked) >= cfg.dep_check.as_secs_f64() {
             e.deps_checked = now;
         }
 
         e.last_used = now;
-        if now.duration_since(e.window_start) > cfg.ttl {
+        if now.secs_since(e.window_start) > cfg.ttl.as_secs_f64() {
             e.window_start = now;
             e.hits = 0;
         }
@@ -345,7 +379,7 @@ pub fn insert(
     persisted: bool,
 ) {
     let cfg = get_config();
-    let now = Instant::now();
+    let now = Ticks::now();
     let size = estimate_size(&data);
     let deps_sig = data.deps.keys().map(|p| (p.clone(), dep_sig(p))).collect();
     let key = cache_key(path, main_hash);
@@ -375,12 +409,12 @@ pub fn insert(
 
 /// 按配置回收过期条目并执行 LRU 淘汰。
 fn enforce_caps(cfg: &DicCacheConfig) {
-    let now = Instant::now();
+    let now = Ticks::now();
     let mut g = inner().lock().unwrap();
     let expired: Vec<String> = g
         .entries
         .iter()
-        .filter(|(_, e)| !e.resident && now.duration_since(e.last_used) > cfg.ttl)
+        .filter(|(_, e)| !e.resident && now.secs_since(e.last_used) > cfg.ttl.as_secs_f64())
         .map(|(k, _)| k.clone())
         .collect();
     for k in expired {

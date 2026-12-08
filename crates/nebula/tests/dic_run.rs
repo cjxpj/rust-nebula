@@ -639,3 +639,29 @@ fn dic_run_falls_back_to_named_function() {
     assert_eq!(dic_run(&d, "普通"), "普通触发");
     assert_eq!(dic_run(&d, "不存在"), "");
 }
+
+/// 同值多赋 `a,b,c:值`：右值只求值一次，每个变量都得到同一个值。
+#[test]
+fn multi_key_assignment_writes_same_value() {
+    nebula::init();
+    let src = "\n[f]main\n横,纵,宽,高:0\nlet 甲,乙:%横%\n丙,丁,戊:\n%横%|%纵%|%宽%|%高%|%甲%|%乙%|%丙%|%丁%|%戊%|\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(
+        dic_run(&d, "main"),
+        "0|0|0|0|0|0||||",
+        "多值同答应写入每个变量"
+    );
+}
+
+/// 同值多赋的右值含函数调用时只执行一次（两个变量都拿到同一次结果）。
+#[test]
+fn multi_key_assignment_evaluates_value_once() {
+    nebula::init();
+    let src = "\n[f]main\n次数:0\n甲,乙:$累加$!\n%甲%|%乙%|%次数%\n\n[函数]累加\n次数+:1\n算\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(
+        dic_run(&d, "main"),
+        "算!|算!|1",
+        "右值只求值一次"
+    );
+}

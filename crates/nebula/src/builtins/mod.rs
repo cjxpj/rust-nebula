@@ -33,13 +33,19 @@ pub mod file;
 pub mod flow;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod http;
+/// 图片 / 画布字体：依赖 `image` / `ab_glyph`，占 wasm 产物体积的大头，
+/// 只在非 wasm 目标编译与注册。
+#[cfg(not(target_arch = "wasm32"))]
 pub mod image;
+/// 二维码：只依赖 `qrcode`，wasm 下也注册（返回模块矩阵，不依赖图片编解码）。
+pub mod qr;
 pub mod info;
 pub mod json;
 pub mod log;
 pub mod math;
 pub mod memory;
 pub mod misc;
+pub mod money;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mongo;
 #[cfg(not(target_arch = "wasm32"))]
@@ -135,10 +141,13 @@ pub fn register_all() {
     #[cfg(not(target_arch = "wasm32"))]
     classes::register();
     misc::register();
+    money::register();
     sync::register();
     #[cfg(not(target_arch = "wasm32"))]
     sys::register();
+    #[cfg(not(target_arch = "wasm32"))]
     image::register();
+    qr::register();
     extra::register();
     #[cfg(not(target_arch = "wasm32"))]
     {

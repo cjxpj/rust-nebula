@@ -742,6 +742,28 @@ pub fn escape_control_chars(s: &str) -> String {
         .replace('\t', "\\t")
 }
 
+/// 单调秒计时（跨平台的唯一时钟入口）。
+///
+/// `wasm32-unknown-unknown` 没有时钟：`Instant::now()` / `SystemTime::now()` 一调用就 panic
+/// （std 的 "time not implemented on this platform"）。引擎里用到时钟的地方只有
+/// TTL / 执行超时这类粗粒度判断，所以统一成秒级 f64：
+/// 桌面端以首次取值为基准保持单调；wasm 端取 JS 的 `Date.now()`
+/// （系统时间被调整时可能不单调，对超时判断够用）。
+pub fn monotonic_secs() -> f64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::OnceLock;
+        use std::time::Instant;
+        static BASE: OnceLock<Instant> = OnceLock::new();
+        BASE.get_or_init(Instant::now).elapsed().as_secs_f64()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now() / 1000.0
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;

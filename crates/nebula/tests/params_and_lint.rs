@@ -1612,6 +1612,83 @@ fn redundant_empty_decl_warns() {
     }
 }
 
+/// 连续几行给不同变量赋同一个值：可合并成多值赋值 `横,纵,宽,高:0`（NEB0108）。
+#[test]
+fn same_value_assigns_warn() {
+    let src = "\n[f]main\n横:0\n纵:0\n宽:0\n高:0\n%横%%纵%%宽%%高%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0108")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 3, "应指向第一行：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("横,纵,宽,高:0"),
+        "建议文案应给出合并写法：{:?}",
+        hits[0]
+    );
+
+    // 合并写法与原写法输出一致（右值只求值一次，每个变量写入同一个值）。
+    let merged = "\n[f]main\n横,纵,宽,高:0\n%横%%纵%%宽%%高%\n";
+    assert_eq!(dic_run(&build(merged), "main"), dic_run(&d, "main"));
+}
+
+/// 不同值 / 缩进不同 / 右值含调用 / 结构体与结构块正文 / 键名超长时不报 NEB0108。
+#[test]
+fn same_value_assigns_no_false_positive() {
+    let long_key = "甲".repeat(10);
+    let long_key2 = "乙".repeat(10);
+    let long = format!("\n[f]main\n{long_key}:0\n{long_key2}:0\n");
+    let cases = [
+        ("不同值", "\n[f]main\n横:0\n纵:1\n%横%%纵%\n".to_string()),
+        (
+            "缩进不同",
+            "\n[f]main\n横:0\n如果:1\n    纵:0\n如果尾\n%横%%纵%\n".to_string(),
+        ),
+        (
+            "右值含调用",
+            "\n[f]main\n横:值$时间$\n纵:值$时间$\n%横%%纵%\n".to_string(),
+        ),
+        (
+            "解构调用",
+            "\n[f]main\n横:$对$\n纵:$对$\n%横%%纵%\n\n[函数]对\n[1,2]\n".to_string(),
+        ),
+        (
+            "空行隔开",
+            "\n[f]main\n横:0\n\n纵:0\n%横%%纵%\n".to_string(),
+        ),
+        (
+            "空声明",
+            "\n[f]main\n横:\n纵:\n%横%%纵%\n".to_string(),
+        ),
+        (
+            "结构体正文",
+            "\n[JSON]坐标\n横:0\n纵:0\n\n[f]main\n%坐标%\n".to_string(),
+        ),
+        (
+            "结构块正文",
+            "\n[f]main\n点:@{\n    横:0\n    纵:0\n}\n%点%\n".to_string(),
+        ),
+        (
+            "嵌套结构块",
+            "\n[f]main\n点:@{\n    信息:{\n        \"城市\":\"北京\"\n    }\n    横:0\n    纵:0\n}\n%点%\n"
+                .to_string(),
+        ),
+        ("键名超长", long),
+    ];
+    for (label, src) in cases {
+        let d = build(&src);
+        assert!(
+            !d.data.warnings.iter().any(|w| w.code == "NEB0108"),
+            "误报 NEB0108（{label}）：{:?}",
+            d.data.warnings
+        );
+    }
+}
+
 /// `%变量%` 实参是结构化列表时按值传递：元素里的空格不会被当成实参分隔符。
 #[test]
 fn structured_list_arg_is_passed_by_value() {

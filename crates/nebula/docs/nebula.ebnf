@@ -72,7 +72,9 @@ import          = "$引入 " target "$"                     (* 默认：只绑�
 (* 算子按最长匹配："::" 优先于 ":"。 *)
 (* 声明关键字（`let` / `var` / `const`）只出现在行首、且关键字后必须跟一个空格。 *)
 (* 实例化写成赋值：`变量:new $类名 参数...$`。 *)
-assignment      = new_assignment | [ decl_kw ] key assign_op value ;
+assignment      = new_assignment | [ decl_kw ] key assign_op value
+                | [ decl_kw ] key { "," key } ":" value ;
+                  (* 多值赋值：右值整段 `$调用$` 按 JSON 数组解构，其余右值同值多赋 *)
 new_assignment  = [ decl_kw ] key ":new $" name { " " argument } "$" ;
 decl_kw         = "let "                            (* 局部变量（等同隐式声明） *)
                 | "var "                            (* 当前函数帧变量 *)

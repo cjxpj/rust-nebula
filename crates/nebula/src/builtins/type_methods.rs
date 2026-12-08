@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::builtins::image::{convert_image, ConvertFormat};
 use crate::error::{EngineError, Result};
 use crate::value::Value;
@@ -78,6 +79,11 @@ pub const METHODS: &[TypeMethod] = &[
         args: 2,
         call: json_resolve,
     },
+];
+
+/// 图片格式转换方法：依赖 `image` crate，只在非 wasm 目标编译。
+#[cfg(not(target_arch = "wasm32"))]
+const IMAGE_METHODS: &[TypeMethod] = &[
     TypeMethod {
         kind: "文本",
         name: "转PNG",
@@ -130,12 +136,37 @@ pub const METHODS: &[TypeMethod] = &[
 
 /// 按接收者类别 + 方法名查内置方法。
 pub fn get(kind: &str, name: &str) -> Option<&'static TypeMethod> {
-    METHODS.iter().find(|m| m.kind == kind && m.name == name)
+    METHODS
+        .iter()
+        .find(|m| m.kind == kind && m.name == name)
+        .or_else(|| image_method(kind, name))
 }
 
 /// 任意类别下是否存在同名内置方法（自定义方法撞名告警用）。
 pub fn has_name(name: &str) -> bool {
-    METHODS.iter().any(|m| m.name == name)
+    METHODS.iter().any(|m| m.name == name) || image_method_name(name)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn image_method(kind: &str, name: &str) -> Option<&'static TypeMethod> {
+    IMAGE_METHODS.iter().find(|m| m.kind == kind && m.name == name)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn image_method(kind: &str, name: &str) -> Option<&'static TypeMethod> {
+    let _ = (kind, name);
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn image_method_name(name: &str) -> bool {
+    IMAGE_METHODS.iter().any(|m| m.name == name)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn image_method_name(name: &str) -> bool {
+    let _ = name;
+    false
 }
 
 fn err(msg: impl Into<String>) -> EngineError {
@@ -261,20 +292,24 @@ fn json_resolve(v: &Value, args: &[Value]) -> Result<Value> {
 }
 
 /// `$图片.转格式 [高] [宽]$`：高在前、宽在后，省略或 0 保持原尺寸。
+#[cfg(not(target_arch = "wasm32"))]
 fn image_convert(v: &Value, args: &[Value], fmt: ConvertFormat) -> Result<Value> {
     let h = arg_int(args, 0, "高度")?;
     let w = arg_int(args, 1, "宽度")?;
     convert_image(v, fmt, h, w)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn to_png(v: &Value, args: &[Value]) -> Result<Value> {
     image_convert(v, args, ConvertFormat::Png)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn to_jpg(v: &Value, args: &[Value]) -> Result<Value> {
     image_convert(v, args, ConvertFormat::Jpeg)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn to_ico(v: &Value, args: &[Value]) -> Result<Value> {
     image_convert(v, args, ConvertFormat::Ico)
 }

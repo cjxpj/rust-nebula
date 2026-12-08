@@ -1303,7 +1303,8 @@ pub fn dic_run_test(d: &NebulaDic, name: &str) -> Option<TestOutcome> {
     // 测试失败标记独立于用户可能使用的 `%报错%`，避免误判。
     let p = Val::arc();
     p.set("测试失败原因", Value::Str(String::new()));
-    let started = std::time::Instant::now();
+    // 用统一的单调秒：wasm 目标没有 Instant，直接调会 panic。
+    let started = crate::util::monotonic_secs();
     let mut ctx = prepare_ctx(d, name, name, p.clone(), SysState::new()).ctx;
     // 测试正文与普通执行一致：`%函数@名%` 取当前词库的函数值。
     let _func_index =
@@ -1323,7 +1324,7 @@ pub fn dic_run_test(d: &NebulaDic, name: &str) -> Option<TestOutcome> {
         passed,
         output,
         error,
-        duration_ms: started.elapsed().as_millis(),
+        duration_ms: ((crate::util::monotonic_secs() - started).max(0.0) * 1000.0) as u128,
     })
 }
 

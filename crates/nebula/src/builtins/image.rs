@@ -1,3 +1,10 @@
+//! 图片、画布字体与二维码内置函数。
+//!
+//! 依赖 `image` / `ab_glyph` / `qrcode`，是 wasm 产物体积的大头，
+//! 因此只在非 wasm 目标编译与注册（见 `builtins/mod.rs`）。
+//! wasm 下这些内置函数不存在：`$图片缩放$` 之类会按未定义函数原样输出，
+//! 类型方法 `.转PNG` 则报「不存在类型函数」。
+
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -9,7 +16,6 @@ use image::imageops::FilterType;
 use image::{
     AnimationDecoder, Delay, DynamicImage, Frame, ImageDecoder, ImageFormat, Rgba, RgbaImage,
 };
-use qrcode::{Color as QrColor, QrCode};
 use rand::Rng;
 use serde_json::Value as Json;
 
@@ -1726,7 +1732,7 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
             Arc::new(move |d: &mut DicInputs| -> crate::error::Result<Value> {
                 let text = s_at(d, 1);
                 let mut g = cv.lock().unwrap();
-                draw_qr(&mut g.img, &text)?;
+                crate::builtins::qr::draw_qr(&mut g.img, &text)?;
                 Ok(Value::Null)
             }) as NasFunc,
         );
@@ -2421,30 +2427,6 @@ fn draw_dashed_line(
     }
 }
 
-/// 生成二维码并拉伸覆盖整幅画布（与 $绘图$ 的二维码语义一致）。
-fn draw_qr(img: &mut RgbaImage, text: &str) -> crate::error::Result<()> {
-    let code = QrCode::new(text.as_bytes()).map_err(|_| err("生成失败"))?;
-    let modules = code.width() as i64;
-    let colors = code.to_colors();
-    let (w, h) = (img.width() as i64, img.height() as i64);
-    for yy in 0..h {
-        let sy = (yy * modules / h).min(modules - 1);
-        for xx in 0..w {
-            let sx = (xx * modules / w).min(modules - 1);
-            let dark = matches!(colors[(sy * modules + sx) as usize], QrColor::Dark);
-            img.put_pixel(
-                xx as u32,
-                yy as u32,
-                if dark {
-                    Rgba([0, 0, 0, 255])
-                } else {
-                    Rgba([255, 255, 255, 255])
-                },
-            );
-        }
-    }
-    Ok(())
-}
 
 fn adjust_gamma(img: &mut RgbaImage, gamma: f64) {
     if gamma <= 0.0 {
@@ -2684,7 +2666,7 @@ mod tests {
     #[test]
     fn canvas_json_drawing_capabilities() {
         let mut img = RgbaImage::from_pixel(40, 40, Rgba([255, 255, 255, 255]));
-        draw_qr(&mut img, "hello").expect("二维码应可生成");
+        crate::builtins::qr::draw_qr(&mut img, "hello").expect("二维码应可生成");
         assert_eq!(img.get_pixel(0, 0)[0], 0, "二维码左上角应为深色模块");
 
         let gif = encode_gif(&[(img.clone(), 10)]).expect("单帧 GIF 应可编码");

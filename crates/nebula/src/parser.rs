@@ -2722,6 +2722,199 @@ fn check_redundant_empty_decl(lines: &[String], dic_path: &str, warnings: &mut V
     });
 }
 
+/// 同值连续赋值的一行：变量名、右值原文、声明关键字、缩进列。
+struct SameValueAssign {
+    key: String,
+    value: String,
+    decl: crate::syntax::Decl,
+    indent: i64,
+}
+
+/// 正文不是赋值的数据块（结构块 / 原样 JSON 块 / 值链 / `JSON:变量={}` 框）。
+enum DataBlock {
+    /// 结构块：闭合行是单独的 `}` / `]`。
+    Brace(char),
+    /// 原样 JSON 文本块：按行尾 `{` / `[` 与单独 `}` / `]` 计算嵌套。
+    Json(i32),
+    /// 值链 / JSON 框：固定闭合行（`<<<` / `结束`）。
+    Line(&'static str),
+}
+
+impl DataBlock {
+    /// 吃进一行，返回是否已闭合。
+    fn feed(&mut self, t: &str) -> bool {
+        match self {
+            DataBlock::Brace(c) => t.len() == 1 && t.starts_with(*c),
+            DataBlock::Json(depth) => {
+                if t.ends_with('{') || t.ends_with('[') {
+                    *depth += 1;
+                }
+                if matches!(t, "}" | "]" | "}," | "],") {
+                    *depth -= 1;
+                }
+                *depth <= 0 && (t == "}" || t == "]")
+            }
+            DataBlock::Line(close) => t == *close,
+        }
+    }
+}
+
+/// 识别数据块开启行。
+fn data_block_open(t: &str) -> Option<DataBlock> {
+    if t == "#:>>>" {
+        return Some(DataBlock::Line("<<<"));
+    }
+    if let Some(a) = crate::syntax::lex_assign(t) {
+        if a.op == crate::syntax::AssignOp::Value {
+            match a.value.trim() {
+                ">>>" => return Some(DataBlock::Line("<<<")),
+                "{" | "[" => return Some(DataBlock::Json(1)),
+                _ => {}
+            }
+        }
+    }
+    if let Some(kind) = crate::syntax::struct_block_open(t) {
+        return Some(match kind {
+            crate::syntax::StructBlockKind::InlineJson => DataBlock::Json(1),
+            other => DataBlock::Brace(other.closer()),
+        });
+    }
+    if crate::syntax::indent_json_header(t).is_some() {
+        return Some(DataBlock::Line("结束"));
+    }
+    None
+}
+
+/// 同值赋值的候选行：普通赋值、单变量名、右值是纯值（不含调用 / 值链 / 结构复制）。
+fn same_value_assign_part(t: &str, indent: i64) -> Option<SameValueAssign> {
+    // 块开启行（如果 / 循环 / 匹配 / 事务 / 函数框 / JSON 框 / 值链 / 文本框…）不是赋值。
+    if crate::syntax::block_open(t).is_some()
+        || crate::syntax::python_if_header(t).is_some()
+        || crate::syntax::is_bare_if(t)
+    {
+        return None;
+    }
+    let a = crate::syntax::lex_assign(t)?;
+    if a.op != crate::syntax::AssignOp::Value {
+        return None;
+    }
+    let key = a.key.trim();
+    if !plain_read_target(key) {
+        return None;
+    }
+    // 含调用的右值合并后只求值一次，结果可能不同；值链 / 结构复制 / 文本框合并后会变语义。
+    // 空声明（`甲:` / `乙:`）常用于预留变量，保持原样，不提示。
+    if a.value.is_empty()
+        || a.value.contains('$')
+        || a.value.contains(">>>")
+        || a.value.starts_with('@')
+        || a.value.starts_with("#:")
+        || a.value.starts_with("\"\"\"")
+        || a.value.starts_with("'''")
+    {
+        return None;
+    }
+    Some(SameValueAssign {
+        key: key.to_string(),
+        value: a.value,
+        decl: a.decl,
+        indent,
+    })
+}
+
+/// 连续多行给不同变量赋同一个值（NEB0108）：
+///
+/// ```text
+/// 横:0
+/// 纵:0
+/// 宽:0
+/// 高:0
+/// ```
+///
+/// 等价于多值赋值 `横,纵,宽,高:0`（右值只求值一次）。只认相邻代码行、同缩进、
+/// 同声明关键字、右值原文相同；右值含 `$` / `>>>`、以 `@` / `#:` / 文本框开头、
+/// 或本身是块开启行时不提示：合并后会改求值次数或语义。
+/// `[JSON]` 结构体正文、结构块 / 原样 JSON 块 / 值链正文里的 `键:值` 不是赋值，整段跳过。
+fn check_same_value_assigns(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
+    let code = code_lines(lines);
+    let mut in_json = false;
+    let mut data_blocks: Vec<DataBlock> = Vec::new();
+    let mut candidates: Vec<(usize, SameValueAssign)> = Vec::new();
+    for (idx, t) in &code {
+        if let Some(block) = data_blocks.last_mut() {
+            if block.feed(t) {
+                data_blocks.pop();
+                continue;
+            }
+        }
+        if !data_blocks.is_empty() {
+            // 结构块里的嵌套数据块（`键:@名{` / `键:{` 等）也要入栈，闭合后再回到外层正文。
+            if matches!(data_blocks.last(), Some(DataBlock::Brace(_))) {
+                if let Some(nested) = data_block_open(t) {
+                    data_blocks.push(nested);
+                }
+            }
+            continue;
+        }
+        if t.starts_with('[') {
+            let (category, _, _, _) = crate::syntax::parse_trigger_prefix(t);
+            in_json = matches!(category.as_str(), "JSON" | "公开JSON");
+            continue;
+        }
+        if let Some(block) = data_block_open(t) {
+            data_blocks.push(block);
+            continue;
+        }
+        if in_json {
+            continue;
+        }
+        let indent = crate::diagnostic::indent_column(&lines[*idx]);
+        if let Some(a) = same_value_assign_part(t, indent) {
+            candidates.push((*idx, a));
+        }
+    }
+    let mut pos = 0usize;
+    while pos < candidates.len() {
+        let (start, first) = &candidates[pos];
+        // 相邻（中间不隔空行 / 注释）、同缩进、同声明、右值原文相同、键不重复。
+        let mut end = pos + 1;
+        let mut keys: Vec<&str> = vec![first.key.as_str()];
+        while end < candidates.len() {
+            let (idx, cur) = &candidates[end];
+            if *idx != candidates[end - 1].0 + 1
+                || cur.value != first.value
+                || cur.decl != first.decl
+                || cur.indent != first.indent
+                || keys.contains(&cur.key.as_str())
+            {
+                break;
+            }
+            keys.push(cur.key.as_str());
+            end += 1;
+        }
+        let merged_key = keys.join(",");
+        // 合并后的键名同样受 `变量名 ≤ 32 字节` 限制。
+        if keys.len() >= 2 && merged_key.len() <= 32 {
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::SAME_VALUE_ASSIGN,
+                "warning",
+                dic_path,
+                (*start + 1) as i64,
+                first.indent,
+                format!(
+                    "连续 {} 行给不同变量赋同一个值：可合并成一行 `{}:{}`",
+                    keys.len(),
+                    merged_key,
+                    first.value
+                ),
+            ));
+            pos = end;
+            continue;
+        }
+        pos += 1;
+    }
+}
+
 /// 一行是否只是把 `name` 当空输出用：整行 `%name%`，或 `返回 %name%` / `return %name%`。
 fn is_empty_output_line(t: &str, name: &str) -> bool {
     let bare = format!("%{name}%");
@@ -6256,6 +6449,8 @@ fn build_dic_opts(
     check_redundant_empty_decl(&raw_lines, dic_path, &mut warnings);
     // 默认值 + 非空覆盖块：`x:0` / `如果:%源%!=` / `x:%源%` / `如果尾` 可合并成 elvis 三目。
     check_default_if_ternary(&raw_lines, dic_path, &mut warnings);
+    // 连续几行给不同变量赋同一个值：可合并成多值赋值 `甲,乙,丙:值`。
+    check_same_value_assigns(&raw_lines, dic_path, &mut warnings);
     let has_ext = lines.iter().any(|l| {
         let t = l.trim();
         t.starts_with("//@扩展") || t.contains("$加载扩展")
