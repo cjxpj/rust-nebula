@@ -21,8 +21,8 @@
     <div class="login-card">
       <h1 class="login-title">Nebula</h1>
       <p class="login-subtitle">管理面板</p>
-      <div v-if="autoLogin" class="login-status">
-        <span>验证中...</span>
+      <div v-if="booting" class="login-status">
+        <span>验证登录状态...</span>
       </div>
       <div v-else>
         <div class="login-field">
@@ -142,6 +142,12 @@ import { useCooldown } from '@/composables/useCooldown.js'
 
 const emit = defineEmits(['login-success'])
 
+// 首屏自动校验本地凭证：为 true 时只显示「验证中…」，不渲染表单。
+// 由 App.vue 控制，避免有 key 时先挂主界面、校验完再跳回来的闪屏。
+defineProps({
+  booting: { type: Boolean, default: false },
+})
+
 const key = ref('')
 const showKey = ref(false)
 
@@ -158,7 +164,6 @@ async function toggleShowKey() {
 }
 const rememberMe = ref(false)
 const logging = ref(false)
-const autoLogin = ref(false)
 const keyInput = ref(null)
 const connectionError = ref(false)
 
@@ -268,7 +273,6 @@ async function doLogin(k) {
     }
   } finally {
     logging.value = false
-    autoLogin.value = false
   }
 }
 
@@ -361,8 +365,9 @@ onUnmounted(() => {
 
 .ws-status-dot {
   position: fixed;
-  top: 16px;
-  right: 16px;
+  /* 避开刘海 / 状态栏：全屏（PWA、App 内置浏览器）时固定的 16px 会正好压在时间和信号图标上 */
+  top: calc(16px + var(--sat, 0px));
+  right: calc(16px + var(--sar, 0px));
   width: 14px;
   height: 14px;
   border-radius: 50%;

@@ -6,6 +6,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>星云管理面板</title>
     <style>
+      /* 安全区尺寸：配合 viewport-fit=cover，全屏 / 刘海机型下才有实际值，
+         普通浏览器与桌面恒为 0。fixed 浮层统一引用这两个变量避让状态栏。 */
+      :root {
+        --sat: env(safe-area-inset-top, 0px);
+        --sar: env(safe-area-inset-right, 0px);
+      }
       html, body {
         margin: 0;
         height: 100%;
@@ -16,6 +22,16 @@
       html {
         -webkit-tap-highlight-color: transparent;
         -webkit-text-size-adjust: 100%;
+      }
+      /* Element Plus 的 message / notification 靠内联 top 做多条堆叠，
+         直接改 top 会让同时出现的几条叠在一起；margin-top 只整体下移，
+         不影响各自的堆叠基准，也不会吃掉 is-center 的左右 auto 居中。 */
+      .el-message.is-center {
+        margin-top: var(--sat) !important;
+      }
+      .el-notification {
+        margin-top: var(--sat) !important;
+        margin-right: var(--sar) !important;
       }
       @media (max-width: 768px) {
         input, textarea, select {
@@ -28,6 +44,11 @@
 
         .el-message-box {
           max-width: 92vw;
+        }
+
+        /* 通知卡固定 330px，在 360px 宽的手机上会顶出左边界，跟随视口收窄 */
+        .el-notification {
+          width: min(330px, calc(100vw - 32px)) !important;
         }
       }
     </style>

@@ -218,11 +218,19 @@ function doConnect() {
                 startHeartbeat()
                 resendPersistentSends()
                 settle(resolve)
-              } else {
+                return
+              }
+              if (data && data.valid === false) {
+                // 服务端明确判定口令无效（校验口令返回 {"valid":false}）：只有这一种情况销毁凭证
                 wsAuthenticated = false
                 settle(reject, new Error('密钥验证失败'))
                 handleUnauthorized()
+                return
               }
+              // 其余响应（登录冷却「密码错误次数过多…」、拒绝访问、未知结构）只说明这次没认证成功，
+              // 口令本身未必错：把原文抛给调用方，凭证保留，避免一次抖动就要重新输密码。
+              wsAuthenticated = false
+              settle(reject, new Error((data && data.error) || '认证失败'))
             },
             reject: (err) => {
               clearTimeout(authTimer)
@@ -371,7 +379,10 @@ export async function apiPost(data, { noRetry = false, timeout = 15000 } = {}) {
       })
 
       if (respData && respData.status === 'error') {
-        if (respData.error === 'unauthorized') {
+        // 服务端未认证时返回的是「未授权：请先输入面板密码」，不是英文标识；
+        // 只有它说明凭证没被这条连接认可，其余错误（业务报错、登录冷却、拒绝访问）
+        // 都只应抛给调用方，不能顺手把本地凭证清掉。
+        if (typeof respData.error === 'string' && respData.error.startsWith('未授权')) {
           handleUnauthorized()
         }
         const err = new Error(respData.error || 'API error')

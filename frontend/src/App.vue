@@ -1,6 +1,6 @@
 <template>
   <DocViewer v-if="isPublicDocs" public-mode />
-  <Login v-else-if="needLogin" @login-success="onLoginSuccess" />
+  <Login v-else-if="needLogin || booting" :booting="booting" @login-success="onLoginSuccess" />
   <HomeView v-else />
 </template>
 
@@ -59,11 +59,16 @@ applyTheme()
 provide('isDarkMode', isDarkMode)
 provide('toggleTheme', toggleTheme)
 
-const needLogin = ref(!(localStorage.getItem('nebula_opui_key') || sessionStorage.getItem('nebula_opui_key')))
+const bootKey = localStorage.getItem('nebula_opui_key') || sessionStorage.getItem('nebula_opui_key')
+const needLogin = ref(!bootKey)
+// 本地有凭证时先停在登录页的「验证中…」再决定去哪：手机经隧道建链要几秒到十几秒，
+// 直接挂 HomeView 会先闪一下主界面，并顺带发出一批注定被拒的请求。
+const booting = ref(!!bootKey)
 
 onUnauthorized(() => {
   clearDocCache()
   needLogin.value = true
+  booting.value = false
 })
 
 onWsAddressRequired(() => {
@@ -111,6 +116,7 @@ function logout() {
   sessionStorage.removeItem('nebula_opui_key')
   localStorage.removeItem('nebula_opui_key')
   needLogin.value = true
+  booting.value = false
 }
 
 provide('logout', logout)
@@ -138,9 +144,20 @@ onPush((msg) => {
   }
 })
 
+// 连接层错误（WebSocket connection closed / Request timeout / 认证超时）直接抛给用户
+// 没有任何可操作性，统一说成「连不上服务器」；服务端给的中文文案原样保留。
+function describeAuthError(msg) {
+  if (!msg) return '无法连接服务器'
+  if (/websocket|timed? ?out|认证超时/i.test(msg)) return '无法连接面板服务器'
+  return msg
+}
+
 onMounted(async () => {
   // 公开文档页不需要登录校验，文档接口由服务端按「公开文档」开关放行。
-  if (isPublicDocs) return
+  if (isPublicDocs) {
+    booting.value = false
+    return
+  }
   const savedKey = localStorage.getItem('nebula_opui_key') || sessionStorage.getItem('nebula_opui_key')
   if (savedKey) {
     try {
@@ -149,23 +166,37 @@ onMounted(async () => {
         needLogin.value = false
         return
       }
+      // 服务端明确判定口令无效：销毁本地凭证，回登录页重新输入
       sessionStorage.removeItem('nebula_opui_key')
       localStorage.removeItem('nebula_opui_key')
       needLogin.value = true
       return
     } catch (e) {
-      // 校验请求本身失败（WS 未连接 / 服务端冷却 / 超时）：此时 key 还留在本地，
-      // 若继续停在主界面，后面每个接口都会被拒，用户只会看到一个空白面板，
-      // 且看不到任何可操作的入口——必须退回登录页并说清原因。
       console.error('[OPUI Auth] session check failed:', e)
-      sessionStorage.removeItem('nebula_opui_key')
-      localStorage.removeItem('nebula_opui_key')
       needLogin.value = true
+      const msg = String(e?.message || '')
+      // 「密钥验证失败」是服务端明确拒绝（valid:false）才给出的结论；
+      // 连接失败 / 12 秒握手超时 / 请求超时 / 服务端冷却（密码错误次数过多）
+      // 都不代表口令错了——手机切后台、隧道抖动会频繁走到这里，
+      // 一旦顺手清掉凭证，用户就得重新输密码。所以只有前者才销毁。
+      const invalid = msg === '密钥验证失败'
+      if (invalid) {
+        sessionStorage.removeItem('nebula_opui_key')
+        localStorage.removeItem('nebula_opui_key')
+      }
+      // 无论哪种都必须退回登录页：停在主界面的话后面每个接口都会被拒，
+      // 用户只会看到一个空白面板，且没有任何可操作的入口。
+      // 提示里明说凭证还留着，否则用户会以为要重新找密码。冷却文案自己带「重试」就不再叠一句。
+      const tail = /秒后重试/.test(msg) ? '' : '（登录凭证已保留，可稍后刷新重试）'
       ElMessage.error({
-        message: `登录状态校验失败：${e?.message || '无法连接服务器'}，请重新登录`,
-        duration: 6000,
+        message: invalid
+          ? '登录状态校验失败：密钥验证失败，请重新登录'
+          : `登录状态校验失败：${describeAuthError(msg)}${tail}`,
+        duration: invalid ? 6000 : 8000,
       })
       return
+    } finally {
+      booting.value = false
     }
   }
 
