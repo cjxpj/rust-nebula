@@ -32,7 +32,7 @@ fn version_newer(local: &[u64], remote: &[u64]) -> bool {
 }
 
 pub fn register() {
-    reg("版本较新", 2, false, |d| {
+    reg("比较最新版本号", 2, false, |d| {
         let local = parse_version(&d.inputs.string(1));
         let remote = parse_version(&d.inputs.string(2));
         let newer = match (local, remote) {

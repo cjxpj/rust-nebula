@@ -181,7 +181,7 @@ $延迟 3000$
     如果:%库.address%!=%远.source%
         >跳过
     如果尾
-    比:$版本较新 "%库.version%" "%远.version%"$
+    比:$比较最新版本号 "%库.version%" "%远.version%"$
     如果:%比%!=true
         >跳过
     如果尾

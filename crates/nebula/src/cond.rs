@@ -30,30 +30,95 @@ pub fn parse_cached(condition: &str) -> Result<Arc<Vec<IfExpr>>, String> {
 }
 
 /// 以已解析的条件求值。resolve 把操作数解析为字符串值。
+///
+/// `&&` / `||` 短路：左侧已能决定结果时，右侧不再 resolve（不触发函数调用等副作用）。
+/// 单字符 `&` / `|` 保持旧行为，两侧都要求值。
 pub fn eval_parsed(parsed: &[IfExpr], resolve: &dyn Fn(&str) -> String) -> bool {
-    let mut b = String::with_capacity(parsed.len());
-    for p in parsed {
-        if !p.text.is_empty() {
-            b.push_str(&p.text);
-            continue;
-        }
-        let a = resolve(&p.a);
-        if p.b.is_empty() {
-            match a.as_str() {
-                "true" | "1" => b.push('1'),
-                "false" | "0" => b.push('0'),
-                _ => {}
+    let mut ev = CondEval {
+        items: parsed,
+        idx: 0,
+        resolve,
+    };
+    ev.parse_or(false)
+}
+
+/// 条件求值器。`skip` 为真时只推进 token 而不 resolve，用于短路掉右侧子树。
+struct CondEval<'a> {
+    items: &'a [IfExpr],
+    idx: usize,
+    resolve: &'a dyn Fn(&str) -> String,
+}
+
+impl<'a> CondEval<'a> {
+    fn peek_text(&self) -> Option<&str> {
+        self.items
+            .get(self.idx)
+            .map(|e| e.text.as_str())
+            .filter(|s| !s.is_empty())
+    }
+
+    fn parse_or(&mut self, skip: bool) -> bool {
+        let mut left = self.parse_and(skip);
+        while let Some(op) = self.peek_text() {
+            if op != "||" && op != "|" {
+                break;
             }
-            continue;
+            let short = op == "||";
+            self.idx += 1;
+            let skip_right = skip || (short && left);
+            let right = self.parse_and(skip_right);
+            left = left || right;
         }
-        let c = resolve(&p.c);
-        if eval_cmp(&a, &c, &p.b) {
-            b.push('1');
+        left
+    }
+
+    fn parse_and(&mut self, skip: bool) -> bool {
+        let mut left = self.parse_not(skip);
+        while let Some(op) = self.peek_text() {
+            if op != "&&" && op != "&" {
+                break;
+            }
+            let short = op == "&&";
+            self.idx += 1;
+            let skip_right = skip || (short && !left);
+            let right = self.parse_not(skip_right);
+            left = left && right;
+        }
+        left
+    }
+
+    fn parse_not(&mut self, skip: bool) -> bool {
+        if self.peek_text() == Some("!") {
+            self.idx += 1;
+            return !self.parse_not(skip);
+        }
+        self.parse_primary(skip)
+    }
+
+    fn parse_primary(&mut self, skip: bool) -> bool {
+        if self.peek_text() == Some("(") {
+            self.idx += 1;
+            let v = self.parse_or(skip);
+            if self.peek_text() == Some(")") {
+                self.idx += 1;
+            }
+            return v;
+        }
+        let Some(e) = self.items.get(self.idx) else {
+            return false;
+        };
+        self.idx += 1;
+        if skip {
+            return false;
+        }
+        let a = (self.resolve)(&e.a);
+        if e.b.is_empty() {
+            matches!(a.as_str(), "true" | "1")
         } else {
-            b.push('0');
+            let c = (self.resolve)(&e.c);
+            eval_cmp(&a, &c, &e.b)
         }
     }
-    eval_expression(&b)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -79,14 +144,20 @@ fn parse(input: &str) -> Result<Vec<IfExpr>, String> {
     while i < input_len {
         let c = bytes[i];
         if c == b'(' || c == b')' || c == b'&' || c == b'|' {
-            // `&&` / `||` 与单个 `&` / `|` 都是逻辑符，连续同符号按一个处理。
+            // `&&` / `||` 短路，单个 `&` / `|` 不短路，必须以不同 token 保留。
+            // 三个及以上连续同符号按双符号处理（等价于短路逻辑符）。
             let mut end = i + 1;
             while c != b'(' && c != b')' && end < input_len && bytes[end] == c {
                 end += 1;
             }
+            let value = if (c == b'&' || c == b'|') && end - i >= 2 {
+                format!("{}{}", c as char, c as char)
+            } else {
+                (c as char).to_string()
+            };
             tokens.push(Token {
                 typ: TokType::Jump,
-                value: (c as char).to_string(),
+                value,
             });
             last_was_operand = c == b')';
             i = end;
@@ -208,74 +279,6 @@ fn parse(input: &str) -> Result<Vec<IfExpr>, String> {
     Ok(out)
 }
 
-struct ExprParser<'a> {
-    expr: &'a [u8],
-    idx: usize,
-}
-
-impl<'a> ExprParser<'a> {
-    fn parse_or(&mut self) -> bool {
-        let mut left = self.parse_and();
-        while self.idx < self.expr.len() && self.expr[self.idx] == b'|' {
-            self.idx += 1;
-            let right = self.parse_and();
-            left = left || right;
-        }
-        left
-    }
-
-    fn parse_and(&mut self) -> bool {
-        let mut left = self.parse_not();
-        while self.idx < self.expr.len() && self.expr[self.idx] == b'&' {
-            self.idx += 1;
-            let right = self.parse_not();
-            left = left && right;
-        }
-        left
-    }
-
-    fn parse_not(&mut self) -> bool {
-        if self.idx < self.expr.len() && self.expr[self.idx] == b'!' {
-            self.idx += 1;
-            return !self.parse_not();
-        }
-        self.parse_primary()
-    }
-
-    fn parse_primary(&mut self) -> bool {
-        if self.idx >= self.expr.len() {
-            return false;
-        }
-        match self.expr[self.idx] {
-            b'1' => {
-                self.idx += 1;
-                true
-            }
-            b'0' => {
-                self.idx += 1;
-                false
-            }
-            b'(' => {
-                self.idx += 1;
-                let v = self.parse_or();
-                if self.idx < self.expr.len() && self.expr[self.idx] == b')' {
-                    self.idx += 1;
-                }
-                v
-            }
-            _ => false,
-        }
-    }
-}
-
-fn eval_expression(expression: &str) -> bool {
-    let mut p = ExprParser {
-        expr: expression.as_bytes(),
-        idx: 0,
-    };
-    p.parse_or()
-}
-
 fn cmp_num_or_str(a: &str, c: &str, op: &str) -> bool {
     if let (Ok(x), Ok(y)) = (a.parse::<f64>(), c.parse::<f64>()) {
         return match op {
@@ -346,4 +349,52 @@ fn json_elem_equals(v: &serde_json::Value, target: &str) -> bool {
 pub fn eval(condition: &str, resolve: &dyn Fn(&str) -> String) -> Result<bool, String> {
     let parsed = parse_cached(condition)?;
     Ok(eval_parsed(&parsed, resolve))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::eval;
+
+    #[test]
+    fn logical_ops_short_circuit_but_bitwise_symbols_do_not() {
+        let calls = Cell::new(0usize);
+        let resolve = |s: &str| -> String {
+            calls.set(calls.get() + 1);
+            if s == "%右%" {
+                "1".to_string()
+            } else {
+                s.to_string()
+            }
+        };
+
+        calls.set(0);
+        assert!(!eval("0&&%右%", &resolve).unwrap());
+        assert_eq!(calls.get(), 1, "&& 左侧为假时右侧不应 resolve");
+
+        calls.set(0);
+        assert!(eval("1||%右%", &resolve).unwrap());
+        assert_eq!(calls.get(), 1, "|| 左侧为真时右侧不应 resolve");
+
+        calls.set(0);
+        assert!(!eval("0&%右%", &resolve).unwrap());
+        assert_eq!(calls.get(), 2, "单个 & 两侧都要 resolve");
+
+        calls.set(0);
+        assert!(eval("1|%右%", &resolve).unwrap());
+        assert_eq!(calls.get(), 2, "单个 | 两侧都要 resolve");
+
+        calls.set(0);
+        assert!(eval("1&&%右%", &resolve).unwrap());
+        assert_eq!(calls.get(), 2, "&& 左侧为真时右侧应 resolve");
+
+        calls.set(0);
+        assert!(eval("0||%右%", &resolve).unwrap());
+        assert_eq!(calls.get(), 2, "|| 左侧为假时右侧应 resolve");
+
+        calls.set(0);
+        assert!(eval("!(0&&%右%)", &resolve).unwrap());
+        assert_eq!(calls.get(), 1, "括号内短路仍生效");
+    }
 }

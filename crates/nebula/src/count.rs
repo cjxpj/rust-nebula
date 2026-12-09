@@ -580,23 +580,66 @@ impl<'a> Parser<'a> {
     }
 
     /// 逻辑或：`a || b`，结果为 1 / 0。
+    /// 短路时跳过右侧表达式：只消费 token，不求值、不触发运算错误。
+    /// stops 是当前层的终止 token；嵌套 `[...]` 整组跳过。
+    fn skip_operand(&mut self, stops: &[Tok]) {
+        let mut depth = 0i32;
+        while self.err.is_none() && self.cur != Tok::Eof {
+            if depth == 0
+                && stops
+                    .iter()
+                    .any(|t| std::mem::discriminant(&self.cur) == std::mem::discriminant(t))
+            {
+                return;
+            }
+            if self.cur == Tok::LBracket {
+                depth += 1;
+            } else if self.cur == Tok::RBracket && depth > 0 {
+                depth -= 1;
+            }
+            self.next();
+        }
+    }
+
+    /// 逻辑或：`a || b`，结果为 1 / 0，左侧为真时跳过右侧。
     fn or_expr(&mut self) -> Option<Cv> {
         let mut left = self.and_expr()?;
         while self.err.is_none() && self.cur == Tok::Or {
             self.eat(Tok::Or);
-            let right = self.and_expr()?;
-            left = Cv::Int(bool_int(truthy(&left) || truthy(&right)));
+            if truthy(&left) {
+                self.skip_operand(&[
+                    Tok::Or,
+                    Tok::Question,
+                    Tok::Colon,
+                    Tok::RBracket,
+                ]);
+                left = Cv::Int(BigInt::one());
+            } else {
+                let right = self.and_expr()?;
+                left = Cv::Int(bool_int(truthy(&left) || truthy(&right)));
+            }
         }
         Some(left)
     }
 
-    /// 逻辑与：`a && b`，结果为 1 / 0。
+    /// 逻辑与：`a && b`，结果为 1 / 0，左侧为假时跳过右侧。
     fn and_expr(&mut self) -> Option<Cv> {
         let mut left = self.not_expr()?;
         while self.err.is_none() && self.cur == Tok::And {
             self.eat(Tok::And);
-            let right = self.not_expr()?;
-            left = Cv::Int(bool_int(truthy(&left) && truthy(&right)));
+            if !truthy(&left) {
+                self.skip_operand(&[
+                    Tok::And,
+                    Tok::Or,
+                    Tok::Question,
+                    Tok::Colon,
+                    Tok::RBracket,
+                ]);
+                left = Cv::Int(BigInt::zero());
+            } else {
+                let right = self.not_expr()?;
+                left = Cv::Int(bool_int(truthy(&left) && truthy(&right)));
+            }
         }
         Some(left)
     }
@@ -1494,6 +1537,27 @@ mod tests {
         assert_eq!(calc(&["0", "<<", "4294967295"]), "0");
         assert_eq!(calc(&["16", "右移", "2"]), "4");
         assert_eq!(calc(&["16", ">>", "2"]), "4");
+    }
+
+    #[test]
+    fn calc_logic_short_circuit() {
+        let rendered = |s: &str| -> String {
+            count(s)
+                .map(|v| crate::util::any_to_string(&v))
+                .unwrap_or_else(|e| format!("错误:{}", e))
+        };
+        // && 左侧为假：右侧的按位运算错误不应触发
+        assert_eq!(rendered("0&&\"abc\"&1"), "0");
+        assert_eq!(rendered("0&&[\"abc\"&1]"), "0");
+        // 左侧为真：右侧照常求值
+        assert_eq!(rendered("1&&1"), "1");
+        assert!(count("1&&\"abc\"&1").is_err());
+        // || 左侧为真：右侧跳过
+        assert_eq!(rendered("1||\"abc\"&1"), "1");
+        assert!(count("0||\"abc\"&1").is_err());
+        // 单个 & / | 是按位运算，两侧都算，不短路
+        assert!(count("0&\"abc\"&1").is_err());
+        assert!(count("1|\"abc\"|1").is_err());
     }
 
     #[test]
