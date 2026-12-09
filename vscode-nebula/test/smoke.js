@@ -122,18 +122,19 @@ function staticChecks() {
     (manifest.activationEvents || []).includes('onDebugDynamicConfigurations:nebula'));
 
   const keybindings = manifest.contributes.keybindings || [];
-  const f5 = keybindings.find((item) => item.command === 'nebula.debugCurrentDic' && item.key === 'f5');
-  check('F5 只在 .n 文件里接管调试启动',
-    !!f5 && /editorLangId == 'nebula'/.test(f5.when || '') && /!inDebugMode/.test(f5.when || ''),
-    JSON.stringify(f5));
-  const runKey = keybindings.find((item) => item.command === 'nebula.runCurrentDic');
-  check('Ctrl+F5 绑定不调试运行',
-    !!runKey && /editorLangId == 'nebula'/.test(runKey.when || '') && /!inDebugMode/.test(runKey.when || ''),
-    JSON.stringify(runKey));
-  check('命令面板声明运行命令',
-    (manifest.contributes.commands || []).some((item) => item.command === 'nebula.runCurrentDic'));
-  check('初始 launch 模板含不调试运行',
-    !!debuggerType && (debuggerType.initialConfigurations || []).some((item) => item.noDebug === true));
+  check('不占用 F5 / Ctrl+F5 快捷键',
+    !keybindings.some((item) => item.command === 'nebula.debugCurrentDic'),
+    JSON.stringify(keybindings));
+  const titleMenus = (manifest.contributes.menus || {})['editor/title'] || [];
+  const titleDebug = titleMenus.find((item) => item.command === 'nebula.debugCurrentDic');
+  check('标题栏调试按钮排在 Run 左侧（navigation@-2）',
+    !!titleDebug && titleDebug.group === 'navigation@-2' && /editorLangId == 'nebula'/.test(titleDebug.when || ''),
+    JSON.stringify(titleDebug));
+  check('命令面板声明调试命令',
+    (manifest.contributes.commands || []).some((item) => item.command === 'nebula.debugCurrentDic'));
+  check('初始 launch 模板只有调试配置',
+    !!debuggerType && (debuggerType.initialConfigurations || []).length
+    && (debuggerType.initialConfigurations || []).every((item) => item.noDebug !== true));
   check('scopeName 与清单一致',
     manifest.contributes.grammars.every((g) => {
       const grammar = JSON.parse(fs.readFileSync(path.join(ROOT, g.path.replace(/^\.\//, '')), 'utf8'));

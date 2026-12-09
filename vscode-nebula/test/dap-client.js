@@ -45,8 +45,8 @@ class DapClient {
       }, timeoutMs || 15000);
       if (timer.unref) timer.unref();
       this.pending.set(seq, { resolve, reject, timer, command });
-      // 这个适配器用 id（而非 seq）回填 response.request_seq，两个都要带。
-      this._write({ seq, id: seq, type: 'request', command, arguments: args || {} });
+      // 与 VS Code 一致：请求只带 seq，适配器用 request_seq 回填。面板桥额外带 id 也应兼容。
+      this._write({ seq, type: 'request', command, arguments: args || {} });
     });
   }
 

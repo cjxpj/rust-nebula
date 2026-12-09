@@ -1,7 +1,7 @@
 //! HTTP/WebSocket 请求响应类型与路由表。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 #[derive(Debug, Clone)]
 pub struct HttpRequest {
@@ -69,8 +69,9 @@ pub struct WsRouteMatch {
 
 #[derive(Default)]
 pub struct RouteRegistry {
-    routes: Mutex<Vec<(String, String, HttpHandler)>>,
-    ws_routes: Mutex<Vec<(String, WsHandler, Vec<String>, bool)>>,
+    // 读多写少：查找只持读锁，注册 / 注销 / 列表才拿写锁，避免并发请求互相排队。
+    routes: RwLock<Vec<(String, String, HttpHandler)>>,
+    ws_routes: RwLock<Vec<(String, WsHandler, Vec<String>, bool)>>,
 }
 
 impl RouteRegistry {
@@ -82,7 +83,7 @@ impl RouteRegistry {
             handler(req)
         });
         self.routes
-            .lock()
+            .write()
             .unwrap()
             .push((method.to_uppercase(), path.to_string(), handler));
     }
@@ -123,7 +124,7 @@ impl RouteRegistry {
             handler(conn, req)
         });
         self.ws_routes
-            .lock()
+            .write()
             .unwrap()
             .push((path.to_string(), handler, protocols, allow_deflate));
     }
@@ -132,7 +133,7 @@ impl RouteRegistry {
     pub fn unregister(&self, method: &str, path: &str) {
         let method = method.to_uppercase();
         self.routes
-            .lock()
+            .write()
             .unwrap()
             .retain(|(m, p, _)| !(*m == method && p == path));
     }
@@ -140,7 +141,7 @@ impl RouteRegistry {
     /// 注销一个 WebSocket 路由（精确匹配路径）。
     pub fn unregister_ws(&self, path: &str) {
         self.ws_routes
-            .lock()
+            .write()
             .unwrap()
             .retain(|(p, _, _, _)| p != path);
     }
@@ -152,7 +153,7 @@ impl RouteRegistry {
 
     /// 查找 WebSocket 路由，附带路径参数与声明的子协议。
     pub fn find_ws_route(&self, path: &str) -> Option<WsRouteMatch> {
-        let routes = self.ws_routes.lock().unwrap();
+        let routes = self.ws_routes.read().unwrap();
         let make = |(_, h, p, d): &(String, WsHandler, Vec<String>, bool), params| WsRouteMatch {
             handler: h.clone(),
             params,
@@ -195,12 +196,12 @@ impl RouteRegistry {
         method: &str,
         path: &str,
     ) -> Option<(HttpHandler, HashMap<String, String>)> {
-        let routes = self.routes.lock().unwrap();
-        let method = method.to_ascii_uppercase();
-        if let Some(hit) = find_in(&routes, &method, path) {
+        let routes = self.routes.read().unwrap();
+        if let Some(hit) = find_in(&routes, method, path) {
             return Some(hit);
         }
-        if method == "HEAD" {
+        // 方法比较本身就是忽略大小写，HEAD 回退不必先分配一份大写副本。
+        if method.eq_ignore_ascii_case("HEAD") {
             return find_in(&routes, "GET", path);
         }
         None
@@ -209,7 +210,7 @@ impl RouteRegistry {
     /// 当前路径允许的请求方法（用于 405 的 Allow 与自动 OPTIONS）。
     /// 返回空表示没有路由匹配该路径；返回 `*` 表示存在方法通配路由。
     pub fn allowed_methods(&self, path: &str) -> Vec<String> {
-        let routes = self.routes.lock().unwrap();
+        let routes = self.routes.read().unwrap();
         let mut out: Vec<String> = Vec::new();
         for (m, p, _) in routes.iter() {
             if match_pattern(p, path).is_none() {
@@ -236,7 +237,7 @@ impl RouteRegistry {
 
     pub fn list(&self) -> Vec<(String, String)> {
         self.routes
-            .lock()
+            .read()
             .unwrap()
             .iter()
             .map(|(m, p, _)| (m.clone(), p.clone()))

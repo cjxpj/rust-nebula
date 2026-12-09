@@ -36,10 +36,17 @@ fn fast_config() -> DicCacheConfig {
     }
 }
 
+/// 开关内存编译缓存（默认关闭）；空串回退到默认值。
+fn set_memory_cache(on: bool) {
+    let v = if on { "开启" } else { "" };
+    nebula::value::set_system_var("DIC_CACHE_MEM", nebula::value::Value::Str(v.to_string()));
+}
+
 #[test]
 fn dic_cache_roundtrip_and_switch() {
     let _serial = SERIAL.lock().unwrap();
     init();
+    set_memory_cache(true);
 
     let dir = temp_dir("roundtrip");
     let prev_cwd = std::env::current_dir().unwrap();
@@ -58,7 +65,7 @@ fn dic_cache_roundtrip_and_switch() {
     let d0 = NebulaDic::from_file(&dic_path).unwrap();
     assert_eq!(dic_run(&d0, "main"), "缓存测试");
     assert!(imports::list_dic_cache().is_empty(), "关闭磁盘缓存时不应写盘");
-    assert_eq!(compile_cache::stats().entries(), 1, "内存缓存始终启用");
+    assert_eq!(compile_cache::stats().entries(), 1, "开启内存缓存后应驻留编译产物");
 
     // 磁盘关闭时再次加载也应命中内存层：不重新编译、不落盘。
     let d0b = NebulaDic::from_file(&dic_path).unwrap();
@@ -105,6 +112,7 @@ fn dic_cache_roundtrip_and_switch() {
 
     set_disk_cache(None);
     compile_cache::set_config(DicCacheConfig::default());
+    set_memory_cache(false);
     let _ = std::env::set_current_dir(prev_cwd);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -113,6 +121,7 @@ fn dic_cache_roundtrip_and_switch() {
 fn import_error_build_is_not_cached() {
     let _serial = SERIAL.lock().unwrap();
     init();
+    set_memory_cache(true);
 
     let dir = temp_dir("import_err");
     let prev_cwd = std::env::current_dir().unwrap();
@@ -157,6 +166,7 @@ fn import_error_build_is_not_cached() {
     set_disk_cache(None);
     compile_cache::clear();
     compile_cache::set_config(DicCacheConfig::default());
+    set_memory_cache(false);
     let _ = std::env::set_current_dir(prev_cwd);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -165,6 +175,7 @@ fn import_error_build_is_not_cached() {
 fn memory_cache_promotes_then_persists() {
     let _serial = SERIAL.lock().unwrap();
     init();
+    set_memory_cache(true);
 
     let dir = temp_dir("tier");
     let prev_cwd = std::env::current_dir().unwrap();
@@ -218,7 +229,42 @@ fn memory_cache_promotes_then_persists() {
     set_disk_cache(None);
     compile_cache::clear();
     compile_cache::set_config(DicCacheConfig::default());
+    set_memory_cache(false);
     imports::clear_dic_cache(&imports::dic_cache_dir());
+    let _ = std::env::set_current_dir(prev_cwd);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn memory_cache_off_by_default() {
+    let _serial = SERIAL.lock().unwrap();
+    init();
+    set_memory_cache(false);
+
+    let dir = temp_dir("off");
+    let prev_cwd = std::env::current_dir().unwrap();
+    std::env::set_current_dir(&dir).unwrap();
+    fs::create_dir_all(dir.join("private")).unwrap();
+
+    let dicp = dir.join("off.n");
+    fs::write(&dicp, "\n[f]main\n默认关闭\n").unwrap();
+    let dic_path = dicp.to_string_lossy().to_string();
+
+    compile_cache::clear();
+    compile_cache::set_config(fast_config());
+    set_disk_cache(Some(false));
+
+    for _ in 0..3 {
+        let d = NebulaDic::from_file(&dic_path).unwrap();
+        assert_eq!(dic_run(&d, "main"), "默认关闭");
+    }
+    let s = compile_cache::stats();
+    assert_eq!(s.entries(), 0, "默认关闭时不应驻留编译产物");
+    assert_eq!(s.memory_hits, 0);
+
+    set_disk_cache(None);
+    compile_cache::clear();
+    compile_cache::set_config(DicCacheConfig::default());
     let _ = std::env::set_current_dir(prev_cwd);
     let _ = fs::remove_dir_all(&dir);
 }

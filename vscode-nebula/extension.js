@@ -1182,7 +1182,6 @@ function registerCommands(context) {
       await runCheck(document);
     },
     'nebula.debugCurrentDic': () => startNebulaSession(false),
-    'nebula.runCurrentDic': () => startNebulaSession(true),
     'nebula.showServerOutput': () => output.show(true),
     'nebula.ignoreCode': async (code) => {
       const list = cfg().get('diagnostics.ignoredCodes', []).slice();
@@ -1209,11 +1208,9 @@ function registerCommands(context) {
 // ---------------------------------------------------------------------------
 // DAP 断点调试：把 nebula-cli dap --stdio 交给 VS Code，协议由适配器自己处理。
 //
-// F5 的默认绑定是全局的 workbench.action.debug.start，会去跑 launch.json 里选中的
-// 第一个配置（本仓库是 CodeLLDB 的启动器配置），跟 .n 文件毫无关系。所以在
-// package.json 里给 .n 覆盖了 F5 / Ctrl+F5（when 带 !inDebugMode，调试中的 F5 仍是
-// 继续执行）。这里的命令与 resolve* 走同一套配置生成，保证键位、命令面板、
-// launch.json 三条入口行为一致。
+// 不覆盖 F5 / Ctrl+F5：快捷键保持 VS Code 默认（launch.json 里的启动器配置也能正常用），
+// 调试当前词库改为标题栏按钮。命令与 resolve* 走同一套配置生成，保证按钮、
+// 命令面板、launch.json 三条入口行为一致。
 // ---------------------------------------------------------------------------
 
 /** 当前编辑器里可交给 DAP 的词库文档：必须是已落盘的 .n。 */
@@ -1236,7 +1233,7 @@ function debugTargetProblem() {
     return 'DAP 调试只支持 .n 词库；.wn 网页词库请用面板「调试运行」';
   }
   if (document.languageId !== 'nebula') {
-    return '当前文件不是 Nebula 词库（.n），无法用 F5 运行';
+    return '当前文件不是 Nebula 词库（.n），无法运行';
   }
   return '请先把词库保存为 .n 文件（未保存的缓冲区没有磁盘路径）';
 }
@@ -1320,7 +1317,7 @@ async function prepareDebugDocument() {
   return document;
 }
 
-/** F5 / Ctrl+F5 / 命令面板共用的启动入口。 */
+/** 调试按钮与命令面板共用的启动入口。 */
 async function startNebulaSession(noDebug) {
   const document = await prepareDebugDocument();
   if (!document) {

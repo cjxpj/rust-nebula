@@ -193,7 +193,13 @@ fn handle(shared: &Arc<Shared>, message: Value) -> Outcome {
         // 客户端对我们事件的响应（没有 command）：忽略。
         return Outcome::default();
     };
-    let id = message.get("id").cloned().filter(|id| !id.is_null());
+    // DAP 规范里请求只有 `seq`，响应用 `request_seq` 回填它；面板 WS 桥额外带了 `id`。
+    // 两者都接受，否则 VS Code 发来的请求会被当成通知丢弃，调试会话一直等到超时。
+    let id = message
+        .get("id")
+        .filter(|id| !id.is_null())
+        .or_else(|| message.get("seq").filter(|seq| !seq.is_null()))
+        .cloned();
     let params = message.get("arguments").cloned().unwrap_or(Value::Null);
     let Some(id) = id else {
         // 通知：只关心 disconnect。
@@ -1618,6 +1624,22 @@ mod tests {
         let decoded = read_message(&mut reader).expect("读帧").expect("有帧");
         assert_eq!(decoded, message);
         assert!(read_message(&mut reader).expect("读到结尾").is_none());
+    }
+
+    #[test]
+    fn request_without_id_uses_seq() {
+        let shared = Arc::new(Shared::new());
+        let outcome = handle(
+            &shared,
+            json!({"seq": 42, "type": "request", "command": "initialize", "arguments": {}}),
+        );
+        let response = outcome
+            .messages
+            .iter()
+            .find(|message| message.get("type") == Some(&json!("response")))
+            .expect("应该有 initialize 响应");
+        assert_eq!(response["request_seq"], json!(42));
+        assert_eq!(response["command"], json!("initialize"));
     }
 
     #[test]

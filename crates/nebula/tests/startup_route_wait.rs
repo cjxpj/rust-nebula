@@ -136,3 +136,35 @@ fn request_waits_for_startup_route_before_dispatch() {
 
     teardown(base);
 }
+
+/// 启动等待上限按「进入启动窗口的时刻」全局收口，不会随每次请求重新计时：
+/// 常驻 / 阻塞的启动广播处理器让 pending 长期为真时，未注册路径不应每次等满窗口。
+#[test]
+fn startup_wait_deadline_is_global_and_fixed() {
+    let _g = serial();
+    nebula::value::set_system_var(
+        "STARTUP_ROUTE_WAIT_MS",
+        nebula::value::Value::Str("50".to_string()),
+    );
+    nebula::broadcast::clear();
+    nebula::broadcast::begin_startup_phase();
+    let deadline = nebula::broadcast::startup_wait_deadline().expect("启动窗口内应存在截止时间");
+
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(Instant::now() > deadline, "截止时间应已过期");
+    assert_eq!(
+        nebula::broadcast::startup_wait_deadline(),
+        Some(deadline),
+        "再次读取不能把截止时间往后推"
+    );
+
+    nebula::broadcast::clear();
+    assert!(
+        nebula::broadcast::startup_wait_deadline().is_none(),
+        "离开启动窗口后不应再等待"
+    );
+    nebula::value::set_system_var(
+        "STARTUP_ROUTE_WAIT_MS",
+        nebula::value::Value::Str(String::new()),
+    );
+}

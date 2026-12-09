@@ -113,6 +113,51 @@ pub fn dic_hash_bytes(b: &[u8]) -> String {
     s
 }
 
+/// 词库文件内容指纹的记忆：文件未改动时避免重复读盘与哈希。
+struct FileHashMemo {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    hash: String,
+    lines: usize,
+}
+
+static FILE_HASH_MEMO: LazyLock<Mutex<HashMap<String, FileHashMemo>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// 记忆条目上限：超出直接清空，避免长期进程里条目无限增长。
+const FILE_HASH_MEMO_MAX: usize = 8192;
+
+/// 取文件内容哈希与原始行数；大小与修改时间都没变时命中记忆，不重复读全文。
+pub(crate) fn memoized_file_hash(path: &str) -> Option<(String, usize)> {
+    let full = import_target_abs(path);
+    let meta = fs::metadata(&full).ok()?;
+    let key = full.to_string_lossy().into_owned();
+    let len = meta.len();
+    let modified = meta.modified().ok();
+    {
+        let g = FILE_HASH_MEMO.lock().unwrap();
+        if let Some(e) = g.get(&key) {
+            if e.len == len && e.modified == modified {
+                return Some((e.hash.clone(), e.lines));
+            }
+        }
+    }
+    let bytes = fs::read(&full).ok()?;
+    let hash = dic_hash_bytes(&bytes);
+    let lines = crate::util::split_lines(&bytes).len();
+    let entry = FileHashMemo {
+        len,
+        modified,
+        hash: hash.clone(),
+        lines,
+    };
+    let mut g = FILE_HASH_MEMO.lock().unwrap();
+    if g.len() >= FILE_HASH_MEMO_MAX {
+        g.clear();
+    }
+    g.insert(key, entry);
+    Some((hash, lines))
+}
+
 /// 字符串 sha256 十六进制摘要。
 pub fn dic_hash(s: &str) -> String {
     dic_hash_bytes(s.as_bytes())
@@ -692,15 +737,41 @@ pub fn package_main_dir(path: &str) -> Option<String> {
     Some(dir)
 }
 
+/// 词库包指纹的目录签名记忆：成员文件名 / 大小 / 修改时间都不变时复用上次结果。
+static PACKAGE_HASH_MEMO: LazyLock<
+    Mutex<HashMap<String, (Vec<(String, u64, Option<std::time::SystemTime>)>, String)>>,
+> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
 /// 词库包的内容指纹：main.n 与同目录其余顶层 .n 的哈希拼接，供编译缓存判定过期。
 pub fn package_hash(path: &str) -> Option<String> {
     let dir = package_main_dir(path)?;
+    let files = package_entry_files(&dir);
+    // 先取成员签名：文件都没动时直接复用整包指纹，避免逐文件读盘哈希。
+    let mut sig = Vec::with_capacity(files.len());
+    for f in &files {
+        let meta = fs::metadata(import_target_abs(f)).ok()?;
+        sig.push((f.clone(), meta.len(), meta.modified().ok()));
+    }
+    {
+        let g = PACKAGE_HASH_MEMO.lock().unwrap();
+        if let Some((s, h)) = g.get(&dir) {
+            if *s == sig {
+                return Some(h.clone());
+            }
+        }
+    }
     let mut acc = String::new();
-    for f in package_entry_files(&dir) {
-        acc.push_str(&dic_hash_bytes(&read_app_bytes(&f)?));
+    for f in &files {
+        acc.push_str(&memoized_file_hash(f)?.0);
         acc.push('|');
     }
-    Some(dic_hash(&acc))
+    let hash = dic_hash(&acc);
+    let mut g = PACKAGE_HASH_MEMO.lock().unwrap();
+    if g.len() >= FILE_HASH_MEMO_MAX {
+        g.clear();
+    }
+    g.insert(dir, (sig, hash.clone()));
+    Some(hash)
 }
 
 /// 把 main.n 所在目录按词库包整体编译（Go 包语义）。

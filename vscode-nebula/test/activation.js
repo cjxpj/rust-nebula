@@ -257,9 +257,9 @@ async function run(report) {
     extension.activate(context);
     report('activate 未抛异常', true);
     report('注册全部 10 类 provider', state.providers.length >= 10, `实际 ${state.providers.length}`);
-    report('注册 7 个公开命令',
+    report('注册 6 个公开命令',
       ['nebula.restartServer', 'nebula.formatDocument', 'nebula.lintDocument', 'nebula.checkDocument',
-        'nebula.debugCurrentDic', 'nebula.runCurrentDic', 'nebula.showServerOutput']
+        'nebula.debugCurrentDic', 'nebula.showServerOutput']
         .every((name) => typeof state.commands[name] === 'function'));
     report('注册内部忽略码命令', typeof state.commands['nebula.ignoreCode'] === 'function');
     report('注册 DAP 适配器与配置提供器',
@@ -276,18 +276,18 @@ async function run(report) {
     report('untitled 文档不会启动 DAP 会话', state.debugStarts === 0,
       `实际启动 ${state.debugStarts} 次`);
 
-    // F5 场景：没有 launch.json 时 VS Code 传空壳配置，插件用当前 .n 补齐。
+    // 没有 launch.json 时 VS Code 传空壳配置，插件用当前 .n 补齐。
     const dicDoc = fileDocument(path.join(REPO, 'dev', 'host-runtime', 'pkg', '主词库', 'main.n'));
     vscodeMock.window.activeTextEditor = { document: dicDoc };
     const resolved = await state.debugConfigProvider.resolveDebugConfiguration(undefined, {});
-    report('F5 空壳配置补齐 program', !!resolved && resolved.program === dicDoc.uri.fsPath,
+    report('空壳配置补齐 program', !!resolved && resolved.program === dicDoc.uri.fsPath,
       JSON.stringify(resolved));
-    report('F5 默认停在首行（完整调试）', !!resolved && resolved.stopOnEntry === true);
-    report('F5 空壳配置带触发词与 cwd',
+    report('调试默认停在首行（完整调试）', !!resolved && resolved.stopOnEntry === true);
+    report('空壳配置带触发词与 cwd',
       !!resolved && resolved.trigger === 'main' && resolved.cwd === REPO);
 
     const runResolved = await state.debugConfigProvider.resolveDebugConfiguration(undefined, { noDebug: true });
-    report('Ctrl+F5 空壳配置保留 noDebug', !!runResolved && runResolved.noDebug === true);
+    report('空壳配置保留 noDebug', !!runResolved && runResolved.noDebug === true);
 
     dicDoc.isDirty = true;
     await state.commands['nebula.debugCurrentDic']();
@@ -295,10 +295,6 @@ async function run(report) {
     report('调试命令启动 DAP 会话',
       !!state.lastDebugConfig && state.lastDebugConfig.program === dicDoc.uri.fsPath
       && !state.lastDebugConfig.noDebug);
-
-    await state.commands['nebula.runCurrentDic']();
-    report('运行命令走 noDebug', !!state.lastDebugConfig && state.lastDebugConfig.noDebug === true);
-    report('运行会话不在首行暂停', !!state.lastDebugConfig && state.lastDebugConfig.stopOnEntry === false);
     vscodeMock.window.activeTextEditor = undefined;
 
     const wnConfig = { type: 'nebula', request: 'launch', name: '网页词库', program: '/tmp/a.wn' };

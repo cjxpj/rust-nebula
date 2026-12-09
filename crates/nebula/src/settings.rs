@@ -127,6 +127,12 @@ pub fn apply_runtime_side_effects(name: &str) {
         "DISABLE_SANDBOX" | "ALLOW_PATHS" | "ALLOW_NET" => {
             crate::sandbox::apply_global_from_runtime();
         }
+        "DIC_CACHE_MEM" => {
+            // 关闭时立即释放已驻留的编译产物，不再占用内存；重新开启后从空开始积累。
+            if !dic_cache_mem_enabled() {
+                crate::compile_cache::clear();
+            }
+        }
         _ => {}
     }
 }
@@ -212,6 +218,14 @@ pub const HTTP_HEADER_TIMEOUT_MS: u64 = 10_000;
 pub const HTTP_KEEPALIVE_MAX_REQUESTS: usize = 64;
 /// 长连接上两次请求之间的空闲超时毫秒；超时后关闭连接。
 pub const HTTP_KEEPALIVE_IDLE_MS: u64 = 15_000;
+
+/// 启动期为「等待路由注册」阻塞请求的窗口上限（毫秒）。
+pub const STARTUP_ROUTE_WAIT_MS: u64 = 10_000;
+
+/// 动态响应是否按 Accept-Encoding 协商 gzip（静态资源走预压缩文件，不受此开关影响）。
+pub const HTTP_GZIP: bool = true;
+/// 动态响应启用 gzip 的最小正文长度：太短的正文压缩收益不抵头部开销。
+pub const HTTP_GZIP_MIN_BYTES: usize = 1024;
 /// 允许跨域访问的来源白名单；空列表表示沿用 `Access-Control-Allow-Origin: *`。
 /// 非空时只回显命中的来源，并追加 `Vary: Origin`。
 pub const CORS_ALLOW_ORIGINS: &[&str] = &[];
@@ -271,6 +285,12 @@ pub const JSON_SCHEMA_MAX_ISSUES: usize = 0;
 // 词库编译缓存
 // ---------------------------------------------------------------------------
 
+/// 是否启用词库编译内存缓存；默认关闭，启动词库用系统变量 `DIC_CACHE_MEM` 显式开启。
+pub const DIC_CACHE_MEM: bool = false;
+/// 内存编译缓存开关：系统变量 `DIC_CACHE_MEM` 优先，未设置时用默认值（关闭）。
+pub fn dic_cache_mem_enabled() -> bool {
+    bool_of("DIC_CACHE_MEM", DIC_CACHE_MEM)
+}
 /// 临时内存编译缓存条目的空闲存活秒数；超时未使用即淘汰。
 pub const DIC_CACHE_MEM_TTL_SECS: u64 = 300;
 /// 临时内存编译缓存条目上限。

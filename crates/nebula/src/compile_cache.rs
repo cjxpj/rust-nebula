@@ -1,4 +1,7 @@
 //! 词库编译缓存的内存分层。
+//!
+//! 内存层默认关闭，由启动词库通过系统变量 `DIC_CACHE_MEM` 开启；关闭时
+//! 命中/写入都不驻留产物，显式开启磁盘缓存的话编译结果直接落盘。
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -292,8 +295,16 @@ fn deps_unchanged(sigs: &[(String, DepSig)]) -> bool {
     sigs.iter().all(|(p, sig)| dep_sig(p) == *sig)
 }
 
+/// 内存层是否启用：系统变量 `DIC_CACHE_MEM`，默认关闭。
+pub fn memory_enabled() -> bool {
+    crate::settings::dic_cache_mem_enabled()
+}
+
 /// 查询编译产物：临时层过期或依赖变化时会直接淘汰后按未命中处理。
 pub fn lookup(path: &str, main_hash: &str) -> Option<Arc<BuildValue>> {
+    if !memory_enabled() {
+        return None;
+    }
     let cfg = get_config();
     let key = cache_key(path, main_hash);
     let now = Ticks::now();
@@ -378,6 +389,19 @@ pub fn insert(
     data: Arc<BuildValue>,
     persisted: bool,
 ) {
+    if !memory_enabled() {
+        // 内存层关闭时不驻留产物；磁盘缓存显式开启时直接落盘，
+        // 否则磁盘层永远等不到常驻层热度，写路径会完全失效。
+        if !persisted && crate::runner::disk_cache_enabled() {
+            enqueue_persist(PersistJob {
+                cache_dir: cache_dir.to_string(),
+                path: path.to_string(),
+                data: data.clone(),
+                deps: data.deps.clone(),
+            });
+        }
+        return;
+    }
     let cfg = get_config();
     let now = Ticks::now();
     let size = estimate_size(&data);

@@ -989,6 +989,9 @@ impl HttpServer {
                     break;
                 }
                 if let Ok(s) = stream {
+                    // 小响应（头 + 正文）分两次写出时，Nagle + 延迟 ACK 会稳定
+                    // 多出 40ms（Linux）/ 200ms（Windows）级别延迟，统一关闭合包等待。
+                    let _ = s.set_nodelay(true);
                     let ip = s.peer_addr().ok().map(|a| canonical_ip(a.ip()));
                     // 信任代理时真实客户端 IP 要等读到请求头才知道：accept 阶段先只占
                     // 全局名额，每 IP 名额由 handle_conn 解析头后补占。
@@ -1045,6 +1048,8 @@ impl HttpServer {
                     break;
                 }
                 let Ok(s) = stream else { continue };
+                // 与明文端口一致：TLS / h2 握手与响应都按小包发送，关闭 Nagle。
+                let _ = s.set_nodelay(true);
                 let remote_addr = s.peer_addr().ok();
                 let ip = remote_addr.as_ref().map(|a| canonical_ip(a.ip()));
                 let per_ip = if proxy_trust_enabled(&me) {
@@ -3179,9 +3184,6 @@ fn handle_tls_conn(
     }
 }
 
-/// 启动期等待路由注册的上限：`广播 $服务器启动` 的处理器要先把词库编译完才注册路由，
-/// 大库首次编译 + 多个库并行可能要数秒；超过上限就按当前真实结果分发。
-const STARTUP_ROUTE_WAIT: Duration = Duration::from_millis(10_000);
 /// 启动期轮询间隔。
 const STARTUP_ROUTE_POLL: Duration = Duration::from_millis(20);
 
@@ -3190,16 +3192,21 @@ fn is_ops_path(path: &str) -> bool {
     matches!(path, "/healthz" | "/readyz" | "/metrics")
 }
 
-/// 启动期路由等待：启动未结束时轮询，直到目标路由出现（正常分发）、
-/// 启动全部结束（确实没注册，按 404 处理）或超时为止。
+/// 启动期路由等待：启动窗口内轮询，直到目标路由出现（正常分发）、
+/// 启动全部结束（确实没注册，按 404 处理）或整个启动窗口到期为止。
 ///
 /// 服务器在启动词库 `main` 里就监听，而路由要等各库 `[广播函数]服务器启动`
 /// 编译完词库才注册；词库编译慢时先打开的 WebUI 会全部拿到 404，这里把这几秒等掉。
+///
+/// 等待上限必须按**全局**启动时刻计算：启动广播允许常驻处理器，它们不返回时
+/// `startup_pending()` 会一直为真，逐个请求重新计时会让未注册路径每次卡满 10 秒。
 fn wait_startup_route(ready: impl Fn() -> bool) {
-    if ready() || !crate::broadcast::startup_pending() {
+    if ready() {
         return;
     }
-    let deadline = Instant::now() + STARTUP_ROUTE_WAIT;
+    let Some(deadline) = crate::broadcast::startup_wait_deadline() else {
+        return;
+    };
     while Instant::now() < deadline && crate::broadcast::startup_pending() {
         thread::sleep(STARTUP_ROUTE_POLL);
         if ready() {
@@ -3247,7 +3254,6 @@ fn dispatch_inner(
     if !is_ops_path(&req.path) {
         wait_startup_route(|| server.routes.find_with_params(&req.method, &req.path).is_some());
     }
-    let allowed = server.routes.allowed_methods(&req.path);
     let mut extra: HashMap<String, String> = HashMap::new();
 
     let resp = match server.routes.find_with_params(&req.method, &req.path) {
@@ -3255,58 +3261,62 @@ fn dispatch_inner(
             req.params = params;
             h(&req)
         }
-        None if req.method.eq_ignore_ascii_case("OPTIONS")
-            && !allowed.is_empty()
-            && allowed[0] != "*" =>
-        {
-            extra.insert("Allow".to_string(), allowed.join(", "));
-            HttpResponse {
-                status: 204,
-                content_type: "text/plain; charset=utf-8".to_string(),
-                body: Vec::new(),
+        None => {
+            // 未命中时才扫描整张表生成 Allow：命中路径每请求只拿一次路由读锁。
+            let allowed = server.routes.allowed_methods(&req.path);
+            if req.method.eq_ignore_ascii_case("OPTIONS")
+                && !allowed.is_empty()
+                && allowed[0] != "*"
+            {
+                extra.insert("Allow".to_string(), allowed.join(", "));
+                HttpResponse {
+                    status: 204,
+                    content_type: "text/plain; charset=utf-8".to_string(),
+                    body: Vec::new(),
+                }
+            } else if !allowed.is_empty()
+                && allowed[0] != "*"
+                && !allowed.iter().any(|m| m.eq_ignore_ascii_case(&req.method))
+            {
+                extra.insert("Allow".to_string(), allowed.join(", "));
+                let mut r = HttpResponse::text("method not allowed");
+                r.status = 405;
+                r
+            } else {
+                health_endpoint(&req, server)
+                    .or_else(|| {
+                        server
+                            .route_handler()
+                            .map(|h| crate::webdic::serve_with_route_func(&h, &req.path, &req))
+                            // 路由函数没有输出、也没有显式设置状态时视为未命中；
+                            // 已开始流式输出时正文可以为空，同样算命中。
+                            .filter(|r| {
+                                !(r.body.is_empty()
+                                    && r.status == 200
+                                    && peek_response_status() == 0
+                                    && !stream_started())
+                            })
+                    })
+                    .or_else(|| {
+                        let routed = crate::webdic::serve_with_router(
+                            server.router_dic().as_deref(),
+                            server.router_compiled().as_deref(),
+                            &req.path,
+                            &req,
+                        );
+                        // 路由词库没有输出、也没有显式设置状态时视为未命中：
+                        // 回落到静态资源 / 404，避免把“不存在”伪装成 200 空体。
+                        routed.filter(|r| {
+                            !(r.body.is_empty()
+                                && r.status == 200
+                                && peek_response_status() == 0
+                                && !stream_started())
+                        })
+                    })
+                    .or_else(|| static_fallback(&req.path))
+                    .unwrap_or_else(HttpResponse::not_found)
             }
         }
-        None if !allowed.is_empty()
-            && allowed[0] != "*"
-            && !allowed.iter().any(|m| m.eq_ignore_ascii_case(&req.method)) =>
-        {
-            extra.insert("Allow".to_string(), allowed.join(", "));
-            let mut r = HttpResponse::text("method not allowed");
-            r.status = 405;
-            r
-        }
-        None => health_endpoint(&req, server)
-            .or_else(|| {
-                server
-                    .route_handler()
-                    .map(|h| crate::webdic::serve_with_route_func(&h, &req.path, &req))
-                    // 路由函数没有输出、也没有显式设置状态时视为未命中；
-                    // 已开始流式输出时正文可以为空，同样算命中。
-                    .filter(|r| {
-                        !(r.body.is_empty()
-                            && r.status == 200
-                            && peek_response_status() == 0
-                            && !stream_started())
-                    })
-            })
-            .or_else(|| {
-                let routed = crate::webdic::serve_with_router(
-                    server.router_dic().as_deref(),
-                    server.router_compiled().as_deref(),
-                    &req.path,
-                    &req,
-                );
-                // 路由词库没有输出、也没有显式设置状态时视为未命中：
-                // 回落到静态资源 / 404，避免把“不存在”伪装成 200 空体。
-                routed.filter(|r| {
-                    !(r.body.is_empty()
-                        && r.status == 200
-                        && peek_response_status() == 0
-                        && !stream_started())
-                })
-            })
-            .or_else(|| static_fallback(&req.path))
-            .unwrap_or_else(HttpResponse::not_found),
     };
 
     let mut resp = resp;
@@ -3832,10 +3842,6 @@ fn write_response<S: Write>(
         .as_ref()
         .map(|f| f.status)
         .unwrap_or(resp.status);
-    let content_length = static_body
-        .as_ref()
-        .map(|f| f.len)
-        .unwrap_or(resp.body.len() as u64);
     // content_type 可能来自网页词库的 输出头部 / 宿主直接构造的响应，
     // 不能假设它已经过 set_response_header 的过滤；这里统一兜底。
     let content_type =
@@ -3844,6 +3850,22 @@ fn write_response<S: Write>(
         } else {
             resp.content_type.as_str()
         };
+    // HEAD 与 GET 共用路由与响应，按 HTTP 语义只发头、不发正文；
+    // Content-Length 仍按 GET 的正文长度计算。
+    let head_only = request_info()
+        .map(|i| i.method.eq_ignore_ascii_case("HEAD"))
+        .unwrap_or(false);
+    // 动态正文按 Accept-Encoding 协商 gzip：静态文件已有预压缩表示，不在这里处理。
+    let (vary_encoding, gzip_body) = if static_body.is_none() {
+        dynamic_gzip(content_type, &resp.body, extra)
+    } else {
+        (false, None)
+    };
+    let body: &[u8] = gzip_body.as_deref().unwrap_or(&resp.body);
+    let content_length = static_body
+        .as_ref()
+        .map(|f| f.len)
+        .unwrap_or(body.len() as u64);
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {}\r\nX-Content-Type-Options: nosniff\r\n",
         status,
@@ -3852,6 +3874,12 @@ fn write_response<S: Write>(
         content_length,
         if keep_alive { "keep-alive" } else { "close" }
     );
+    if gzip_body.is_some() {
+        head.push_str("Content-Encoding: gzip\r\n");
+    }
+    if vary_encoding {
+        head.push_str("Vary: Accept-Encoding\r\n");
+    }
     if keep_alive {
         head.push_str(&format!(
             "Keep-Alive: timeout={}\r\n",
@@ -3896,19 +3924,113 @@ fn write_response<S: Write>(
         head.push_str("\r\n");
     }
     head.push_str("\r\n");
+    if static_body.is_some() {
+        // 静态正文来自文件，无法与头部合并到一次写出；NODELAY 已保证不再等 ACK。
+        stream.write_all(head.as_bytes())?;
+        if !head_only {
+            if let Some(sf) = static_body {
+                write_static_body(stream, sf)?;
+            }
+        }
+        return Ok(());
+    }
+    if head_only {
+        stream.write_all(head.as_bytes())?;
+        return Ok(());
+    }
+    // 小响应把头部与正文合并成一次写出，避免两个小包各占一个 TCP 段。
+    if head.len() + body.len() <= 64 * 1024 {
+        let mut buf = head.into_bytes();
+        buf.extend_from_slice(body);
+        return stream.write_all(&buf);
+    }
     stream.write_all(head.as_bytes())?;
-    // HEAD 与 GET 共用路由与响应，按 HTTP 语义只发头、不发正文；
-    // Content-Length 仍按 GET 的正文长度计算。
-    let head_only = request_info()
-        .map(|i| i.method.eq_ignore_ascii_case("HEAD"))
-        .unwrap_or(false);
-    if !head_only {
-        match static_body {
-            Some(sf) => write_static_body(stream, sf)?,
-            None => stream.write_all(&resp.body)?,
+    stream.write_all(body)
+}
+
+/// 动态响应 gzip：返回「是否随 Accept-Encoding 变化」与压缩结果。
+///
+/// 只压缩文本类且超过阈值的正文；业务显式设置 Content-Encoding 或客户端不接受时跳过。
+fn dynamic_gzip(
+    content_type: &str,
+    body: &[u8],
+    extra: &HashMap<String, String>,
+) -> (bool, Option<Vec<u8>>) {
+    if body.is_empty()
+        || extra
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("content-encoding"))
+        || !compressible_type(content_type)
+    {
+        return (false, None);
+    }
+    let min = crate::settings::usize_of("HTTP_GZIP_MIN_BYTES", crate::settings::HTTP_GZIP_MIN_BYTES);
+    if body.len() < min {
+        return (false, None);
+    }
+    if !crate::settings::bool_of("HTTP_GZIP", crate::settings::HTTP_GZIP) {
+        return (true, None);
+    }
+    let Some(accept) = request_header("accept-encoding") else {
+        return (true, None);
+    };
+    if !accepts_gzip(&accept) {
+        return (true, None);
+    }
+    let mut enc = flate2::write::GzEncoder::new(
+        Vec::with_capacity(body.len() / 2),
+        flate2::Compression::fast(),
+    );
+    if enc.write_all(body).is_err() {
+        return (true, None);
+    }
+    match enc.finish() {
+        // 压缩后反而变大（极短正文）时退回原始正文。
+        Ok(out) if out.len() < body.len() => (true, Some(out)),
+        _ => (true, None),
+    }
+}
+
+/// 可压缩的响应类型：文本 / JSON / JS / XML / SVG。
+fn compressible_type(content_type: &str) -> bool {
+    let ct = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    // 事件流不能被整段缓冲压缩，流式路径也不经过这里，显式排除更稳妥。
+    !ct.starts_with("text/event-stream")
+        && (ct.starts_with("text/")
+            || ct.contains("json")
+            || ct.contains("javascript")
+            || ct.contains("xml")
+            || ct.contains("svg"))
+}
+
+/// 解析 Accept-Encoding 是否接受 gzip（显式 `gzip` / `x-gzip` 优先于 `*`）。
+fn accepts_gzip(value: &str) -> bool {
+    let mut wildcard = None;
+    for part in value.split(',') {
+        let mut segs = part.trim().split(';');
+        let token = segs.next().unwrap_or("").trim().to_ascii_lowercase();
+        let q = segs
+            .find_map(|p| {
+                let (k, v) = p.trim().split_once('=')?;
+                if k.trim().eq_ignore_ascii_case("q") {
+                    v.trim().parse::<f32>().ok()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(1.0);
+        match token.as_str() {
+            "gzip" | "x-gzip" => return q > 0.0,
+            "*" => wildcard = Some(q > 0.0),
+            _ => {}
         }
     }
-    Ok(())
+    wildcard.unwrap_or(false)
 }
 
 /// 把线程局部里的静态文件计划写进响应体。
@@ -4018,6 +4140,33 @@ mod target_tests {
         assert_eq!(normalize_target_path("/a/%2e%2e/b"), "/b");
         assert_eq!(normalize_target_path("/a%5c..%5cb"), "/b");
         assert_eq!(normalize_target_path("/"), "/");
+    }
+
+    #[test]
+    fn gzip_only_for_accepted_text_responses() {
+        use flate2::read::GzDecoder;
+        let mut h = HashMap::new();
+        h.insert("accept-encoding".to_string(), "br, gzip;q=0.8".to_string());
+        set_request_headers(&h);
+        let text = vec![b'a'; 4096];
+        let (vary, gz) = dynamic_gzip("text/plain; charset=utf-8", &text, &HashMap::new());
+        assert!(vary, "可压缩类型应声明 Vary");
+        let gz = gz.expect("客户端接受 gzip 时应压缩");
+        let mut out = Vec::new();
+        GzDecoder::new(&gz[..]).read_to_end(&mut out).unwrap();
+        assert_eq!(out, text);
+
+        // 二进制类型、短正文、显式拒绝都不压缩。
+        let (vary, gz) = dynamic_gzip("image/png", &text, &HashMap::new());
+        assert!(!vary && gz.is_none());
+        let (_, gz) = dynamic_gzip("text/plain", b"tiny", &HashMap::new());
+        assert!(gz.is_none());
+        h.insert("accept-encoding".to_string(), "gzip;q=0".to_string());
+        set_request_headers(&h);
+        let (vary, gz) = dynamic_gzip("text/plain", &text, &HashMap::new());
+        assert!(vary && gz.is_none(), "q=0 表示明确拒绝");
+        assert!(accepts_gzip("*"));
+        assert!(!accepts_gzip("identity"));
     }
 
     #[test]

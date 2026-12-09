@@ -167,7 +167,7 @@ fn print_help() {
     println!(
         "--runpath <目录>             指定运行目录（数据根，默认当前工作目录）"
     );
-    println!("--dic-cache                  开启磁盘编译缓存（内存缓存始终启用）");
+    println!("--dic-cache                  开启磁盘编译缓存（内存缓存用系统变量 DIC_CACHE_MEM 开启）");
     println!("--debug                      开启引擎调试日志");
 }
 

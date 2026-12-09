@@ -136,7 +136,7 @@ pub(crate) fn path_maybe_lib(v: &Val) -> bool {
 
 static DISK_CACHE_OVERRIDE: AtomicI8 = AtomicI8::new(0);
 
-/// 注入磁盘编译缓存开关。内存编译缓存始终启用（测试构建 / 会话构建除外），
+/// 注入磁盘编译缓存开关。内存编译缓存默认关闭，由系统变量 `DIC_CACHE_MEM` 开启；
 /// 这里只控制编译产物是否读写 `private/.dic_cache`。
 pub fn set_disk_cache(enabled: Option<bool>) {
     DISK_CACHE_OVERRIDE.store(
@@ -154,7 +154,7 @@ pub fn disk_cache_enabled() -> bool {
     DISK_CACHE_OVERRIDE.load(Ordering::Relaxed) == 1
 }
 
-/// 初始化编译缓存：关闭磁盘缓存时清掉上次留下的缓存文件，内存层随进程重新积累。
+/// 初始化编译缓存：关闭磁盘缓存时清掉上次留下的缓存文件，内存层按 `DIC_CACHE_MEM` 重新积累。
 pub fn init_dic_cache() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
@@ -165,7 +165,7 @@ pub fn init_dic_cache() {
 }
 
 /// 编译词库并接入分层缓存：内存临时层 → 常驻层 → 磁盘；命中即复用，未命中则编译。
-/// 内存层始终启用，磁盘层由 [disk_cache_enabled] 控制。
+/// 内存层由系统变量 `DIC_CACHE_MEM` 控制（默认关闭），磁盘层由 [disk_cache_enabled] 控制。
 fn build_dic_cached(
     path: &str,
     lines: &[String],
@@ -232,6 +232,32 @@ fn has_import_error(v: &BuildValue) -> bool {
                 crate::diagnostic::code::IMPORT_FAILED | crate::diagnostic::code::IMPORT_ERROR
             )
     })
+}
+
+/// 文件指纹未变且内存编译缓存命中时直接复用产物；未命中返回 None 走完整加载。
+fn reuse_cached_file(path: &str) -> Option<NebulaDic> {
+    let (file_hash, lines) = crate::imports::memoized_file_hash(path)?;
+    // 单行文件可能是加密词库，与 from_file_opts 一致：不进缓存。
+    if lines == 1 {
+        return None;
+    }
+    init_dic_cache();
+    let mut main_hash = file_hash;
+    if let Some(extra) = crate::imports::package_hash(path) {
+        main_hash = crate::imports::dic_hash(&format!("{main_hash}{extra}"));
+    }
+    let dic_path = if crate::imports::package_main_dir(path).is_some() {
+        crate::imports::abs_path_of(path)
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        path.to_string()
+    };
+    // 缓存键与 build_dic_cached 保持完全一致，否则永远命不中。
+    let norm_path =
+        crate::imports::import_file_path(&dic_path, &crate::layout::private_root_rel(&dic_path));
+    let data = crate::compile_cache::lookup(&norm_path, &main_hash)?;
+    Some(NebulaDic::from_shared(&dic_path, data))
 }
 
 pub struct NebulaDic {
@@ -344,6 +370,13 @@ impl NebulaDic {
         // 词条来源、库归属与相对引入都按它解析。
         let resolved = crate::builtins::expand_at_path(path);
         let path = resolved.as_str();
+        // 热路径（路由 / 网页词库按请求加载）：文件指纹未变且内存缓存命中时直接复用，
+        // 跳过全文读取、sha256 与词法分析。
+        if !keep_tests && !crate::imports::scoped_classes_active() {
+            if let Some(dic) = reuse_cached_file(path) {
+                return Ok(dic);
+            }
+        }
         let bytes =
             std::fs::read(path).or_else(|e| crate::imports::read_app_bytes(path).ok_or(e))?;
         let lines = split_lines(&bytes);

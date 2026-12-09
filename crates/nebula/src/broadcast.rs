@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::runner::NebulaDic;
 use crate::value::Value;
@@ -24,14 +25,39 @@ static STARTUP_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// 启动词库的 `main` 是否已执行完：用来区分「广播还没开始」与「广播已经结束」。
 static STARTUP_MAIN_DONE: AtomicBool = AtomicBool::new(false);
 
+/// 启动等待窗口上限：HTTP 侧为「等待路由注册」最多阻塞这么久。
+/// 系统变量 `STARTUP_ROUTE_WAIT_MS` 可覆盖，便于按部署环境或测试调整。
+pub fn startup_route_wait() -> Duration {
+    Duration::from_millis(crate::settings::u64_of(
+        "STARTUP_ROUTE_WAIT_MS",
+        crate::settings::STARTUP_ROUTE_WAIT_MS,
+    ))
+}
+
+/// 进入启动窗口的时刻。等待窗口按它全局收口，而不是每个请求各自重新计时。
+///
+/// 启动广播允许常驻处理器（目录监视、长连接、终端监听等），它们可能永远不返回，
+/// `startup_pending()` 会一直为真；若每个请求都从自己到达时数 10 秒，
+/// 未注册路由的路径（例如由路由函数兜底的站点首页）就会每次访问都卡满 10 秒。
+static STARTUP_START: Mutex<Option<Instant>> = Mutex::new(None);
+
 fn is_startup(name: &str) -> bool {
     name.trim() == STARTUP_BROADCAST
 }
 
 /// 进入启动窗口：执行启动词库前调用。
 pub fn begin_startup_phase() {
+    *STARTUP_START.lock().unwrap() = Some(Instant::now());
     STARTUP_MAIN_DONE.store(false, Ordering::Release);
     STARTUP_ACTIVE.store(true, Ordering::Release);
+}
+
+/// 启动等待的全局截止时间；未进入启动窗口时返回 None（无需等待）。
+pub fn startup_wait_deadline() -> Option<Instant> {
+    STARTUP_START
+        .lock()
+        .unwrap()
+        .map(|start| start + startup_route_wait())
 }
 
 /// 离开启动窗口：启动词库的 `main` 执行完时调用；启动广播还在跑就等它自己结束。
@@ -91,6 +117,7 @@ fn handlers() -> &'static Mutex<Vec<Handler>> {
 pub fn clear() {
     handlers().lock().unwrap().clear();
     // 启动窗口随新的启动词库重置；上一轮还在跑的处理线程仍计入在途，不会提前结束窗口。
+    *STARTUP_START.lock().unwrap() = None;
     STARTUP_ACTIVE.store(false, Ordering::Release);
     STARTUP_MAIN_DONE.store(false, Ordering::Release);
 }
