@@ -101,6 +101,8 @@ pub mod code {
     pub const SAME_VALUE_ASSIGN: &str = "NEB0108";
     /// 结构体复制后逐字段赋值、最后整体追加进数组：可合并成追加对象块。
     pub const STRUCT_COPY_APPEND_BLOCK: &str = "NEB0109";
+    /// 外层判断体只套一条嵌套判断：两个条件可合并成一条 `&&` 条件。
+    pub const NESTED_IF_MERGE: &str = "NEB0110";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -179,6 +181,7 @@ pub mod code {
         REDUNDANT_EMPTY_DECL,
         SAME_VALUE_ASSIGN,
         STRUCT_COPY_APPEND_BLOCK,
+        NESTED_IF_MERGE,
     ];
 }
 
@@ -363,6 +366,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::REDUNDANT_EMPTY_DECL, severity: Severity::Warning, title: "多余的预赋值", hint: "`变量:` 的空声明下一行就重新赋值为非空（`变量:值`）：第一行只把变量重置为空、随即被覆盖，中间没有任何读取，属于多余的预赋值，直接删掉即可，输出与作用域都不变。下一行是复合赋值（`+:` / `-:` 等，会读旧值）、右值引用了同名变量（`%变量%` / `%变量.字段%`）、两行缩进不同（下一行可能在块里、不一定执行）、或声明用了显式 `let` / `var`（作用域可能受声明影响）时不提示。" },
     CodeInfo { code: code::SAME_VALUE_ASSIGN, severity: Severity::Warning, title: "同值赋值可合并", hint: "连续几行给不同变量赋同一个值（`横:0` / `纵:0` / `宽:0` / `高:0`）时，可合并成一行多值赋值 `横,纵,宽,高:0`：右值只求值一次，每个变量都写入同一个值。右值整段是 `$调用$` 时写多键会变成 JSON 数组解构，含 `$` 的右值合并后会少求值一次，值链 / 结构块 / 文本框写法合并后会变语义，都不提示；空声明（`甲:` / `乙:`）常用于预留变量，也不提示；`[JSON]` 结构体正文与结构块 / JSON 块正文里的 `键:值` 不是赋值，不提示。" },
     CodeInfo { code: code::STRUCT_COPY_APPEND_BLOCK, severity: Severity::Warning, title: "结构体可改追加块", hint: "`let 项:@名` 复制结构体后逐字段赋 `项.键:值` / `项.键::值`，最后用 `列+:%项%` 整体追加进数组：可合并成追加对象块 `列+:@名{ … }`——块内直接写 `键:值` / `键::值`（省略变量名），闭合处把复制好的实例追加进数组，少一次 JSON 读写。字段值里读了这个变量本身、变量在追加后还会被用、字段写入与追加不同缩进（可能在分支里）、结构体未声明、追加的不是纯变量引用时都不提示。" },
+    CodeInfo { code: code::NESTED_IF_MERGE, severity: Severity::Warning, title: "嵌套判断可合并", hint: "外层判断 `如果:a` 的块体只有一条缩进更深的 `如果:b`、两层都没有 `否则` / `否则如果` 时，等价于 `如果:a&&b`：合并后少一层缩进和一条 `如果尾`。条件里含 `||` / `|` / 方括号 / 括号 / 三目 / `$调用$` 时不提示：合并会改变运算符优先级、方括号求值路径，或让原本不执行的条件被提前求值；外层块体还有别的语句、或内层 `如果尾` 后不是紧跟外层 `如果尾` 时也不提示。" },
 ];
 
 /// 按诊断码查静态元信息。

@@ -1,0 +1,775 @@
+//! 预编译检测：data 类规则。
+
+use crate::model::BuildWarning;
+use std::collections::{HashMap, HashSet};
+
+use super::super::shared::{
+    code_lines, collect_lib_ref_names, collect_public_json_names, collect_ref_names,
+    for_each_code_line, struct_refs, text_box_open,
+};
+use super::syntax::{
+    bracket_close, is_plain_struct_ref, key_used_after, key_used_before, leading_width,
+    loop_bound_with, struct_block_close, var_ref,
+};
+use super::vars::{is_block_key, is_system_var, var_base_name, var_refs};
+/// 报错：$...$ 函数段未闭合（缺少结尾 $）。
+/// `$引入` 只在头部（第一个块外空行之前）生效；写在正文里会被静默忽略，
+/// 既不引入任何内容、也不报错。删某个引入时留下的空行会把整个头部截断，
+/// 后续 `$引入` 全部掉到正文里失效——这种失效极难自查，直接给一条警告。
+pub(crate) fn check_import_outside_header(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let Some(boundary) = crate::syntax::first_blank_outside_block(lines) else {
+        return;
+    };
+    let mut in_comment = false;
+    let mut text_delim: Option<String> = None;
+    for (i, raw) in lines.iter().enumerate().skip(boundary) {
+        let t = raw.trim();
+        if let Some(delim) = text_delim.as_deref() {
+            if t == delim {
+                text_delim = None;
+            }
+            continue;
+        }
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            continue;
+        }
+        if let Some((delim, _)) = text_box_open(t) {
+            text_delim = Some(delim.to_string());
+            continue;
+        }
+        if crate::syntax::parse_import_line(t).is_none() {
+            continue;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::IMPORT_OUTSIDE_HEADER,
+            "warning",
+            dic_path,
+            (i + 1) as i64,
+            crate::diagnostic::indent_column(raw),
+            "`$引入` 只在文件头部（第一个块外空行之前）生效；这一行不会引入任何内容，也不会报错",
+        ));
+    }
+}
+
+/// `@名称` 运行期按变量查，查不到就原样输出成文本、不报错。库内完全找不到这个名字时告警。
+/// 库根解析不出来（词库不在 `<程序目录>/pkg` 下）时直接跳过：这种场景下无法区分
+/// 「真的漏了」和「声明在别的库/别的文件」，报了也是误报。
+pub(crate) fn check_unknown_struct_ref(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let code = code_lines(lines);
+    let mut refs: Vec<(usize, String)> = Vec::new();
+    // `[JSON]` / `[公开JSON]` 词条里的 `键:@名` 是字段类型声明（与 `键:?` 同族），
+    // 不产生值，不该当成引用去查库。
+    let mut in_json = false;
+    for (i, t) in &code {
+        if t.starts_with('[') {
+            let (category, _, _, _) = crate::syntax::parse_trigger_prefix(t);
+            in_json = matches!(category.as_str(), "JSON" | "公开JSON");
+            continue;
+        }
+        if in_json {
+            continue;
+        }
+        for name in struct_refs(t) {
+            refs.push((*i, name));
+        }
+    }
+    if refs.is_empty() {
+        return;
+    }
+    let Some(root) = crate::imports::lib_root_of(dic_path) else {
+        return;
+    };
+    let mut known = std::collections::HashSet::new();
+    collect_ref_names(&code, &mut known);
+    let dir = crate::imports::import_target_abs(&root);
+    if !collect_lib_ref_names(&dir, &mut known) {
+        return;
+    }
+    let mut unknown: Vec<(usize, String)> = refs
+        .into_iter()
+        .filter(|(_, name)| !known.contains(name))
+        .collect();
+    if unknown.is_empty() {
+        return;
+    }
+    // 本库查不到时才扫全 pkg：`[公开JSON]` 常量是对其他库公开的，`@名称` 可以跨库复制。
+    collect_public_json_names(&crate::layout::pkg_root(), &mut known, 0);
+    unknown.retain(|(_, name)| !known.contains(name));
+    for (i, name) in unknown {
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::UNKNOWN_STRUCT_REF,
+            "warning",
+            dic_path,
+            (i + 1) as i64,
+            crate::diagnostic::indent_column(&lines[i]),
+            format!(
+                "`@{name}` 在本库找不到：`[JSON]{name}` 可能拼错，或它所在的库漏了 `$引入`；运行期会原样输出成文本"
+            ),
+        ));
+    }
+}
+
+/// 预扫描文本框块：内容本身是合法 JSON 对象/数组时给出告警，建议改用原样 JSON 框 （变量:{ / 变量:[ … } / ]）。仅针对赋值形式（带变量名）：无变量名的输出框 换成原样 JSON 框后不再输出，语义不同，不提示。
+pub(crate) fn warn_text_box_json(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut i = 0usize;
+    let mut in_comment = false;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+        let Some((delim, var_name)) = text_box_open(t) else {
+            i += 1;
+            continue;
+        };
+        let start = i;
+        let mut content: Vec<String> = Vec::new();
+        let mut j = i + 1;
+        while j < lines.len() && lines[j].trim() != delim {
+            content.push(lines[j].trim().to_string());
+            j += 1;
+        }
+        let closed = j < lines.len();
+        if closed && !var_name.is_empty() && !content.is_empty() {
+            let joined = content.join("\n");
+            if !joined.contains('%') && !joined.contains('$') {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&joined) {
+                    if v.is_object() || v.is_array() {
+                        let (open, close) = if v.is_array() { ("[", "]") } else { ("{", "}") };
+                        let head = format!("{}:{}", var_name, open);
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::TEXTBOX_JSON,
+                            "warning",
+                            dic_path,
+                            (start + 1) as i64,
+                            crate::diagnostic::indent_column(&lines[start]),
+                            format!(
+                                "文本框内容是一段合法 JSON，建议改用原样 JSON 框（`{}` … `{}`）直接书写，更直观且不用手工拼 JSON 文本",
+                                head, close
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        i = if closed { j + 1 } else { lines.len() };
+    }
+}
+
+/// NEB0093：`变量:$JSON设置 %变量% 键 值$` 的键是固定名时，可直接写 `变量.键:值`。
+///
+/// 键来自 `%变量%` 的动态写法不提示（改写后键名会被当成字面量）。
+pub(crate) fn check_json_member_shortcut(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            return;
+        };
+        if a.op != crate::syntax::AssignOp::Value {
+            return;
+        }
+        let base = a.key.trim();
+        if base.is_empty() || !plain_json_key(base) {
+            return;
+        }
+        let v = a.value.trim();
+        let Some(call) = v.strip_prefix('$').and_then(|r| r.strip_suffix('$')) else {
+            return;
+        };
+        let (fname, rest) = match call.split_once(char::is_whitespace) {
+            Some((n, r)) => (n.trim(), r.trim()),
+            None => return,
+        };
+        let str_ = match fname {
+            "JSON设置" => false,
+            "JSON设置文本" => true,
+            _ => return,
+        };
+        let args: Vec<&str> = rest.split_whitespace().collect();
+        // 两参（键 值）与四参（数组 下标 键 值）：第一个实参必须是 `%同名变量%`。
+        let (path_prefix, key, value) = match args.len() {
+            3 => ("", args[1], args[2]),
+            4 => (args[1], args[2], args[3]),
+            _ => return,
+        };
+        if var_ref(args[0]) != Some(base) || !plain_json_key(key) {
+            return;
+        }
+        let colon = if str_ { "::" } else { ":" };
+        // 参数带双引号时去掉引号：`::` 是原样文本，留着引号会把引号一起写进值里。
+        let value = value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(value);
+        let target = if path_prefix.is_empty() {
+            format!("{base}.{key}{colon}{value}")
+        } else {
+            format!("{base}.{path_prefix}.{key}{colon}{value}")
+        };
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::JSON_MEMBER_SHORTCUT,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(&lines[idx]),
+            format!("`{t}` 的键是固定名，可直接写 `{target}`"),
+        ));
+    });
+}
+
+/// JSON 键 / 变量名：字母、数字、下划线组成。
+pub(crate) fn plain_json_key(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// NEB0103：`变量:$JSON解析 %源% 键…$`（每层一个参数）的结果只读取一次时，读取处可直接写 `%源.键%`。
+///
+/// 结果被读取多次、结果变量还有复合赋值 / 字段写入、源变量之后被重新赋值时都不提示：
+/// 这几种写法下内联会改变取值时机或次数。相邻多行解析同一个源变量时视为一组解构，
+/// 整组都不提示（这种写法是成批取字段，逐行内联反而难读）。
+pub(crate) fn check_json_read_shortcut(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.is_empty() {
+        return;
+    }
+    let code_set: HashSet<usize> = code.iter().copied().collect();
+    let grouped = json_parse_groups(&code, lines);
+    let mut entry_start = 0usize;
+    for &idx in &code {
+        if grouped.contains(&idx) {
+            continue;
+        }
+        if !lines[idx].starts_with([' ', '\t'])
+            && crate::syntax::parse_entry_head(lines[idx].trim()).is_some()
+        {
+            entry_start = idx;
+        }
+        let t = lines[idx].trim();
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            continue;
+        };
+        if a.op != crate::syntax::AssignOp::Value {
+            continue;
+        }
+        let key = a.key.trim();
+        if !plain_read_target(key) {
+            continue;
+        }
+        let Some((base, path)) = json_parse_fixed_key(a.value.trim()) else {
+            continue;
+        };
+        if key_used_before(lines, entry_start, idx, key) {
+            continue;
+        }
+        // 下一行就是 `%key%` 输出时交给 NEB0092：那种改法不用内联点路径。
+        let output_like = format!("%{key}%");
+        if crate::syntax::next_code_line(lines, idx + 1).is_some_and(|l| l.trim() == output_like) {
+            continue;
+        }
+        let Some(read_idx) = json_read_once_line(lines, &code_set, idx + 1, key, &base) else {
+            continue;
+        };
+        // 只认「同一次运行」：赋值与唯一读取缩进相同，才不会被循环 / 分支带成多次执行。
+        if leading_width(&lines[read_idx]) != leading_width(&lines[idx]) {
+            continue;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::JSON_READ_SHORTCUT,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(&lines[idx]),
+            format!(
+                "`{key}` 只读取一次，可删掉这行赋值，把读取处的 `%{key}%` 改成 `%{base}.{path}%`"
+            ),
+        ));
+    }
+}
+
+/// 一行是否是 `变量:$JSON解析 %源% 键…$`：返回源变量名。
+pub(crate) fn json_parse_line_source(line: &str) -> Option<String> {
+    let a = crate::syntax::lex_assign(line.trim())?;
+    if a.op != crate::syntax::AssignOp::Value {
+        return None;
+    }
+    json_parse_fixed_key(a.value.trim()).map(|(base, _)| base)
+}
+
+/// 相邻多行解析同一个源变量时整组跳过：成批取字段不逐行内联。
+pub(crate) fn json_parse_groups(code: &[usize], lines: &[String]) -> HashSet<usize> {
+    let mut grouped: HashSet<usize> = HashSet::new();
+    let mut i = 0usize;
+    while i < code.len() {
+        let Some(src) = json_parse_line_source(&lines[code[i]]) else {
+            i += 1;
+            continue;
+        };
+        let mut j = i + 1;
+        while j < code.len()
+            && code[j] == code[j - 1] + 1
+            && json_parse_line_source(&lines[code[j]]).as_deref() == Some(src.as_str())
+        {
+            j += 1;
+        }
+        if j - i >= 2 {
+            grouped.extend(code[i..j].iter().copied());
+        }
+        i = if j > i { j } else { i + 1 };
+    }
+    grouped
+}
+
+/// 右值是单个 `$JSON解析 %源% 键…$`：返回（源变量名, 键路径）。
+pub(crate) fn json_parse_fixed_key(v: &str) -> Option<(String, String)> {
+    let call = v.strip_prefix('$')?.strip_suffix('$')?;
+    let (fname, rest) = call.split_once(char::is_whitespace)?;
+    if !matches!(fname.trim(), "JSON解析" | "json解析") {
+        return None;
+    }
+    let args: Vec<&str> = rest.split_whitespace().collect();
+    if args.len() < 2 {
+        return None;
+    }
+    let base = var_ref(args[0])?;
+    if !plain_json_key(base) {
+        return None;
+    }
+    // 固定键：每层都是标识符 / 数字下标；`%变量%` 动态键不提示。
+    if !args[1..].iter().all(|k| plain_json_key(k)) {
+        return None;
+    }
+    Some((base.to_string(), args[1..].join(".")))
+}
+
+/// 可内联的结果变量名：普通可写变量，排除块头 / 系统变量 / 路径与解构写法。
+pub(crate) fn plain_read_target(key: &str) -> bool {
+    !key.is_empty()
+        && !key.contains('%')
+        && !key.contains(',')
+        && !key.contains('.')
+        && !key.starts_with('*')
+        && key != "_"
+        && key != "忽"
+        && !key.chars().all(|c| c.is_ascii_digit())
+        && !(is_system_var(key) && !key.starts_with('_') && !key.ends_with('_'))
+        && !is_block_key(key)
+}
+
+/// `from` 之后结果变量唯一一次读取所在的行；以下情况返回 None：
+/// 读取不止一次、读取前结果变量已被重新赋值、读取前源变量被改写、
+/// 出现复合赋值或字段写入（需要结果变量本身继续存在）。
+pub(crate) fn json_read_once_line(
+    lines: &[String],
+    code: &HashSet<usize>,
+    from: usize,
+    key: &str,
+    base: &str,
+) -> Option<usize> {
+    let mut read_idx: Option<usize> = None;
+    for (i, raw) in lines.iter().enumerate().skip(from) {
+        let t = raw.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let reads = var_refs(t)
+            .iter()
+            .filter(|(_, seg)| var_base_name(seg) == Some(key))
+            .count();
+        if reads > 0 {
+            if read_idx.is_some() || reads > 1 {
+                return None;
+            }
+            read_idx = Some(i);
+        }
+        if !code.contains(&i) {
+            // 文本框内容按原样扫描插值，但里面的 `键:值` 只是文本，不算写入。
+            continue;
+        }
+        if crate::syntax::json_member_write_path(t).is_some_and(|(b, ..)| b == key || b == base) {
+            // 结果变量的字段写入需要它本身继续存在；源变量的字段写入会改变内联取值。
+            return None;
+        }
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            continue;
+        };
+        let k = a.key.trim();
+        if k == key {
+            match a.op {
+                // 读取前的整体重新赋值：唯一那次读取拿到的已是新值。
+                crate::syntax::AssignOp::Value
+                | crate::syntax::AssignOp::RawText
+                | crate::syntax::AssignOp::New => {
+                    if read_idx.is_none() {
+                        return None;
+                    }
+                }
+                // 复合赋值先读旧值，无法简单内联。
+                _ => return None,
+            }
+        }
+        if k == base && read_idx.is_none() {
+            // 源变量在读取前被改写，`%源.键%` 会取到新值。
+            return None;
+        }
+    }
+    read_idx
+}
+
+/// 结构块闭合后紧跟同一变量的字段写入：`变量:@{ … }` 紧接 `变量.键:值` / `变量.键::值`。
+///
+/// 块内直接子行在展开期会被改写成 `路径.键:值`（见 syntax.rs 里 `frames.last()` 那条分支），
+/// 与块外那行逐字等价，所以两处写法能合并：块内省掉重复的变量名，也少一次 JSON 读写。
+/// 只认「块后紧跟」这个顺序——写在块**前**不等价，块的 `变量:{}` 会把之前那份对象整个覆盖。
+pub(crate) fn check_member_after_struct_block(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.len() < 2 {
+        return;
+    }
+    for &idx in &code {
+        // 匿名块、内联 JSON 块、追加块没有可续写的变量名，统一由 close / target 返回 None。
+        let Some(close) = struct_block_close(lines, idx) else {
+            continue;
+        };
+        let Some(target) = struct_block_target(lines[idx].trim()) else {
+            continue;
+        };
+        if is_system_var(target) {
+            continue;
+        }
+        let Ok(cpos) = code.binary_search(&close) else {
+            continue;
+        };
+        // 块后可能连着好几行都在写这个变量的字段：合成一条提示，免得刷屏。
+        let mut first = None;
+        let mut fields: Vec<String> = Vec::new();
+        let mut inner: Vec<String> = Vec::new();
+        for &next in &code[cpos + 1..] {
+            let t = lines[next].trim();
+            let Some((base, path, _, _)) = crate::syntax::json_member_write_path(t) else {
+                break;
+            };
+            if base != target {
+                break;
+            }
+            let Some(dot) = t.find('.') else {
+                break;
+            };
+            first.get_or_insert(next);
+            fields.push(path.join("."));
+            inner.push(t[dot + 1..].trim().to_string());
+        }
+        let Some(first) = first else {
+            continue;
+        };
+        let head = lines[idx].trim();
+        let text = if fields.len() == 1 {
+            format!(
+                "`{target}` 的字段写入紧跟在第 {} 行的 `{head}` 结构块后：可以直接写进块里 `{}`",
+                idx + 1,
+                inner[0]
+            )
+        } else {
+            format!(
+                "`{target}` 的 {} 处字段写入紧跟在第 {} 行的 `{head}` 结构块后：可以直接并进块里（`{}`），少一次 JSON 读写",
+                fields.len(),
+                idx + 1,
+                fields.join("` / `")
+            )
+        };
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::MEMBER_AFTER_STRUCT_BLOCK,
+            "warning",
+            dic_path,
+            (first + 1) as i64,
+            crate::diagnostic::indent_column(&lines[first]),
+            text,
+        ));
+    }
+}
+
+/// 单行结构体复制声明：`let 名:@结构` / `名:@结构`，返回（变量名, 结构体名）。
+pub(crate) fn struct_copy_decl(t: &str) -> Option<(String, String)> {
+    let a = crate::syntax::lex_assign(t)?;
+    if a.op != crate::syntax::AssignOp::Value {
+        return None;
+    }
+    let value = a.value.trim();
+    if !is_plain_struct_ref(value) {
+        return None;
+    }
+    let key = a.key.trim();
+    if key.is_empty() || !key.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some((key.to_string(), value[1..].trim().to_string()))
+}
+
+/// 结构体复制后逐字段赋值、最后整体追加进数组：`let 项:@名` + `项.键:值`… + `列+:%项%`。
+///
+/// 三段等价于追加对象块 `列+:@名{ … }`：块内直接子行就是 `键:值` / `键::值`，
+/// 闭合处把复制好的实例整体追加进数组，省掉中间变量与逐次 JSON 读写。
+pub(crate) fn check_struct_copy_append(
+    lines: &[String],
+    dic_path: &str,
+    structs: &HashMap<String, Vec<(String, crate::types::Type)>>,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.len() < 3 {
+        return;
+    }
+    let code_set: HashSet<usize> = code.iter().copied().collect();
+    let mut entry_start = 0usize;
+    for (pos, &idx) in code.iter().enumerate() {
+        if !lines[idx].starts_with([' ', '\t'])
+            && crate::syntax::parse_entry_head(lines[idx].trim()).is_some()
+        {
+            entry_start = idx;
+        }
+        let Some((var, name)) = struct_copy_decl(lines[idx].trim()) else {
+            continue;
+        };
+        if is_system_var(&var) || is_block_key(&var) || !structs.contains_key(&name) {
+            continue;
+        }
+        let indent = crate::lint::indent_width(&lines[idx]);
+        // 紧随其后的同缩进字段写入：换变量 / 换缩进（可能在分支里）就停。
+        let mut fields: Vec<String> = Vec::new();
+        let mut next_pos = pos + 1;
+        while let Some(&next) = code.get(next_pos) {
+            if crate::lint::indent_width(&lines[next]) != indent {
+                break;
+            }
+            let t = lines[next].trim();
+            let Some((base, path, value_at, _)) = crate::syntax::json_member_write_path(t) else {
+                break;
+            };
+            if base != var.as_str() {
+                break;
+            }
+            // 字段值里读到这个变量本身：块内没有同名变量，合并会改语义。
+            if var_refs(t[value_at..].trim())
+                .iter()
+                .any(|(_, seg)| var_base_name(seg) == Some(var.as_str()))
+            {
+                fields.clear();
+                break;
+            }
+            fields.push(path.join("."));
+            next_pos += 1;
+        }
+        if fields.is_empty() {
+            continue;
+        }
+        // 字段写完后必须紧接着把这个实例整体追加进数组。
+        let Some(&append_idx) = code.get(next_pos) else {
+            continue;
+        };
+        let Some(a) = crate::syntax::lex_assign(lines[append_idx].trim()) else {
+            continue;
+        };
+        if a.op != crate::syntax::AssignOp::Inc
+            || a.key.trim().is_empty()
+            || a.key.trim() == var.as_str()
+            || a.value.trim() != format!("%{var}%")
+            || crate::lint::indent_width(&lines[append_idx]) != indent
+        {
+            continue;
+        }
+        if key_used_before(lines, entry_start, idx, &var)
+            || key_used_after(lines, &code_set, append_idx + 1, &var)
+        {
+            continue;
+        }
+        let target = a.key.trim();
+        let head = lines[idx].trim();
+        let text = if fields.len() == 1 {
+            format!(
+                "`{head}` 复制后只写 `{}`，再 `{target}+:%{var}%` 追加：可直接写追加对象块 `{target}+:@{name}{{ … }}`（块内省略变量名，少一次 JSON 读写）",
+                fields[0]
+            )
+        } else {
+            format!(
+                "`{head}` 复制后写 {} 个字段（`{}`），再 `{target}+:%{var}%` 追加：可直接写追加对象块 `{target}+:@{name}{{ … }}`（块内直接写 `键:值` / `键::值`，省略变量名，少一次 JSON 读写）",
+                fields.len(),
+                fields.join("` / `")
+            )
+        };
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::STRUCT_COPY_APPEND_BLOCK,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(&lines[idx]),
+            text,
+        ));
+    }
+}
+
+/// 结构块头里的变量名（`变量:@名{` / `变量:@{`）；匿名块与内联 JSON 块返回 None。
+pub(crate) fn struct_block_target(t: &str) -> Option<&str> {
+    match crate::syntax::struct_block_header(t)? {
+        crate::syntax::StructHead::Struct { target, .. }
+        | crate::syntax::StructHead::Object { target } => (!target.is_empty()).then_some(target),
+        crate::syntax::StructHead::Json { .. } => None,
+    }
+}
+
+/// 赋值右侧只有一个变量引用的方括号：`变量:[%原变量%]`。
+///
+/// `[...]` 只有在内容构成算术 / 字符串表达式时才在文本行里求值（`interp::should_eval_bracket`
+/// 走 `count::is_string_or_arith_expr`），但赋值路径会把值整体交给 `count_text` 算一遍：
+/// 同一个 `[%数%]` 在赋值里得到 `3`、在文本行里又原样印出 `[3]` —— 同一写法两种结果。
+/// 这种「一半功能」的包装没有意义；如果这个中间变量只在本词条的循环上界读过一次
+/// （`循环:i=0~%上%`），整行都能删掉，直接把原变量写进上界。
+pub(crate) fn check_bare_bracket_assign(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.is_empty() {
+        return;
+    }
+    for (pos, &idx) in code.iter().enumerate() {
+        let t = lines[idx].trim();
+        let Some(a) = crate::syntax::lex_assign(t) else {
+            continue;
+        };
+        if a.op != crate::syntax::AssignOp::Value {
+            continue;
+        }
+        let key = a.key.trim();
+        if key.is_empty()
+            || key.contains('.')
+            || key.contains(',')
+            || key.contains('%')
+            || is_system_var(key)
+        {
+            continue;
+        }
+        let Some(inner) = bare_bracket_var(&a.value) else {
+            continue;
+        };
+        // 本词条内、赋值之后读过 `%变量%` 的行（跨词条就换了作用域，不算）。
+        let var_text = format!("%{key}%");
+        let mut reads: Vec<usize> = Vec::new();
+        for &later in &code[pos + 1..] {
+            let raw = &lines[later];
+            if !raw.starts_with([' ', '\t'])
+                && crate::syntax::parse_entry_head(raw.trim()).is_some()
+            {
+                break;
+            }
+            if raw.contains(&var_text) {
+                reads.push(later);
+            }
+        }
+        let only_bound = reads
+            .len()
+            .eq(&1)
+            .then(|| loop_bound_with(lines[reads[0]].trim(), &var_text, inner))
+            .flatten();
+        let text = match only_bound {
+            Some(head) => format!(
+                "`{t}` 的方括号里只有一个变量引用，不是算术表达式：赋值里会被算一次、文本行里又会原样留下 `[...]`；\
+                 `{var_text}` 在本词条里只当循环上界用：直接写 `{head}`，这两行都能删"
+            ),
+            None => format!(
+                "`{t}` 的方括号里只有一个变量引用，不是算术表达式：赋值里会被算一次、文本行里又会原样留下 `[...]`；\
+                 去掉方括号写 `{key}:{inner}` 即可，确实要算就补上运算（如 `[{inner}+0]`）"
+            ),
+        };
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::BARE_BRACKET_ASSIGN,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(&lines[idx]),
+            text,
+        ));
+    }
+}
+
+/// `变量:[%原变量%]` 右侧方括号里的内容；带运算符、不是整段方括号、或没有变量引用时返回 None。
+///
+/// 带运算符（`[%数%+0]`）是真的算术，两条路径都会求值，不存在两套行为，不提示。
+/// 方括号只是值的一部分（`[img=%键%]` 这类模板前缀 / 多段拼接）也不算「多余包装」，同样不提示。
+pub(crate) fn bare_bracket_var(value: &str) -> Option<&str> {
+    let v = value.trim();
+    if !v.starts_with('[') {
+        return None;
+    }
+    let close = bracket_close(v, 0)?;
+    if close + 1 != v.len() {
+        return None;
+    }
+    let inner = v[1..close].trim();
+    if !is_bare_var_ref(inner) || crate::count::is_string_or_arith_expr(inner) {
+        return None;
+    }
+    Some(inner)
+}
+
+/// 整段只有一个 `%变量%` 引用：`%数%` 是，`img=%键%` / `%a%%b%` / `[%a%]` 都不是。
+pub(crate) fn is_bare_var_ref(inner: &str) -> bool {
+    const OPS: &str = "+-*/=<>!&|,;:()[]{}@$#'\"";
+    let Some(rest) = inner.strip_prefix('%') else {
+        return false;
+    };
+    let Some(name) = rest.strip_suffix('%') else {
+        return false;
+    };
+    if name.is_empty() || name.contains('%') {
+        return false;
+    }
+    !name.chars().any(|c| c.is_whitespace() || OPS.contains(c))
+}

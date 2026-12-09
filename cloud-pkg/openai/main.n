@@ -1,4 +1,31 @@
 
+// 对话消息：角色与内容。
+[JSON]对话消息
+role:?
+content:?
+
+// 对话请求：messages 必填，max_tokens 可选。
+[JSON]对话请求
+messages:?
+max_tokens:?
+
+// 对话结果：status / content / reasoning / model / finish_reason，按需补用量、消息与工具调用。
+[JSON]对话结果
+status:ok
+content:?
+reasoning:?
+model:?
+finish_reason:?
+usage:?
+message:?
+tool_calls:?
+done:?
+
+// 失败返回：统一 {status:error, error} 结构。
+[JSON]错误
+status:error
+error:?
+
 // 初始化客户端：连接对象含 base_url / api_key / model / timeout / max_tokens / reasoning_effort。
 [函数:OpenAI]new 连接
 .连接:%连接%
@@ -13,18 +40,20 @@ $流式内部 %自己.连接% %请求% %回调%  $
 
 // 简单补全：用一条 system + user 消息调用连接里的模型。
 [函数:OpenAI]补全 提示
-系:@{
+系:@对话消息{
     role:system
     content:你是简洁的 AI 助手。
 }
-用:@{
+用:@对话消息{
     role:user
     content::%提示%
 }
 消息:[]
 消息+:%系%
 消息+:%用%
-求:{"messages":%消息%}
+求:@对话请求{
+    messages:%消息%
+}
 $对话内部 %自己.连接% %求%$
 
 // 向量：POST /embeddings，返回 data（含向量）与用量。
@@ -158,12 +187,15 @@ $对话内部 %自己.连接% %求%$
 // 连接测试：发一条 max_tokens=1 的 ping，返回模型与实际回复。
 [函数:OpenAI]测试
 消息:[]
-用:@{
+用:@对话消息{
     role:user
     content:ping
 }
 消息+:%用%
-求:{"messages":%消息%,"max_tokens":1}
+求:@对话请求{
+    messages:%消息%
+    max_tokens:1
+}
 果:$对话内部 %自己.连接% %求%$
 如果:%果.status%!=ok
     %果%
@@ -297,8 +329,7 @@ $对话内部 %自己.连接% %求%$
 
 // 失败返回：统一 {status:error,error} 结构。
 [函数]失败 文本
-@{
-    status:error
+@错误{
     error::%文本%
 }
 
@@ -489,8 +520,7 @@ $JSON美化 %体%$
 消:$JSON解析 %应% choices 0 message$
 用:$JSON解析 %应% usage$
 终:$JSON解析 %应% choices 0 finish_reason$
-出:@{
-    status:ok
+出:@对话结果{
     content::%内%
     reasoning::%思%
     model::%名%
@@ -627,7 +657,7 @@ $流.关闭$
 如果尾
 工:%工净%
 工数:$JSON长度 %工%$
-消:@{
+消:@对话消息{
     role:assistant
     content::%全%
 }
@@ -637,8 +667,7 @@ $流.关闭$
 如果:%工数%>0
     消.tool_calls:%工%
 如果尾
-出:@{
-    status:ok
+出:@对话结果{
     content::%全%
     reasoning::%思%
     model::%名%

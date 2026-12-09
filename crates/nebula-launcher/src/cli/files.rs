@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 /// 递归收集词库文件；目录名命中 `.git` / `target` / `dist`（构建产物）或
-/// `fuzz/corpus`（模糊测试语料，按设计允许语法错误）时整棵跳过。
+/// `模糊测试/corpus`（模糊测试语料，按设计允许语法错误）时整棵跳过。
 pub(super) fn collect_files(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("{}：{e}", path.display()))?;
     if meta.is_file() {
@@ -24,7 +24,7 @@ pub(super) fn collect_files(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), S
             .parent()
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str())
-            == Some("fuzz");
+            == Some("模糊测试");
     if matches!(name, ".git" | "target" | "dist") || name.starts_with("target-") || in_fuzz_corpus {
         return Ok(());
     }

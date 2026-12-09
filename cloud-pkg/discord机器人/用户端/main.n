@@ -98,8 +98,10 @@ $自己.发送体 %道% %文% %号%$
 
 // 发一段（不再分段）：<频道ID> <文本> <引用消息ID|0>。
 [函数:Discord]发段 道 文 号
-体:$JSON设置文本 {} content %文%$
-体.allowed_mentions.parse:[]
+体:@消息体{
+    content::%文%
+    allowed_mentions.parse:[]
+}
 如果:%号%!=
     如果:%号%!=0
         体.message_reference.message_id:%号%
@@ -132,8 +134,10 @@ $调试日志 发送响应 %回%$
     嵌.description:%文%
 如果尾
 列:$JSON追加 [] %嵌%$
-包:$JSON设置文本 {} content %文%$
-包.embeds:%列%
+包:@消息体{
+    content::%文%
+    embeds:%列%
+}
 如果:%道%==
     返回
 如果尾
@@ -151,7 +155,9 @@ $调试日志 发送响应 %回%$
     $自己.沙箱记文本 %文%$
     返回
 如果尾
-体:$JSON设置文本 {} content %文%$
+体:@消息体{
+    content::%文%
+}
 径:/channels/%道%/messages/%号%
 忽:$自己.请求 PATCH %径% %体%$
 

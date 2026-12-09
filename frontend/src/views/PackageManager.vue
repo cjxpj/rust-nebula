@@ -667,7 +667,7 @@ async function loadCloudLibs() {
   // 已有本地缓存时直接展示，不占位加载；请求在后台刷新即可。
   if (!cloudLibs.value.length) cloudLoading.value = true
   try {
-    // 云端索引要经镜像访问 GitHub，最慢可能几十秒；不重试，避免多轮超时叠加。
+    // 云端索引要访问 GitHub，最慢可能几十秒；不重试，避免多轮超时叠加。
     const c = await apiPost({ type: 'pkg_catalog' }, { timeout: 90000, noRetry: true })
     if (id !== cloudReqId) return
     const list = Array.isArray(c?.libs) ? c.libs : []

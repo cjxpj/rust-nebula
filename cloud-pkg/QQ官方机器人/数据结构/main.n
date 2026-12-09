@@ -4,6 +4,10 @@
 appId:?
 clientSecret:?
 
+// 鉴权请求头：只带 Authorization 的开放平台接口请求头。
+[JSON]鉴权头
+Authorization:?
+
 // 链接项：面板配置里的链接条目。
 [JSON]链接项
 url:?
@@ -88,6 +92,21 @@ last_event_ms:?
 events:?
 last_error:?
 last_error_ms:?
+
+// 面板响应：面板事件的统一回执，按需带错误 / 消息 / 实例列表。
+[JSON]面板响应
+status::ok
+error:?
+msg_id:?
+messages:?
+instances:?
+
+// 配置页响应：管理面板打开配置时的页面描述。
+[JSON]配置页响应
+status::ok
+page:?
+title:?
+icon:?
 
 // 表单消息：上传表单附带字段。
 [JSON]表单消息
@@ -188,6 +207,11 @@ panel:?
 // WS Identify 属性（留空时省略字段）。
 [JSON]鉴权属性
 os:?
+
+// WS 网关帧：op 为操作码，d 为随帧变化的数据。
+[JSON]网关帧
+op:?
+d:?
 
 // 事件分发上下文：各事件按需补充字段。
 [JSON]上下文

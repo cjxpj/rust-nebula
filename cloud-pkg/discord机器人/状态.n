@@ -1,4 +1,31 @@
 
+// 沙箱记录项：面板 / 协议沙箱捕获的一条文本输出。
+[JSON]沙箱记录项
+type::text
+content::
+msg_id:0
+
+// 面板成功响应：status=ok，可按需带 messages 字段。
+[JSON]面板成功
+status::ok
+messages:?
+
+// 面板错误响应：status=error，error 为错误文本。
+[JSON]面板错误
+status::error
+error:?
+
+// 面板配置页响应：管理面板打开配置页时返回。
+[JSON]配置页
+status::ok
+page::adapter-discord
+title::Discord
+icon::Robot
+
+// 消息体：发送 / 编辑消息的 content 正文（用户端子包直接引用）。
+[JSON]消息体
+content:?
+
 // 用户词库目录（相对数据目录）。
 [函数]词库目录
 $读配置 private/system/config/discord.yaml 词库 private/bot/discord$
@@ -79,10 +106,8 @@ $打印 %文%$
 如果:%旧%==
     旧:[]
 如果尾
-项:@{
-    type::text
+项:@沙箱记录项{
     content::%参数1%
-    msg_id:0
 }
 新:$JSON追加 %旧% %项%$
 沙箱记录:%新%
@@ -110,10 +135,12 @@ W:$WS连接 %址% true %隔%$
 忽:$W.设置词库 %路%$
 忽:$W.设置变量 配置文件 %配置文件%$
 忽:$W.设置变量 词库 %词库目录%$
-忽:$W.启动$
+// 句柄与连接标记必须早于 `启动` 写入：自动重连在后台线程建链，
+// 连接成功后马上回调 `[内部]连接成功`，晚写会让回调读到空句柄 / 把标记覆盖回旧值。
 连接句柄:%W%
 连接中:false
 已启动:true
+忽:$W.启动$
 
 // 断开网关连接（清句柄与在线标记）。
 [函数]断开

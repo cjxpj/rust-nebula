@@ -1747,6 +1747,60 @@ fn struct_copy_append_block_skips() {
     }
 }
 
+/// 外层判断体只套一条嵌套判断：两个条件可合并成一条 `&&` 条件（NEB0110）。
+#[test]
+fn nested_if_merge_warns() {
+    let nested = "\n[函数]判 群 友 临\n如果:%群%==\n    如果:%友%==\n        返回 全空\n    如果尾\n如果尾\n返回 有值\n\n[f]main\n$判$|$判 甲$|$判 甲 乙$\n";
+    let d = build(nested);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0110")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 3, "应指向外层判断行：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("如果:%群%==&&%友%=="),
+        "建议应给出合并写法：{}",
+        hits[0].text
+    );
+
+    // 合并成一个条件后输出应一致（含空值比较与 `&&` 组合）。
+    let merged = "\n[函数]判 群 友 临\n如果:%群%==&&%友%==\n    返回 全空\n如果尾\n返回 有值\n\n[f]main\n$判$|$判 甲$|$判 甲 乙$\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(merged), "main"),
+        "合并写法与原写法输出应一致"
+    );
+}
+
+/// 内层带 `否则`、外层块体还有别的语句、条件含 `||` / `$调用$`、内层不比外层更深时不报 NEB0110。
+#[test]
+fn nested_if_merge_skips() {
+    let cases = [
+        // 内层有 否则 分支
+        "\n[f]main\n如果:1==1\n    如果:1==1\n        x:甲\n    否则\n        x:乙\n    如果尾\n如果尾\n%x%\n",
+        // 外层块体除嵌套判断外还有语句
+        "\n[f]main\n如果:1==1\n    文:甲\n    如果:1==1\n        文:乙\n    如果尾\n如果尾\n%文%\n",
+        // 条件含 `||`
+        "\n[f]main\n如果:1==1||2==2\n    如果:1==1\n        x:甲\n    如果尾\n如果尾\n%x%\n",
+        // 条件含 `$调用$`
+        "\n[函数]真\n返回 true\n\n[f]main\n如果:$真$\n    如果:1==1\n        x:甲\n    如果尾\n如果尾\n%x%\n",
+        // 内层与外层同缩进
+        "\n[f]main\n如果:1==1\n如果:1==1\n    x:甲\n如果尾\n如果尾\n%x%\n",
+    ];
+    for (i, src) in cases.iter().enumerate() {
+        let d = build(src);
+        assert!(
+            !d.data.warnings.iter().any(|w| w.code == "NEB0110"),
+            "误报 NEB0110（第 {} 例）：{:?}",
+            i + 1,
+            d.data.warnings
+        );
+    }
+}
+
 /// `%变量%` 实参是结构化列表时按值传递：元素里的空格不会被当成实参分隔符。
 #[test]
 fn structured_list_arg_is_passed_by_value() {

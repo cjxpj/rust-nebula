@@ -38,3 +38,48 @@ WebUI：%地%\r
 如果:%管理面板.初始登录密码%!=
     登录密码：%管理面板.初始登录密码%
 如果尾
+// 后台检测更新：版本落后时打印提示，不阻塞启动。
+#:$检测更新$
+
+// 更新资源：按当前运行平台返回 Release 资源名，不支持的平台返回空串。
+[函数]更新资源
+资:
+匹配:%系统%
+    如果是:windows
+        资:nebula.exe
+    如果是:linux
+        资:nebula-linux-x64
+结束
+%资%
+
+// 更新地址：把 Release 资源拼成 ghproxy.net 加速下载链接，未知平台返回空串。
+[函数]更新地址 标签
+资:$更新资源$
+如果:%资%==
+    返回
+如果尾
+链:https://ghproxy.net/https://github.com/cjxpj/rust-nebula/releases/download/%标签%/%资%
+%链%
+
+// 检测更新：调用 GitHub 最新 Release，当前版本落后时返回提示文本（由 #: 自动打印）。
+[函数]检测更新
+头:{"User-Agent":"nebula-launcher","Accept":"application/vnd.github+json"}
+try=错:
+    体:$访问 https://api.github.com/repos/cjxpj/rust-nebula/releases/latest %头%$
+    签:$JSON解析 %体% tag_name$
+结束
+如果:%错%!=
+    返回
+如果尾
+如果:%签%==
+    返回
+如果尾
+如:$版本较新 %版本% %签%$
+如果:%如%!=true
+    返回
+如果尾
+链:$更新地址 %签%$
+如果:%链%==
+    返回
+如果尾
+发现新版本 %签%（当前 %版本%）：%链%

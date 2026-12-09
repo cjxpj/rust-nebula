@@ -60,7 +60,7 @@ impl RiskKind {
     }
 }
 
-/// 读取类内置函数（`crates/nebula/src/builtins/file.rs` / `config.rs`）。
+/// 读取类内置函数（`crates/nebula/src/funcs/file.rs` / `config.rs`）。
 const READ_OPS: &[&str] = &[
     "读",
     "读文件",

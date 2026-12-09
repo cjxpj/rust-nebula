@@ -1,4 +1,4 @@
-//! Fuzz 目标的薄包装（仅 `fuzz-support` 特性下编译）。
+//! 模糊测试目标的薄包装（仅 `fuzz-support` 特性下编译）。
 
 use crate::parser;
 use crate::template;
@@ -12,7 +12,7 @@ use crate::value::Val;
 pub fn parse_dic_source(data: &[u8]) {
     crate::init();
     let lines = util::split_lines(data);
-    let _ = parser::build_dic("fuzz/dic.n", &lines);
+    let _ = parser::build_dic("模糊测试/dic.n", &lines);
 }
 
 /// 渲染一段模板文本（空根变量），覆盖 `%...%` 分段与各类变量解析。

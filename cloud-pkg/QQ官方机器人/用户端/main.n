@@ -346,7 +346,9 @@ $时间戳转时间 %未% yyyy-MM-ddTHH:mm:ss+08:00$
 令:$自己.令牌$
 址:%自己.基址%%参数1%
 托:QQBot %令%
-头:{"Authorization":"%托%"}
+头:@鉴权头{
+    Authorization::%托%
+}
 附:@表单消息{}
 附.content::%参数3%
 如果:%参数4%!=

@@ -37,7 +37,7 @@ jit = [
 # zstd 只在该特性下的 sdk/android.rs 使用，挂到 full 上避免默认构建触发
 # Cargo 1.100 的 unused_dependencies 告警。
 full = ["dep:zstd"]
-# Fuzz 支持：为 fuzz/ 下的 cargo-fuzz 目标暴露薄包装；不开启时零成本、不新增依赖。
+# Fuzz 支持：为 模糊测试/ 下的 cargo-fuzz 目标暴露薄包装；不开启时零成本、不新增依赖。
 fuzz-support = []
 
 [dependencies]

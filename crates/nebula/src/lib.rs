@@ -38,7 +38,6 @@ pub mod types;
 pub mod atomic_fs;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod broadcast;
-pub mod builtins;
 pub mod cancel;
 pub mod channel;
 mod chunked;
@@ -176,7 +175,7 @@ mod test_support;
 #[doc(hidden)]
 pub mod fuzz_support;
 
-pub const VERSION: &str = "0.3.1";
+pub const VERSION: &str = "0.6.0";
 
 /// 扩展库适配号：库依赖的引擎能力发生破坏性变更时递增。
 ///
@@ -217,7 +216,7 @@ pub(crate) fn release_builtin_lib(dir: &std::path::Path) -> std::io::Result<()> 
 /// 注册内置字典函数（幂等）。宿主在直接使用词库执行 API（如 CLI）前应先调用； Engine::new 会自动调用。
 pub fn init() {
     INIT.call_once(|| {
-        builtins::register_all();
+        funcs::register_all();
         #[cfg(not(target_arch = "wasm32"))]
         {
             for f in LIB_ASSETS.files() {
@@ -240,9 +239,9 @@ pub fn dependency_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use builtins::db::{sqlite_query, sqlite_tables, sqlite_update_cell, SqliteQuery, SqliteTable};
+pub use funcs::db::{sqlite_query, sqlite_tables, sqlite_update_cell, SqliteQuery, SqliteTable};
 #[cfg(not(target_arch = "wasm32"))]
-pub use builtins::server::register_object_method;
+pub use funcs::server::register_object_method;
 #[cfg(not(target_arch = "wasm32"))]
 pub use engine::{log_tag, log_tag_err, Engine, EngineConfig};
 pub use error::{EngineError, Result};
@@ -271,7 +270,7 @@ pub mod runtime {
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub use crate::jit;
     pub use crate::{
-        atomic_fs, builtins, cancel, channel, cond, count, debug, debug_vars, funcs, imports,
+        atomic_fs, cancel, channel, cond, count, debug, debug_vars, funcs, imports,
         inputs, interp, memtrack, output_segments, pool, regex_util, runner, shared_state,
         task, template, util, value, vm,
     };

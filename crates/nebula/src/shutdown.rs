@@ -199,8 +199,8 @@ pub fn register_builtins() -> Result<()> {
     static ONCE: OnceLock<std::result::Result<(), String>> = OnceLock::new();
     let outcome = ONCE.get_or_init(|| {
         register_builtin("database", PRIORITY_DATABASE, || {
-            crate::builtins::db::close_all();
-            crate::builtins::mongo::close_all();
+            crate::funcs::db::close_all();
+            crate::funcs::mongo::close_all();
             Ok(())
         })?;
         register_builtin("globaldb", PRIORITY_GLOBALDB, || {

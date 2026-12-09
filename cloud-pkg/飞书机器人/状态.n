@@ -1,4 +1,32 @@
 
+// 面板成功响应：status=ok，可按需带 kind / messages 字段。
+[JSON]面板成功
+status::ok
+kind:?
+messages:?
+
+// 面板错误响应：status=error，error 为错误文本。
+[JSON]面板错误
+status::error
+error:?
+
+// 面板配置页响应：管理面板打开配置页时返回。
+[JSON]配置页
+status::ok
+page::adapter-feishu
+title::飞书
+icon::Robot
+
+// 鉴权请求头：只带 Authorization 的请求头（GET / 下载 / multipart 上传）。
+[JSON]鉴权头
+Authorization:?
+
+// 沙箱记录项：面板沙箱捕获的一条文本输出。
+[JSON]沙箱记录项
+type::text
+content::
+msg_id:0
+
 // 调试开关：配置文件中的 `调试打印`（缺省 false）。只有开启时才输出收发报文这类明细。
 [函数]调试
 值:$读配置 %配置文件% 调试打印 false$

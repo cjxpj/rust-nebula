@@ -532,7 +532,7 @@ fn print_help() {
     println!("  np list [--json] [--root <pkg目录>]            列出全局库");
     println!("  np install <来源> [-g] [--force] [--name 库名] [--author 作者] [--allow-unsigned] [--trust-key 公钥]");
     println!("      安装库并递归安装清单 `依赖`（-g 装到程序目录 pkg/，否则当前目录；--force 覆盖/升级）");
-    println!("      GitHub 下载默认走国内镜像，镜像失败自动回退官方地址；Gitee 直接下载");
+    println!("      GitHub / Gitee 均直接下载");
     println!("  np remove <库名> [-g] [--force]               删除库（被依赖时需 --force）");
     println!("  np sync --from <源 pkg> --to <目标 pkg>        同步运行时种子库");
     println!("  np root                                        打印全局库根");

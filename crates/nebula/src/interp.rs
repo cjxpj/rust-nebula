@@ -1758,7 +1758,7 @@ fn type_method_call(
         )));
     }
     let raw_args = args.string_after_list(1);
-    if let Some(def) = crate::builtins::type_methods::get(kind, member) {
+    if let Some(def) = crate::funcs::type_methods::get(kind, member) {
         if raw_args.len() > def.args as usize {
             return Ok(Value::Str(handle_func_error(
                 ctx,
@@ -5764,15 +5764,15 @@ mod tx_db {
     use crate::value::Value;
 
     pub(super) fn begin(conn: &Value) -> Result<(), String> {
-        crate::builtins::db::tx_begin(conn).map_err(|e| e.message)
+        crate::funcs::db::tx_begin(conn).map_err(|e| e.message)
     }
 
     pub(super) fn commit(conn: &Value) -> Result<(), String> {
-        crate::builtins::db::tx_commit(conn).map_err(|e| e.message)
+        crate::funcs::db::tx_commit(conn).map_err(|e| e.message)
     }
 
     pub(super) fn rollback(conn: &Value) -> Result<(), String> {
-        crate::builtins::db::tx_rollback(conn).map_err(|e| e.message)
+        crate::funcs::db::tx_rollback(conn).map_err(|e| e.message)
     }
 }
 

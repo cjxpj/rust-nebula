@@ -2,7 +2,7 @@
 
 网关长连接收消息 → 执行用户词库 → REST 回复。
 
-- 版本：0.1.6
+- 版本：0.1.8
 - 适配版本：2（引擎词库 API 代次；不一致会提示更新库或引擎）
 - 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/discord机器人`
 

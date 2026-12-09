@@ -941,7 +941,7 @@ pub fn guard_builtin(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
             let cap = builtin_path_cap(name);
             for &i in rule.1.iter() {
                 // `@/` 按当前词库资源根展开后再做能力校验。
-                let expanded = crate::builtins::expand_at_path(&inputs.string(i));
+                let expanded = crate::funcs::expand_at_path(&inputs.string(i));
                 let raw = expanded.trim();
                 if raw.is_empty() {
                     continue;

@@ -1,6 +1,6 @@
 #![cfg_attr(feature = "libfuzzer", no_main)]
 
-// parser fuzz 目标：真实逻辑在 nebula::fuzz_support，这里只做入口适配。
+// parser 模糊测试目标：真实逻辑在 nebula::fuzz_support，这里只做入口适配。
 
 #[cfg(feature = "libfuzzer")]
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
@@ -14,7 +14,7 @@ fn main() {
     let paths: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if paths.is_empty() {
         eprintln!(
-            "用法: parser <语料文件...>（离线冒烟模式，真正的 fuzz 请用 cargo fuzz run parser）"
+            "用法: parser <语料文件...>（离线冒烟模式，真正的模糊测试请用 cargo fuzz run --fuzz-dir 模糊测试 parser）"
         );
         return;
     }

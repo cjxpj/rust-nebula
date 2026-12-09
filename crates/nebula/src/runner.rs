@@ -368,7 +368,7 @@ impl NebulaDic {
     fn from_file_opts(path: &str, keep_tests: bool) -> Result<NebulaDic> {
         // `@/` 按调用方词库的资源根展开：加载后的路径就是真实绝对路径，
         // 词条来源、库归属与相对引入都按它解析。
-        let resolved = crate::builtins::expand_at_path(path);
+        let resolved = crate::funcs::expand_at_path(path);
         let path = resolved.as_str();
         // 热路径（路由 / 网页词库按请求加载）：文件指纹未变且内存缓存命中时直接复用，
         // 跳过全文读取、sha256 与词法分析。

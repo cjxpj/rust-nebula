@@ -74,7 +74,7 @@ fn env_proxy() -> Option<String> {
 /// HTTP 客户端代理地址：系统变量优先，其次常量，最后环境变量；空串视为未设置。
 ///
 /// 返回 `直连` / `off` 这类哨兵值时表示显式关闭代理（不再回退到环境变量），
-/// 由调用方解释，见 `builtins::net::proxy_for`。
+/// 由调用方解释，见 `funcs::net::proxy_for`。
 pub fn http_proxy() -> Option<String> {
     raw_var("HTTP_PROXY")
         .or_else(|| raw_var("HTTPS_PROXY"))

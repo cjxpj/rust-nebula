@@ -1,5 +1,127 @@
 $引入 openai$
 
+// 面板成功响应：状态固定为 ok。
+[JSON]成功响应
+status::ok
+
+// 面板失败响应：状态 error 与错误文本。
+[JSON]失败响应
+status::error
+error:?
+
+// 会话响应：会话对象 + 可选用量 / 转交智能体。
+[JSON]会话响应
+status::ok
+session:?
+usage:?
+agent:?
+
+// 列表响应：面板列表接口统一外层。
+[JSON]列表响应
+list:?
+
+// 对话消息：OpenAI 兼容的 role/content 消息项。
+[JSON]对话消息
+role:?
+content:?
+tool_calls:?
+
+// 工具回执：role=tool 的工具调用结果项。
+[JSON]工具回执
+role::tool
+tool_call_id:?
+content:?
+
+// 助手消息：落盘到会话的助手消息，附带思考 / 草稿等可选字段。
+[JSON]助手消息
+role:?
+content:?
+reasoning:?
+time:?
+draft:?
+duration_ms:?
+interrupted:?
+error:?
+
+// 对话请求：OpenAI 兼容请求体，字段按需出现。
+[JSON]对话请求
+messages:?
+system:?
+tools:?
+tool_choice:?
+temperature:?
+max_tokens:?
+model_id:?
+
+// 流推送：流式推送事件的 id / session_id 基座与增量字段。
+[JSON]流推送
+id:?
+session_id:?
+text:?
+kind:?
+compacted_up_to:?
+
+// 流结束：ai_stream_end 推送体。
+[JSON]流结束
+id:?
+content:?
+reasoning:?
+
+// 轮结果：一轮对话 + 工具循环的返回值。
+[JSON]轮结果
+status:?
+content:?
+reasoning:?
+finish:?
+messages:?
+
+// 问答结果：文档问答返回体。
+[JSON]问答结果
+status::ok
+answer:?
+sources:?
+rounds:?
+suggestions:?
+
+// 检索结果：文档检索的候选路径与有效词项。
+[JSON]检索结果
+paths:?
+terms:?
+
+// 命中项：检索 / 文档命中（路径 + 分数）。
+[JSON]命中项
+path:?
+score:?
+
+// 智能体：内置与自定义智能体共用的字段集合。
+[JSON]智能体
+id:?
+name:?
+system:?
+prompt:?
+skills:?
+model:?
+context_mode:?
+reasoning_mode:?
+reasoning_effort:?
+reasoning_model:?
+builtin:?
+
+// 技能：内置与自定义技能共用的字段集合。
+[JSON]技能
+id:?
+name:?
+description:?
+content:?
+builtin:?
+
+// 配置页：入口「打开配置」返回的面板页（子包入口需公开常量）。
+[公开JSON]配置页
+status::ok
+page:?
+title:?
+icon:?
+
 // 初始化：固定本库配置文件路径（模块级，供各子文件读取）。
 [f]初始化
 配置文件:private/system/config/AI.yaml
@@ -309,8 +431,7 @@ $JSON解析 %原% 0 id$
 
 // 失败返回：统一 {status:error,error} 结构。
 [函数]配置失败 文本
-@{
-    status:error
+@失败响应{
     error::%文本%
 }
 
@@ -478,8 +599,6 @@ $客.流式对话带参 %请求% %回调% %上下文% %句柄$
     models:%新列%
 }
 $写文件 private/AI/config.json %存配置%$
-结果:@{
-    status:ok
-}
+结果:@成功响应{}
 结果.current_id::%当%
 %结果%

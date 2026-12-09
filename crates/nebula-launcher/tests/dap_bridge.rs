@@ -19,7 +19,7 @@ fn hex_encode(text: &str) -> String {
 
 fn call(action: &str, mut payload: Value) -> Value {
     payload["action"] = json!(action);
-    nebula::builtins::debug_session::handle(&hex_encode(&payload.to_string()))
+    nebula::funcs::debug_session::handle(&hex_encode(&payload.to_string()))
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn bridge_captures_live_scopes_at_breakpoint() {
     fs::create_dir_all(&private).expect("建临时目录");
     nebula::layout::set_app_dir_force(&root.to_string_lossy());
     fs::write(private.join("probe.n"), PROGRAM).expect("写调试词库");
-    nebula::builtins::debug_session::set_adapter_exe(env!("CARGO_BIN_EXE_nebula-launcher"));
+    nebula::funcs::debug_session::set_adapter_exe(env!("CARGO_BIN_EXE_nebula-launcher"));
 
     let started = call("start", json!({
         "path": "private/probe.n",

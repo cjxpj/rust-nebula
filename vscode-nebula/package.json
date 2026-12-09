@@ -25,7 +25,8 @@
   "main": "./extension.js",
   "scripts": {
     "test": "node test/smoke.js",
-    "sync:codes": "node tools/sync-codes.js"
+    "sync:codes": "node tools/sync-codes.js",
+    "package": "node tools/package.js"
   },
   "contributes": {
     "languages": [

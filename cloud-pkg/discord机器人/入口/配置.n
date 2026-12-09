@@ -1,4 +1,5 @@
+$引入 状态$
 
 // 打开配置：返回 Discord 机器人配置页；配置读写由管理面板内置接口处理。
 [公开函数]打开配置
-{"status":"ok","page":"adapter-discord","title":"Discord","icon":"Robot"}
+@配置页

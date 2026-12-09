@@ -93,7 +93,9 @@ $自己.图片投递 %参数1% %参数2% /im/v1/messages?receive_id_type=open_id
 // 上传图片：multipart 上传（字段 `image` + `image_type=message`），返回 image_key。
 [函数:飞书]上传图片 参数1
 令:$自己.取令牌$
-头:{"Authorization":"Bearer %令%"}
+头:@鉴权头{
+    Authorization::Bearer %令%
+}
 果:$访问上传 https://open.feishu.cn/open-apis/im/v1/images image image %参数1% %头% {"image_type":"message"}$
 键:%果.data%
 %键.image_key%
@@ -101,7 +103,9 @@ $自己.图片投递 %参数1% %参数2% /im/v1/messages?receive_id_type=open_id
 // 图片：按消息 ID + 文件键下载**原始字节**。
 [函数:飞书]图片 参数1 参数2
 令:$自己.取令牌$
-头:{"Authorization":"Bearer %令%"}
+头:@鉴权头{
+    Authorization::Bearer %令%
+}
 $访问 https://open.feishu.cn/open-apis/im/v1/messages/%参数1%/resources/%参数2%?type=image %头%$
 
 [函数:飞书]获取群信息 参数1
@@ -121,10 +125,8 @@ $自己.发送 GET /im/v1/chats/%参数1%/members?member_id_type=open_id&page_si
 如果:%旧%==
     旧:[]
 如果尾
-项:@{
-    type::text
+项:@沙箱记录项{
     content::%文%
-    msg_id:0
 }
 新:$JSON追加 %旧% %项%$
 沙箱记录:%新%

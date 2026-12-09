@@ -590,7 +590,7 @@ mod tests {
         execute_batch("INSERT INTO money(type, account, balance) VALUES('金币','甲',100)").unwrap();
         execute_batch("INSERT INTO money(type, account, balance) VALUES('金币','乙',-5)").unwrap();
 
-        crate::builtins::money::migrate_legacy().unwrap();
+        crate::funcs::money::migrate_legacy().unwrap();
 
         let key = "money/金币\u{1f}甲";
         assert_eq!(get(key).unwrap().to_json(), Value::Int(100).to_json());
@@ -601,7 +601,7 @@ mod tests {
         assert_eq!(snapshot("money/").len(), 2);
 
         // 幂等：再跑一次不会把余额翻倍，也不会丢标记。
-        crate::builtins::money::migrate_legacy().unwrap();
+        crate::funcs::money::migrate_legacy().unwrap();
         assert_eq!(get(key).unwrap().to_json(), Value::Int(100).to_json());
         assert_eq!(snapshot("money/").len(), 2);
 

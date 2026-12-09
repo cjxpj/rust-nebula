@@ -1,404 +1,363 @@
+
+// 工具定义：OpenAI function 工具的外层结构。
+[JSON]工具定义
+type::function
+function:?
+
+// 工具函数：工具定义的 function 字段。
+[JSON]工具函数
+name:?
+description:?
+parameters:?
+
+// 工具参数：function.parameters 的骨架。
+[JSON]工具参数
+type::object
+properties:?
+required:?
+
+// 工具参数项：properties 下单个参数（默认字符串类型）。
+[JSON]工具参数项
+type::string
+description:?
+
+// 工具定义清单：返回 OpenAI function 数组。
+[f]main
 @[
-    @{
-        type::function
-        function:@{
-            name::list_files
-            description::列出应用目录下某个目录的文件与子目录。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::相对应用目录的路径，空表示根目录
-                    }
+@工具定义{
+    function:@工具函数{
+        name::list_files
+        description::列出应用目录下某个目录的文件与子目录。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::相对应用目录的路径，空表示根目录
                 }
-                required:@[
-                ]
             }
+            required:@[
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::search_files
-            description::按关键词搜索文件名，返回匹配的相对路径。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::搜索起点目录
-                    }
-                    keyword:@{
-                        type::string
-                        description::关键词
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::search_files
+        description::按关键词搜索文件名，返回匹配的相对路径。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::搜索起点目录
                 }
-                required:@[
-                    keyword
-                ]
+                keyword:@工具参数项{
+                    description::关键词
+                }
             }
+            required:@[
+                keyword
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::read_file
-            description::读取文本文件内容。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::相对应用目录的文件路径
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::read_file
+        description::读取文本文件内容。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::相对应用目录的文件路径
                 }
-                required:@[
-                    path
-                ]
             }
+            required:@[
+                path
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::write_file
-            description::覆盖写入文本文件；只能写入编辑器中已打开的文件，目标未打开时先让用户打开。会记录改动，可在面板驳回。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::相对应用目录的文件路径
-                    }
-                    content:@{
-                        type::string
-                        description::完整文件内容
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::write_file
+        description::覆盖写入文本文件；只能写入编辑器中已打开的文件，目标未打开时先让用户打开。会记录改动，可在面板驳回。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::相对应用目录的文件路径
                 }
-                required:@[
-                    path
-                    content
-                ]
+                content:@工具参数项{
+                    description::完整文件内容
+                }
             }
+            required:@[
+                path
+                content
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::delete_file
-            description::删除文件；会记录改动，可在面板驳回。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::相对应用目录的文件路径
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::delete_file
+        description::删除文件；会记录改动，可在面板驳回。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::相对应用目录的文件路径
                 }
-                required:@[
-                    path
-                ]
             }
+            required:@[
+                path
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::rename_file
-            description::重命名文件（同目录内改名）。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::原文件路径
-                    }
-                    new_name:@{
-                        type::string
-                        description::新文件名（不含目录）
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::rename_file
+        description::重命名文件（同目录内改名）。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::原文件路径
                 }
-                required:@[
-                    path
-                    new_name
-                ]
+                new_name:@工具参数项{
+                    description::新文件名（不含目录）
+                }
             }
+            required:@[
+                path
+                new_name
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::move_file
-            description::移动文件到目标路径。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::原文件路径
-                    }
-                    target:@{
-                        type::string
-                        description::目标路径（含文件名）
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::move_file
+        description::移动文件到目标路径。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::原文件路径
                 }
-                required:@[
-                    path
-                    target
-                ]
+                target:@工具参数项{
+                    description::目标路径（含文件名）
+                }
             }
+            required:@[
+                path
+                target
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::read_dic
-            description::读取 .n / .wn 词库，返回源码与编译诊断。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::词库路径
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::read_dic
+        description::读取 .n / .wn 词库，返回源码与编译诊断。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::词库路径
                 }
-                required:@[
-                    path
-                ]
             }
+            required:@[
+                path
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::save_dic
-            description::覆盖写入词库并返回编译诊断与函数清单；只能写入编辑器中已打开的词库，未打开时先让用户打开。会记录改动。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::词库路径
-                    }
-                    content:@{
-                        type::string
-                        description::完整词库源码
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::save_dic
+        description::覆盖写入词库并返回编译诊断与函数清单；只能写入编辑器中已打开的词库，未打开时先让用户打开。会记录改动。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::词库路径
                 }
-                required:@[
-                    path
-                    content
-                ]
+                content:@工具参数项{
+                    description::完整词库源码
+                }
             }
+            required:@[
+                path
+                content
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::check_dic
-            description::只检查词库编译诊断，不写文件。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::词库路径
-                    }
-                    content:@{
-                        type::string
-                        description::可选：要检查的源码，留空则读文件
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::check_dic
+        description::只检查词库编译诊断，不写文件。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::词库路径
                 }
-                required:@[
-                    path
-                ]
+                content:@工具参数项{
+                    description::可选：要检查的源码，留空则读文件
+                }
             }
+            required:@[
+                path
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::run_dic
-            description::运行 .n 词库的触发词，返回输出与诊断。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::词库路径
-                    }
-                    trigger:@{
-                        type::string
-                        description::触发词，默认 main
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::run_dic
+        description::运行 .n 词库的触发词，返回输出与诊断。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::词库路径
                 }
-                required:@[
-                    path
-                ]
+                trigger:@工具参数项{
+                    description::触发词，默认 main
+                }
             }
+            required:@[
+                path
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::run_web_dic
-            description::渲染 .wn 网页词库，返回 HTML 与诊断。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::网页词库路径
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::run_web_dic
+        description::渲染 .wn 网页词库，返回 HTML 与诊断。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::网页词库路径
                 }
-                required:@[
-                    path
-                ]
             }
+            required:@[
+                path
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::search_docs
-            description::检索内置文档，返回命中文件与片段原文。
-            parameters:@{
-                type::object
-                properties:@{
-                    query:@{
-                        type::string
-                        description::要检索的关键词或问题
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::search_docs
+        description::检索内置文档，返回命中文件与片段原文。
+        parameters:@工具参数{
+            properties:@{
+                query:@工具参数项{
+                    description::要检索的关键词或问题
                 }
-                required:@[
-                    query
-                ]
             }
+            required:@[
+                query
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::read_dic_doc
-            description::不传 doc 时列出全部文档；传 doc 读取单篇。
-            parameters:@{
-                type::object
-                properties:@{
-                    doc:@{
-                        type::string
-                        description::相对文档根的文件路径
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::read_dic_doc
+        description::不传 doc 时列出全部文档；传 doc 读取单篇。
+        parameters:@工具参数{
+            properties:@{
+                doc:@工具参数项{
+                    description::相对文档根的文件路径
                 }
-                required:@[
-                ]
             }
+            required:@[
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::read_skill
-            description::读取一个 AI 技能文档。
-            parameters:@{
-                type::object
-                properties:@{
-                    name:@{
-                        type::string
-                        description::技能编号
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::read_skill
+        description::读取一个 AI 技能文档。
+        parameters:@工具参数{
+            properties:@{
+                name:@工具参数项{
+                    description::技能编号
                 }
-                required:@[
-                    name
-                ]
             }
+            required:@[
+                name
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::view_image
-            description::查看图片格式、尺寸与体积（相对应用目录）。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::图片路径
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::view_image
+        description::查看图片格式、尺寸与体积（相对应用目录）。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::图片路径
                 }
-                required:@[
-                    path
-                ]
             }
+            required:@[
+                path
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::switch_agent
-            description::转交其他智能体；不传 agent 返回可选清单。
-            parameters:@{
-                type::object
-                properties:@{
-                    agent:@{
-                        type::string
-                        description::智能体编号或名称
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::switch_agent
+        description::转交其他智能体；不传 agent 返回可选清单。
+        parameters:@工具参数{
+            properties:@{
+                agent:@工具参数项{
+                    description::智能体编号或名称
                 }
-                required:@[
-                ]
             }
+            required:@[
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::test_dic
-            description::运行 .n 词库的 [测试] 词条，返回每条通过/失败与输出。AI 改完词库后必须调用本工具验证，不要只看编译诊断。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::词库路径
-                    }
-                    filter:@{
-                        type::string
-                        description::可选：只运行名称含此词的测试
-                    }
-                    timeout:@{
-                        type::integer
-                        description::可选：每条测试超时秒数，默认 30
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::test_dic
+        description::运行 .n 词库的 [测试] 词条，返回每条通过/失败与输出。AI 改完词库后必须调用本工具验证，不要只看编译诊断。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::词库路径
                 }
-                required:@[
-                    path
-                ]
+                filter:@工具参数项{
+                    description::可选：只运行名称含此词的测试
+                }
+                timeout:@工具参数项{
+                    type::integer
+                    description::可选：每条测试超时秒数，默认 30
+                }
             }
+            required:@[
+                path
+            ]
         }
     }
-    @{
-        type::function
-        function:@{
-            name::lint_dic
-            description::对词库执行规则检查（T1/T2/T3 系列，含 strict 静默失效提示：JSON 写法写反、实参含逗号分号、文本框未闭合），返回告警与错误；与 check_dic 的编译诊断互补。
-            parameters:@{
-                type::object
-                properties:@{
-                    path:@{
-                        type::string
-                        description::词库路径
-                    }
-                    content:@{
-                        type::string
-                        description::可选：要检查的源码，留空则读文件
-                    }
+}
+@工具定义{
+    function:@工具函数{
+        name::lint_dic
+        description::对词库执行规则检查（T1/T2/T3 系列，含 strict 静默失效提示：JSON 写法写反、实参含逗号分号、文本框未闭合），返回告警与错误；与 check_dic 的编译诊断互补。
+        parameters:@工具参数{
+            properties:@{
+                path:@工具参数项{
+                    description::词库路径
                 }
-                required:@[
-                    path
-                ]
+                content:@工具参数项{
+                    description::可选：要检查的源码，留空则读文件
+                }
             }
+            required:@[
+                path
+            ]
         }
     }
+}
 ]
