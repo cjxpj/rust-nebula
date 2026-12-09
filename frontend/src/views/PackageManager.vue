@@ -90,6 +90,15 @@
               </div>
               <div class="lib-tags">
                 <ElTag v-if="lib.local" size="small" type="success" effect="plain">已安装</ElTag>
+                <ElTag
+                  v-if="lib.local && lib.autoUpdate"
+                  size="small"
+                  type="primary"
+                  effect="plain"
+                  title="nebula.ini 已开启启动自动检测更新"
+                >
+                  自动更新
+                </ElTag>
                 <ElTag v-if="lib.builtin" size="small" type="info" effect="plain">内置</ElTag>
                 <ElTag
                   v-if="lib.cloud"
@@ -272,6 +281,14 @@
 
         <div class="detail-tags">
           <ElTag v-if="detailLib.local" size="small" type="success" effect="plain">已安装</ElTag>
+          <ElTag
+            v-if="detailLib.local && detailLib.autoUpdate"
+            size="small"
+            type="primary"
+            effect="plain"
+          >
+            自动更新
+          </ElTag>
           <ElTag v-if="detailLib.builtin" size="small" type="info" effect="plain">内置</ElTag>
           <ElTag v-if="detailLib.cloud" size="small" type="warning" effect="plain">云端</ElTag>
           <ElTag v-if="detailLib.version" size="small" type="info">v{{ detailLib.version }}</ElTag>

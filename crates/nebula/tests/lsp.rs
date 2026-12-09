@@ -298,6 +298,52 @@ fn definition_jumps_to_function_in_same_library() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 多名称函数（`[函数]主名|别名`）：主名与别名都能 hover / Ctrl+点击。
+#[test]
+fn definition_and_hover_resolve_multi_name_function() {
+    let root = std::env::temp_dir().join(format!("nebula-lsp-multi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("nebula.ini"), "名称 = 演示库\n").unwrap();
+    let main = root.join("main.n");
+    let helper = root.join("状态.n");
+    let main_text = "\n[f]main\n$连接取 键$\n$上下文取 键$\n";
+    std::fs::write(&main, main_text).unwrap();
+    std::fs::write(&helper, "\n[函数]连接取|上下文取|统计取 参数1\n%参数1%\n").unwrap();
+
+    let mut server = nebula::lsp::Server::new();
+    initialize(&mut server, &root);
+    let main_uri = file_url(&main);
+    open_at(&mut server, &main_uri, main_text);
+
+    for line in [2, 3] {
+        let res = request(
+            &mut server,
+            "textDocument/definition",
+            json!({"textDocument": {"uri": main_uri}, "position": {"line": line, "character": 2}}),
+        );
+        assert_eq!(
+            path_of_uri(res["result"]["uri"].as_str().unwrap_or("")),
+            helper,
+            "第 {line} 行应跳到多名称函数定义：{res:?}"
+        );
+        assert_eq!(res["result"]["range"]["start"]["line"], 1);
+    }
+
+    let hover = request(
+        &mut server,
+        "textDocument/hover",
+        json!({"textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 2}}),
+    );
+    let value = hover["result"]["contents"]["value"].as_str().unwrap_or("");
+    assert!(
+        value.contains("定义于第 2 行"),
+        "hover 应显示跨文件定义信息：{hover:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 跨库：`*:$引入 库B$` 后 Ctrl+点击能跳到 `pkg/库B/main.n`。
 #[test]
 fn definition_jumps_to_imported_library() {

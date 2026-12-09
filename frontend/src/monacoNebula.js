@@ -84,7 +84,7 @@ monaco.languages.setLanguageConfiguration('nebula', {
   wordPattern: /(-?\d+(?:\.\d+)?)|([A-Za-z0-9_\u4e00-\u9fff]+)/,
   indentationRules: {
     increaseIndentPattern:
-      /^\s*(?:(?:let|var|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|JSON:|#:|否则\s*$).*$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?@[\w%\u4e00-\u9fff]*[{\[]$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?[{\[]$/,
+      /^\s*(?:(?:let|var|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|#:|否则\s*$).*$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?@[\w%\u4e00-\u9fff]*[{\[]$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?[{\[]$/,
     decreaseIndentPattern: /^\s*(?:如果尾|结束|[}\]])\s*$/,
   },
 })
@@ -156,7 +156,7 @@ monaco.languages.setLanguageConfiguration('nebula-web', {
   wordPattern: /(-?\d+(?:\.\d+)?)|([A-Za-z0-9_\u4e00-\u9fff]+)/,
   indentationRules: {
     increaseIndentPattern:
-      /<(?!\?|!|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)([A-Za-z][A-Za-z0-9-]*)(?=\s|>)[^>]*>(?!.*<\/\1>)|\{\{[#^>]|^\s*(?:(?:let|var|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|JSON:).*$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?@[\w%\u4e00-\u9fff]*[{\[]$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?[{\[]$/,
+      /<(?!\?|!|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)([A-Za-z][A-Za-z0-9-]*)(?=\s|>)[^>]*>(?!.*<\/\1>)|\{\{[#^>]|^\s*(?:(?:let|var|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:).*$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?@[\w%\u4e00-\u9fff]*[{\[]$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?[{\[]$/,
     decreaseIndentPattern: /^\s*(<\/|\}\}|如果尾|结束|[}\]])/,
   },
 })
@@ -548,7 +548,7 @@ const DIC_KEYWORDS = [
   ['[公开变量]名', '公开变量函数（本库裸名读，引入方用 %库名.名%）', '[公开变量]${1:名}', '['],
   ['[变量:类]名', '类成员变量函数（读到 %对象.名% 时执行正文）', '[变量:${1:类名}]${2:名}', '['],
   ['[装饰器]', '构建期装饰器声明（正文输出 true / false，配合 @$名称 使用）', '[装饰器]${1:名称} ${2:参数}', '['],
-  ['[JSON]', 'JSON 结构体（仅本库可用，正文写 `键=值` / `键:=?`；`键:=@结构体名` 只声明字段类型）', '[JSON]${1:名称}', '['],
+  ['[JSON]', 'JSON 结构体（仅本库可用，正文写 `键:值` / `键::值`；`键:@结构体名` 只声明字段类型）', '[JSON]${1:名称}', '['],
   ['[公开JSON]', '公开 JSON 结构体（跨库可直接 `$名称$` 取常量）', '[公开JSON]${1:名称}', '['],
   ['[公开函数]', '公开函数声明（对外公开）', '[公开函数]', '['],
   ['[测试]', '测试词条（发布编译剥离；`-test` 运行）', '[测试]', '['],
@@ -586,7 +586,6 @@ const DIC_BOX_ITEMS = [
   ['"""', '文本框声明（内容插值 %变量%）', '"""\n${1:内容}\n"""'],
   ["'''", '纯文本框声明（内容原样，不解析变量）', "'''\n${1:内容}\n'''"],
   ['[函数', '函数框声明（正文缩进，调用 $变量$ / #:$变量$）', '${1:变量}:[函数]'],
-  ['JSON:', 'JSON 框声明（正文缩进）', 'JSON:${1:变量}={}'],
   ['匹配:', '匹配框声明（分支缩进）', '匹配:${1:表达式}'],
   ['如果:', '判断框 / 无条件块（恒真）', '如果:${1:条件}'],
   ['否则如果:', '判断框的否则如果分支', '否则如果:${1:条件}'],
@@ -750,7 +749,7 @@ function getReplaceRange(model, position, trigger) {
   return new monaco.Range(position.lineNumber, start + 1, position.lineNumber, position.column)
 }
 
-// 可避免补全后残留重复的 > 或框关键字（如 >>终止、JSONJSON>）。
+// 可避免补全后残留重复的 > 或框关键字（如 >>终止）。
 function getFlowReplaceRange(model, position) {
   const line = model.getLineContent(position.lineNumber)
   const before = line.slice(0, position.column - 1)

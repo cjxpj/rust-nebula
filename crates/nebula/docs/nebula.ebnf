@@ -144,9 +144,6 @@ finally_block = "finally:" LF { body_line } "结束" ;
    定义后用 `$变量$` 调用，异步用 `#:$变量$`。 *)
 func_block = key ":[函数]" [ "<" name { "," name } ">" ] [ " " param ] [ " => " line_text ] LF { body_line } "结束" ;
 
-(* JSON 框：`JSON:变量={}` / `JSON:变量=[]` … `结束`。 *)
-json_block = "JSON:" key "=" ( "{}" | "[]" ) LF { body_line } "结束" ;
-
 (* 事务块：正文正常结束自动提交，报错 / `返回` 自动回滚；三个块各自用 `结束` 收尾。 *)
 tx_block = "事务:" line_text LF { body_line } "结束" ;
 tx_commit_block = "提交:" LF { body_line } "结束" ;

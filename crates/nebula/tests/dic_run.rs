@@ -151,18 +151,6 @@ c+::%obj%
     );
 }
 
-/// JSON 框键路径用 `.` 嵌套；`->` 不再特殊处理，按字面键保存。
-#[test]
-fn json_block_key_path_uses_dot() {
-    let arrow = "\n[f]main\nJSON:体={}\na->b=1\n结束\n%体%\n";
-    let out = dic_run(&NebulaDic::from_text("t.n", arrow), "main");
-    assert_eq!(out, r#"{"a->b":"1"}"#, "got {out:?}");
-
-    let dot = "\n[f]main\nJSON:体={}\na.a=1\n结束\n%体%\n";
-    let out = dic_run(&NebulaDic::from_text("t.n", dot), "main");
-    assert_eq!(out, r#"{"a":{"a":"1"}}"#, "got {out:?}");
-}
-
 /// %...% 取值快捷：? / ! / valN / URL编码@ / B64编码@ / B64@ / >>> 值链。
 #[test]
 fn percent_value_shortcuts() {

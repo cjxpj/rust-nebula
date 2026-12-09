@@ -4,8 +4,7 @@ $引入 状态$
 // 初始化：声明库模块状态（面板导航不再由库注入，配置页从库管理按需打开）。
 [f]初始化
 连接句柄:
-连接中:false
-已启动:false
+连接中,已启动:false
 最近事件:
 配置文件:private/system/config/discord.yaml
 沙箱:0

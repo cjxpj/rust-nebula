@@ -2589,7 +2589,7 @@ fn create_json_struct(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
         let msg = format!("未知的 JSON 结构体：{}", name);
         return Ok(Value::Str(handle_func_error(ctx, "创建JSON", &msg, capture_err)));
     };
-    // [JSON] 常量以 JSON 文本（`JSON:名称={}` 框）存储，先解析成值再按字段推断类型。
+    // [JSON] 常量以 JSON 文本存储，先解析成值再按字段推断类型。
     let template = match &template_raw {
         Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s.trim()) {
             Ok(j) => crate::util::json_to_value(&j),
@@ -4712,14 +4712,6 @@ impl<'a> Runtime for Interp<'a> {
         true
     }
 
-    fn json_block(&mut self, text: &str, lines: &[String]) -> String {
-        json_block(self.ctx, text, lines)
-    }
-
-    fn new_json_block(&mut self, text: &str, lines: &[String]) -> String {
-        new_json_block(self.ctx, text, lines)
-    }
-
     fn func_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String {
         func_block(self.ctx, text, lines, line_nums)
     }
@@ -5275,112 +5267,6 @@ pub fn split_val_chain(text: &str) -> Vec<String> {
         parts.push(b);
     }
     parts
-}
-
-fn json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
-    let get_input = text.strip_prefix(crate::syntax::JSON_OPEN).unwrap_or("");
-    let mut value_name = String::new();
-    let json_text;
-    if let Some(idx) = get_input.find('=') {
-        value_name = get_input[..idx].to_string();
-        json_text = any_to_string(&val_text(
-            &ctx.val.scope,
-            Some(&ctx.val.root()),
-            &Value::Str(get_input[idx + 1..].to_string()),
-        ));
-    } else {
-        json_text = any_to_string(&val_text(
-            &ctx.val.scope,
-            Some(&ctx.val.root()),
-            &Value::Str(get_input.to_string()),
-        ));
-    }
-    let mut data: Value = match serde_json::from_str::<serde_json::Value>(&json_text) {
-        Ok(j) => crate::util::json_to_value(&j),
-        Err(_) => {
-            let mut body: Vec<String> = lines.to_vec();
-            body.push(crate::syntax::JSON_CLOSE.to_string());
-            return dic_run_line(ctx, &body, &[]);
-        }
-    };
-
-    let mut ok_len = false;
-    let mut ln = 0i64;
-    for line in lines {
-        let Some(idx) = line.find('=') else {
-            continue;
-        };
-        let mut str_ = true;
-        let mut key = line[..idx].to_string();
-        if idx > 0 && line.as_bytes()[idx - 1] == b':' {
-            key = line[..idx - 1].to_string();
-            str_ = false;
-        }
-        let mut keys: Vec<String> = key.split('.').map(|s| s.to_string()).collect();
-        if keys[0] == "[]" {
-            if !ok_len {
-                ln = match &data {
-                    Value::Map(m) => m.len() as i64,
-                    Value::List(l) => l.len() as i64,
-                    _ => 0,
-                };
-                ok_len = true;
-            } else {
-                ln += 1;
-            }
-            keys[0] = ln.to_string();
-        }
-        // `键:=?` 是可缺省字段：未赋值时不写入（`@结构体` 复制出的实例里不会出现）。
-        if !str_ && line[idx + 1..].trim() == "?" {
-            continue;
-        }
-        // `键:=@结构体` / `键:=@[]结构体` 是字段类型声明，不产生值。
-        if !str_ && line[idx + 1..].trim().starts_with('@') {
-            continue;
-        }
-        let value = Value::Str(any_to_string(&val_text(
-            &ctx.val.scope,
-            Some(&ctx.val.root()),
-            &Value::Str(line[idx + 1..].to_string()),
-        )));
-        for k in keys.iter_mut() {
-            *k = any_to_string(&val_text(
-                &ctx.val.scope,
-                Some(&ctx.val.root()),
-                &Value::Str(k.clone()),
-            ));
-        }
-        data = json_set_value_any(data, &keys, &value, str_);
-    }
-    let json_string = serde_json::to_string(&crate::util::value_to_json(&data)).unwrap_or_default();
-    if !value_name.is_empty() {
-        put_var_slot_str(ctx, &value_name, Value::Str(json_string));
-        return String::new();
-    }
-    json_string
-}
-
-fn new_json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {
-    let prefix = if text == format!("{}[", crate::syntax::JSON_OPEN) {
-        "["
-    } else {
-        "{"
-    };
-    let mut b = prefix.to_string();
-    let mut depth = 1i32;
-    for line in lines {
-        b.push_str(line);
-        if line.ends_with('{') || line.ends_with('[') {
-            depth += 1;
-        }
-        if line == "}" || line == "]" || line == "}," || line == "]," {
-            depth -= 1;
-            if depth == 0 && (line == "}" || line == "]") {
-                return new_json(ctx, &b);
-            }
-        }
-    }
-    new_json(ctx, &b)
 }
 
 fn var_new_json_block(ctx: &ExecCtx, text: &str, lines: &[String]) -> String {

@@ -16,19 +16,19 @@ fn warning_codes(src: &str) -> Vec<String> {
 
 #[test]
 fn object_subset_binds_field() {
-    let src = "\n[f]main\nJSON:数据={}\n    状态:=200\n    数据=abc\n    多余:=1\n结束\n匹配:%数据%\n    如果是:{\"状态\":200,\"数据\":%数据%}\n        命中%数据%\n    否则\n        落空\n结束\n";
+    let src = "\n[f]main\n数据:@{\n    状态:200\n    数据:abc\n    多余:1\n}\n匹配:%数据%\n    如果是:{\"状态\":200,\"数据\":%数据%}\n        命中%数据%\n    否则\n        落空\n结束\n";
     assert_eq!(run(src), "命中abc");
 }
 
 #[test]
 fn object_subset_rejects_wrong_field() {
-    let src = "\n[f]main\nJSON:数据={}\n    状态:=404\n结束\n匹配:%数据%\n    如果是:{\"状态\":200}\n        命中\n    否则\n        落空\n结束\n";
+    let src = "\n[f]main\n数据:@{\n    状态:404\n}\n匹配:%数据%\n    如果是:{\"状态\":200}\n        命中\n    否则\n        落空\n结束\n";
     assert_eq!(run(src), "落空");
 }
 
 #[test]
 fn list_rest_binds_tail() {
-    let src = "\n[f]main\nJSON:列表=[]\n    []:=1\n    []:=2\n    []:=3\n结束\n匹配:%列表%\n    如果是:[%首%, ..%其余%]\n        %首%|%其余%\n结束\n";
+    let src = "\n[f]main\n列表:[1, 2, 3]\n匹配:%列表%\n    如果是:[%首%, ..%其余%]\n        %首%|%其余%\n结束\n";
     assert_eq!(run(src), "1|[2,3]");
 }
 
@@ -65,7 +65,7 @@ fn duplicate_pattern_emits_neb0040() {
 
 #[test]
 fn bindings_do_not_leak_outside_branch() {
-    let src = "\n[f]main\nv:外\nJSON:列表=[]\n    []:=1\n    []:=2\n结束\n匹配:%列表%\n    如果是:[%v%,2]\n        分支%v%\n结束\n尾部%v%\n";
+    let src = "\n[f]main\nv:外\n列表:[1, 2]\n匹配:%列表%\n    如果是:[%v%,2]\n        分支%v%\n结束\n尾部%v%\n";
     assert_eq!(run(src), "分支1尾部外");
 }
 

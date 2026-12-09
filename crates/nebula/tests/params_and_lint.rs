@@ -1689,6 +1689,64 @@ fn same_value_assigns_no_false_positive() {
     }
 }
 
+/// `let 项:@甲` + `项.键::值` + `列+:%项%`：可合并成追加对象块 `列+:@甲{ … }`（NEB0109）。
+#[test]
+fn struct_copy_append_block_warns() {
+    let src = "\n[JSON]插件目标\nid:?\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    let 项:@插件目标\n    项.id::%编号%\n    列+:%项%\n结束\n%列%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0109")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 9, "应指向结构体复制行：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("列+:@插件目标{"),
+        "建议应给出追加块写法：{}",
+        hits[0].text
+    );
+
+    // 合并成追加块后输出应一致。
+    let merged = "\n[JSON]插件目标\nid:?\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    列+:@插件目标{\n        id::%编号%\n    }\n结束\n%列%\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(merged), "main"),
+        "追加块与原写法输出应一致"
+    );
+}
+
+/// 字段值读取自身 / 追加后复用变量 / 分支内写入 / 未声明的结构体 / 追加不是纯变量引用都不报 NEB0109。
+#[test]
+fn struct_copy_append_block_skips() {
+    let cases = [
+        // 字段值读了这个变量本身
+        "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::%项%\n列+:%项%\n%列%\n",
+        // 追加之后还读取这个变量
+        "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%项%\n",
+        // 字段写入在分支里（缩进更深）
+        "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n如果:1\n    项.v::1\n如果尾\n列+:%项%\n%列%\n",
+        // 结构体未声明
+        "\n[f]main\n列:[]\nlet 项:@没有这个\n项.v::1\n列+:%项%\n%列%\n",
+        // 追加的不是纯变量引用
+        "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%x\n%列%\n",
+        // 最后不是追加，而是函数调用
+        "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n$吃 %项%$\n%列%\n",
+        // 字段写到别的变量
+        "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n别.v::1\n列+:%项%\n%列%\n",
+    ];
+    for (i, src) in cases.iter().enumerate() {
+        let d = build(src);
+        assert!(
+            !d.data.warnings.iter().any(|w| w.code == "NEB0109"),
+            "误报 NEB0109（第 {} 例）：{:?}",
+            i + 1,
+            d.data.warnings
+        );
+    }
+}
+
 /// `%变量%` 实参是结构化列表时按值传递：元素里的空格不会被当成实参分隔符。
 #[test]
 fn structured_list_arg_is_passed_by_value() {

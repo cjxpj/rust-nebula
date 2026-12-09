@@ -114,12 +114,6 @@ fn explicit_try_finally_without_indent() {
 }
 
 #[test]
-fn explicit_json_block_without_indent() {
-    let src = "[f]main\nJSON:obj={}\nx:=1\n结束\n%obj%\n";
-    assert_eq!(run_src(src), "{\"x\":1}");
-}
-
-#[test]
 fn explicit_func_block_without_indent() {
     let src = "[f]main\n问候:[函数]\n你好\n结束\n$问候$\n";
     assert_eq!(run_src(src), "你好");
@@ -253,12 +247,6 @@ fn dead_loop_block() {
 }
 
 #[test]
-fn json_block() {
-    let src = "\n[f]main\nJSON:obj={}\n    x:=1\n    y:=2\n结束\n尾部\n%obj%\n";
-    assert_eq!(run_src(src), "尾部{\"x\":1,\"y\":2}");
-}
-
-#[test]
 fn func_block() {
     let src = "\n[f]main\n问候:[函数]\n    你好%触发词%\n结束\n$问候 世界$\n";
     assert_eq!(run_src(src), "你好问候 世界");
@@ -272,9 +260,9 @@ fn async_func_call() {
 
 #[test]
 fn formatter_keeps_json_and_func_blocks() {
-    let src = "[f]main\nJSON:obj={}\n    x:=1\n结束\n结果:[函数]\n    甲\n结束\n%obj%|$结果$\n";
+    let src = "[f]main\nobj:{\n    \"x\": 1\n}\n结果:[函数]\n    甲\n结束\n%obj%|$结果$\n";
     let formatted = nebula::format::format_dic(src);
-    assert!(formatted.contains("    x:=1"), "formatted: {formatted:?}");
+    assert!(formatted.contains("    \"x\": 1"), "formatted: {formatted:?}");
     assert!(formatted.contains("    甲"), "formatted: {formatted:?}");
     assert_eq!(run_src(&formatted), "{\"x\":1}|甲");
     assert_eq!(nebula::format::format_dic(&formatted), formatted);

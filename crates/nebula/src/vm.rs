@@ -66,8 +66,6 @@ pub trait Runtime {
         args: &crate::inputs::Args,
         slots: &[Option<u32>],
     ) -> bool;
-    fn json_block(&mut self, text: &str, lines: &[String]) -> String;
-    fn new_json_block(&mut self, text: &str, lines: &[String]) -> String;
     fn func_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String;
     fn try_block(
         &mut self,
@@ -712,20 +710,6 @@ pub(crate) fn run_with<R: Runtime>(
             }
             Op::Defer => {
                 rt.defer(&in_.text, in_.line);
-            }
-            Op::JsonBlock => {
-                let s = rt.json_block(&in_.text, &in_.lines);
-                rt.append(&s);
-                if rt.stop() {
-                    return rt.output();
-                }
-            }
-            Op::NewJsonBlock => {
-                let s = rt.new_json_block(&in_.text, &in_.lines);
-                rt.append(&s);
-                if rt.stop() {
-                    return rt.output();
-                }
             }
             Op::FuncBlock => {
                 let s = rt.func_block(&in_.text, &in_.lines, &in_.line_nums);

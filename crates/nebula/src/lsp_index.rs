@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-const CACHE_VERSION: i64 = 1;
+const CACHE_VERSION: i64 = 2;
 const MAX_FILES: usize = 5000;
 const MAX_DEPTH: usize = 6;
 
@@ -124,19 +124,21 @@ pub(crate) fn build(root: &Path, extra_lib: &Path) -> LspIndex {
             let Some(head) = crate::syntax::parse_entry_head(raw) else {
                 continue;
             };
-            let display = if head.class.is_empty() {
-                head.name.clone()
-            } else {
-                format!("{}.{}", head.class, head.name)
-            };
-            entries.push(IndexEntry {
-                file: file.clone(),
-                line,
-                name: head.name,
-                display,
-                category: head.category,
-                class: head.class,
-            });
+            for name in crate::syntax::entry_names(&head) {
+                let display = if head.class.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{}.{}", head.class, name)
+                };
+                entries.push(IndexEntry {
+                    file: file.clone(),
+                    line,
+                    name: name.to_string(),
+                    display,
+                    category: head.category.clone(),
+                    class: head.class.clone(),
+                });
+            }
         }
     }
     sort_entries(&mut entries);
@@ -183,19 +185,21 @@ pub(crate) fn refresh_file(index: &mut LspIndex, path: &Path, text: Option<&str>
         let Some(head) = crate::syntax::parse_entry_head(raw) else {
             continue;
         };
-        let display = if head.class.is_empty() {
-            head.name.clone()
-        } else {
-            format!("{}.{}", head.class, head.name)
-        };
-        index.entries.push(IndexEntry {
-            file: path.clone(),
-            line,
-            name: head.name,
-            display,
-            category: head.category,
-            class: head.class,
-        });
+        for name in crate::syntax::entry_names(&head) {
+            let display = if head.class.is_empty() {
+                name.to_string()
+            } else {
+                format!("{}.{}", head.class, name)
+            };
+            index.entries.push(IndexEntry {
+                file: path.clone(),
+                line,
+                name: name.to_string(),
+                display,
+                category: head.category.clone(),
+                class: head.class.clone(),
+            });
+        }
     }
     sort_entries(&mut index.entries);
     true

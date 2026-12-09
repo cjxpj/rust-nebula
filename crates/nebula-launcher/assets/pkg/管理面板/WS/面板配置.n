@@ -62,8 +62,7 @@ $引入 dto$
 原:$db_读 panel opui$
 开:true
 路:/nebula
-跨:false
-公:false
+跨,公:false
 档:/docs
 如果:$JSON判断 %原%$
     值:%原.open%

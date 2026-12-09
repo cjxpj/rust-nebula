@@ -105,12 +105,6 @@ pub const RULES: &[Rule] = &[
         severity: Severity::Warning,
     },
     Rule {
-        code: "T3-013",
-        title: "JSON: 框里把字段写成冒号形式",
-        help: "`JSON:` 框只认 `键=值`（文本）与 `键:=值`（按类型）；写成 `键:值` 会被静默丢弃。改为 `键=值` 或 `键:=值`。",
-        severity: Severity::Warning,
-    },
-    Rule {
         code: "T3-014",
         title: "@{} 块里把字段写成等号形式",
         help: "`@{}` 块只认 `键:值` / `键::值`；写成 `键=值` 不算字段，会被带变量名前缀原样输出。改为 `键:值`（按 JSON）或 `键::值`（文本）。`[JSON]` 结构体的同类写法由编译期 NEB0000 报 error。",
@@ -769,7 +763,6 @@ pub(crate) fn is_single_call_statement(code: &str) -> bool {
         "条件循环:",
         "匹配:",
         "try=",
-        "JSON:",
         "返回",
         "跳出",
         "中断",

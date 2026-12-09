@@ -231,7 +231,7 @@ a:$随便$
     let out = run_src(src);
     assert!(out.contains("42"), "无标注不应校验: {out:?}");
 }
-/// [JSON]名称 用 JSON 框定义结构体常量；字段带默认值，用 %名称.字段% 读取。
+/// [JSON]名称 用结构块定义结构体常量；字段带默认值，用 %名称.字段% 读取。
 #[test]
 fn json_struct_definition_is_readable() {
     let src = "

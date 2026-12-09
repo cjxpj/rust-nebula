@@ -371,16 +371,25 @@ impl Server {
 
         for (line_idx, entry_line) in doc.text.lines().enumerate() {
             if let Some(head) = crate::syntax::parse_entry_head(entry_line) {
-                let label = entry_display(&head);
-                if prefix.is_empty() || label.starts_with(&prefix) {
-                    let sig = if head.param.is_empty() {
-                        format!("[{}]{}", head.category, head.name)
-                    } else {
-                        format!("[{}]{} {}", head.category, head.name, head.param)
-                    };
-                    let detail = format!("{} 第 {} 行", sig, line_idx + 1);
-                    let kind = if head.class.is_empty() { 12 } else { 6 };
-                    push_item(&mut items, &mut seen, &label, kind, &detail, "", 1);
+                let labels: Vec<String> = if head.class.is_empty() {
+                    crate::syntax::entry_names(&head)
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect()
+                } else {
+                    vec![entry_display(&head)]
+                };
+                let sig = if head.param.is_empty() {
+                    format!("[{}]{}", head.category, head.name)
+                } else {
+                    format!("[{}]{} {}", head.category, head.name, head.param)
+                };
+                let detail = format!("{} 第 {} 行", sig, line_idx + 1);
+                let kind = if head.class.is_empty() { 12 } else { 6 };
+                for label in labels {
+                    if prefix.is_empty() || label.starts_with(&prefix) {
+                        push_item(&mut items, &mut seen, &label, kind, &detail, "", 1);
+                    }
                 }
             }
         }
@@ -404,11 +413,20 @@ impl Server {
         };
         let qualified = qualified_token(line, start, &token);
         let vars = infer_variables(&doc.text);
+        let uri = params
+            .get("textDocument")
+            .and_then(|v| v.get("uri"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let text = if is_variable_position(line, start, end, &token, &vars) {
             Some(variable_doc(&vars, &token))
         } else {
             self.symbol_doc(doc, &qualified)
                 .or_else(|| self.symbol_doc(doc, &token))
+                .or_else(|| self.index_entry_doc(uri, &qualified))
+                .or_else(|| self.index_entry_doc(uri, &token))
+                .or_else(|| self.import_entry_doc(uri, &doc.text, &qualified))
+                .or_else(|| self.import_entry_doc(uri, &doc.text, &token))
                 .or_else(|| {
                     vars.names
                         .contains(&token)
@@ -734,7 +752,7 @@ impl Server {
 
         let local = doc.text.lines().find_map(|text_line| {
             let head = crate::syntax::parse_entry_head(text_line)?;
-            if entry_display(&head) == name || head.name == name {
+            if entry_display(&head) == name || crate::syntax::entry_names(&head).contains(&name) {
                 let label = if head.param.is_empty() {
                     format!("[{}]{}", head.category, head.name)
                 } else {
@@ -907,13 +925,25 @@ impl Server {
         out
     }
 
+    /// 工作区索引里的词条说明（跨文件 / 跨库）。
+    fn index_entry_doc(&self, uri: &str, name: &str) -> Option<String> {
+        let (target_uri, line, _) = self.find_entry_in_index(uri, name)?;
+        entry_doc_at(&target_uri, line)
+    }
+
+    /// 按 `$引入` 扫描到的词条说明（索引不可用时兜底）。
+    fn import_entry_doc(&self, uri: &str, text: &str, name: &str) -> Option<String> {
+        let (target_uri, line, _) = self.find_entry_in_imports(uri, text, name)?;
+        entry_doc_at(&target_uri, line)
+    }
+
     fn symbol_doc(&self, doc: &Document, name: &str) -> Option<String> {
         let lines: Vec<&str> = doc.text.lines().collect();
         for (line_idx, line) in lines.iter().enumerate() {
             let Some(head) = crate::syntax::parse_entry_head(line) else {
                 continue;
             };
-            if entry_display(&head) == name || head.name == name {
+            if entry_display(&head) == name || crate::syntax::entry_names(&head).contains(&name) {
                 let sig = if head.param.is_empty() {
                     format!("[{}]{}", head.category, head.name)
                 } else {
@@ -1096,8 +1126,27 @@ fn entry_display(head: &crate::syntax::EntryHead) -> String {
 fn entry_line(text: &str, name: &str) -> Option<usize> {
     text.lines().enumerate().find_map(|(i, line)| {
         let head = crate::syntax::parse_entry_head(line)?;
-        (entry_display(&head) == name || head.name == name).then_some(i)
+        (entry_display(&head) == name || crate::syntax::entry_names(&head).contains(&name))
+            .then_some(i)
     })
+}
+
+/// 读目标文件里的词条行，生成签名 + 定义行 + 上方注释的说明。
+fn entry_doc_at(uri: &str, line_idx: usize) -> Option<String> {
+    let text = std::fs::read_to_string(uri_to_path(uri)).ok()?;
+    let lines: Vec<&str> = text.lines().collect();
+    let head = crate::syntax::parse_entry_head(lines.get(line_idx)?)?;
+    let sig = if head.param.is_empty() {
+        format!("[{}]{}", head.category, head.name)
+    } else {
+        format!("[{}]{} {}", head.category, head.name, head.param)
+    };
+    let mut out = format!("**{sig}**\n\n定义于第 {} 行。", line_idx + 1);
+    if let Some(comment) = doc_comment_above(&lines, line_idx) {
+        out.push_str("\n\n");
+        out.push_str(&comment);
+    }
+    Some(out)
 }
 
 /// 词条头上方紧邻的 `//` 用途注释（跳过 `//@` 元信息），多行用空行分段。
@@ -1325,8 +1374,8 @@ fn infer_variables(text: &str) -> VarTypes {
         if in_text || t.is_empty() || t.starts_with("//") || t.starts_with('[') {
             continue;
         }
-        // 网页词库里的 CSS / JS 行与 `JSON:` 框头：不当作词库赋值。
-        if t.starts_with("JSON:") || t.ends_with(';') || t.contains("://") {
+        // 网页词库里的 CSS / JS 行：不当作词库赋值。
+        if t.ends_with(';') || t.contains("://") {
             continue;
         }
         let body = t.strip_prefix("var ").unwrap_or(t);

@@ -44,8 +44,7 @@ secluded当前Friend:%如%
 secluded当前Temp:false
 secluded当前GroupId:%群%
 secluded当前Uin:%用%
-secluded图片:[]
-件表:[]
+secluded图片,件表:[]
 如果:%件%!=
     件表+:%件%
 否则

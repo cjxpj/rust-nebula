@@ -215,12 +215,9 @@ $系统启动$
 QQ:%空%
 昵称:%空%
 主人:null
-MsgId:%空%
-Op:%空%
-robot:%机%
-Robot:%机%
-data:%空%
-GolineMode:%空%
+MsgId,Op:%空%
+robot,Robot:%机%
+data,GolineMode:%空%
 secluded当前Account:%机%
 secluded当前MsgId:%空%
 secluded当前Friend:%空%
@@ -245,8 +242,7 @@ QQ:
 主人:null
 MsgId:
 Op:
-robot:%机%
-Robot:%机%
+robot,Robot:%机%
 GolineMode:%头.GolineMode%
 secluded当前Account:%机%
 $跑词库 推送 - 系统 [] []$
@@ -255,9 +251,7 @@ $跑词库 推送 - 系统 [] []$
 [函数]派发 数 头
 长:$JSON长度 %数%$
 文:
-图:[]
-艾:[]
-名:[]
+图,艾,名:[]
 i:1
 条件循环:%i%<%长%
     元:$JSON解析 %数% %i%$
@@ -401,8 +395,7 @@ try=错:
     主人:%主%
     MsgId:%中%
     Op:%操%
-    robot:%机%
-    Robot:%机%
+    robot,Robot:%机%
     data:%数%
     GolineMode:%灰%
     secluded当前Account:%机%

@@ -76,25 +76,7 @@ pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
 
         if let Some(top) = stack.last() {
             match top.block.open_kind {
-                BlockKind::Json => {
-                    if line == crate::syntax::JSON_CLOSE {
-                        let end = i;
-                        stack.last_mut().unwrap().block.close_line = ln;
-                        close_frame(&mut stack, body, &line_num_at, end);
-                        pop_and_reattach(&mut stack, &mut roots);
-                    } else {
-                        push_node(
-                            &mut roots,
-                            &mut stack,
-                            Node::Stmt(Stmt {
-                                line: ln,
-                                text: line.clone(),
-                            }),
-                        );
-                    }
-                    continue;
-                }
-                BlockKind::NewJson | BlockKind::VarNewJson => {
+                BlockKind::VarNewJson => {
                     if line.ends_with('{') || line.ends_with('[') {
                         stack.last_mut().unwrap().depth += 1;
                     }

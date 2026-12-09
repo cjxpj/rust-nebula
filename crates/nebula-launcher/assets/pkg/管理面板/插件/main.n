@@ -124,8 +124,7 @@ j:$查找字 %余% .vsix$
 如果尾
 条:$目录条目 %目%$
 新:
-时:0
-大:0
+时,大:0
 遍历:i,项=%条%
     是目:%项.dir%
     如果:%是目%!=true
@@ -203,15 +202,15 @@ j:$查找字 %余% .vsix$
             已:true
         如果尾
     如果尾
-    let 项:@插件目标
-    项.id::%编号%
-    项.title::%题%
-    项.dir::%目%
-    项.exists::%有%
-    项.installed::%已%
-    项.version::%已版%
-    项.command::%命%
-    列+:%项%
+    列+:@插件目标{
+        id::%编号%
+        title::%题%
+        dir::%目%
+        exists::%有%
+        installed::%已%
+        version::%已版%
+        command::%命%
+    }
 结束
 @插件信息{
     name::Rust Nebula

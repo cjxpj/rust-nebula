@@ -40,10 +40,6 @@ pub(crate) const FUNC_CLOSE: &str = "\u{1}/函数";
 pub(crate) const TRY_OPEN: &str = "\u{1}测试";
 /// 报错捕获框闭合。
 pub(crate) const TRY_CLOSE: &str = "\u{1}/测试";
-/// JSON 框头。
-pub(crate) const JSON_OPEN: &str = "\u{1}JSON";
-/// JSON 框闭合。
-pub(crate) const JSON_CLOSE: &str = "\u{1}/JSON";
 /// 事务框头。
 pub(crate) const TX_OPEN: &str = "\u{1}事务";
 /// 事务框闭合。
@@ -63,8 +59,6 @@ pub enum BlockKind {
     Match,
     For,
     ForEach,
-    Json,
-    NewJson,
     VarNewJson,
     ValChain,
     ValText,
@@ -681,6 +675,22 @@ pub fn is_entry_definition_line(line: &str) -> bool {
     parse_entry_head(line).is_some()
 }
 
+/// 词条的可调用名称：顶层 `[函数]` / `[公开函数]` 支持 `主名|别名…`，其余类别只用原名。
+pub fn entry_names(head: &EntryHead) -> Vec<&str> {
+    if head.class.is_empty() && matches!(head.category.as_str(), "函数" | "公开函数") {
+        let names: Vec<&str> = head
+            .name
+            .split('|')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !names.is_empty() {
+            return names;
+        }
+    }
+    vec![head.name.as_str()]
+}
+
 /// 任意 `[类别]名称` 形式的词条头（不做类别白名单）。
 ///
 /// 只用于「文件第一行就是词条头」这类位置提示：`parse_entry_head` 只认内置类别，
@@ -714,22 +724,12 @@ pub fn is_any_entry_head_line(line: &str) -> bool {
 pub fn recognizes_head(line: &str) -> bool {
     let line = line.trim();
     block_open(line).is_some()
-        || is_canonical_json_block(line)
         || parse_entry_head(line).is_some()
         || python_if_header(line).is_some()
         || is_bare_if(line)
         || python_elif_header(line).is_some()
         || python_else_header(line).is_some()
         || is_match_branch_head(line)
-}
-
-/// Nebula2 canonical JSON 框头：`JSON:变量={}` / `JSON:变量=[]`。
-fn is_canonical_json_block(line: &str) -> bool {
-    let Some(rest) = line.strip_prefix("JSON:") else {
-        return false;
-    };
-    let rest = rest.trim();
-    rest.ends_with("={}") || rest.ends_with("=[]")
 }
 
 /// 解析引入行：变量:$引入 目标$ / $引入 目标$。
@@ -874,13 +874,6 @@ pub fn block_open(line: &str) -> Option<BlockKind> {
     if line.starts_with("'''") {
         return Some(BlockKind::ValTextr);
     }
-    if let Some(rest) = line.strip_prefix(JSON_OPEN) {
-        // `JSON_OPEN + [` / `JSON_OPEN + {` 是匿名 JSON 框，其余是 `JSON_OPEN + 变量名=...`。
-        if rest == "[" || rest == "{" {
-            return Some(BlockKind::NewJson);
-        }
-        return Some(BlockKind::Json);
-    }
     if line == "#:>>>" {
         return Some(BlockKind::ValChain);
     }
@@ -928,9 +921,6 @@ pub fn block_close(line: &str) -> Option<BlockKind> {
     }
     if line == EACH_CLOSE {
         return Some(BlockKind::ForEach);
-    }
-    if line == JSON_CLOSE {
-        return Some(BlockKind::Json);
     }
     if line == TRY_CLOSE {
         return Some(BlockKind::Try);
@@ -1247,19 +1237,7 @@ pub(crate) fn indent_func_header(line: &str) -> Option<String> {
     None
 }
 
-/// Nebula2 下的 JSON 框头：JSON:变量={} / JSON:变量=[]。
-pub(crate) fn indent_json_header(line: &str) -> Option<String> {
-    let rest = line.strip_prefix("JSON:")?.trim();
-    if rest.ends_with("={}") || rest.ends_with("=[]") {
-        let name = &rest[..rest.len() - 3];
-        if !name.is_empty() {
-            return Some(format!("{JSON_OPEN}{rest}"));
-        }
-    }
-    None
-}
-
-/// 按缩进关闭帧：缩进不小于 floor 的块由内向外关闭。判断帧插入 如果尾， 其余帧插入其开启时记录的闭合行（`MATCH_CLOSE` / `TRY_CLOSE` / `LOOP_CLOSE` / `EACH_CLOSE` / `FUNC_CLOSE` / `JSON_CLOSE`）。
+/// 按缩进关闭帧：缩进不小于 floor 的块由内向外关闭。判断帧插入 如果尾， 其余帧插入其开启时记录的闭合行（`MATCH_CLOSE` / `TRY_CLOSE` / `LOOP_CLOSE` / `EACH_CLOSE` / `FUNC_CLOSE`）。
 fn close_indent_frames(
     out: &mut Vec<String>,
     nums: &mut Vec<i64>,
@@ -1369,7 +1347,6 @@ enum EndKind {
     Try,
     Finally,
     Func,
-    Json,
     Tx,
     TxCommit,
     TxRollback,
@@ -1401,9 +1378,6 @@ fn end_block_header(t: &str) -> Option<EndKind> {
         || discard_async_func_header(t).is_some()
     {
         return Some(EndKind::Func);
-    }
-    if indent_json_header(t).is_some() {
-        return Some(EndKind::Json);
     }
     if is_tx_header(t) {
         return Some(EndKind::Tx);
@@ -2148,7 +2122,6 @@ fn normalize_indent_if_core(
             /// 去缩进模式先缓存原始正文行（含行号），闭合时按公共前缀统一处理。
             pending: Vec<(i64, String)>,
         },
-        Json,
         NewJson(i32),
         ValChain,
     }
@@ -2189,7 +2162,6 @@ fn normalize_indent_if_core(
         if let Some(mode) = &mut leaf {
             let closed = match mode {
                 LeafMode::Text { delim, .. } => t == *delim,
-                LeafMode::Json => t == JSON_CLOSE,
                 LeafMode::ValChain => t == "<<<",
                 LeafMode::NewJson(depth) => {
                     if t.ends_with('{') || t.ends_with('[') {
@@ -2262,7 +2234,6 @@ fn normalize_indent_if_core(
         let func_header = indent_func_header(t);
         let async_func = crate::syntax::async_func_header(t);
         let discard_func = crate::syntax::discard_async_func_header(t);
-        let json_header = indent_json_header(t);
 
         if let Some(&cur) = levels.last() {
             if indent > cur {
@@ -2466,8 +2437,6 @@ fn normalize_indent_if_core(
         } else if async_func.is_some() || discard_func.is_some() {
             // 保留 `异步=变量:[函数]` / `_#:[函数]` 原文，交给运行期按函数框任务处理。
             out.push(t.to_string());
-        } else if let Some(canonical) = &json_header {
-            out.push(canonical.clone());
         } else if tx_head {
             out.push(t.to_string());
         } else if let Some(line) = &py_if {
@@ -2491,8 +2460,6 @@ fn normalize_indent_if_core(
             }
         } else if func_header.is_some() || async_func.is_some() || discard_func.is_some() {
             frames.push((indent, FUNC_CLOSE));
-        } else if json_header.is_some() {
-            frames.push((indent, JSON_CLOSE));
         } else if tx_head {
             frames.push((indent, TX_CLOSE));
         } else if is_if {
@@ -2523,8 +2490,7 @@ fn normalize_indent_if_core(
                     dedent: text_block_modifiers(t, "'''").is_some_and(|m| m.dedent),
                     pending: Vec::new(),
                 }),
-                Some(BlockKind::Json) => Some(LeafMode::Json),
-                Some(BlockKind::NewJson) | Some(BlockKind::VarNewJson) => {
+                Some(BlockKind::VarNewJson) => {
                     Some(LeafMode::NewJson(1))
                 }
                 Some(BlockKind::ValChain) => Some(LeafMode::ValChain),
@@ -2745,7 +2711,6 @@ fn indent_frame_kind(line: &str, in_match: bool, is_match_header: bool) -> Optio
         || indent_func_header(line).is_some()
         || async_func_header(line).is_some()
         || discard_async_func_header(line).is_some()
-        || indent_json_header(line).is_some()
     {
         return Some(IndentFrameKind::Other);
     }
@@ -2998,7 +2963,7 @@ impl BlockTracker {
             return;
         };
         match kind {
-            BlockKind::NewJson | BlockKind::VarNewJson => {
+            BlockKind::VarNewJson => {
                 self.stack.push(BlockFrame::Json { depth: 1 })
             }
             BlockKind::ValText => self.stack.push(BlockFrame::Text { delim: "\"\"\"" }),
@@ -3014,7 +2979,6 @@ fn closes(kind: BlockKind, line: &str) -> bool {
         BlockKind::ValChain => line == "<<<",
         BlockKind::ValText => line == "\"\"\"",
         BlockKind::ValTextr => line == "'''",
-        BlockKind::Json => line == JSON_CLOSE,
         _ => block_close(line) == Some(kind),
     }
 }
@@ -3209,8 +3173,6 @@ mod tests {
             assert!(!t.is_open(), "未关闭：{open:?}");
         }
         let cases: Vec<(String, &str)> = vec![
-            (format!("{JSON_OPEN}a={{}}"), JSON_CLOSE),
-            (format!("{JSON_OPEN}{{"), "}"),
             ("a:{".to_string(), "}"),
             ("a:[".to_string(), "]"),
             ("a:>>>".to_string(), "<<<"),

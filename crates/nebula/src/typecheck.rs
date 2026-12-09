@@ -580,7 +580,6 @@ fn starts_with_block_or_jump(t: &str) -> bool {
         "try",
         "finally",
         "并发",
-        "JSON",
         ">",
         "#",
         "[",

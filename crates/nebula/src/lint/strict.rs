@@ -57,8 +57,7 @@ fn check_unclosed_textbox(lines: &[Line<'_>], out: &mut Vec<Finding>) {
     }
 }
 
-/// 字段写法与所在框不匹配。两种框的字段语法互不通用：
-/// `JSON:` 框只认 `键=值` / `键:=值`；`@{}` / `@[]` 块只认 `键:值` / `键::值`。
+/// `@{}` / `@[]` 块只认 `键:值` / `键::值`；写成 `键=值` 不算字段，会被带变量名前缀原样输出。
 ///
 /// `[JSON]结构体` 的 `键=值` 由编译期 `NEB0000` 直接报 error，这里不重复报。
 fn check_frame_fields(lines: &[Line<'_>], out: &mut Vec<Finding>) {
@@ -81,25 +80,14 @@ fn check_frame_fields(lines: &[Line<'_>], out: &mut Vec<Finding>) {
             }
             if let Some(pos) = field_separator_pos(code) {
                 let (key, sep, _) = field_parts(code, pos);
-                if is_field_key(key) {
-                    if frame.expects_colon() && sep == ":" {
-                        add(
-                            out,
-                            line,
-                            "T3-013",
-                            pos,
-                            "JSON: 框里 `键:值` 会静默丢弃字段，改用 `键=值` 或 `键:=值`",
-                        );
-                    }
-                    if !frame.expects_colon() && sep == "=" {
-                        add(
-                            out,
-                            line,
-                            "T3-014",
-                            pos,
-                            "`@{}` 块里的 `键=值` 不算字段，会带变量名前缀原样输出，改用 `键:值` 或 `键::值`",
-                        );
-                    }
+                if is_field_key(key) && sep == "=" {
+                    add(
+                        out,
+                        line,
+                        "T3-014",
+                        pos,
+                        "`@{}` 块里的 `键=值` 不算字段，会带变量名前缀原样输出，改用 `键:值` 或 `键::值`",
+                    );
                 }
             }
             continue;
@@ -113,17 +101,12 @@ fn check_frame_fields(lines: &[Line<'_>], out: &mut Vec<Finding>) {
 #[derive(Clone, Copy)]
 enum Frame {
     None,
-    /// `JSON:` 框：`键=值` / `键:=值`，裸 `}` 闭合。
-    JsonColon,
     /// `@{}` / `@[]` 块：`键:值` / `键::值`，按 `}` / `]` 配对。
     AtBlock,
 }
 
 impl Frame {
     fn detect(code: &str) -> Self {
-        if code == "JSON:" || code.ends_with(":JSON:") {
-            return Frame::JsonColon;
-        }
         if matches!(code, "@{" | "@[") || code.ends_with(":@{") || code.ends_with(":@[") {
             return Frame::AtBlock;
         }
@@ -142,10 +125,6 @@ impl Frame {
     /// 行尾多一个 `{` / `[` 表示进入嵌套层，外层 `}` 要等它先闭合。
     fn opens_nested(self, code: &str) -> bool {
         self.is_open() && (code.ends_with('{') || code.ends_with('['))
-    }
-
-    fn expects_colon(self) -> bool {
-        matches!(self, Frame::JsonColon)
     }
 }
 
@@ -445,20 +424,6 @@ mod tests {
 
     fn hits(text: &str, code: &str) -> usize {
         codes(text).iter().filter(|c| **c == code).count()
-    }
-
-    #[test]
-    fn json_colon_field_reported_once() {
-        // 同一行不能既报 T3-013 又报一个编译期诊断码。
-        let text = "变量:JSON:\n键:值\n}\n";
-        assert_eq!(hits(text, "T3-013"), 1);
-    }
-
-    #[test]
-    fn json_colon_field_with_typed_value_is_clean() {
-        // `:=` 是按类型写入的合法写法，值里的 `:` 不能被当成字段分隔符。
-        let text = "变量:JSON:\n网址:=http://a\n}\n";
-        assert!(codes(text).is_empty(), "{:?}", codes(text));
     }
 
     #[test]

@@ -95,6 +95,8 @@ config:false
 adapt:?
 warn:?
 updated:0
+address:?
+autoUpdate:false
 
 [JSON]库列表
 root:?

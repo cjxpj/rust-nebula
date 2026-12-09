@@ -30,8 +30,6 @@ pub enum Op {
     OutLower,
     CallFast,
     AssignCallFast,
-    JsonBlock,
-    NewJsonBlock,
     FuncBlock,
     TryBlock,
     TxBlock,
@@ -934,9 +932,7 @@ impl Compiler {
         match b.open_kind {
             BlockKind::Match => self.compile_match(b),
             BlockKind::For => self.compile_for(b),
-            BlockKind::Json => self.compile_json(b),
-            BlockKind::NewJson => self.compile_new_json(b, false),
-            BlockKind::VarNewJson => self.compile_new_json(b, true),
+            BlockKind::VarNewJson => self.compile_new_json(b),
             BlockKind::ValChain => self.compile_val_chain(b),
             BlockKind::ValText => self.compile_val_text(b, false),
             BlockKind::ValTextr => self.compile_val_text(b, true),
@@ -970,24 +966,13 @@ impl Compiler {
             .collect()
     }
 
-    fn compile_json(&mut self, b: &Block) {
-        let mut in_ = Instr::new(Op::JsonBlock);
-        in_.text = b.open.clone();
-        in_.lines = Self::stmt_texts(&b.children);
-        self.emit(in_);
-    }
-
-    fn compile_new_json(&mut self, b: &Block, var: bool) {
+    fn compile_new_json(&mut self, b: &Block) {
         let lines = if b.raw.len() > 1 {
             b.raw[1..].to_vec()
         } else {
             Vec::new()
         };
-        let mut in_ = Instr::new(if var {
-            Op::VarNewJsonBlock
-        } else {
-            Op::NewJsonBlock
-        });
+        let mut in_ = Instr::new(Op::VarNewJsonBlock);
         in_.text = b.open.clone();
         in_.lines = lines;
         self.emit(in_);

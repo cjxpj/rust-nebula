@@ -693,7 +693,7 @@ fn check_unclosed_dollar(lines: &[String], dic_path: &str, warnings: &mut Vec<Bu
     }
 }
 
-/// 多行数据块的闭合符：JSON 框 / 结构块 / 结构体数组块。
+/// 多行数据块的闭合符：结构块 / 结构体数组块。
 fn data_block_closer(t: &str) -> Option<char> {
     if let Some(kind) = crate::syntax::struct_block_open(t) {
         return Some(kind.closer());
@@ -957,25 +957,6 @@ fn json_field_uses_old_syntax(line: &str) -> bool {
         (Some(c), Some(e)) => e < c || e == c + 1,
         (None, Some(_)) => true,
         _ => false,
-    }
-}
-
-/// 新写法 → 内部 JSON 框写法：`键::值` → `键=值`，`键:值` → `键:=值`。
-fn json_body_to_block_line(line: &str) -> String {
-    if line.trim_start().starts_with("//") {
-        return line.to_string();
-    }
-    let Some(c) = line.find(':') else {
-        return line.to_string();
-    };
-    if line.find('=').is_some_and(|e| e < c) {
-        // 旧写法由诊断拦截，这里原样保留。
-        return line.to_string();
-    }
-    if line[c..].starts_with("::") {
-        format!("{}={}", &line[..c], &line[c + 2..])
-    } else {
-        format!("{}:={}", &line[..c], &line[c + 1..])
     }
 }
 
@@ -1362,7 +1343,7 @@ fn unclosed_dollar_at(s: &str) -> Option<usize> {
     }
 }
 
-/// 预扫描文本框块：内容本身是合法 JSON 对象/数组时给出告警，建议改用新建 JSON 框 （变量:{ / 变量:[ … } / ]）。仅针对赋值形式（带变量名）：无变量名的输出框 换成 JSON 框后不再输出，语义不同，不提示。
+/// 预扫描文本框块：内容本身是合法 JSON 对象/数组时给出告警，建议改用原样 JSON 框 （变量:{ / 变量:[ … } / ]）。仅针对赋值形式（带变量名）：无变量名的输出框 换成原样 JSON 框后不再输出，语义不同，不提示。
 fn warn_text_box_json(lines: &[String], dic_path: &str, warnings: &mut Vec<BuildWarning>) {
     let mut i = 0usize;
     let mut in_comment = false;
@@ -1408,7 +1389,7 @@ fn warn_text_box_json(lines: &[String], dic_path: &str, warnings: &mut Vec<Build
                             (start + 1) as i64,
                             crate::diagnostic::indent_column(&lines[start]),
                             format!(
-                                "文本框内容是一段合法 JSON，建议改用新建 JSON 框（`{}` … `{}`）直接书写，更直观且不用手工拼 JSON 文本",
+                                "文本框内容是一段合法 JSON，建议改用原样 JSON 框（`{}` … `{}`）直接书写，更直观且不用手工拼 JSON 文本",
                                 head, close
                             ),
                         ));
@@ -2060,7 +2041,7 @@ impl VarScope {
     }
 }
 
-/// 块头保留名：如果: / 如果是: / 匹配: / JSON:k={} 等会被 lex_assign 误认成赋值。
+/// 块头保留名：如果: / 如果是: / 匹配: 等会被 lex_assign 误认成赋值。
 fn is_block_key(key: &str) -> bool {
     matches!(
         key,
@@ -2073,7 +2054,6 @@ fn is_block_key(key: &str) -> bool {
             | "遍历"
             | "条件循环"
             | "try"
-            | "JSON"
             | "执行函数"
             | "函数"
             | "测试"
@@ -2147,14 +2127,6 @@ fn collect_var_scope(lines: &[String]) -> VarScope {
                 if key.trim() != "#" {
                     s.declare(key);
                 }
-            }
-        } else if let Some(rest) = t.strip_prefix(crate::syntax::JSON_OPEN) {
-            if let Some((name, _)) = rest.split_once('=') {
-                s.declare(name);
-            }
-        } else if let Some(rest) = t.strip_prefix("JSON:") {
-            if let Some((name, _)) = rest.split_once('=') {
-                s.declare(name);
             }
         }
         if t.starts_with('[') {
@@ -2730,13 +2702,13 @@ struct SameValueAssign {
     indent: i64,
 }
 
-/// 正文不是赋值的数据块（结构块 / 原样 JSON 块 / 值链 / `JSON:变量={}` 框）。
+/// 正文不是赋值的数据块（结构块 / 原样 JSON 块 / 值链）。
 enum DataBlock {
     /// 结构块：闭合行是单独的 `}` / `]`。
     Brace(char),
     /// 原样 JSON 文本块：按行尾 `{` / `[` 与单独 `}` / `]` 计算嵌套。
     Json(i32),
-    /// 值链 / JSON 框：固定闭合行（`<<<` / `结束`）。
+    /// 值链：固定闭合行 `<<<`。
     Line(&'static str),
 }
 
@@ -2779,15 +2751,12 @@ fn data_block_open(t: &str) -> Option<DataBlock> {
             other => DataBlock::Brace(other.closer()),
         });
     }
-    if crate::syntax::indent_json_header(t).is_some() {
-        return Some(DataBlock::Line("结束"));
-    }
     None
 }
 
 /// 同值赋值的候选行：普通赋值、单变量名、右值是纯值（不含调用 / 值链 / 结构复制）。
 fn same_value_assign_part(t: &str, indent: i64) -> Option<SameValueAssign> {
-    // 块开启行（如果 / 循环 / 匹配 / 事务 / 函数框 / JSON 框 / 值链 / 文本框…）不是赋值。
+    // 块开启行（如果 / 循环 / 匹配 / 事务 / 函数框 / 值链 / 文本框…）不是赋值。
     if crate::syntax::block_open(t).is_some()
         || crate::syntax::python_if_header(t).is_some()
         || crate::syntax::is_bare_if(t)
@@ -4378,6 +4347,126 @@ fn check_member_after_struct_block(
     }
 }
 
+/// 单行结构体复制声明：`let 名:@结构` / `名:@结构`，返回（变量名, 结构体名）。
+fn struct_copy_decl(t: &str) -> Option<(String, String)> {
+    let a = crate::syntax::lex_assign(t)?;
+    if a.op != crate::syntax::AssignOp::Value {
+        return None;
+    }
+    let value = a.value.trim();
+    if !is_plain_struct_ref(value) {
+        return None;
+    }
+    let key = a.key.trim();
+    if key.is_empty() || !key.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some((key.to_string(), value[1..].trim().to_string()))
+}
+
+/// 结构体复制后逐字段赋值、最后整体追加进数组：`let 项:@名` + `项.键:值`… + `列+:%项%`。
+///
+/// 三段等价于追加对象块 `列+:@名{ … }`：块内直接子行就是 `键:值` / `键::值`，
+/// 闭合处把复制好的实例整体追加进数组，省掉中间变量与逐次 JSON 读写。
+fn check_struct_copy_append(
+    lines: &[String],
+    dic_path: &str,
+    structs: &HashMap<String, Vec<(String, crate::types::Type)>>,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.len() < 3 {
+        return;
+    }
+    let code_set: HashSet<usize> = code.iter().copied().collect();
+    let mut entry_start = 0usize;
+    for (pos, &idx) in code.iter().enumerate() {
+        if !lines[idx].starts_with([' ', '\t'])
+            && crate::syntax::parse_entry_head(lines[idx].trim()).is_some()
+        {
+            entry_start = idx;
+        }
+        let Some((var, name)) = struct_copy_decl(lines[idx].trim()) else {
+            continue;
+        };
+        if is_system_var(&var) || is_block_key(&var) || !structs.contains_key(&name) {
+            continue;
+        }
+        let indent = crate::lint::indent_width(&lines[idx]);
+        // 紧随其后的同缩进字段写入：换变量 / 换缩进（可能在分支里）就停。
+        let mut fields: Vec<String> = Vec::new();
+        let mut next_pos = pos + 1;
+        while let Some(&next) = code.get(next_pos) {
+            if crate::lint::indent_width(&lines[next]) != indent {
+                break;
+            }
+            let t = lines[next].trim();
+            let Some((base, path, value_at, _)) = crate::syntax::json_member_write_path(t) else {
+                break;
+            };
+            if base != var.as_str() {
+                break;
+            }
+            // 字段值里读到这个变量本身：块内没有同名变量，合并会改语义。
+            if var_refs(t[value_at..].trim())
+                .iter()
+                .any(|(_, seg)| var_base_name(seg) == Some(var.as_str()))
+            {
+                fields.clear();
+                break;
+            }
+            fields.push(path.join("."));
+            next_pos += 1;
+        }
+        if fields.is_empty() {
+            continue;
+        }
+        // 字段写完后必须紧接着把这个实例整体追加进数组。
+        let Some(&append_idx) = code.get(next_pos) else {
+            continue;
+        };
+        let Some(a) = crate::syntax::lex_assign(lines[append_idx].trim()) else {
+            continue;
+        };
+        if a.op != crate::syntax::AssignOp::Inc
+            || a.key.trim().is_empty()
+            || a.key.trim() == var.as_str()
+            || a.value.trim() != format!("%{var}%")
+            || crate::lint::indent_width(&lines[append_idx]) != indent
+        {
+            continue;
+        }
+        if key_used_before(lines, entry_start, idx, &var)
+            || key_used_after(lines, &code_set, append_idx + 1, &var)
+        {
+            continue;
+        }
+        let target = a.key.trim();
+        let head = lines[idx].trim();
+        let text = if fields.len() == 1 {
+            format!(
+                "`{head}` 复制后只写 `{}`，再 `{target}+:%{var}%` 追加：可直接写追加对象块 `{target}+:@{name}{{ … }}`（块内省略变量名，少一次 JSON 读写）",
+                fields[0]
+            )
+        } else {
+            format!(
+                "`{head}` 复制后写 {} 个字段（`{}`），再 `{target}+:%{var}%` 追加：可直接写追加对象块 `{target}+:@{name}{{ … }}`（块内直接写 `键:值` / `键::值`，省略变量名，少一次 JSON 读写）",
+                fields.len(),
+                fields.join("` / `")
+            )
+        };
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::STRUCT_COPY_APPEND_BLOCK,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::diagnostic::indent_column(&lines[idx]),
+            text,
+        ));
+    }
+}
+
 /// 结构块头里的变量名（`变量:@名{` / `变量:@{`）；匿名块与内联 JSON 块返回 None。
 fn struct_block_target(t: &str) -> Option<&str> {
     match crate::syntax::struct_block_header(t)? {
@@ -5675,11 +5764,9 @@ fn build_dic_opts(
                                 names.sort();
                                 for name in names {
                                     let body = &li.value.public_json[name];
-                                    let exists = runheadtext.iter().any(|l| {
-                                        let t = l.trim();
-                                        t == format!("{}:{{}}", name)
-                                            || t.starts_with(&format!("JSON:{}={{}}", name))
-                                    });
+                                    let exists = runheadtext
+                                        .iter()
+                                        .any(|l| l.trim() == format!("{}:{{}}", name));
                                     if exists {
                                         continue;
                                     }
@@ -5687,10 +5774,14 @@ fn build_dic_opts(
                                         runheadtext.push(format!("{}:{{}}", name));
                                         runhead_line_nums.push((dic_i + 1) as i64);
                                     } else {
-                                        runheadtext.push(format!("JSON:{}={{}}", name));
+                                        runheadtext.push(format!("{}:{{}}", name));
                                         runhead_line_nums.push((dic_i + 1) as i64);
                                         for l in body {
-                                            runheadtext.push(format!("    {}", l));
+                                            let field = l.trim();
+                                            if field.is_empty() || field.starts_with("//") {
+                                                continue;
+                                            }
+                                            runheadtext.push(format!("{}.{}", name, field));
                                             runhead_line_nums.push((dic_i + 1) as i64);
                                         }
                                     }
@@ -6122,8 +6213,7 @@ fn build_dic_opts(
                     } else {
                         None
                     };
-                    // `键:@结构体` / `键:?` 只声明字段、不产生值：构建常量正文时剔除；
-                    // 其余行转成内部 JSON 框写法（`键::值` → `键=值`，`键:值` → `键:=值`）。
+                    // `键:@结构体` / `键:?` 只声明字段、不产生值：构建常量正文时剔除。
                     let (kept_texts, kept_nums): (Vec<String>, Vec<i64>) = dic_texts
                         .iter()
                         .cloned()
@@ -6131,8 +6221,7 @@ fn build_dic_opts(
                         .filter(|(l, _)| {
                             !json_struct_type_decl(l) && !json_optional_field_decl(l)
                         })
-                        .map(|(l, n)| (json_body_to_block_line(&l), n))
-                        .unzip();
+                        .collect();
                     dic_texts = kept_texts;
                     dic_text_line_nums = kept_nums;
                     match bad {
@@ -6159,18 +6248,16 @@ fn build_dic_opts(
                                     .entry(dic_trigger.clone())
                                     .or_insert_with(|| dic_texts.clone());
                             }
-                            // 正文只剩类型 / 可缺省声明时，常量就是空对象；直接写 `名:{}`，
-                            // 避免生成没有正文的 `JSON:` 框（会被当成缺正文的块头报 NEB0011）。
-                            if dic_texts.is_empty() {
-                                runheadtext.push(format!("{}:{{}}", dic_trigger));
-                                runhead_line_nums.push(dic_trigger_line);
-                            } else {
-                                runheadtext.push(format!("JSON:{}={{}}", dic_trigger));
-                                runhead_line_nums.push(dic_trigger_line);
-                                for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
-                                    runheadtext.push(format!("    {}", l));
-                                    runhead_line_nums.push(*n);
+                            // 正文只剩类型 / 可缺省声明时，常量就是空对象。
+                            runheadtext.push(format!("{}:{{}}", dic_trigger));
+                            runhead_line_nums.push(dic_trigger_line);
+                            for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
+                                let field = l.trim();
+                                if field.is_empty() || field.starts_with("//") {
+                                    continue;
                                 }
+                                runheadtext.push(format!("{}.{}", dic_trigger, field));
+                                runhead_line_nums.push(*n);
                             }
                         }
                     }
@@ -6492,6 +6579,8 @@ fn build_dic_opts(
     check_redundant_assign_output(&raw_lines, dic_path, &json_fields, &mut warnings);
     // 块后紧跟字段写入：同样按原始源码行判断，展开后结构块正文已被折叠成 `变量:{…}`。
     check_member_after_struct_block(&raw_lines, dic_path, &mut warnings);
+    // 结构体复制后逐字段赋值再整体追加：可合并成追加对象块 `列+:@名{ … }`。
+    check_struct_copy_append(&raw_lines, dic_path, &json_fields, &mut warnings);
     // 方括号里只有一个变量：文本行不求值、赋值求值，两套行为；只当循环上界时整行可删。
     check_bare_bracket_assign(&raw_lines, dic_path, &mut warnings);
     // 匿名块紧跟无值返回：`@{ … }` + `返回` 可合并成 `返回 @{ … }`。

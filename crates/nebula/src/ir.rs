@@ -296,13 +296,6 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
             }
             "stopLoop" => lines.push(format!("{}>终止循环", pad)),
             "stopForeach" => lines.push(format!("{}>终止遍历", pad)),
-            "json" => {
-                let kind = if s.kind == "arr" { "[]" } else { "{}" };
-                lines.push(format!("{}JSON:{}={}", pad, s.name, kind));
-                lines.extend(block_body(&s.body, indent + 1));
-                lines.push(format!("{}结束", pad));
-            }
-            "kv" => lines.push(format!("{}{}{}{}", pad, s.key, s.mode, s.v)),
             "textblock" => {
                 let delim = if s.kind == "raw" { "'''" } else { "\"\"\"" };
                 if s.name.is_empty() {
@@ -637,11 +630,11 @@ fn normalize_trigger_category(category: &str) -> String {
 
 /// parseStmts：把若干行解析为语句列表。
 fn parse_stmts(lines: &[String]) -> Vec<IrStmt> {
-    parse_stmts_ctx(lines, false)
+    parse_stmts_ctx(lines)
 }
 
-/// parseStmtsCtx：解析语句列表；in_json 表示当前处于 JSON 框内（此时「键=值 / 键:=值」按 kv 处理）。
-fn parse_stmts_ctx(lines: &[String], in_json: bool) -> Vec<IrStmt> {
+/// parseStmtsCtx：解析语句列表。
+fn parse_stmts_ctx(lines: &[String]) -> Vec<IrStmt> {
     let mut out: Vec<IrStmt> = Vec::new();
     let mut i = 0usize;
     while i < lines.len() {
@@ -687,14 +680,6 @@ fn parse_stmts_ctx(lines: &[String], in_json: bool) -> Vec<IrStmt> {
                     None => append_raw(&mut out, lines, i, endu),
                 }
                 i = endu + 1;
-                continue;
-            }
-        }
-
-        if in_json {
-            if let Some(s) = kv_stmt(&t) {
-                out.push(s);
-                i += 1;
                 continue;
             }
         }
@@ -829,39 +814,6 @@ fn append_raw(out: &mut Vec<IrStmt>, lines: &[String], from: usize, to: usize) {
             ..Default::default()
         });
     }
-}
-
-/// ValTextKeyScan：按变量名规则扫描 text 开头的键名，返回键名及紧随其后的剩余部分。
-fn val_text_key_scan(text: &str) -> (String, String) {
-    let i = crate::util::scan_key_prefix(text);
-    (text[..i].to_string(), text[i..].to_string())
-}
-
-/// kvStmt：把 JSON 框内的「键=值 / 键:=值」解析为 kv 语句。
-fn kv_stmt(t: &str) -> Option<IrStmt> {
-    let (key, rest) = val_text_key_scan(t);
-    if key.is_empty() {
-        return None;
-    }
-    if let Some(v) = rest.strip_prefix(":=") {
-        return Some(IrStmt {
-            t: "kv".to_string(),
-            key,
-            mode: ":=".to_string(),
-            v: v.to_string(),
-            ..Default::default()
-        });
-    }
-    if let Some(v) = rest.strip_prefix('=') {
-        return Some(IrStmt {
-            t: "kv".to_string(),
-            key,
-            mode: "=".to_string(),
-            v: v.to_string(),
-            ..Default::default()
-        });
-    }
-    None
 }
 
 /// leafStmt：把单行解析为语句：识别赋值、引入、动作、注释等， 无法识别的行降级为 output（原样输出文本），保证内容不丢。
@@ -1027,25 +979,6 @@ fn format_open(line: &str) -> Option<FormatFrame> {
     if line.starts_with("'''") {
         return Some(frame("valTextr", true));
     }
-    if line == format!("{}[", crate::syntax::JSON_OPEN) {
-        return Some(FormatFrame {
-            kind: "newJson".to_string(),
-            leaf: true,
-            json: "[".to_string(),
-            depth: 0,
-        });
-    }
-    if line == format!("{}{{", crate::syntax::JSON_OPEN) {
-        return Some(FormatFrame {
-            kind: "newJson".to_string(),
-            leaf: true,
-            json: "{".to_string(),
-            depth: 0,
-        });
-    }
-    if line.starts_with(crate::syntax::JSON_OPEN) {
-        return Some(frame("json", true));
-    }
     if line == "#:>>>" {
         return Some(frame("valChain", true));
     }
@@ -1123,7 +1056,6 @@ fn format_close_kind(line: &str) -> Option<&'static str> {
 /// formatLeafClosed：判断叶子框内的当前行是否为该框的关闭行。
 fn format_leaf_closed(f: &mut FormatFrame, line: &str) -> bool {
     match f.kind.as_str() {
-        "json" => line == crate::syntax::JSON_CLOSE,
         "newJson" | "varNewJson" => {
             if line.ends_with('{') || line.ends_with('[') {
                 f.depth += 1;
@@ -1242,7 +1174,6 @@ fn build_block_stmt(f: &FormatFrame, lines: &[String], start: usize, end: usize)
         "foreach" => build_foreach_stmt(lines, start, end),
         "valText" => build_val_text_stmt(lines, start, end, false),
         "valTextr" => build_val_text_stmt(lines, start, end, true),
-        "json" => build_json_stmt(lines, start, end),
         "try" => build_try_stmt(lines, start, end),
         _ => None,
     }
@@ -1420,29 +1351,6 @@ fn build_try_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> 
         t: "try".to_string(),
         name,
         body: parse_stmts(&lines[start + 1..end]),
-        ..Default::default()
-    })
-}
-
-/// buildJsonStmt：构建 JSON 框语句（`JSON_OPEN + 变量名={}` / `JSON_OPEN + 变量名=[]`）。
-fn build_json_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
-    let open = trim_leading_blank(&lines[start]);
-    let rest = open.strip_prefix(crate::syntax::JSON_OPEN).unwrap_or(&open);
-    let eq = match rest.find('=') {
-        Some(e) if e > 0 => e,
-        _ => return None,
-    };
-    let name = &rest[..eq];
-    let kind = match &rest[eq + 1..] {
-        "{}" => "obj",
-        "[]" => "arr",
-        _ => return None,
-    };
-    Some(IrStmt {
-        t: "json".to_string(),
-        name: name.to_string(),
-        kind: kind.to_string(),
-        body: parse_stmts_ctx(&lines[start + 1..end], true),
         ..Default::default()
     })
 }

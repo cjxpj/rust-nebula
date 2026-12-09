@@ -99,6 +99,8 @@ pub mod code {
     pub const REDUNDANT_EMPTY_DECL: &str = "NEB0107";
     /// 连续多行给不同变量赋同一个值：可合并成逗号分隔的多值赋值。
     pub const SAME_VALUE_ASSIGN: &str = "NEB0108";
+    /// 结构体复制后逐字段赋值、最后整体追加进数组：可合并成追加对象块。
+    pub const STRUCT_COPY_APPEND_BLOCK: &str = "NEB0109";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -176,6 +178,7 @@ pub mod code {
         DEFAULT_IF_TERNARY,
         REDUNDANT_EMPTY_DECL,
         SAME_VALUE_ASSIGN,
+        STRUCT_COPY_APPEND_BLOCK,
     ];
 }
 
@@ -287,7 +290,7 @@ pub struct CodeInfo {
 pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::GENERIC, severity: Severity::Warning, title: "通用诊断", hint: "查看同条消息中的具体原因。" },
     CodeInfo { code: code::HEADER_ENTRY_DEF, severity: Severity::Warning, title: "头部词条定义", hint: "把词条移到头部之后的正文，避免被并入中间件。" },
-    CodeInfo { code: code::TEXTBOX_JSON, severity: Severity::Warning, title: "文本框内容是 JSON", hint: "改用 JSON:变量={} 或 JSON:变量=[] 框。" },
+    CodeInfo { code: code::TEXTBOX_JSON, severity: Severity::Warning, title: "文本框内容是 JSON", hint: "改用 `变量:{ … }` / `变量:[ … ]` 原样 JSON 框或 `变量:@{}` 结构块。" },
     CodeInfo { code: code::LOOP_COUNT_REQUIRED, severity: Severity::Error, title: "循环缺少次数", hint: "写成 循环:i=次数，并用 结束 闭合。" },
     CodeInfo { code: code::UNCLOSED_DOLLAR, severity: Severity::Error, title: "未闭合的 $ 调用", hint: "补上结尾的 $；$...$ 不能跨行或嵌套。" },
     CodeInfo { code: code::RESOURCE_LOAD_FAILED, severity: Severity::Error, title: "资源加载失败", hint: "检查路径、权限与文件是否存在。" },
@@ -359,6 +362,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::DEFAULT_IF_TERNARY, severity: Severity::Warning, title: "默认值可改用三目", hint: "`变量:0` 后紧跟 `如果:%源%!=` / `变量:%源%` / `如果尾` 时，源为空取默认、非空取源值，正好是 `[...]` 里的 elvis：合并成 `变量:[%源%?:0]`，四行变一行，空文本 / 缺失回退、其余原样取值（按文本）。只建议默认值写成标准 `0` 的兜底：源值文本 `\"0\"` 会被 elvis 当假而回退到 0，和原来「保留 0」输出一致；默认值为空文本 / 其它文本时两者可能不同，不提示。`0.0` / `00` / `0+1-1` / `\"0\"` 这些赋值原文可能被展示，也不当标准 0；源值是对象 / 列表（Map / List）时 `[...]` 会转成文本、不做结构复制，保持原写法。" },
     CodeInfo { code: code::REDUNDANT_EMPTY_DECL, severity: Severity::Warning, title: "多余的预赋值", hint: "`变量:` 的空声明下一行就重新赋值为非空（`变量:值`）：第一行只把变量重置为空、随即被覆盖，中间没有任何读取，属于多余的预赋值，直接删掉即可，输出与作用域都不变。下一行是复合赋值（`+:` / `-:` 等，会读旧值）、右值引用了同名变量（`%变量%` / `%变量.字段%`）、两行缩进不同（下一行可能在块里、不一定执行）、或声明用了显式 `let` / `var`（作用域可能受声明影响）时不提示。" },
     CodeInfo { code: code::SAME_VALUE_ASSIGN, severity: Severity::Warning, title: "同值赋值可合并", hint: "连续几行给不同变量赋同一个值（`横:0` / `纵:0` / `宽:0` / `高:0`）时，可合并成一行多值赋值 `横,纵,宽,高:0`：右值只求值一次，每个变量都写入同一个值。右值整段是 `$调用$` 时写多键会变成 JSON 数组解构，含 `$` 的右值合并后会少求值一次，值链 / 结构块 / 文本框写法合并后会变语义，都不提示；空声明（`甲:` / `乙:`）常用于预留变量，也不提示；`[JSON]` 结构体正文与结构块 / JSON 块正文里的 `键:值` 不是赋值，不提示。" },
+    CodeInfo { code: code::STRUCT_COPY_APPEND_BLOCK, severity: Severity::Warning, title: "结构体可改追加块", hint: "`let 项:@名` 复制结构体后逐字段赋 `项.键:值` / `项.键::值`，最后用 `列+:%项%` 整体追加进数组：可合并成追加对象块 `列+:@名{ … }`——块内直接写 `键:值` / `键::值`（省略变量名），闭合处把复制好的实例追加进数组，少一次 JSON 读写。字段值里读了这个变量本身、变量在追加后还会被用、字段写入与追加不同缩进（可能在分支里）、结构体未声明、追加的不是纯变量引用时都不提示。" },
 ];
 
 /// 按诊断码查静态元信息。
