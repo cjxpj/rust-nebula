@@ -113,6 +113,9 @@ pub fn dic_hash_bytes(b: &[u8]) -> String {
     s
 }
 
+/// 记忆条目上限：超出直接清空，避免长期进程里条目无限增长。
+const FILE_HASH_MEMO_MAX: usize = 8192;
+
 /// 词库文件内容指纹的记忆：文件未改动时避免重复读盘与哈希。
 struct FileHashMemo {
     len: u64,
@@ -123,8 +126,6 @@ struct FileHashMemo {
 
 static FILE_HASH_MEMO: LazyLock<Mutex<HashMap<String, FileHashMemo>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-/// 记忆条目上限：超出直接清空，避免长期进程里条目无限增长。
-const FILE_HASH_MEMO_MAX: usize = 8192;
 
 /// 取文件内容哈希与原始行数；大小与修改时间都没变时命中记忆，不重复读全文。
 pub(crate) fn memoized_file_hash(path: &str) -> Option<(String, usize)> {
