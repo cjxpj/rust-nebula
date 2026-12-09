@@ -4,7 +4,7 @@ use crate::model::BuildWarning;
 use crate::syntax::parse_trigger_prefix;
 use std::collections::{HashMap, HashSet};
 
-use super::super::shared::{code_lines, for_each_code_line, is_code_entry, is_library_path};
+use crate::parser::shared::{code_lines, for_each_code_line, is_code_entry, is_library_path};
 use super::calls::assigns_value;
 use super::data::plain_read_target;
 use super::syntax::is_empty_output_line;

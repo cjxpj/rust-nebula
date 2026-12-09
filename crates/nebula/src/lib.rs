@@ -17,7 +17,6 @@ pub(crate) mod decorator;
 pub mod decimal;
 pub mod diagnostic;
 pub mod error;
-pub mod fix;
 pub mod expr;
 pub mod grammar;
 pub mod ir;
@@ -28,8 +27,17 @@ pub mod parser;
 pub mod pattern;
 pub mod strict;
 pub mod syntax;
-pub(crate) mod typecheck;
 pub mod types;
+
+// ============================================================================
+// 预编译检测：NEB 静态检查、lint 规则、类型检查、文本修正与文档检查
+// ============================================================================
+
+pub mod precompile;
+pub use precompile::{fix, lint};
+#[cfg(not(target_arch = "wasm32"))]
+pub use precompile::doccheck;
+pub(crate) use precompile::typecheck;
 
 // ============================================================================
 // 运行时：值、解释器、VM、内置函数、引入与执行
@@ -44,8 +52,6 @@ mod chunked;
 pub mod cond;
 pub mod console;
 pub mod count;
-pub mod debug;
-pub mod debug_vars;
 pub mod defer;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod filelock;
@@ -78,8 +84,6 @@ pub mod vm;
 
 pub mod archive;
 pub mod config;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod dic_debug;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod engine;
 #[cfg(not(target_arch = "wasm32"))]
@@ -121,22 +125,33 @@ pub mod sandbox;
 pub mod tenant;
 
 // ============================================================================
-// 工具链：格式化、Lint、文档检查、LSP/DAP、覆盖率、调试面板
+// 工具链：格式化、JSON Schema、LSP、覆盖率与编辑器设置
 // ============================================================================
 
 pub mod coverage;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod dap;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod doccheck;
 pub mod format;
 pub mod jsonschema;
-pub mod lint;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
 #[cfg(not(target_arch = "wasm32"))]
 mod lsp_index;
 pub mod settings;
+
+// ============================================================================
+// 调试：断点 / 单步 / 变量视图与词库文本调试
+// ============================================================================
+
+pub mod debug;
+pub use debug::vars as debug_vars;
+#[cfg(not(target_arch = "wasm32"))]
+pub use debug::dic as dic_debug;
+
+// ============================================================================
+// DAP：Debug Adapter Protocol 调试适配器
+// ============================================================================
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dap;
 
 // ============================================================================
 // 扩展与进程：原生扩展宿主、执行器隔离 worker
@@ -182,7 +197,7 @@ pub const VERSION: &str = "0.6.0";
 /// 库的 `nebula.ini` 写 `适配版本 = N` 声明自己按哪一代能力编写：
 /// N 小于本值时说明库落后于引擎，N 大于本值说明库要求更新的引擎。
 /// 与 `VERSION` 解耦——产品版本号频繁发布，但适配号只在词库 API 破坏性变更时动。
-pub const LIB_ADAPTER_VERSION: u32 = 2;
+pub const LIB_ADAPTER_VERSION: u32 = 3;
 
 use std::sync::Once;
 static INIT: Once = Once::new();
@@ -270,9 +285,8 @@ pub mod runtime {
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub use crate::jit;
     pub use crate::{
-        atomic_fs, cancel, channel, cond, count, debug, debug_vars, funcs, imports,
-        inputs, interp, memtrack, output_segments, pool, regex_util, runner, shared_state,
-        task, template, util, value, vm,
+        atomic_fs, cancel, channel, cond, count, funcs, imports, inputs, interp, memtrack,
+        output_segments, pool, regex_util, runner, shared_state, task, template, util, value, vm,
     };
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::{broadcast, filelock, globaldb, runtime_bus};
@@ -283,8 +297,8 @@ pub mod host {
     pub use crate::{archive, config, logger};
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::{
-        dic_debug, engine, http_types, httpd, multipart, mysql_pool, process, session, shutdown,
-        startup, tempdir, tls, webdic, ws,
+        engine, http_types, httpd, multipart, mysql_pool, process, session, shutdown, startup,
+        tempdir, tls, webdic, ws,
     };
 }
 
@@ -295,11 +309,11 @@ pub mod security {
     pub use crate::{capability, limits, quota, sandbox, tenant};
 }
 
-/// 工具链入口：格式化、Lint、文档检查、LSP/DAP、覆盖率、调试面板。
+/// 工具链入口：格式化、JSON Schema、LSP、覆盖率与编辑器设置。
 pub mod toolkit {
-    pub use crate::{coverage, format, jsonschema, lint, settings};
+    pub use crate::{coverage, format, jsonschema, settings};
     #[cfg(not(target_arch = "wasm32"))]
-    pub use crate::{dap, doccheck, lsp};
+    pub use crate::lsp;
 }
 
 /// 扩展与进程入口：原生扩展宿主、执行器隔离 worker。

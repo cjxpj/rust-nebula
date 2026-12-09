@@ -1,4 +1,8 @@
-//! 解释器内部调试面：断点、暂停/继续、单步与帧栈登记。
+//! 调试支持：解释器内部调试面、DAP 变量视图与词库文本调试。
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dic;
+pub mod vars;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};

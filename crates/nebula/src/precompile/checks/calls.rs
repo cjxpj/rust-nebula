@@ -5,7 +5,7 @@ use crate::syntax::parse_trigger_prefix;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use super::super::shared::{for_each_code_line, parse_return_type, text_box_open};
+use crate::parser::shared::{for_each_code_line, parse_return_type, text_box_open};
 use super::vars::static_check_lines;
 /// 报错：函数框默认参数写法 `变量:[函数=默认参数]` 已移除，统一写 `变量:[函数]`。
 pub(crate) fn check_removed_func_default(

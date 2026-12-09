@@ -11,7 +11,7 @@ use crate::value::Val;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use super::checks::{
+use crate::precompile::checks::{
     check_bare_bracket_assign, check_block_before_return, check_bracket_spaces,
     check_compound_shortcut, check_cond_bracket_group, check_default_if_ternary,
     check_empty_var_reads, check_finally_usage, check_func_box_header_space,

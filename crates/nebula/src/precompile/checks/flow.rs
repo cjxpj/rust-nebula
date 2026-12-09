@@ -3,7 +3,7 @@
 use crate::model::{BuildWarning, EnumDecl};
 use std::collections::HashMap;
 
-use super::super::shared::{for_each_code_line, text_box_open};
+use crate::parser::shared::{for_each_code_line, text_box_open};
 use super::syntax::anonymous_block_close;
 /// 字面量范围循环的起点不小于终点时报 NEB0041：范围含起点、不含终点，
 /// 起点等于终点也是空区间，循环体一次都不会执行。

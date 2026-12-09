@@ -3,7 +3,7 @@
 use crate::model::BuildWarning;
 use std::collections::{HashMap, HashSet};
 
-use super::super::shared::{
+use crate::parser::shared::{
     data_block_closer, data_literal_value, for_each_code_line, text_box_open,
 };
 use super::data::plain_read_target;
