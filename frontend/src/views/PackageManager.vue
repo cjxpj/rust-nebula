@@ -724,9 +724,17 @@ function taskTagType(task) {
   return task.state === '下载中' ? 'primary' : 'info'
 }
 
+// 字节/秒 → 人类可读速度
+function fmtSpeed(n) {
+  const v = Number(n)
+  if (!Number.isFinite(v) || v <= 0) return ''
+  return `${fmtSize(v)}/s`
+}
+
 function taskMeta(task) {
   if (task.state === '排队') return '等待下载'
   if (task.paused) return '已暂停'
+  const speed = fmtSpeed(task.speed)
   // np 侧在联网 / 解压 / 安装阶段写 `状态|…`，优先显示，避免一直停在 0 B 像卡死。
   if (task.note && task.state === '下载中') {
     return task.bytes ? `${task.note} · ${fmtSize(task.bytes)}` : task.note
@@ -734,10 +742,13 @@ function taskMeta(task) {
   const p = Number(task.percent)
   const got = fmtSize(task.bytes)
   if (Number(task.total) > 0) {
-    const pct = Number.isFinite(p) && p > 0 ? ` · ${Math.round(Math.min(100, p))}%` : ''
-    return `${got} / ${fmtSize(task.total)}${pct}`
+    const pct = Number.isFinite(p) && p > 0 ? `${Math.round(Math.min(100, p))}%` : '0%'
+    return speed ? `${got} / ${fmtSize(task.total)} · ${pct} · ${speed}` : `${got} / ${fmtSize(task.total)} · ${pct}`
   }
-  if (task.state === '下载中') return task.bytes ? `已下载 ${got}` : '正在连接…'
+  if (task.state === '下载中') {
+    if (!task.bytes) return speed ? `正在连接 · ${speed}` : '正在连接…'
+    return speed ? `已下载 ${got} · ${speed}` : `已下载 ${got}`
+  }
   return got
 }
 

@@ -274,14 +274,14 @@ c:@配置 123 2
     assert_eq!(run_src(src).trim(), "{\"名称\":\"123\",\"数量\":2}");
 }
 
-/// 直接加载 dto 文件时也应收集到结构体字段元数据。
+/// 直接加载 数据结构 文件时也应收集到结构体字段元数据。
 #[test]
-fn dto_file_has_json_fields() {
+fn struct_file_has_json_fields() {
     nebula::init();
     let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../nebula-launcher/assets");
-    let path = assets.join("pkg").join("管理面板").join("dto").join("main.n");
-    let d = NebulaDic::from_file(&path.to_string_lossy()).expect("加载 dto 失败");
+    let path = assets.join("pkg").join("管理面板").join("数据结构").join("main.n");
+    let d = NebulaDic::from_file(&path.to_string_lossy()).expect("加载 数据结构 失败");
     assert!(d.data.json_fields.contains_key("导航菜单数据"));
 }
 
@@ -292,7 +292,7 @@ fn imported_subpackage_struct_with_args() {
     let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../nebula-launcher/assets");
     nebula::layout::set_program_dir(&assets.to_string_lossy());
-    let src = "*:$引入 管理面板/dto$\n\n[f]main\nu:@导航菜单数据 1 2\n%u%\n";
+    let src = "*:$引入 管理面板/数据结构$\n\n[f]main\nu:@导航菜单数据 1 2\n%u%\n";
     assert_eq!(run_src(src).trim(), "{\"groups\":1,\"items\":2}");
 }
 

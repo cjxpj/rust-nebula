@@ -861,7 +861,7 @@ fn run_middleware(ctx: &mut ExecCtx) -> String {
         .in_header
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let mut out = String::new();
-    // 包内多个文件常带同一份引入头（例如都 `$引入 dto$`）：同 owner + 同文本的纯引入头只执行一次。
+    // 包内多个文件常带同一份引入头（例如都 `$引入 数据结构$`）：同 owner + 同文本的纯引入头只执行一次。
     // 含普通语句的头部不去重，保证每个文件里的顶层声明都按 Go 包语义各执行一次。
     let mut seen: HashSet<(Option<Arc<str>>, String)> = HashSet::new();
     for entry in entries {

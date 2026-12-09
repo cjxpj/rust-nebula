@@ -1,6 +1,6 @@
 //! `@名称` 引用的诊断：库内找不到时必须告警（运行期会静默输出成文本）。
 //!
-//! 名字按「整库」收集，所以 `@错误` 这种声明在同库 `dto` 子包里的写法不能误报；
+//! 名字按「整库」收集，所以 `@错误` 这种声明在同库 `数据结构` 子包里的写法不能误报；
 //! 库根解析不出来时直接跳过，避免在无法判断的场景下乱报。
 
 use std::fs;
@@ -26,13 +26,13 @@ fn struct_ref_diagnostics() {
     let tmp = std::env::temp_dir().join(format!("nebula-struct-ref-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     let lib = tmp.join("pkg").join("demo");
-    fs::create_dir_all(lib.join("dto")).unwrap();
+    fs::create_dir_all(lib.join("数据结构")).unwrap();
     fs::write(lib.join("main.n"), "[f]main\nok\n").unwrap();
     // 同库兄弟子包里声明的结构体：主文件里 `@共用` 必须算已知。
-    fs::write(lib.join("dto").join("main.n"), "\n[JSON]共用\n值:?\n").unwrap();
+    fs::write(lib.join("数据结构").join("main.n"), "\n[JSON]共用\n值:?\n").unwrap();
     nebula::layout::set_program_dir(&tmp.to_string_lossy());
 
-    // 声明在同库 dto 里 → 不报；本库没有 → 报。
+    // 声明在同库 数据结构 里 → 不报；本库没有 → 报。
     let src = "\n[函数]拿到\nlet _有:@共用 \"a\"\n%_有%\n\n[函数]拿不到\nlet _无:@没有这个 \"a\"\n%_无%\n";
     let hits = ref_warnings("pkg/demo/main.n", src);
     assert_eq!(hits, vec![7], "只应告警第 7 行的 @没有这个：{hits:?}");

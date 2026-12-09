@@ -25,7 +25,7 @@ const dialogMode = ref('edit')
 const editingInstance = ref(null)
 const editForm = ref(null)
 const dialogTitle = computed(() => {
-  if (dialogMode.value === 'add') return '添加实例'
+  if (dialogMode.value === 'add') return '添加'
   return editingInstance.value ? `编辑配置 - ${getTitle(editingInstance.value)}` : '编辑配置'
 })
 const dialogSaving = computed(() => {
@@ -82,9 +82,6 @@ async function loadConfig() {
       robot: item.config.robot || '',
       connected: Boolean(item.config.connected),
     }))
-    if (instances.value.length === 0) {
-      instances.value.push({ section: 'QQ', open: false, dic: '', path: '', appid: '', secret: '', at_compat: true, filter_slash: true, debug: false, ws: true, ws_intents: 0, remark: '', robot: '', connected: false })
-    }
   } catch (e) { console.error('获取 QQ 配置失败:', e); loadFailed.value = true; ElMessage.error('获取 QQ 配置失败') }
   finally { loading.value = false }
 }
@@ -148,12 +145,26 @@ async function saveEdit() {
 }
 
 // ================= 添加实例弹窗 =================
+// 下一个实例的默认词库与访问路径（QQ=1、QQ2=2 …，与后端 add_qq 的编号一致）
+function nextDefaults() {
+  let max = 0
+  instances.value.forEach(inst => {
+    const m = /^QQ(\d*)$/.exec(inst.section || '')
+    if (!m) return
+    const n = m[1] ? Number(m[1]) : 1
+    if (n > max) max = n
+  })
+  const suffix = max + 1 === 1 ? '' : String(max + 1)
+  return { dic: `private/bot/qq${suffix}`, path: `qq${suffix}` }
+}
+
 function openAdd() {
   dialogMode.value = 'add'
   editingInstance.value = null
+  const def = nextDefaults()
   editForm.value = {
     section: '', open: false,
-    dic: '', path: '',
+    dic: def.dic, path: def.path,
     appid: '', secret: '',
     at_compat: true, filter_slash: true,
     debug: false, ws: true, ws_intents: 0,
@@ -233,7 +244,7 @@ onBeforeUnmount(() => {
         <div class="header-actions">
           <ElButton :icon="Refresh" circle :loading="loading" title="刷新状态" @click="loadConfig" />
           <ElButton type="primary" :icon="Plus" :disabled="loadFailed" @click="openAdd">
-            添加实例
+            添加
           </ElButton>
         </div>
       </div>

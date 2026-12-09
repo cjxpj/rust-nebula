@@ -1,0 +1,219 @@
+
+// 令牌请求：获取 AppAccessToken 的请求体。
+[JSON]令牌请求
+appId:?
+clientSecret:?
+
+// 链接项：面板配置里的链接条目。
+[JSON]链接项
+url:?
+
+// 引用：消息引用。
+[JSON]引用
+message_id:?
+
+// 文本消息：发送与上下文里的基础消息体。
+[JSON]文本消息
+content:?
+msg_seq:?
+msg_id:?
+event_id:?
+msg_type:?
+
+// 沙箱记录项：面板 / 协议沙箱捕获的一条消息。
+[JSON]沙箱记录项
+type:?
+content:?
+msg_id:?
+
+// 文件上传体：`/files` 上传的请求体。
+[JSON]文件上传
+file_data:?
+file_type:?
+srv_send_msg:?
+
+// 账号元信息：面板 / 搜索展示用的账号摘要。
+[JSON]账号元
+name:?
+appid:?
+path:?
+remark:?
+
+// 按钮项：键盘里的一颗按钮。
+[JSON]按钮项
+id:?
+render_data:?
+action:?
+
+// 按钮弹窗：二次确认内容。
+[JSON]按钮窗
+content:?
+confirm_text:?
+cancel_text:?
+
+// 流式消息体：分片发送文本 / 图片。
+[JSON]流式消息
+input_mode:?
+input_state:?
+index:?
+content_type:?
+content_raw:?
+msg_id:?
+stream_msg_id:?
+
+// 成员禁言项：批量禁言 / 解禁的一条。
+[JSON]成员禁言
+op:?
+member_openid:?
+mute_expire_at:?
+
+// 入群审批体：处理入群申请。
+[JSON]入群审批
+op:?
+join_request_id:?
+reject_reason:?
+add_to_member_blacklist:?
+
+// 面板状态项：QQ 实例状态行。
+[JSON]面板状态项
+section:?
+open:?
+ws:?
+path:?
+appid:?
+dic:?
+running:?
+connected:?
+last_event_ms:?
+events:?
+last_error:?
+last_error_ms:?
+
+// 表单消息：上传表单附带字段。
+[JSON]表单消息
+content:?
+msg_id:?
+
+// 媒体消息：图片 / 文件消息体。
+[JSON]媒体消息
+media:?
+msg_type:?
+msg_seq:?
+content:?
+msg_id:?
+event_id:?
+message_reference:?
+
+// Markdown 内容：模板或纯文本。
+[JSON]Markdown内容
+custom_template_id:?
+params:?
+content:?
+
+// Markdown 消息体。
+[JSON]Markdown消息
+msg_type:?
+markdown:?
+keyboard:?
+msg_seq:?
+msg_id:?
+message_reference:?
+event_id:?
+
+// 按钮动作。
+[JSON]按钮动作
+data:?
+type:?
+permission:?
+unsupport_tips:?
+modal:?
+
+// 按钮权限。
+[JSON]按钮权限
+type:?
+
+// 按钮渲染。
+[JSON]按钮渲染
+label:?
+visited_label:?
+style:?
+
+// 按钮组。
+[JSON]按钮组
+buttons:?
+
+// 按钮行。
+[JSON]按钮行
+rows:?
+
+// 键盘。
+[JSON]键盘
+content:?
+
+// Markdown 参数。
+[JSON]Markdown参数
+key:?
+values:?
+
+// 成员批量操作。
+[JSON]成员批量
+member_openids:?
+add_to_member_blacklist:?
+
+// 成员限制。
+[JSON]成员限制
+members:?
+
+// 菜单条目。
+[JSON]菜单条目
+items:?
+
+// 菜单体。
+[JSON]菜单体
+menu:?
+
+// 面板体。
+[JSON]面板体
+panel:?
+
+// 回调设置。
+[JSON]回调设置
+回调毫秒:?
+回调触发词:?
+回调词库:?
+回调节:?
+回调场景:?
+回调目标:?
+
+// WS Identify 属性（留空时省略字段）。
+[JSON]鉴权属性
+os:?
+
+// 事件分发上下文：各事件按需补充字段。
+[JSON]上下文
+来源:?
+robot:?
+Robot:?
+robot_appid:?
+机器人名:?
+主人:?
+qq附件:?
+群号:?
+QQ:?
+qq:?
+昵称:?
+成员:?
+操作者:?
+事件类型:?
+头像:?
+私聊用户:?
+申请理由:?
+申请时间:?
+申请来源:?
+申请ID:?
+申请问题:?
+功能ID:?
+
+// 动态表：状态 / 临时映射，键在运行期任意扩展。
+[JSON]动态表
+占位:?

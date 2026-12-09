@@ -1,4 +1,5 @@
 $引入 状态$
+$引入 数据结构$
 
 [函数]取令牌 节
 令:$状态取 令牌::%节%$
@@ -26,7 +27,8 @@ $引入 状态$
     如果:%密%==
         密:$读配置 %配置文件% %节%.密钥$
     如果尾
-    体:$JSON设置文本 {} appId %号%$
+    体:@令牌请求{}
+    体.appId::%号%
     体.clientSecret::%密%
     头:{"Content-Type":"application/json"}
         果:$访问POST https://bots.qq.com/app/getAppAccessToken %体% %头%$

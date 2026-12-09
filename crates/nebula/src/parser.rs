@@ -484,7 +484,7 @@ fn collect_ref_names(code: &[(usize, String)], out: &mut std::collections::HashS
     }
 }
 
-/// 把整库（含兄弟子包）里可引用的名字都收进来：`@错误` 这类常声明在 `dto` 子包，
+/// 把整库（含兄弟子包）里可引用的名字都收进来：`@错误` 这类常声明在 `数据结构` 子包，
 /// 只按单文件判断必然误报。任一文件读不出来就返回 false，调用方据此放弃检查。
 fn collect_lib_ref_names(dir: &std::path::Path, out: &mut std::collections::HashSet<String>) -> bool {
     collect_lib_ref_names_at(dir, out, 0)

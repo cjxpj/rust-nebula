@@ -62,6 +62,13 @@ fn single_line_json_literal_is_real_structure() {
     );
 }
 
+/// 单行 JSON 字面量字符串内嵌 `%变量%` 按变量文本替换，找不到变量时保留原样。
+#[test]
+fn json_string_placeholder_interpolates_embedded() {
+    let src = "\n[f]main\na:cxk\nn:5\nb:{\"a\":\"ok %a%\",\"n\":\"%n%\",\"raw\":\"100%\"}\n%b.a%|%b.n%|%b.raw%\n";
+    assert_eq!(run_src(src), "ok cxk|5|100%");
+}
+
 /// 单行 `[]` 可直接作为真实列表追加并参与拼接。
 #[test]
 fn single_line_empty_list_supports_append_and_join() {

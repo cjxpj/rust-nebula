@@ -132,4 +132,53 @@ async function run(report) {
   await runNoDebug(report);
 }
 
-module.exports = { run };
+// 触发词执行完但服务器还在监听：调试会话不能立刻 terminated，否则服务跟着进程一起退出。
+const SERVER_SAMPLE = [
+  '',
+  '[f]main',
+  '服:$创建服务器 127.0.0.1:0$',
+  '$服.启动$',
+  '服务已启动',
+  '',
+];
+
+async function runServerKeepAlive(report) {
+  const file = path.join(os.tmpdir(), `nebula-dap-serve-${process.pid}-${Date.now()}.n`);
+  fs.writeFileSync(file, SERVER_SAMPLE.join('\n'), 'utf8');
+  const client = new DapClient({
+    command: findCli(),
+    args: ['dap', '--stdio'],
+    cwd: REPO,
+    logger: () => {},
+  });
+  try {
+    client.start();
+    await client.request('initialize', { clientID: 'nebula-vscode', adapterID: 'nebula' });
+    await client.waitEvent('initialized');
+    await client.request('launch', {
+      program: file,
+      trigger: 'main',
+      stopOnEntry: false,
+      noDebug: false,
+      cwd: path.dirname(file),
+    });
+    await client.request('configurationDone', {});
+    const out = await client.waitEvent('output', (body) => /服务已启动/.test(body.output || ''), 10000);
+    report('服务器词库的触发词执行完成', !!out);
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    const ended = client.events.some((item) => item.event === 'terminated' || item.event === 'exited');
+    report('服务器监听期间调试会话不结束', !ended,
+      JSON.stringify(client.events.map((item) => item.event)));
+  } catch (error) {
+    report('服务器会话保持流程无异常', false, error.message);
+  } finally {
+    client.stop();
+    try {
+      fs.unlinkSync(file);
+    } catch (_) {
+      // 忽略清理异常。
+    }
+  }
+}
+
+module.exports = { run, runServerKeepAlive };

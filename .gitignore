@@ -1,5 +1,7 @@
 /dist
 target*
+# VSCode 插件打包产物（源码目录不入库；面板分发包在 assets/pkg/管理面板/vscode/ 单独提交）
+/vscode-nebula/*.vsix
 # LSP 工作区符号索引缓存（nebula-cli lsp 生成）
 /.nebula/
 # /wasm/target*

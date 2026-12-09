@@ -1402,17 +1402,71 @@ fn run_program(shared: Arc<Shared>, launch: Launch) {
             .out
             .event("output", json!({"category": "stdout", "output": output}));
     }
-    if !launch.no_debug {
-        debug::disable();
+    // 触发词返回不等于进程结束：库启动的 HTTP / WS 服务还在监听时继续跑，等最后一个
+    // 服务停止再收尾；否则调试会话立刻 terminated，编辑器会顺手把服务进程一起结束。
+    if has_running_servers() {
+        shared.out.event(
+            "output",
+            json!({
+                "category": "console",
+                "output": "触发词已执行完，服务器仍在运行；停止调试会话即结束服务。\n",
+            }),
+        );
+        let monitor = shared.clone();
+        let generation = launch.generation;
+        let no_debug = launch.no_debug;
+        let _ = std::thread::Builder::new()
+            .name("nebula-dap-servers".to_string())
+            .spawn(move || wait_servers_then_finish(monitor, generation, no_debug, exit_code));
+        return;
     }
-    restore_jit(&shared);
+    finish_session(&shared, launch.generation, launch.no_debug, exit_code);
+}
+
+/// 当前进程里是否还有 HTTP / WS 服务在监听。
+fn has_running_servers() -> bool {
+    std::panic::catch_unwind(|| crate::httpd::all().iter().any(|server| server.is_running()))
+        .unwrap_or(false)
+}
+
+/// 等服务器全部停止后收尾；会话被停掉（generation 变化 / shutdown）则直接退出。
+fn wait_servers_then_finish(shared: Arc<Shared>, generation: u64, no_debug: bool, exit_code: i32) {
+    let mut idle = 0;
+    loop {
+        {
+            let state = lock(&shared.state);
+            if state.generation != generation || state.shutdown {
+                return;
+            }
+        }
+        if has_running_servers() {
+            idle = 0;
+        } else {
+            idle += 1;
+            // 和启动器一致：连续几轮确认没有监听再退出，避免刚要启动的服务被误判。
+            if idle >= 3 {
+                finish_session(&shared, generation, no_debug, exit_code);
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// 结束调试会话：补发剩余日志、关闭调试钩子并上报 exited / terminated。
+fn finish_session(shared: &Arc<Shared>, generation: u64, no_debug: bool, exit_code: i32) {
     {
         let mut state = lock(&shared.state);
-        state.finished = true;
-        if state.shutdown {
+        if state.generation != generation || state.shutdown {
             return;
         }
+        state.finished = true;
     }
+    flush_logs(shared);
+    if !no_debug {
+        debug::disable();
+    }
+    restore_jit(shared);
     shared.out.event("exited", json!({"exitCode": exit_code}));
     shared.out.event("terminated", json!({}));
 }

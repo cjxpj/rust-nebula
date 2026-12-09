@@ -1,4 +1,4 @@
-$引入 dto$
+$引入 数据结构$
 $引入 配置$
 $引入 导航$
 $引入 WS$
@@ -36,8 +36,6 @@ $加面板分组项 package-manager 库管理 设置 3 Box$
 $加面板分组项 sys-status 系统状态 设置 8 Odometer$
 $加面板分组项 doc-view 查看文档 设置 9 Document$
 $加面板分组项 rt-terminal 在线终端 设置 10 Files$
-$加面板分组项 ngrok-panel Ngrok 设置 11 Cloudy$
-$加面板分组项 beerfrp-panel BeerFrp 设置 12 Connection$
 $加面板分组项 vscode-plugin VSCode插件 设置 13 Cpu$
 $加面板分组项 rt-security 安全检查 设置 15 Setting$
 面原:$db_读 panel opui$

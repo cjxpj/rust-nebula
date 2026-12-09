@@ -392,6 +392,7 @@ async function main() {
   await activation.run(check);
   section('DAP 断点调试（真实 nebula-cli dap）');
   await dapTest.run(check);
+  await dapTest.runServerKeepAlive(check);
   section('断点调试全家桶');
   await breakpointTest.run(check);
   await lspChecks();

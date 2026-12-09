@@ -1,10 +1,11 @@
 //! 库安装 / 删除：GitHub / Gitee 仓库、zip 直链、本地目录与本地 zip。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::pkg::dependency::{self, DependencySpec};
 use crate::pkg::manifest::{is_safe_segment, read_manifest, Manifest};
@@ -1105,8 +1106,9 @@ fn gitee_download_tree(repo: &RepoSpec, git_ref: &str, staging: &Path) -> Result
     let _ = fs::remove_dir_all(&raw);
     fs::create_dir_all(&raw).map_err(|e| format!("创建仓库目录失败：{e}"))?;
 
-    let mut total = 0u64;
-    let mut files = 0usize;
+    // 文件树里的 blob 自带 size：先登记整个仓库的目标总量，逐文件下载时进度条才会按真实百分比推进。
+    let mut planned: Vec<&str> = Vec::new();
+    let mut planned_total = 0u64;
     for item in tree {
         if item.get("type").and_then(|x| x.as_str()) != Some("blob") {
             continue;
@@ -1121,16 +1123,24 @@ fn gitee_download_tree(repo: &RepoSpec, git_ref: &str, staging: &Path) -> Result
         if !is_safe_repo_path(path) {
             continue;
         }
-        let data = download(
-            &gitee_raw_url(repo, git_ref, path),
-            DOWNLOAD_TIMEOUT_SECS,
-        )
-        .map_err(|e| format!("下载 {path} 失败：{e}"))?;
+        planned_total =
+            planned_total.saturating_add(item.get("size").and_then(|x| x.as_u64()).unwrap_or(0));
+        planned.push(path);
+    }
+    meter_expect(planned_total);
+    meter_emit();
+
+    let mut written = 0u64;
+    let mut files = 0usize;
+    for path in planned {
+        let data =
+            download_grouped(&gitee_raw_url(repo, git_ref, path), DOWNLOAD_TIMEOUT_SECS)
+                .map_err(|e| format!("下载 {path} 失败：{e}"))?;
         if data.len() as u64 > MAX_ENTRY_BYTES {
             return Err(format!("文件超出限制：{path}"));
         }
-        total = total.saturating_add(data.len() as u64);
-        if total > MAX_TOTAL_BYTES {
+        written = written.saturating_add(data.len() as u64);
+        if written > MAX_TOTAL_BYTES {
             return Err("仓库文件总大小超出限制".to_string());
         }
         let target = raw.join(path);
@@ -1344,6 +1354,12 @@ fn download_any(url: &str) -> Result<Vec<u8>, String> {
     if !is_github_url(url) {
         return download(url, DOWNLOAD_TIMEOUT_SECS);
     }
+    // GitHub 归档常以 chunked 返回、没有 Content-Length；把原始地址当提示，由下载层探测目标大小。
+    let archive_hint = if url.contains("/archive/") {
+        Some(url)
+    } else {
+        None
+    };
     let mut errors: Vec<String> = Vec::new();
     for prefix in github_mirrors() {
         if mirror_dead(&prefix) {
@@ -1364,7 +1380,7 @@ fn download_any(url: &str) -> Result<Vec<u8>, String> {
             }
             Some(_) => {}
         }
-        match download_detailed(&mirrored, DOWNLOAD_TIMEOUT_SECS) {
+        match download_detailed(&mirrored, DOWNLOAD_TIMEOUT_SECS, archive_hint, true) {
             Ok(bytes) => return Ok(bytes),
             Err(e) => {
                 if e.transport {
@@ -1374,10 +1390,10 @@ fn download_any(url: &str) -> Result<Vec<u8>, String> {
             }
         }
     }
-    match download(url, DOWNLOAD_TIMEOUT_SECS) {
+    match download_detailed(url, DOWNLOAD_TIMEOUT_SECS, archive_hint, true) {
         Ok(bytes) => Ok(bytes),
         Err(e) => {
-            errors.push(format!("{url}（{e}）"));
+            errors.push(format!("{url}（{}）", e.message));
             Err(format!("下载失败：{}", errors.join("；")))
         }
     }
@@ -1390,7 +1406,12 @@ struct DownloadError {
 }
 
 fn download(url: &str, timeout_secs: u64) -> Result<Vec<u8>, String> {
-    download_detailed(url, timeout_secs).map_err(|e| e.message)
+    download_detailed(url, timeout_secs, None, true).map_err(|e| e.message)
+}
+
+/// 多文件下载的单个文件：目标总量已由调用方统一登记，这里不再按响应 Content-Length 重复累加。
+fn download_grouped(url: &str, timeout_secs: u64) -> Result<Vec<u8>, String> {
+    download_detailed(url, timeout_secs, None, false).map_err(|e| e.message)
 }
 
 /// 面板下载队列的进度文件（环境变量传入）；未设置时返回 None。
@@ -1415,6 +1436,154 @@ fn write_progress(line: &str) {
 pub(crate) fn write_stage(stage: &str) {
     write_progress(&format!("状态|{stage}"));
 }
+
+/// 面板下载队列的累计进度：跨一次安装里的多次请求累加字节与目标总量，并按时间窗口估算速度。
+struct DownloadMeter {
+    done: u64,
+    total: u64,
+    last_done: u64,
+    last_at: Instant,
+    speed: u64,
+}
+
+static DOWNLOAD_METER: OnceLock<Mutex<DownloadMeter>> = OnceLock::new();
+
+fn download_meter() -> &'static Mutex<DownloadMeter> {
+    DOWNLOAD_METER.get_or_init(|| {
+        Mutex::new(DownloadMeter {
+            done: 0,
+            total: 0,
+            last_done: 0,
+            last_at: Instant::now(),
+            speed: 0,
+        })
+    })
+}
+
+/// 登记本次安装的目标总量；0 表示未知。多次登记会累加，用来覆盖多文件下载。
+fn meter_expect(total: u64) {
+    if total == 0 {
+        return;
+    }
+    let Ok(mut m) = download_meter().lock() else {
+        return;
+    };
+    m.total = m.total.saturating_add(total);
+}
+
+/// 累加已下载字节，并按 100ms 窗口估算速度；暂停太久后的第一块只重置窗口，避免速度被拉低。
+fn meter_add(bytes: u64) {
+    let Ok(mut m) = download_meter().lock() else {
+        return;
+    };
+    m.done = m.done.saturating_add(bytes);
+    let now = Instant::now();
+    let elapsed = now - m.last_at;
+    if elapsed >= Duration::from_millis(100) {
+        if elapsed <= Duration::from_secs(2) {
+            let delta = m.done.saturating_sub(m.last_done);
+            let instant = delta as f64 / elapsed.as_secs_f64();
+            m.speed = if m.speed == 0 {
+                instant as u64
+            } else {
+                (m.speed as f64 * 0.6 + instant * 0.4) as u64
+            };
+        }
+        m.last_done = m.done;
+        m.last_at = now;
+    }
+}
+
+/// 把当前累计进度写成面板轮询的 `进度|已下载|总量|速度` 行。
+fn meter_emit() {
+    let Ok(m) = download_meter().lock() else {
+        return;
+    };
+    write_progress(&format!("进度|{}|{}|{}", m.done, m.total, m.speed));
+}
+
+/// 单文件下载结束后总量仍未知时，用实际下载字节补齐，避免进度条一直停在不定态。
+fn meter_adopt_unknown() {
+    let Ok(mut m) = download_meter().lock() else {
+        return;
+    };
+    if m.total < m.done {
+        m.total = m.done;
+    }
+}
+
+/// GitHub 归档大小探测缓存：同一个归档地址在重试时不再重复联网。
+fn archive_size_cache() -> &'static Mutex<HashMap<String, Option<u64>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<u64>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 直连探测 GitHub 归档的目标大小。
+///
+/// HEAD / 分支归档通常以 chunked 流式返回、没有 Content-Length，但 GitHub 会 302 到带提交 SHA 的
+/// 归档地址，该地址在归档已生成 / 已缓存时会给出 Content-Length。归档正在生成时首个响应仍是 chunked，
+/// 所以这里短间隔重试几次（生成完成后即可命中缓存）。只读响应头，拿到大小后立即丢弃正文。
+fn probe_archive_size(url: &str) -> Option<u64> {
+    if let Ok(cache) = archive_size_cache().lock() {
+        if let Some(found) = cache.get(url) {
+            return *found;
+        }
+    }
+    let mut found = None;
+    for attempt in 0..4u64 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(350));
+        }
+        match probe_archive_size_once(url) {
+            ProbeResult::Size(n) => {
+                found = Some(n);
+                break;
+            }
+            // 归档还在生成：等一会儿再试。
+            ProbeResult::Streaming => {}
+            // 网络层失败：直连不可用，重试也不会变好。
+            ProbeResult::Failed => break,
+        }
+    }
+    if let Ok(mut cache) = archive_size_cache().lock() {
+        cache.insert(url.to_string(), found);
+    }
+    found
+}
+
+enum ProbeResult {
+    Size(u64),
+    Streaming,
+    Failed,
+}
+
+fn probe_archive_size_once(url: &str) -> ProbeResult {
+    let agent = download_agent()
+        .timeout_connect(Duration::from_secs(4))
+        .timeout_read(Duration::from_secs(10))
+        .timeout(Duration::from_secs(15))
+        .build();
+    let resp = match agent
+        .get(url)
+        .set(
+            "User-Agent",
+            concat!("nebula-pkg/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+    {
+        Ok(resp) => resp,
+        Err(_) => return ProbeResult::Failed,
+    };
+    match resp
+        .header("Content-Length")
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+    {
+        Some(n) => ProbeResult::Size(n),
+        None => ProbeResult::Streaming,
+    }
+}
+
 
 /// 面板下载队列的暂停文件（环境变量传入）；文件存在时下载循环原地等待。
 fn pause_file() -> Option<PathBuf> {
@@ -1463,7 +1632,12 @@ fn wait_pause_paths(pause: Option<PathBuf>, cancel: Option<PathBuf>) -> Result<(
     Ok(())
 }
 
-fn download_detailed(url: &str, timeout_secs: u64) -> Result<Vec<u8>, DownloadError> {
+fn download_detailed(
+    url: &str,
+    timeout_secs: u64,
+    archive_hint: Option<&str>,
+    register_total: bool,
+) -> Result<Vec<u8>, DownloadError> {
     wait_while_paused().map_err(|message| DownloadError {
         message,
         transport: false,
@@ -1488,12 +1662,21 @@ fn download_detailed(url: &str, timeout_secs: u64) -> Result<Vec<u8>, DownloadEr
             message: format!("请求失败：{e}"),
             transport: matches!(e, ureq::Error::Transport(_)),
         })?;
-    let total = resp
+    let mut total = resp
         .header("Content-Length")
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
-    // 先写一行总量：面板一开始就能显示「当前大小 / 最大大小」。
-    write_progress(&format!("进度|0|{}", total));
+    // GitHub 归档是 chunked、没有 Content-Length：直连探测一次目标大小，面板才能显示真实进度。
+    if total == 0 {
+        if let Some(hint) = archive_hint {
+            total = probe_archive_size(hint).unwrap_or(0);
+        }
+    }
+    // 单文件下载才按自身大小累加总量；多文件由调用方先登记仓库总量，避免百分比来回跳。
+    if register_total {
+        meter_expect(total);
+    }
+    meter_emit();
     let mut reader = resp.into_reader().take(MAX_DOWNLOAD + 1);
     let mut buf = Vec::new();
     let mut chunk = [0u8; 64 * 1024];
@@ -1511,14 +1694,17 @@ fn download_detailed(url: &str, timeout_secs: u64) -> Result<Vec<u8>, DownloadEr
             break;
         }
         buf.extend_from_slice(&chunk[..n]);
+        meter_add(n as u64);
         if last.elapsed() >= std::time::Duration::from_millis(100) {
-            write_progress(&format!("进度|{}|{}", buf.len(), total));
+            meter_emit();
             last = std::time::Instant::now();
         }
     }
-    // 服务器没给 Content-Length 时用实际字节数兜底，任务结束后至少能看到总大小。
-    let final_total = if total == 0 { buf.len() as u64 } else { total };
-    write_progress(&format!("进度|{}|{}", buf.len(), final_total));
+    // 单文件仍然不知道总量（服务器既没给 Content-Length，探测也失败）：用实际字节补齐。
+    if register_total && total == 0 {
+        meter_adopt_unknown();
+    }
+    meter_emit();
     if buf.len() as u64 > MAX_DOWNLOAD {
         return Err(DownloadError {
             message: format!(

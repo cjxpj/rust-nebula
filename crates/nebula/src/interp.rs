@@ -3793,7 +3793,7 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
         }
     }
     // 单行 JSON 字面量（`变量:{ … }` / `变量:[ … ]`）：按 JSON 框语义求值，
-    // 裸 %名% 保留原类型、带引号 "%名%" / "s%名%" 只注入字符串；类实例等非 JSON 值原样保留。
+    // 裸 %名% 保留原类型、带引号的 "%名%"（含 "…%名%…" 内嵌）只注入字符串；类实例等非 JSON 值原样保留。
     let trimmed = value.trim();
     let json_literal = (trimmed.starts_with('{') && trimmed.ends_with('}'))
         || (trimmed.starts_with('[') && trimmed.ends_with(']'));
@@ -4325,11 +4325,9 @@ fn apply_json_placeholders(v: Value, val: &DicVal, injected: &[Value]) -> Value 
                 }
                 return Value::Str(s);
             }
-            if let Some(key) = json_placeholder_key(&s, "%") {
-                if let Some(raw) = val.get(key) {
-                    return Value::Str(any_to_string(&raw));
-                }
-                return Value::Str(s);
+            // 字符串内嵌 `%变量%`（如 `"ok %a%"`）按变量文本替换；变量不存在时保留原样。
+            if s.contains('%') {
+                return Value::Str(interpolate_json_string(&s, val));
             }
             Value::Str(s)
         }
@@ -4358,6 +4356,30 @@ pub fn new_json(ctx: &ExecCtx, json_str: &str) -> String {
 /// 原样 JSON 框里的 "%变量%" / "s%变量%" 占位：取出变量名。
 fn json_placeholder_key<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     s.strip_prefix(prefix)?.strip_suffix('%')
+}
+
+/// 替换字符串内嵌的 `%变量%`（含纯占位）；变量不存在时保留原样。
+fn interpolate_json_string(s: &str, val: &DicVal) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '%' {
+            if let Some(off) = chars[i + 1..].iter().position(|&c| c == '%') {
+                let name: String = chars[i + 1..i + 1 + off].iter().collect();
+                if valid_placeholder_name(&name) {
+                    if let Some(v) = val.get(&name) {
+                        out.push_str(&any_to_string(&v));
+                        i += off + 2;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 /// 模式绑定文本转 Nebula 值：数字/布尔/null 还原为类型值，其余保留文本。

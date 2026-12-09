@@ -1,5 +1,6 @@
 $引入 令牌$
 $引入 状态$
+$引入 数据结构$
 
 // 构造：账号节名留空（空则运行期取全局变量 `qq当前节`）；基址默认正式环境
 [函数:QQ官方]new
@@ -148,11 +149,10 @@ $事件ID取 %节%$
     如果:%记%==
         记:[]
     如果尾
-    项:@{
-        type::%参数1%
-        content::%参数2%
-        msg_id::%参数3%
-    }
+    项:@沙箱记录项{}
+    项.type::%参数1%
+    项.content::%参数2%
+    项.msg_id::%参数3%
     记+:%项%
     $沙箱记录存 %节% %记%$
     拦:true
@@ -183,12 +183,11 @@ $事件ID取 %节%$
         号:$读配置 %配置文件% %节%.APPID$
         路:$读配置 %配置文件% %节%.访问路径$
         注:$读配置 %配置文件% %节%.备注$
-        元:@{
-            name::%节%
-            appid::%号%
-            path::/%路%
-            remark::%注%
-        }
+        元:@账号元{}
+        元.name::%节%
+        元.appid::%号%
+        元.path::/%路%
+        元.remark::%注%
         果+:%元%
     如果尾
 结束
@@ -290,7 +289,8 @@ $时间戳转时间 %未% yyyy-MM-ddTHH:mm:ss+08:00$
 [函数:QQ官方]请求 参数1 参数2 参数3
 令:$自己.令牌$
 址:%自己.基址%%参数2%
-头:{"Authorization":"QQBot %令%","Content-Type":"application/json"}
+托:QQBot %令%
+头:{"Authorization":"%托%","Content-Type":"application/json"}
 果:
 匹配:%参数1%
 如果是:GET
@@ -317,7 +317,8 @@ $时间戳转时间 %未% yyyy-MM-ddTHH:mm:ss+08:00$
 [函数:QQ官方]账号请求 参数1 参数2 参数3 参数4
 令:$自己.按号令牌 %参数1%$
 址:%自己.基址%%参数3%
-头:{"Authorization":"QQBot %令%","Content-Type":"application/json"}
+托:QQBot %令%
+头:{"Authorization":"%托%","Content-Type":"application/json"}
 果:
 匹配:%参数2%
 如果是:GET
@@ -344,8 +345,10 @@ $时间戳转时间 %未% yyyy-MM-ddTHH:mm:ss+08:00$
 [函数:QQ官方]表单图片 参数1 参数2 参数3 参数4
 令:$自己.令牌$
 址:%自己.基址%%参数1%
-头:{"Authorization":"QQBot %令%"}
-附:$JSON设置文本 {} content %参数3%$
+托:QQBot %令%
+头:{"Authorization":"%托%"}
+附:@表单消息{}
+附.content::%参数3%
 如果:%参数4%!=
     附.msg_id::%参数4%
 如果尾
@@ -399,7 +402,8 @@ group|%群%|/v2/groups/%群%/messages
     返回
 如果尾
 序:$自己.序列$
-体:$JSON设置文本 {} content %参数3%$
+体:@文本消息{}
+体.content::%参数3%
 体.msg_seq:%序%
 如果:%参数4%!=
     体.msg_id::%参数4%
@@ -441,14 +445,14 @@ $自己.请求 POST %参数2% "%体%"$
 如果:%参数1%==user
     基:/v2/users/%参数2%/files
 如果尾
-传:@{
-    file_data::%编%
-    file_type:%参数8%
-    srv_send_msg:false
-}
+传:@文件上传{}
+传.file_data::%编%
+传.file_type:%参数8%
+传.srv_send_msg:false
 媒:$自己.请求 POST %基% "%传%"$
 序:$自己.序列$
-体:$JSON设置 {} media %媒%$
+体:@媒体消息{}
+体.media:%媒%
 体.msg_type:7
 体.msg_seq:%序%
 如果:%参数8%==1
@@ -461,7 +465,8 @@ $自己.请求 POST %参数2% "%体%"$
     体.event_id::%参数7%
 如果尾
 如果:%参数9%!=
-    引:$JSON设置文本 {} message_id %参数9%$
+    引:@引用{}
+    引.message_id::%参数9%
     体.message_reference:%引%
 如果尾
 $自己.请求 POST %参数3% "%体%"$
@@ -473,12 +478,15 @@ $自己.请求 POST %参数3% "%体%"$
     返回
 如果尾
 如果:%参数5%!=
-    内:$JSON设置文本 {} custom_template_id %参数5%$
+    内:@Markdown内容{}
+    内.custom_template_id::%参数5%
     内.params:%参数6%
 否则
-    内:$JSON设置文本 {} content %参数4%$
+    内:@Markdown内容{}
+    内.content::%参数4%
 如果尾
-体:$JSON设置 {} msg_type 2$
+体:@Markdown消息{}
+体.msg_type:2
 体.markdown:%内%
 如果:%参数7%!=
     体.keyboard:%参数7%
@@ -490,7 +498,8 @@ $自己.请求 POST %参数3% "%体%"$
 如果尾
 如果:%参数1%==group
     如果:%参数8%!=
-        引:$JSON设置文本 {} message_id %参数8%$
+        引:@引用{}
+    引.message_id::%参数8%
         体.message_reference:%引%
     如果尾
     如果:%参数9%!=
@@ -543,11 +552,10 @@ i:0
                     增3:$计算 %尾2% + 1$
                     剩2:$截取 %s% %增3%$
                     正:$去除左右 %剩2%$
-                    窗:@{
-                        content::%正%
-                        confirm_text::%确%
-                        cancel_text::%取%
-                    }
+                    窗:@按钮窗{}
+                    窗.content::%正%
+                    窗.confirm_text::%确%
+                    窗.cancel_text::%取%
                     有窗:true
                     s:%正%
                 如果尾
@@ -606,26 +614,29 @@ i:0
                     标:$去除左 %标% #$
                 如果尾
             如果尾
-            作:$JSON设置文本 {} data %据%$
+            作:@按钮动作{}
+            作.data::%据%
             作.type:%类%
-            许:$JSON设置 {} type 2$
+            许:@按钮权限{}
+            许.type:2
             作.permission:%许%
             作.unsupport_tips::请升级QQ客户端
             如果:%有窗%==true
                 作.modal:%窗%
             如果尾
-            渲:$JSON设置文本 {} label %标%$
+            渲:@按钮渲染{}
+            渲.label::%标%
             渲.visited_label::%标%
             渲.style:%样%
             序:$计算 %i% + 1$
-            元:@{
-                id::btn_%序%
-                render_data:%渲%
-                action:%作%
-            }
+            元:@按钮项{}
+            元.id::btn_%序%
+            元.render_data:%渲%
+            元.action:%作%
             当+:%元%
             如果:%换行%==true
-                组:$JSON设置 {} buttons %当%$
+                组:@按钮组{}
+                组.buttons:%当%
                 行+:%组%
                 当:[]
             如果尾
@@ -634,13 +645,16 @@ i:0
 结束
 果:
 如果:%当%!=
-    组:$JSON设置 {} buttons %当%$
+    组:@按钮组{}
+    组.buttons:%当%
     行+:%组%
 如果尾
 长2:$JSON长度 %行%$
 如果:%长2%>0
-    内:$JSON设置 {} rows %行%$
-    果:$JSON设置 {} content %内%$
+    内:@按钮行{}
+    内.rows:%行%
+    果:@键盘{}
+    果.content:%内%
 如果尾
 %果%
 
@@ -683,7 +697,8 @@ v:$正则替换 "%v%" %幂% %幂替%$
 分:$解码 ASCII 31$
 节:$自己.按号找节 %参数1%$
 序:$自己.序列按 %节%$
-体:$JSON设置文本 {} content %参数3%$
+体:@文本消息{}
+体.content::%参数3%
 体.msg_seq:%序%
 结:$!自己.账号请求 %参数1% POST %参数2% "%体%"$
 果:ok%分%%结%
@@ -695,11 +710,10 @@ v:$正则替换 "%v%" %幂% %幂替%$
 [函数:QQ官方]账号上传 参数1 参数2 参数3 参数4
 分:$解码 ASCII 31$
 编:$取中间 %参数4% base64,$
-体:@{
-    file_data::%编%
-    file_type:%参数3%
-    srv_send_msg:false
-}
+体:@文件上传{}
+体.file_data::%编%
+体.file_type:%参数3%
+体.srv_send_msg:false
 结:$!自己.账号请求 %参数1% POST %参数2% "%体%"$
 果:ok%分%%结%
 如果:%报错%!=
@@ -711,7 +725,8 @@ v:$正则替换 "%v%" %幂% %幂替%$
 分:$解码 ASCII 31$
 节:$自己.按号找节 %参数1%$
 序:$自己.序列按 %节%$
-体:$JSON设置 {} media %参数3%$
+体:@媒体消息{}
+体.media:%参数3%
 体.msg_type:7
 体.msg_seq:%序%
 如果:%参数5%==1
@@ -726,8 +741,10 @@ v:$正则替换 "%v%" %幂% %幂替%$
 
 [函数:QQ官方]账号MD 参数1 参数2 参数3 参数4
 分:$解码 ASCII 31$
-内:$JSON设置文本 {} content %参数3%$
-体:$JSON设置 {} markdown %内%$
+内:@Markdown内容{}
+内.content::%参数3%
+体:@Markdown消息{}
+体.markdown:%内%
 体.msg_type:2
 节:$自己.按号找节 %参数1%$
 序:$自己.序列按 %节%$
@@ -771,11 +788,10 @@ v:$正则替换 "%v%" %幂% %幂替%$
     名:%项.name%
     号:%项.appid%
     径:%项.path%
-    果:@{
-        name::%名%
-        appid::%号%
-        path::%径%
-    }
+    果:@账号元{}
+    果.name::%名%
+    果.appid::%号%
+    果.path::%径%
 如果尾
 %果%
 
@@ -809,12 +825,11 @@ v:$正则替换 "%v%" %幂% %幂替%$
             加:true
         如果尾
         如果:%加%==true
-            元:@{
-                name::%名%
-                appid::%号%
-                path::%径%
-                remark::%注%
-            }
+            元:@账号元{}
+            元.name::%名%
+            元.appid::%号%
+            元.path::%径%
+            元.remark::%注%
             果+:%元%
         如果尾
     结束
@@ -896,7 +911,8 @@ crlf:%cr%%lf%
             如果:%有行%==true
                 如果:%有内%==false
                     如果:%有id%==false
-                        键:$JSON设置 {} content %二%$
+                        键:@键盘{}
+                        键.content:%二%
                     如果尾
                 如果尾
                 路:键盘
@@ -943,18 +959,21 @@ crlf:%cr%%lf%
         模:%参数1%
         文:
         参:[]
-        元1:$JSON设置文本 {} key %二%$
+        元1:@Markdown参数{}
+        元1.key::%二%
         排1:$自己.MD格式化 %三%$
         元1.values:$分割 %crlf% %排1%$
         参+:%元1%
         如果:%四%!=
-            元2:$JSON设置文本 {} key %四%$
+            元2:@Markdown参数{}
+            元2.key::%四%
             排2:$自己.MD格式化 %五%$
             元2.values:$分割 %crlf% %排2%$
             参+:%元2%
         如果尾
         如果:%六%!=
-            元3:$JSON设置文本 {} key %六%$
+            元3:@Markdown参数{}
+            元3.key::%六%
             排3:$自己.MD格式化 %七%$
             元3.values:$分割 %crlf% %排3%$
             参+:%元3%
@@ -1016,15 +1035,14 @@ crlf:%cr%%lf%
 如果是:文本
     类:text
 结束
-体:@{
-    input_mode::replace
-    input_state:%态%
-    index:%索%
-    content_type::%类%
-    content_raw::%参数1%
-    msg_id::%中%
-    stream_msg_id::%参数3%
-}
+体:@流式消息{}
+体.input_mode::replace
+体.input_state:%态%
+体.index:%索%
+体.content_type::%类%
+体.content_raw::%参数1%
+体.msg_id::%中%
+体.stream_msg_id::%参数3%
 响:$自己.请求 POST /v2/users/%用%/stream_messages "%体%"$
 %响.id%
 
@@ -1039,7 +1057,8 @@ crlf:%cr%%lf%
 如果尾
 列:[]
 列+:%员%
-体:$JSON设置 {} member_openids %列%$
+体:@成员批量{}
+体.member_openids:%列%
 体.add_to_member_blacklist:false
 结:$!自己.请求 POST /v2/groups/%群%/batch_remove_members "%体%"$
 如果:%报错%==
@@ -1056,7 +1075,8 @@ crlf:%cr%%lf%
 如果尾
 列:[]
 列+:%员%
-体:$JSON设置 {} member_openids %列%$
+体:@成员批量{}
+体.member_openids:%列%
 体.add_to_member_blacklist:true
 忽:$!自己.请求 POST /v2/groups/%群%/batch_remove_members "%体%"$
 
@@ -1133,13 +1153,13 @@ crlf:%cr%%lf%
     时:$自己.到期时间 %秒%$
 如果尾
 成:[]
-内:@{
-    op::%操%
-    member_openid::%人%
-    mute_expire_at::%时%
-}
+内:@成员禁言{}
+内.op::%操%
+内.member_openid::%人%
+内.mute_expire_at::%时%
 成+:%内%
-体:$JSON设置 {} members %成%$
+体:@成员限制{}
+体.members:%成%
 如果:%应%==1
     忽:$!自己.请求 PUT /v2/groups/%群%/restrict_chat_setting "%体%"$
     返回
@@ -1179,12 +1199,11 @@ crlf:%cr%%lf%
 如果是:拒绝并拉黑
     黑:true
 结束
-体:@{
-    op::%操%
-    join_request_id::%请%
-    reject_reason::%由%
-    add_to_member_blacklist:%黑%
-}
+体:@入群审批{}
+体.op::%操%
+体.join_request_id::%请%
+体.reject_reason::%由%
+体.add_to_member_blacklist:%黑%
 路:/v2/groups/%群%/approval_join_request/%员%
 如果:%应%==1
     忽:$!自己.请求 POST %路% "%体%"$
@@ -1281,10 +1300,12 @@ crlf:%cr%%lf%
 菜:%原%
 如果:%首%==[
     如果:$JSON判断 %原%$
-        菜:$JSON设置 {} items %原%$
+        菜:@菜单条目{}
+        菜.items:%原%
     如果尾
 如果尾
-体:$JSON设置 {} menu %菜%$
+体:@菜单体{}
+体.menu:%菜%
 结:$!自己.请求 PUT /v2/menu "%体%"$
 果:设置失败: %报错%
 如果:%报错%==
@@ -1339,10 +1360,12 @@ crlf:%cr%%lf%
 首:$取前字符 1 %原%$
 如果:%首%==[
     如果:$JSON判断 %原%$
-        菜:$JSON设置 {} items %原%$
+        菜:@菜单条目{}
+        菜.items:%原%
     如果尾
 如果尾
-体:$JSON设置 {} panel %菜%$
+体:@面板体{}
+体.panel:%菜%
 结:$!自己.请求 PUT /v2/panels/%参数1% "%体%"$
 果:修改失败: %报错%
 如果:%报错%==
@@ -1661,7 +1684,8 @@ $机.面板关联 %参数1% %参数2% %参数3%$
     返回
 如果尾
 助:%库目录%/回调.n
-变:$JSON设置文本 {} 回调毫秒 %参数1%$
+变:@回调设置{}
+变.回调毫秒::%参数1%
 变.回调触发词::%词%
 变.回调词库::%库%
 变.回调节::%节%
