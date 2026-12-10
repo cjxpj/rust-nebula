@@ -72,7 +72,7 @@
       <template v-else>
         <div class="lib-grid">
           <article
-            v-for="lib in filteredLibs"
+            v-for="lib in visibleLibs"
             :key="lib.name"
             class="lib-card"
             role="button"
@@ -196,6 +196,16 @@
               </div>
             </div>
           </article>
+          <!-- 懒加载哨兵：进入视口后追加下一批卡片 -->
+          <div
+            v-if="hasMore"
+            ref="loadMoreEl"
+            class="lib-load-more"
+            @click="loadMore"
+          >
+            <ElIcon class="is-loading" :size="14"><Loading /></ElIcon>
+            <span>已显示 {{ visibleLibs.length }} / {{ filteredLibs.length }}，向下滚动加载更多</span>
+          </div>
         </div>
       </template>
     </section>
@@ -505,6 +515,58 @@ const filteredLibs = computed(() => {
     )
   }
   return list
+})
+
+// 懒加载：首屏只挂载一批卡片，滚动到底部再追加，避免库多时一次性创建全部 DOM。
+const BATCH_SIZE = 24
+const visibleCount = ref(BATCH_SIZE)
+const visibleLibs = computed(() => filteredLibs.value.slice(0, visibleCount.value))
+const hasMore = computed(() => visibleLibs.value.length < filteredLibs.value.length)
+const loadMoreEl = ref(null)
+let loadMoreObserver = null
+
+// 追加下一批卡片，直到渲染完全部筛选结果。
+function loadMore() {
+  if (!hasMore.value) return
+  visibleCount.value = Math.min(filteredLibs.value.length, visibleCount.value + BATCH_SIZE)
+}
+
+// 观察底部哨兵：进入视口就追加一批；追加后哨兵仍在视口内时重新观察，继续补满视口。
+function attachLoadMoreObserver() {
+  const el = loadMoreEl.value
+  if (!el || typeof IntersectionObserver === 'undefined') return
+  if (!loadMoreObserver) {
+    loadMoreObserver = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        loadMore()
+        nextTick(() => {
+          const node = loadMoreEl.value
+          if (!node || !loadMoreObserver) return
+          loadMoreObserver.unobserve(node)
+          loadMoreObserver.observe(node)
+        })
+      },
+      { rootMargin: '240px 0px' }
+    )
+  }
+  loadMoreObserver.disconnect()
+  loadMoreObserver.observe(el)
+}
+
+// 筛选条件变化后从第一批重新开始。
+watch([keyword, category, showCloud], () => {
+  visibleCount.value = BATCH_SIZE
+})
+
+// 哨兵出现 / 消失时绑定或解绑观察器。
+watch(hasMore, async (more) => {
+  if (!more) {
+    loadMoreObserver?.disconnect()
+    return
+  }
+  await nextTick()
+  attachLoadMoreObserver()
 })
 
 const hasFilter = computed(
@@ -956,8 +1018,8 @@ async function remove(name) {
   }
 }
 
-// 过滤后卡片重建，重新测量描述行数。
-watch([filteredLibs, expanded], async () => {
+// 过滤或追加卡片后，重新测量新增描述的行数。
+watch([filteredLibs, expanded, visibleCount], async () => {
   await nextTick()
   measureDescriptions()
 })
@@ -978,6 +1040,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopTaskTimer()
+  loadMoreObserver?.disconnect()
+  loadMoreObserver = null
   window.removeEventListener('resize', onResize)
 })
 </script>
@@ -1158,6 +1222,19 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 16px;
+}
+
+.lib-load-more {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  user-select: none;
+  cursor: pointer;
 }
 
 .lib-card {
