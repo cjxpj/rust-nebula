@@ -15,13 +15,6 @@ messages:?
 status::error
 error:?
 
-// 面板配置页响应：管理面板打开配置页时返回。
-[JSON]配置页
-status::ok
-page::adapter-discord
-title::Discord
-icon::Robot
-
 // 消息体：发送 / 编辑消息的 content 正文（用户端子包直接引用）。
 [JSON]消息体
 content:?

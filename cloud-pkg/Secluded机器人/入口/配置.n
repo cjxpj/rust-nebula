@@ -1,6 +1,6 @@
-$引入 协议$
 
 // 打开配置：返回 Secluded 机器人配置页；配置读写由管理面板内置接口处理。
+// 配置入口经 `$执行词库函数` 调用、不执行目标文件头部，页面信息直接返回 JSON 字面量。
 [公开函数]打开配置
 // 初始化配置：首次打开时把库内模板补到 private/system/config，已存在不覆盖。
 配:private/system/config/Secluded.yaml
@@ -12,4 +12,4 @@ $引入 协议$
         $写文件 %配% %文%$
     如果尾
 如果尾
-@配置页
+{"status":"ok","page":"adapter-secluded","title":"Secluded","icon":"Robot"}

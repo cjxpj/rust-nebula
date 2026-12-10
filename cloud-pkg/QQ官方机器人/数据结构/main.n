@@ -101,13 +101,6 @@ msg_id:?
 messages:?
 instances:?
 
-// 配置页响应：管理面板打开配置时的页面描述。
-[JSON]配置页响应
-status::ok
-page:?
-title:?
-icon:?
-
 // 表单消息：上传表单附带字段。
 [JSON]表单消息
 content:?

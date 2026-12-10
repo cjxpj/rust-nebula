@@ -10,13 +10,6 @@ messages:?
 status::error
 error:?
 
-// 面板配置页响应：管理面板打开配置页时返回。
-[JSON]配置页
-status::ok
-page::adapter-feishu
-title::飞书
-icon::Robot
-
 // 鉴权请求头：只带 Authorization 的请求头（GET / 下载 / multipart 上传）。
 [JSON]鉴权头
 Authorization:?

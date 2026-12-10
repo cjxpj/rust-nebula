@@ -115,13 +115,6 @@ description:?
 content:?
 builtin:?
 
-// 配置页：入口「打开配置」返回的面板页（子包入口需公开常量）。
-[公开JSON]配置页
-status::ok
-page:?
-title:?
-icon:?
-
 // 初始化：固定本库配置文件路径（模块级，供各子文件读取）。
 [f]初始化
 配置文件:private/system/config/AI.yaml

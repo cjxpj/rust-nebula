@@ -21,13 +21,6 @@ messages:?
 status::error
 error:?
 
-// 面板配置页响应：管理面板打开配置页时返回。
-[JSON]配置页
-status::ok
-page::adapter-yunhu
-title::云湖
-icon::Robot
-
 // 初始化：声明库模块状态（面板导航不再由库注入，配置页从库管理按需打开）。
 [f]初始化
 沙箱:0

@@ -40,13 +40,6 @@ messages:?
 status::error
 error:?
 
-// 面板配置页响应：管理面板打开配置页时返回。
-[JSON]配置页
-status::ok
-page::adapter-secluded
-title::Secluded
-icon::Robot
-
 // 用户词库目录（相对数据目录）。
 [函数]词库目录
 $读配置 %配置文件% 词库 private/bot/secluded$
