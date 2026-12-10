@@ -701,15 +701,22 @@ fn logs_cell() -> &'static Mutex<Vec<LogRecord>> {
     LOGS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+/// 未取走的日志点输出上限：调试端不轮询时不能无限累积。
+const MAX_PENDING_LOGS: usize = 10_000;
+
 fn push_log(path: &str, line: i64, text: String) {
-    logs_cell()
+    let mut logs = logs_cell()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .push(LogRecord {
-            path: path.to_string(),
-            line,
-            text,
-        });
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if logs.len() >= MAX_PENDING_LOGS {
+        // 丢弃最早的一半，保留最近的输出。
+        logs.drain(..MAX_PENDING_LOGS / 2);
+    }
+    logs.push(LogRecord {
+        path: path.to_string(),
+        line,
+        text,
+    });
 }
 
 /// 取走自上次调用以来的日志点输出。

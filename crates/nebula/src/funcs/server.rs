@@ -27,14 +27,18 @@ fn object_methods() -> &'static Mutex<Vec<(String, ServerMethod)>> {
 }
 
 /// 注册一个服务器对象扩展方法（插件在 init 阶段调用；对之后创建的服务器生效）。
+/// 同名方法原地替换，避免库重载时重复堆积。
 pub fn register_object_method(
     name: &str,
     f: impl Fn(&mut DicInputs, &str) -> Result<Value> + Send + Sync + 'static,
 ) {
-    object_methods()
-        .lock()
-        .unwrap()
-        .push((name.to_string(), Arc::new(f)));
+    let f: ServerMethod = Arc::new(f);
+    let mut list = object_methods().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(slot) = list.iter_mut().find(|(n, _)| n == name) {
+        slot.1 = f;
+    } else {
+        list.push((name.to_string(), f));
+    }
 }
 
 /// 注册服务器族内置函数（引擎启动时调用）。

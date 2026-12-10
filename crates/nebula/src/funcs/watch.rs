@@ -87,6 +87,15 @@ fn start_watch(d: &mut DicInputs) -> crate::Result<Value> {
     Ok(watch_object(stop, &dir))
 }
 
+/// 监视句柄的所有权守卫：对象被丢弃而未调用 `停止` 时，自动通知监听线程退出。
+struct WatchGuard(Arc<AtomicBool>);
+
+impl Drop for WatchGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 /// 监视句柄：只有 `停止` 方法；调用后监听线程在下一个 250ms 周期退出。
 fn watch_object(stop: Arc<AtomicBool>, dir: &Path) -> Value {
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
@@ -100,6 +109,7 @@ fn watch_object(stop: Arc<AtomicBool>, dir: &Path) -> Value {
     );
     let local = Val::arc();
     local.set("目录", Value::Str(dir.to_string_lossy().into_owned()));
+    local.set_native(Arc::new(WatchGuard(stop)));
     Value::Class(Arc::new(DicClass {
         local_value: local,
         dic_funcs: Arc::new(HashMap::new()),

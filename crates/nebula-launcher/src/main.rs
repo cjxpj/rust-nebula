@@ -270,7 +270,7 @@ fn run() -> Result<i32, String> {
         }
     }
 
-    let _ = host::stop();
+    let _ = host::shutdown();
     Ok(0)
 }
 

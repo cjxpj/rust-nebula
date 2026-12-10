@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
@@ -194,9 +194,10 @@ impl SqliteSession {
 
 /// 数据库句柄：一个句柄对应一条 SQLite 或 MySQL 连接。
 ///
-/// 句柄表只保存 Arc；查询时先在表里换出 Arc 再释放表锁，同一句柄的并发由会话锁串行化，
-/// 不同句柄之间互不阻塞。
+/// 句柄表只保存 Weak 引用；强引用挂在返回给脚本的对象上，对象丢弃即归还连接。
+/// 查询时先升级 Weak 再释放表锁，同一句柄的并发由会话锁串行化，不同句柄之间互不阻塞。
 pub(crate) struct DbHandle {
+    id: i64,
     sqlite: Option<SqliteTarget>,
     mysql: Option<SessionLock<MysqlState>>,
     /// 该句柄占用的 MySQL 池键（不含密码明文）；非 MySQL 句柄为 None。
@@ -212,6 +213,7 @@ struct SqliteTarget {
 impl DbHandle {
     fn sqlite(session: SqliteSession, pool: Option<Arc<crate::db_pool::SqlitePool>>) -> DbHandle {
         DbHandle {
+            id: next_handle_id(),
             sqlite: Some(SqliteTarget {
                 session: SessionLock::new(session),
                 pool,
@@ -228,6 +230,7 @@ impl DbHandle {
 
     fn mysql(state: MysqlState, key: String) -> DbHandle {
         DbHandle {
+            id: next_handle_id(),
             sqlite: None,
             mysql: Some(SessionLock::new(state)),
             mysql_key: Some(key),
@@ -440,18 +443,20 @@ fn with_mysql<T>(id: i64, f: impl FnOnce(&mut MysqlState) -> Result<T>) -> Resul
     session.with(f)
 }
 
-fn handles() -> &'static Mutex<HashMap<i64, Arc<DbHandle>>> {
-    static H: OnceLock<Mutex<HashMap<i64, Arc<DbHandle>>>> = OnceLock::new();
+const DB_HANDLE_PRUNE_LIMIT: usize = 256;
+
+fn handles() -> &'static Mutex<HashMap<i64, Weak<DbHandle>>> {
+    static H: OnceLock<Mutex<HashMap<i64, Weak<DbHandle>>>> = OnceLock::new();
     H.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 从句柄表换出一个句柄；调用方拿到 Arc 后表锁已释放。
+/// 从表里升级出一个句柄；对象已丢弃时报 None。
 fn handle_arc(id: i64) -> Option<Arc<DbHandle>> {
     handles()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(&id)
-        .cloned()
+        .and_then(Weak::upgrade)
 }
 
 fn next_handle_id() -> i64 {
@@ -459,60 +464,70 @@ fn next_handle_id() -> i64 {
     SEQ.fetch_add(1, Ordering::SeqCst)
 }
 
-fn store_handle(h: DbHandle) -> i64 {
-    let id = next_handle_id();
-    handles()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(id, Arc::new(h));
-    id
+/// 登记句柄并返回脚本对象持有的强引用。
+fn store_handle(h: DbHandle) -> Arc<DbHandle> {
+    let h = Arc::new(h);
+    let mut table = handles().lock().unwrap_or_else(|e| e.into_inner());
+    if table.len() >= DB_HANDLE_PRUNE_LIMIT {
+        table.retain(|_, weak| weak.strong_count() > 0);
+    }
+    table.insert(h.id, Arc::downgrade(&h));
+    h
 }
 
 fn close_handle(id: i64) -> bool {
-    let removed = handles()
+    handles()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .remove(&id);
-    let Some(h) = removed else {
-        return false;
-    };
-    let key = h.pool_key();
-    let mysql_key = h.mysql_pool_key().map(str::to_string);
-    // 表锁已释放：归还连接（脏事务回滚 + 健康检查）可能耗时，不能占着句柄表。
-    drop(h);
-    if let Some(key) = key {
-        let still_open = {
-            let g = handles().lock().unwrap_or_else(|e| e.into_inner());
-            g.values().any(|x| x.pool_key().as_ref() == Some(&key))
-        };
-        if !still_open {
+        .remove(&id)
+        .is_some()
+}
+
+/// 该池键是否还有其它活着的句柄。
+fn pool_key_in_use(key: &crate::db_pool::PoolKey) -> bool {
+    handles()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .filter_map(Weak::upgrade)
+        .any(|h| h.pool_key().as_ref() == Some(key))
+}
+
+/// 该 MySQL 池键是否还有其它活着的句柄。
+fn mysql_key_in_use(key: &str) -> bool {
+    handles()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .filter_map(Weak::upgrade)
+        .any(|h| h.mysql_pool_key() == Some(key))
+}
+
+/// 句柄对象归还连接后，清掉对应库已无人使用的空闲连接。
+fn close_unused_pools(sqlite: Option<crate::db_pool::PoolKey>, mysql: Option<String>) {
+    if let Some(key) = sqlite {
+        if !pool_key_in_use(&key) {
             crate::db_pool::close_idle_for(&key);
         }
     }
-    if let Some(key) = mysql_key {
-        let still_open = {
-            let g = handles().lock().unwrap_or_else(|e| e.into_inner());
-            g.values().any(|x| x.mysql_pool_key() == Some(key.as_str()))
-        };
-        if !still_open {
+    if let Some(key) = mysql {
+        if !mysql_key_in_use(&key) {
             crate::mysql_pool::close_idle_for(&key);
         }
     }
-    true
 }
 
 /// 关闭全部数据库连接（停机钩子调用）：清空句柄表并关闭池中的空闲连接，返回句柄数。
 ///
-/// 连接在 DbHandle 被丢弃时归还连接池；未处于事务中的连接直接复用，事务中的连接
-/// 在归还前强制回滚。幂等。
+/// 句柄表只存 Weak，脚本对象仍持有的连接随对象丢弃归还；未处于事务中的连接直接复用，
+/// 事务中的连接在归还前强制回滚。幂等。
 pub(crate) fn close_all() -> usize {
-    let drained: Vec<Arc<DbHandle>> = {
+    let drained: Vec<Weak<DbHandle>> = {
         let mut guard = handles().lock().unwrap_or_else(|e| e.into_inner());
         let drained = std::mem::take(&mut *guard);
         drained.into_values().collect()
     };
     let count = drained.len();
-    // 先放掉句柄表，再丢弃句柄（归还连接、回滚脏事务可能耗时）。
     drop(drained);
     let _ = crate::db_pool::close_all_idle();
     let _ = crate::mysql_pool::close_all_idle();
@@ -1100,13 +1115,28 @@ fn mysql_method_delete(d: &mut DicInputs, id: i64) -> Result<Value> {
     })
 }
 
-/// 关闭：释放句柄。
-fn db_method_close(_d: &mut DicInputs, id: i64) -> Result<Value> {
-    Ok(Value::Bool(close_handle(id)))
+/// 关闭：解除登记并释放对象持有的连接。
+fn db_method_close(d: &mut DicInputs, id: i64) -> Result<Value> {
+    let keys = d.v.scope.self_class().and_then(|inst| {
+        let native = inst.local_value.native_arc()?;
+        let handle = native.downcast::<DbHandle>().ok()?;
+        let keys = (handle.pool_key(), handle.mysql_key.clone());
+        inst.local_value.clear_native();
+        // 显式丢弃对象持有的强引用：连接归还池后再清理空闲连接。
+        drop(handle);
+        drop(inst);
+        Some(keys)
+    });
+    let removed = close_handle(id);
+    if let Some((sqlite, mysql)) = keys {
+        close_unused_pools(sqlite, mysql);
+    }
+    Ok(Value::Bool(removed))
 }
 
-/// 构建 sqlite 面对象（方法闭包捕获同一句柄 id）。
-fn build_sqlite_class(id: i64) -> Value {
+/// 构建 sqlite 面对象（方法闭包捕获同一句柄 id，对象持有句柄强引用）。
+fn build_sqlite_class(handle: Arc<DbHandle>) -> Value {
+    let id = handle.id;
     let mut m: HashMap<String, NasFunc> = HashMap::new();
     m.insert(
         "写".to_string(),
@@ -1186,6 +1216,7 @@ fn build_sqlite_class(id: i64) -> Value {
     let local = Val::arc();
     local.set(DB_HANDLE_KEY, Value::Int(id));
     local.set_raw(DB_KIND_KEY, Value::Str("sqlite".to_string()));
+    local.set_native(handle);
     Value::Class(Arc::new(DicClass {
         local_value: local,
         dic_funcs: Arc::new(HashMap::new()),
@@ -1193,8 +1224,9 @@ fn build_sqlite_class(id: i64) -> Value {
     }))
 }
 
-/// 构建 mysql 面对象（方法闭包捕获同一句柄 id）。
-fn build_mysql_class(id: i64) -> Value {
+/// 构建 mysql 面对象（方法闭包捕获同一句柄 id，对象持有句柄强引用）。
+fn build_mysql_class(handle: Arc<DbHandle>) -> Value {
+    let id = handle.id;
     let mut m: HashMap<String, NasFunc> = HashMap::new();
     m.insert(
         "PING".to_string(),
@@ -1251,6 +1283,7 @@ fn build_mysql_class(id: i64) -> Value {
     let local = Val::arc();
     local.set(DB_HANDLE_KEY, Value::Int(id));
     local.set_raw(DB_KIND_KEY, Value::Str("mysql".to_string()));
+    local.set_native(handle);
     Value::Class(Arc::new(DicClass {
         local_value: local,
         dic_funcs: Arc::new(HashMap::new()),

@@ -2173,9 +2173,9 @@ pub fn routes() -> Arc<RouteRegistry> {
         .clone()
 }
 
-static SERVERS: OnceLock<Mutex<HashMap<String, Arc<HttpServer>>>> = OnceLock::new();
+static SERVERS: OnceLock<Mutex<HashMap<String, Weak<HttpServer>>>> = OnceLock::new();
 
-fn servers() -> &'static Mutex<HashMap<String, Arc<HttpServer>>> {
+fn servers() -> &'static Mutex<HashMap<String, Weak<HttpServer>>> {
     SERVERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -2247,10 +2247,12 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
         #[cfg(test)]
         trust_override: Mutex::new(None),
     });
-    servers()
-        .lock()
-        .unwrap()
-        .insert(addr.to_string(), s.clone());
+    let mut table = servers().lock().unwrap();
+    if table.len() >= 64 {
+        table.retain(|_, weak| weak.strong_count() > 0);
+    }
+    table.insert(addr.to_string(), Arc::downgrade(&s));
+    drop(table);
     s
 }
 
@@ -2261,12 +2263,21 @@ pub fn public_root() -> std::path::PathBuf {
 
 /// 按地址取服务器实例。
 pub fn get(addr: &str) -> Option<Arc<HttpServer>> {
-    servers().lock().unwrap().get(addr).cloned()
+    servers()
+        .lock()
+        .unwrap()
+        .get(addr)
+        .and_then(Weak::upgrade)
 }
 
-/// 已登记的全部服务器。
+/// 已登记的全部服务器（对象已丢弃的条目不再返回）。
 pub fn all() -> Vec<Arc<HttpServer>> {
-    servers().lock().unwrap().values().cloned().collect()
+    servers()
+        .lock()
+        .unwrap()
+        .values()
+        .filter_map(Weak::upgrade)
+        .collect()
 }
 
 /// 等待在飞连接归零；返回是否在超时前完成。

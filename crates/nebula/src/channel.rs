@@ -257,10 +257,16 @@ fn recv_timeout(timeout: Option<Duration>) -> String {
     format!("超时：通道接收超过 {} ms", timeout_ms(timeout))
 }
 
-/// 新建一条通道；存活数量到达上限时报错。
+/// 新建一条通道；存活数量到达上限时报错（先回收已关闭的通道）。
 pub fn create(capacity: usize) -> Result<Arc<Channel>, String> {
-    if lock(keepers()).len() >= MAX_LIVE_CHANNELS {
-        return Err(format!("通道数量已达上限（{}）", MAX_LIVE_CHANNELS));
+    {
+        let mut keep = lock(keepers());
+        if keep.len() >= MAX_LIVE_CHANNELS {
+            keep.retain(|c| !c.is_closed());
+        }
+        if keep.len() >= MAX_LIVE_CHANNELS {
+            return Err(format!("通道数量已达上限（{}）", MAX_LIVE_CHANNELS));
+        }
     }
     Ok(Channel::new(capacity))
 }

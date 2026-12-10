@@ -31,6 +31,17 @@ struct CmdState {
     stdin: Option<ChildStdin>,
 }
 
+impl Drop for CmdState {
+    fn drop(&mut self) {
+        // 终端对象没人持有（也没有监听线程持有）时结束子进程，避免遗留常驻进程。
+        self.stdin = None;
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 impl CmdState {
     fn build(&self) -> Command {
         let mut c = if self.shell {

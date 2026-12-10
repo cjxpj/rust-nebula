@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use mongodb::bson::{doc, to_bson, Bson, Document};
 use mongodb::options::IndexOptions;
@@ -48,7 +48,17 @@ impl MongoState {
 }
 
 struct MongoHandle {
+    id: i64,
     state: Mutex<MongoState>,
+}
+
+impl MongoHandle {
+    fn new(state: MongoState) -> MongoHandle {
+        MongoHandle {
+            id: next_handle_id(),
+            state: Mutex::new(state),
+        }
+    }
 }
 
 impl Drop for MongoHandle {
@@ -63,8 +73,8 @@ impl Drop for MongoHandle {
 const MONGO_HANDLE_KEY: &str = "_mongodb_句柄_";
 const MONGO_KIND_KEY: &str = "_db_类型_";
 
-fn handles() -> &'static Mutex<HashMap<i64, Arc<MongoHandle>>> {
-    static H: OnceLock<Mutex<HashMap<i64, Arc<MongoHandle>>>> = OnceLock::new();
+fn handles() -> &'static Mutex<HashMap<i64, Weak<MongoHandle>>> {
+    static H: OnceLock<Mutex<HashMap<i64, Weak<MongoHandle>>>> = OnceLock::new();
     H.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -73,13 +83,15 @@ fn next_handle_id() -> i64 {
     SEQ.fetch_add(1, Ordering::SeqCst)
 }
 
-fn store_handle(h: MongoHandle) -> i64 {
-    let id = next_handle_id();
-    handles()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(id, Arc::new(h));
-    id
+/// 登记句柄并返回脚本对象持有的强引用。
+fn store_handle(h: MongoHandle) -> Arc<MongoHandle> {
+    let h = Arc::new(h);
+    let mut table = handles().lock().unwrap_or_else(|e| e.into_inner());
+    if table.len() >= 256 {
+        table.retain(|_, weak| weak.strong_count() > 0);
+    }
+    table.insert(h.id, Arc::downgrade(&h));
+    h
 }
 
 fn handle_arc(id: i64) -> Option<Arc<MongoHandle>> {
@@ -87,23 +99,20 @@ fn handle_arc(id: i64) -> Option<Arc<MongoHandle>> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(&id)
-        .cloned()
+        .and_then(Weak::upgrade)
 }
 
 fn close_handle(id: i64) -> bool {
-    let removed = handles()
+    handles()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .remove(&id);
-    let existed = removed.is_some();
-    // 连接在最后一个 Arc 丢弃时关闭；脏事务在这里先回滚。
-    drop(removed);
-    existed
+        .remove(&id)
+        .is_some()
 }
 
 /// 关闭全部 MongoDB 连接（停机钩子调用），返回句柄数。幂等。
 pub(crate) fn close_all() -> usize {
-    let drained: Vec<Arc<MongoHandle>> = {
+    let drained: Vec<Weak<MongoHandle>> = {
         let mut guard = handles().lock().unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut *guard).into_values().collect()
     };
@@ -150,15 +159,13 @@ pub(crate) fn open(raw: &str, db_hint: &str, fail: &str) -> Result<Value> {
     } else {
         hint.to_string()
     };
-    let id = store_handle(MongoHandle {
-        state: Mutex::new(MongoState {
-            client,
-            db,
-            session: None,
-            in_tx: false,
-        }),
-    });
-    Ok(build_class(id))
+    let handle = store_handle(MongoHandle::new(MongoState {
+        client,
+        db,
+        session: None,
+        in_tx: false,
+    }));
+    Ok(build_class(handle))
 }
 
 pub fn register() {
@@ -172,8 +179,9 @@ pub fn register() {
     });
 }
 
-/// 构建连接对象（方法闭包捕获同一句柄 id）。
-fn build_class(id: i64) -> Value {
+/// 构建连接对象（方法闭包捕获同一句柄 id，对象持有连接强引用）。
+fn build_class(handle: Arc<MongoHandle>) -> Value {
+    let id = handle.id;
     let mut m: HashMap<String, NasFunc> = HashMap::new();
     m.insert(
         "库".to_string(),
@@ -253,11 +261,17 @@ fn build_class(id: i64) -> Value {
     );
     m.insert(
         "关闭".to_string(),
-        Arc::new(move |_d: &mut DicInputs| Ok(Value::Bool(close_handle(id)))),
+        Arc::new(move |d: &mut DicInputs| {
+            if let Some(inst) = d.v.scope.self_class() {
+                inst.local_value.clear_native();
+            }
+            Ok(Value::Bool(close_handle(id)))
+        }),
     );
     let local = Val::arc();
     local.set(MONGO_HANDLE_KEY, Value::Int(id));
     local.set_raw(MONGO_KIND_KEY, Value::Str("mongodb".to_string()));
+    local.set_native(handle);
     Value::Class(Arc::new(DicClass {
         local_value: local,
         dic_funcs: Arc::new(HashMap::new()),

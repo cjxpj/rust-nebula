@@ -735,6 +735,16 @@ fn lock_table() -> &'static Mutex<HashMap<u64, crate::filelock::FileLock>> {
     TABLE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// 释放全部文件锁（停机钩子调用），返回释放数量。
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn close_all_locks() -> usize {
+    let drained: Vec<crate::filelock::FileLock> = {
+        let mut table = lock_table().lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *table).into_values().collect()
+    };
+    drained.len()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 /// 临时文件扩展名：接受 `n` / `.n` / `wn`，省略时默认 `.n`。
 fn temp_file_ext(raw: &str) -> std::result::Result<String, String> {
@@ -1390,7 +1400,7 @@ pub fn register() {
 }
 
 /// 文件对象：`$打开文件 路径 模式$` 持有一个打开的句柄，后续读写都走同一个游标。
-/// 句柄放进全局表，对象里只保存编号，方法通过实例取编号再查表。
+/// 句柄挂在实例的原生载荷上，对象被丢弃时文件随 Arc 一起关闭。
 #[cfg(not(target_arch = "wasm32"))]
 mod file_object {
     use super::*;
@@ -1406,12 +1416,6 @@ mod file_object {
     }
 
     static FILE_NEXT: AtomicU64 = AtomicU64::new(1);
-
-    fn file_table() -> &'static Mutex<HashMap<u64, Arc<Mutex<FileHandle>>>> {
-        static TABLE: std::sync::OnceLock<Mutex<HashMap<u64, Arc<Mutex<FileHandle>>>>> =
-            std::sync::OnceLock::new();
-        TABLE.get_or_init(|| Mutex::new(HashMap::new()))
-    }
 
     /// 打开文件：注册自由函数，并把方法表注册成原生类 `文件`（供 `$new 文件$` 与沙箱守卫使用）。
     pub(super) fn register() {
@@ -1482,27 +1486,22 @@ mod file_object {
         })
     }
 
-    fn install(id: u64, handle: FileHandle) -> Result<()> {
-        file_table()
-            .lock()
-            .map_err(|_| err("文件：句柄表已损坏"))?
-            .insert(id, Arc::new(Mutex::new(handle)));
-        Ok(())
-    }
-
-    fn make_object(handle: FileHandle) -> Result<Value> {
+    fn make_object(handle: FileHandle) -> Value {
         let id = FILE_NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = handle.path.to_string_lossy().into_owned();
+        let mode = handle.mode.clone();
+        let handle = Arc::new(Mutex::new(handle));
         let local = Val::arc();
         local.set_class_name(Some("文件".to_string()));
         local.set("编号", Value::Str(id.to_string()));
-        local.set("路径", Value::Str(handle.path.to_string_lossy().into_owned()));
-        local.set("模式", Value::Str(handle.mode.clone()));
-        install(id, handle)?;
-        Ok(Value::Class(Arc::new(DicClass {
+        local.set("路径", Value::Str(path));
+        local.set("模式", Value::Str(mode));
+        local.set_native(handle);
+        Value::Class(Arc::new(DicClass {
             local_value: local,
             dic_funcs: Arc::new(HashMap::new()),
             fn_map: methods(),
-        })))
+        }))
     }
 
     fn open_func(d: &mut DicInputs) -> Result<Value> {
@@ -1510,7 +1509,7 @@ mod file_object {
         if path.trim().is_empty() {
             return Err(err("打开文件：路径不能为空"));
         }
-        make_object(open_handle(&path, &d.inputs.string(2))?)
+        Ok(make_object(open_handle(&path, &d.inputs.string(2))?))
     }
 
     fn self_instance(d: &DicInputs) -> Result<Arc<DicClass>> {
@@ -1519,23 +1518,15 @@ mod file_object {
             .ok_or_else(|| err("文件：缺少实例上下文"))
     }
 
-    fn instance_id(inst: &Arc<DicClass>) -> Option<u64> {
-        match inst.local_value.get("编号") {
-            Some(Value::Str(s)) => s.trim().parse::<u64>().ok(),
-            Some(Value::Int(i)) if i >= 0 => Some(i as u64),
-            _ => None,
-        }
-    }
-
     fn current_handle(d: &DicInputs) -> Result<Arc<Mutex<FileHandle>>> {
         let inst = self_instance(d)?;
-        let id = instance_id(&inst).ok_or_else(|| err("文件：对象没有文件句柄"))?;
-        file_table()
-            .lock()
-            .map_err(|_| err("文件：句柄表已损坏"))?
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| err("文件：句柄已关闭"))
+        let native = inst
+            .local_value
+            .native_arc()
+            .ok_or_else(|| err("文件：句柄已关闭"))?;
+        native
+            .downcast::<Mutex<FileHandle>>()
+            .map_err(|_| err("文件：句柄无效"))
     }
 
     fn with_state<R>(d: &DicInputs, f: impl FnOnce(&mut FileHandle) -> Result<R>) -> Result<R> {
@@ -1633,7 +1624,7 @@ mod file_object {
                 let id = FILE_NEXT.fetch_add(1, Ordering::Relaxed);
                 let path_s = handle.path.to_string_lossy().into_owned();
                 let mode = handle.mode.clone();
-                install(id, handle)?;
+                inst.local_value.set_native(Arc::new(Mutex::new(handle)));
                 inst.local_value.set("编号", Value::Str(id.to_string()));
                 inst.local_value.set("路径", Value::Str(path_s));
                 inst.local_value.set("模式", Value::Str(mode));
@@ -1852,14 +1843,13 @@ mod file_object {
             "关闭".to_string(),
             Arc::new(|d: &mut DicInputs| -> Result<Value> {
                 let inst = self_instance(d)?;
-                if let Some(id) = instance_id(&inst) {
-                    if let Ok(mut table) = file_table().lock() {
-                        if let Some(handle) = table.remove(&id) {
-                            if let Ok(mut st) = handle.lock() {
-                                st.file.take();
-                            }
+                if let Some(native) = inst.local_value.native_arc() {
+                    if let Ok(handle) = native.downcast::<Mutex<FileHandle>>() {
+                        if let Ok(mut st) = handle.lock() {
+                            st.file.take();
                         }
                     }
+                    inst.local_value.clear_native();
                 }
                 Ok(Value::Bool(true))
             }) as NasFunc,
@@ -1869,18 +1859,12 @@ mod file_object {
             "已关闭".to_string(),
             Arc::new(|d: &mut DicInputs| -> Result<Value> {
                 let inst = self_instance(d)?;
-                let closed = match instance_id(&inst) {
-                    Some(id) => match file_table().lock() {
-                        Ok(table) => match table.get(&id) {
-                            Some(handle) => handle
-                                .lock()
-                                .map(|st| st.file.is_none())
-                                .unwrap_or(true),
-                            None => true,
-                        },
+                let closed = match inst.local_value.native_arc() {
+                    None => true,
+                    Some(native) => match native.downcast::<Mutex<FileHandle>>() {
+                        Ok(handle) => handle.lock().map(|st| st.file.is_none()).unwrap_or(true),
                         Err(_) => true,
                     },
-                    None => true,
                 };
                 Ok(Value::Bool(closed))
             }) as NasFunc,

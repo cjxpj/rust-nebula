@@ -16,16 +16,20 @@ fn parse_cache() -> &'static Mutex<HashMap<String, Arc<Vec<IfExpr>>>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// 缓存上限：动态拼接的条件串不能无限占内存，超限时整体清空（只是重新解析）。
+const PARSE_CACHE_LIMIT: usize = 4096;
+
 /// 解析条件表达式（带进程级缓存）。解析失败不缓存。
 pub fn parse_cached(condition: &str) -> Result<Arc<Vec<IfExpr>>, String> {
     if let Some(v) = parse_cache().lock().unwrap().get(condition) {
         return Ok(v.clone());
     }
     let items = Arc::new(parse(condition)?);
-    parse_cache()
-        .lock()
-        .unwrap()
-        .insert(condition.to_string(), items.clone());
+    let mut cache = parse_cache().lock().unwrap();
+    if cache.len() >= PARSE_CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.insert(condition.to_string(), items.clone());
     Ok(items)
 }
 

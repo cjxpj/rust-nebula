@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use nebula::{Engine, EngineConfig};
 
@@ -158,6 +159,28 @@ pub fn stop() -> HostResult {
         .stop()
         .map(|_| serde_json::json!({ "stopped": true }))
         .map_err(|e| format!("停止失败：{}", e))
+}
+
+/// 完整停机：关闭 HTTP 监听并执行全部停机钩子（数据库、连接池、文件锁、日志、
+/// 临时目录等）。正常退出前调用；信号退出由引擎自身的信号线程处理。
+pub fn shutdown() -> HostResult {
+    let mut guard = match state().lock() {
+        Ok(g) => g,
+        Err(_) => return Err("宿主状态锁已损坏".to_string()),
+    };
+    let Some(s) = guard.as_mut() else {
+        return Ok(serde_json::json!({ "stopped": false }));
+    };
+    let timeout = Duration::from_millis(nebula::settings::SHUTDOWN_DRAIN_MS);
+    s.engine
+        .shutdown(timeout)
+        .map(|report| {
+            serde_json::json!({
+                "stopped": true,
+                "hooks": report.executed(),
+            })
+        })
+        .map_err(|e| format!("停机失败：{e}"))
 }
 
 /// 是否有 HTTP 服务在监听（启动器据此判断是否退出）。

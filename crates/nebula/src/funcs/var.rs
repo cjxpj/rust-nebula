@@ -11,6 +11,24 @@ fn temp_store() -> &'static Mutex<HashMap<String, (Value, Option<Instant>)>> {
     S.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// 临时变量上限：动态 key 不能无限占内存，超限时清掉已过期项，仍超限则整体清空。
+const TEMP_STORE_LIMIT: usize = 4096;
+
+fn temp_insert(key: String, value: Value, exp: Option<Instant>) {
+    let mut store = temp_store().lock().unwrap();
+    if store.len() >= TEMP_STORE_LIMIT {
+        let now = Instant::now();
+        store.retain(|_, (_, e)| match e {
+            None => true,
+            Some(t) => *t > now,
+        });
+        if store.len() >= TEMP_STORE_LIMIT {
+            store.clear();
+        }
+    }
+    store.insert(key, (value, exp));
+}
+
 fn temp_get(key: &str) -> Option<Value> {
     let mut store = temp_store().lock().unwrap();
     let entry = store.get(key)?;
@@ -57,10 +75,7 @@ pub fn register() {
     reg("临时写", 3, false, |d| {
         let key = d.inputs.string(1);
         if d.inputs.len_ok(&["2"]) {
-            temp_store()
-                .lock()
-                .unwrap()
-                .insert(key, (d.inputs.get_cloned(2), None));
+            temp_insert(key, d.inputs.get_cloned(2), None);
             return Ok(Value::Str("OK".to_string()));
         }
         let t = d.inputs.int(3);
@@ -69,10 +84,7 @@ pub fn register() {
             return Ok(Value::Str("OK".to_string()));
         }
         let exp = Instant::now() + Duration::from_secs(t.max(0) as u64);
-        temp_store()
-            .lock()
-            .unwrap()
-            .insert(key, (d.inputs.get_cloned(2), Some(exp)));
+        temp_insert(key, d.inputs.get_cloned(2), Some(exp));
         Ok(Value::Str("OK".to_string()))
     });
 

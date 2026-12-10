@@ -48,6 +48,15 @@ struct EmailState {
     listen_stop: Option<Arc<AtomicBool>>,
 }
 
+impl Drop for EmailState {
+    fn drop(&mut self) {
+        // 对象被丢弃时停掉仍在运行的收信监听线程。
+        if let Some(stop) = self.listen_stop.take() {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 fn email_create(d: &mut DicInputs) -> crate::Result<Value> {
     let addr = format!("{}:{}", d.inputs.string(1), d.inputs.string(2));
     let cfg = EmailConfig {

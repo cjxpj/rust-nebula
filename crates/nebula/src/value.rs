@@ -1321,6 +1321,11 @@ impl Val {
         self.native.lock().unwrap().clone()
     }
 
+    /// 清空原生对象载荷：显式关闭句柄时释放底层连接 / 文件。
+    pub fn clear_native(&self) {
+        *self.native.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     /// 设置当前方法所属实例（引擎内部使用；脚本不可写）。
     pub fn set_self_class(&self, c: Option<Arc<crate::model::ClassInstance>>) {
         *self.self_class.lock().unwrap() = c;

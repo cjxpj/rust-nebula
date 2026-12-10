@@ -130,6 +130,10 @@ mod imp {
         action: UiActionHandler,
     ) -> Result<()> {
         let mut reg = registry().lock().unwrap();
+        // 用户点右上角关闭的窗口不会主动注销，句柄变多时清理死窗口。
+        if reg.len() >= 64 {
+            reg.retain(|_, entry| entry.alive.load(Ordering::SeqCst));
+        }
         if let Some(entry) = reg.get(&id) {
             let hwnd = *entry.hwnd.lock().unwrap();
             if entry.alive.load(Ordering::SeqCst)

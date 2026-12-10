@@ -25,6 +25,8 @@ pub const PRIORITY_EXECUTOR_POOL: i32 = 85;
 pub const PRIORITY_TASK_POOL: i32 = 84;
 /// 内置定时任务线程钩子优先级。
 pub const PRIORITY_RUNTIME_BUS: i32 = 80;
+/// 内置文件锁钩子优先级：扩展库关闭前先解锁。
+pub const PRIORITY_FILE_LOCKS: i32 = 75;
 /// 扩展库钩子优先级。
 pub const PRIORITY_EXTLOADER: i32 = 70;
 /// 内置临时目录钩子优先级。
@@ -213,6 +215,11 @@ pub fn register_builtins() -> Result<()> {
         })?;
         register_builtin("runtime-bus", PRIORITY_RUNTIME_BUS, || {
             crate::runtime_bus::stop_scheduler();
+            Ok(())
+        })?;
+        #[cfg(not(target_arch = "wasm32"))]
+        register_builtin("file-locks", PRIORITY_FILE_LOCKS, || {
+            crate::funcs::file::close_all_locks();
             Ok(())
         })?;
         register_builtin("extloader", PRIORITY_EXTLOADER, || {
