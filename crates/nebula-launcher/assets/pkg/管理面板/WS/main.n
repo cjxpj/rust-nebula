@@ -307,6 +307,12 @@ sk0:$JSON解析 %请求数据% 参数0$
         $改名 %请求数据%$
     如果是:file_search
         $搜文件 %请求数据%$
+    如果是:file_db_tables
+        $库表 %请求数据%$
+    如果是:file_db_query
+        $库查询 %请求数据%$
+    如果是:file_db_update_cell
+        $库改格 %请求数据%$
     如果是:file_copy
         $复制文件 %请求数据%$
     如果是:file_move

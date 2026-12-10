@@ -1,4 +1,4 @@
-//! np pack 可复现归档的端到端用例。
+//! pack 可复现归档的端到端用例。
 
 use std::fs;
 use std::path::{Path, PathBuf};

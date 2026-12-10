@@ -322,7 +322,7 @@ fn install_dependency(
     } else {
         let Some(spec) = exact_remote_spec(dep, None) else {
             return Err(format!(
-                "依赖「{}」未安装；请先 np install {} -g，或给远程依赖写精确版本（@1.2.3）",
+                "依赖「{}」未安装；请先 install {} -g，或给远程依赖写精确版本（@1.2.3）",
                 dep.raw, dep.target
             ));
         };

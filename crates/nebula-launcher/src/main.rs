@@ -155,9 +155,8 @@ fn parse_args() -> Result<Cli, String> {
 fn print_help() {
     println!("Nebula 启动器");
     println!(
-        "<子命令>                     内置库管理器，如 install <来源> / list / remove / pack（np --help 查看全部）"
+        "<子命令>                     内置库管理器，如 install <来源> / list / remove / pack（install --help 查看全部）"
     );
-    println!("np <子命令>                  兼容写法（等同直接写子命令）");
     println!(
         "无参数                       释放内嵌 pkg / start 后装配引擎、执行 start/ 启动词库，再生成 / 校验默认文件"
     );

@@ -70,7 +70,7 @@ impl KeyPair {
         })
     }
 
-    /// 读取密钥 JSON（与 np keygen 生成的格式一致）。
+    /// 读取密钥 JSON（与 keygen 生成的格式一致）。
     /// need_private 为真时必须带私钥，Unix 下权限不能宽于 0600。
     pub fn load(path: &Path, need_private: bool) -> Result<Self, String> {
         let meta =
@@ -132,7 +132,7 @@ impl KeyPair {
         };
         if need_private && signing.is_none() {
             return Err(format!(
-                "密钥没有私钥，不能签名：{}（请使用 np keygen 生成的私钥文件）",
+                "密钥没有私钥，不能签名：{}（请使用 keygen 生成的私钥文件）",
                 path.display()
             ));
         }
@@ -737,7 +737,7 @@ pub fn verify_file(
         }
         None => trust.get(&sig.key_id).ok_or_else(|| {
             format!(
-                "扩展签名密钥不受信任（key_id={}）：先用 np trust 导入可信公钥",
+                "扩展签名密钥不受信任（key_id={}）：先用 trust 导入可信公钥",
                 sig.key_id
             )
         })?,

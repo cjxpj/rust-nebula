@@ -49,9 +49,9 @@ pub fn is_command(name: &str) -> bool {
     )
 }
 
-/// 执行一次 np 命令，返回进程退出码。
+/// 执行一次库管理器命令，返回进程退出码。
 ///
-/// 面板下载队列靠 pid 文件取消、靠进度文件收尾。启动器以 `nebula.exe np install ...`
+/// 面板下载队列靠 pid 文件取消、靠进度文件收尾。启动器以 `nebula.exe install ...`
 /// 复用本入口，所以钩子放在这里，而不是只放在独立的 np 二进制里。
 pub fn run(args: Vec<String>) -> i32 {
     if let Ok(path) = std::env::var("NEBULA_INSTALL_PID_FILE") {
@@ -71,7 +71,7 @@ pub fn run(args: Vec<String>) -> i32 {
     }
     code
 }
-/// 实际分发 np 子命令。
+/// 实际分发库管理器子命令。
 fn dispatch(args: Vec<String>) -> i32 {
     if args.is_empty() {
         print_help();
@@ -89,7 +89,7 @@ fn dispatch(args: Vec<String>) -> i32 {
                 return 0;
             }
             "-v" | "--version" => {
-                println!("np {}", env!("CARGO_PKG_VERSION"));
+                println!("Nebula 库管理器 {}", env!("CARGO_PKG_VERSION"));
                 return 0;
             }
             "-g" | "--global" => {
@@ -115,7 +115,7 @@ fn dispatch(args: Vec<String>) -> i32 {
             "--root" | "--program" | "--name" | "--author" | "--from" | "--to" | "--key"
             | "--out" | "--publisher" | "--trust-key" => {
                 let Some(value) = args.get(i + 1) else {
-                    eprintln!("np: {arg} 缺少参数");
+                    eprintln!("库管理器: {arg} 缺少参数");
                     return 2;
                 };
                 let p = PathBuf::from(value);
@@ -135,7 +135,7 @@ fn dispatch(args: Vec<String>) -> i32 {
                 i += 2;
             }
             s if s.starts_with('-') => {
-                eprintln!("np: 未知参数 {s}（--help 查看用法）");
+                eprintln!("库管理器: 未知参数 {s}（--help 查看用法）");
                 return 2;
             }
             s => {
@@ -173,7 +173,7 @@ fn dispatch(args: Vec<String>) -> i32 {
     match result {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("np: {e}");
+            eprintln!("库管理器: {e}");
             1
         }
     }
@@ -377,7 +377,7 @@ fn cmd_keygen(opts: &Opts) -> Result<(), String> {
     } else {
         println!("已生成密钥：{}", out.display());
         println!(
-            "公钥文件：{}（可分发，用于 np trust / --trust-key）",
+            "公钥文件：{}（可分发，用于 trust / --trust-key）",
             public_path.display()
         );
         println!("发布者：{}", publisher);
@@ -526,44 +526,17 @@ fn cmd_pack(opts: &Opts, pos: &[String]) -> Result<(), String> {
 }
 
 fn print_help() {
-    println!("np {} — Nebula 库管理器", env!("CARGO_PKG_VERSION"));
-    println!();
-    println!("用法：");
-    println!("  np list [--json] [--root <pkg目录>]            列出全局库");
-    println!("  np install <来源> [-g] [--force] [--name 库名] [--author 作者] [--allow-unsigned] [--trust-key 公钥]");
-    println!("      安装库并递归安装清单 `依赖`（-g 装到程序目录 pkg/，否则当前目录；--force 覆盖/升级）");
-    println!("      GitHub / Gitee 均直接下载");
-    println!("  np remove <库名> [-g] [--force]               删除库（被依赖时需 --force）");
-    println!("  np sync --from <源 pkg> --to <目标 pkg>        同步运行时种子库");
-    println!("  np root                                        打印全局库根");
-    println!("  np keygen --out <私钥文件> --publisher <名称>  生成 Ed25519 发布密钥与 .pub 公钥");
-    println!("  np sign <包目录> --key <私钥文件> [--json]     写 nebula.sig");
-    println!("  np verify <包目录> [--trust-key <公钥>] [--allow-unsigned]  校验签名与内容");
-    println!("  np trust <公钥文件> [--root <pkg>]             把公钥写入 trusted-keys.json");
-    println!(
-        "  np pack <包目录> [--out <归档>] [--force]       生成固定条目顺序/时间戳/权限的 zip"
-    );
-    println!("      默认输出 <名称>-<版本>.zip；内容哈希与签名内容一致；输出不能位于源目录内");
-    println!();
-    println!("来源：");
-    println!("  github.com/owner/repo[/子目录][@版本]  地址（推荐）");
-    println!("  gitee.com/owner/repo[/子目录][@版本]    Gitee 地址");
-    println!("  owner/repo             GitHub 仓库（默认 main，可写 owner/repo#分支 或 @版本）");
-    println!("  https://github.com/... GitHub 仓库 URL");
-    println!("  https://gitee.com/...  Gitee 仓库 URL");
-    println!("  https://.../x.zip      zip 直链");
-    println!("  ./本地库目录 / x.zip   本地目录或压缩包");
-    println!();
-    println!("依赖：");
-    println!("  nebula.ini 用重复的 `依赖 = 目标@约束` 声明，例如：");
-    println!("    依赖 = 初始化@1.2.3");
-    println!("    依赖 = github.com/acme/demo/libs/面板@^1.2.3");
-    println!(
-        "  约束支持精确版本 / ^ / ~ / >= / > / <= / < / = / *；远程依赖自动安装要求精确版本。"
-    );
-    println!();
-    println!("版本只写在 np 命令里；$引入 里写地址 / 别名，不写版本、不联网。");
-    println!("全局库根：--root > settings.rs PKG_ROOT > --program/pkg > exe/pkg > cwd/pkg");
+    println!("Nebula 库管理器 {}", env!("CARGO_PKG_VERSION"));
+    println!("  list [--json] [--root <pkg目录>]");
+    println!("  install <来源> [-g] [--force] [--name 库名] [--author 作者] [--allow-unsigned] [--trust-key 公钥]");
+    println!("  remove <库名> [-g] [--force]");
+    println!("  sync --from <源 pkg> --to <目标 pkg>");
+    println!("  root");
+    println!("  keygen --out <私钥文件> --publisher <名称>");
+    println!("  sign <包目录> --key <私钥文件> [--json]");
+    println!("  verify <包目录> [--trust-key <公钥>] [--allow-unsigned]");
+    println!("  trust <公钥文件> [--root <pkg>]");
+    println!("  pack <包目录> [--out <归档>] [--force]");
 }
 
 #[cfg(test)]

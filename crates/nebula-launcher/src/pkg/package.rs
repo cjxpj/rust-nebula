@@ -129,7 +129,7 @@ pub fn find(root: &Path, name: &str) -> Result<Package, String> {
     found.ok_or_else(|| format!("库不存在：{}（根目录：{}）", name, root.display()))
 }
 
-/// 库列表 JSON（`np list --json` / 面板库管理页共用）。
+/// 库列表 JSON（`list --json` / 面板库管理页共用）。
 pub fn list_json(root: &Path) -> serde_json::Value {
     let libs = scan(root);
     serde_json::json!({

@@ -65,13 +65,25 @@ function toggleAutoRefresh() {
   ElMessage.success(autoRefresh.value ? '已开启自动刷新（每 3 秒）' : '已关闭自动刷新')
 }
 
+// 表是否支持单元格编辑：普通表的 rowid 可定位行，视图 / WITHOUT ROWID 表不行。
+function tableEditable(name) {
+  const meta = tables.value.find((t) => t.name === name)
+  return !!(meta && meta.editable)
+}
+
+// 浏览 SQL：可编辑表带上 rowid，单元格修改据此定位行。
+function browseSql(name, limit, offset) {
+  const cols = tableEditable(name) ? 'rowid AS "_nbid", *' : '*'
+  return `SELECT ${cols} FROM "${name}" LIMIT ${limit} OFFSET ${offset}`
+}
+
 // 有未保存修改、正在编辑单元格、正在执行/保存时一律跳过，绝不打掉用户的输入。
 // SQL 框被手动改过也不刷：重查会重写 sqlText，等于把用户正在写的语句删掉。
 async function autoTick() {
   if (!autoRefresh.value || autoRefreshing) return
   if (!pagedMode.value || !currentTable.value) return
   if (running.value || saving.value || pending.size || editingCell.value) return
-  const expected = `SELECT * FROM "${currentTable.value}" LIMIT ${pageSize.value} OFFSET ${(page.value - 1) * pageSize.value}`
+  const expected = browseSql(currentTable.value, pageSize.value, (page.value - 1) * pageSize.value)
   if (sqlText.value !== expected) return
   autoRefreshing = true
   try {
@@ -200,6 +212,7 @@ async function browseTable(t) {
   currentTable.value = t.name
   currentType.value = t.type || 'table'
   currentSchema.value = t.sql || ''
+  editableTable.value = t.editable ? t.name : ''
   pagedMode.value = true
   page.value = 1
   prevPage = 1
@@ -209,7 +222,7 @@ async function browseTable(t) {
 // 按当前分页参数生成浏览 SQL 并加载数据与总数；silent 用于自动刷新（不闪 loading）
 async function reloadPage(silent = false) {
   const off = (page.value - 1) * pageSize.value
-  sqlText.value = `SELECT * FROM "${currentTable.value}" LIMIT ${pageSize.value} OFFSET ${off}`
+  sqlText.value = browseSql(currentTable.value, pageSize.value, off)
   await execQuery(silent)
   await loadTotalCount(silent)
 }
@@ -246,7 +259,13 @@ async function execQuery(silent = false) {
       columns.value = data.columns || []
       rows.value = data.rows || []
       execInfo.value = ''
-      editableTable.value = data.editable && data.table ? data.table : ''
+      // 空表没有结果行，列名取建表元信息，表头才不会整块消失。
+      if (pagedMode.value && currentTable.value && !rows.value.length) {
+        const meta = tables.value.find((t) => t.name === currentTable.value)
+        columns.value = meta?.columns || []
+      }
+      // 分页浏览时按表的元信息决定能否改格；手动 SQL 结果只读。
+      editableTable.value = pagedMode.value && currentTable.value && tableEditable(currentTable.value) ? currentTable.value : ''
     } else {
       columns.value = []
       rows.value = []
@@ -339,6 +358,9 @@ async function refreshAll() {
     await execQuery()
   }
 }
+
+// 展示列：rowid 只用于定位行，不作为数据列显示。
+const displayColumns = computed(() => columns.value.filter((c) => c !== '_nbid'))
 
 const gridData = computed(() =>
   rows.value.map((r) => {
@@ -461,7 +483,7 @@ onBeforeUnmount(() => {
               <template v-if="columns.length">
                 <ElTable :data="gridData" size="small" border class="db-table">
                   <ElTableColumn
-                    v-for="col in columns"
+                    v-for="col in displayColumns"
                     :key="col"
                     :prop="col"
                     :label="col"

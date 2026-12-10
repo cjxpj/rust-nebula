@@ -97,7 +97,7 @@ $引入 我的库$
 | `nebula.exe run` | 执行单个词库文件的触发词（供原生扩展按 `plugin.json` 拉起） |
 | `nebula.exe ext-sign` / `ext-verify` | 原生扩展签名与校验 |
 | `nebula.exe types` | 解析并检查类型表达式 |
-| `np` | 库管理：列出、安装、删除、同步、锁文件 |
+| `nebula.exe install` / `list` / `remove` / `sync` / `pack` | 库管理：列出、安装、删除、同步、打包 |
 
 ## 文档
 

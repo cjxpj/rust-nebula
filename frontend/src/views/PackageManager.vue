@@ -766,7 +766,7 @@ function taskMeta(task) {
   if (task.state === '排队') return '等待下载'
   if (task.paused) return '已暂停'
   const speed = fmtSpeed(task.speed)
-  // np 侧在联网 / 解压 / 安装阶段写 `状态|…`，优先显示，避免一直停在 0 B 像卡死。
+  // 库管理器在联网 / 解压 / 安装阶段写 `状态|…`，优先显示，避免一直停在 0 B 像卡死。
   if (task.note && task.state === '下载中') {
     return task.bytes ? `${task.note} · ${fmtSize(task.bytes)}` : task.note
   }
@@ -903,7 +903,7 @@ async function install() {
 async function installCloud(lib) {
   cloudInstalling.value = { ...cloudInstalling.value, [lib.name]: true }
   try {
-    // 云端库源码在 GitHub 仓库的 cloud-pkg/<库名> 子目录；装库接口会调 np install。
+    // 云端库源码在 GitHub 仓库的 cloud-pkg/<库名> 子目录；装库接口会调 install 子命令。
     const d = await apiPost(
       { type: 'pkg_install', data: { source: lib.source } },
       { timeout: 180000, noRetry: true }
@@ -931,7 +931,7 @@ async function installCloud(lib) {
   }
 }
 
-// 暂停 / 继续：后台对排队任务改标记，对运行中任务写暂停文件让 np 原地等待。
+// 暂停 / 继续：后台对排队任务改标记，对运行中任务写暂停文件让库管理器原地等待。
 async function toggleTaskPause(task) {
   taskBusy.value = { ...taskBusy.value, [task.id]: 'pause' }
   try {

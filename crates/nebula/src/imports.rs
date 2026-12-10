@@ -426,8 +426,9 @@ fn app_file_exists(path: &str) -> bool {
     import_target_abs(path).is_file()
 }
 
-/// 按 / 拼接并消解 . / ..，统一正斜杠。
+/// 按 / 拼接并消解 . / ..，统一正斜杠；任一侧是绝对路径时保留根（Linux 的 `/`）。
 fn path_join(a: &str, b: &str) -> String {
+    let rooted = a.starts_with('/') || b.starts_with('/');
     let mut segs: Vec<&str> = Vec::new();
     for part in a.split('/').chain(b.split('/')) {
         match part {
@@ -438,7 +439,11 @@ fn path_join(a: &str, b: &str) -> String {
             s => segs.push(s),
         }
     }
-    segs.join("/")
+    if rooted {
+        format!("/{}", segs.join("/"))
+    } else {
+        segs.join("/")
+    }
 }
 
 /// 判断路径是否以 Windows 盘符前缀开头（如 C:）。
@@ -481,7 +486,7 @@ pub fn validate_import_target(raw: &str) -> Result<()> {
     let trimmed = raw.trim();
     if trimmed.contains("://") {
         return Err(EngineError::new(format!(
-            "不支持 URL 引入：{}；请先 np install <模块>@<版本> -g",
+            "不支持 URL 引入：{}；请先 install <模块>@<版本> -g",
             raw
         )));
     }
@@ -828,7 +833,7 @@ fn resolve_library(
 ) -> Option<Result<(String, String, bool)>> {
     if target.contains("://") {
         return Some(Err(EngineError::new(format!(
-            "不支持 URL 引入：{}；请先 np install 安装到本地库",
+            "不支持 URL 引入：{}；请先 install <来源> 安装到本地库",
             target
         ))));
     }
@@ -2618,6 +2623,38 @@ mod tests {
         );
         assert_eq!(unclosed[0].line, 6, "行号要对得上原文件");
         assert!(unclosed[0].file.ends_with("main.n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 绝对路径拼子路径不能丢根：Linux 上丢根会把库内子包判成相对路径，
+    /// 词库包退化成单文件编译，兄弟文件里的函数全部输出成字面文本（面板 WS 鉴权失效）。
+    #[test]
+    fn path_join_keeps_unix_root() {
+        assert_eq!(
+            path_join("/home/beer/星云/pkg/管理面板/WS", "main.n"),
+            "/home/beer/星云/pkg/管理面板/WS/main.n"
+        );
+        assert_eq!(path_join("/home/beer", "../x"), "/home/x");
+        assert_eq!(path_join("pkg/管理面板", "main.n"), "pkg/管理面板/main.n");
+    }
+
+    /// 绝对路径下的库内子包必须按词库包合并（Linux 的 `/` 根不能丢）。
+    #[test]
+    fn absolute_subpackage_is_package_dir() {
+        let dir = std::env::temp_dir().join(format!("nebula-pkg-abs-{}", std::process::id()));
+        let lib = dir.join("库");
+        let sub = lib.join("WS");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(lib.join("nebula.ini"), "名称 = 库\n").unwrap();
+        std::fs::write(sub.join("main.n"), "\n[f]main\n").unwrap();
+        std::fs::write(sub.join("兄弟.n"), "\n[函数]兄弟\n1\n").unwrap();
+
+        let sub_text = sub.to_string_lossy().into_owned();
+        assert!(is_package_dir(&sub_text), "绝对路径的库内子包必须按词库包合并");
+        assert!(
+            package_main_dir(&sub.join("main.n").to_string_lossy()).is_some(),
+            "main.n 必须识别为词库包入口"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

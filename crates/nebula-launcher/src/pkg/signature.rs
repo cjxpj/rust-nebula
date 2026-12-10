@@ -80,7 +80,7 @@ impl PackageKey {
         }
     }
 
-    /// 读取密钥 JSON；need_private 为真时必须带私钥（np sign 用）。
+    /// 读取密钥 JSON；need_private 为真时必须带私钥（sign 用）。
     pub fn load(path: &Path, need_private: bool) -> Result<Self, String> {
         let meta =
             fs::metadata(path).map_err(|e| format!("读取密钥失败（{}）：{e}", path.display()))?;
@@ -141,7 +141,7 @@ impl PackageKey {
         };
         if need_private && signing.is_none() {
             return Err(format!(
-                "密钥没有私钥，不能签名：{}（请使用 np keygen 生成的私钥文件）",
+                "密钥没有私钥，不能签名：{}（请使用 keygen 生成的私钥文件）",
                 path.display()
             ));
         }
@@ -183,7 +183,7 @@ impl PackageKey {
         write_file_atomic(path, text.as_bytes(), Some(0o600), force)
     }
 
-    /// 只写出公钥 JSON（可安全分发，用于 np trust / --trust-key）。
+    /// 只写出公钥 JSON（可安全分发，用于 trust / --trust-key）。
     pub fn save_public(&self, path: &Path, force: bool) -> Result<(), String> {
         if path.exists() && !force {
             return Err(format!(
@@ -567,7 +567,7 @@ pub fn has_signature(dir: &Path) -> bool {
 }
 
 /// 校验包签名与内容；expected_version 通常传清单版本。
-/// extra 是本次安装显式提供的公钥（np install --trust-key），不会写入可信库。
+/// extra 是本次安装显式提供的公钥（install --trust-key），不会写入可信库。
 pub fn verify_package(
     dir: &Path,
     expected_version: Option<&str>,
@@ -638,7 +638,7 @@ pub fn verify_package(
     } else {
         trust.get(&key_id).ok_or_else(|| {
             format!(
-                "未知发布者密钥 {key_id}；先用 np trust 导入可信公钥，或安装时加 --trust-key <公钥文件>"
+                "未知发布者密钥 {key_id}；先用 trust 导入可信公钥，或安装时加 --trust-key <公钥文件>"
             )
         })?
     };
@@ -677,7 +677,7 @@ pub fn verify_package(
     })
 }
 
-/// 读取可信公钥文件（np trust / --trust-key 用）。
+/// 读取可信公钥文件（trust / --trust-key 用）。
 pub fn read_trusted_key(path: &Path) -> Result<TrustedKey, String> {
     let key = PackageKey::load(path, false)?;
     Ok(key.trusted())

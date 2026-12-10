@@ -80,7 +80,7 @@ fn print_help() {
     println!("  --min-coverage PCT  覆盖率低于百分比时退出码为 1");
     println!("  lsp            在标准输入输出上启动语言服务器（LSP）");
     println!("  dap --stdio    在标准输入输出上启动调试适配器（DAP），供编辑器调试词库");
-    println!("  ext-sign       为 .dll/.so 生成同名 .sig 旁签（需要 np keygen 生成的私钥）；");
+    println!("  ext-sign       为 .dll/.so 生成同名 .sig 旁签（需要 keygen 生成的私钥）；");
     println!(
         "                 --include 把旁加载依赖写进 v2 签名的 files（可重复，需与主文件同目录）"
     );
