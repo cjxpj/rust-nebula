@@ -107,5 +107,54 @@ fn qq_panel_entries_return_json() {
         "未配 QQ.词库 时函数列表应为空数组：{list}"
     );
 
+    // 沙箱：合成消息执行默认词库，发送内容必须被拦截并回传，而不是真的发出去。
+    // 面板构造 QQ协议 时必须传入真实节名，否则沙箱状态写到字面量键上，
+    // records 永远为空（前端表现为测试消息没有回复）。
+    let dict_dir = app.join("private/bot/qq/dic");
+    fs::create_dir_all(&dict_dir).unwrap();
+    fs::write(
+        dict_dir.join("dic.n"),
+        fs::read_to_string(pkg.join(LIB).join("资源/QQ默认词库.n")).unwrap(),
+    )
+    .unwrap();
+    fs::create_dir_all(app.join("private/system/config")).unwrap();
+    fs::write(
+        app.join("private/system/config/QQ.yaml"),
+        "QQ:\n  APPID: testapp\n  Robot: testrobot\n  词库: private/bot/qq\n",
+    )
+    .unwrap();
+
+    // 沙箱依赖库模块状态（状态表 / qq当前节），按真实启动流程先跑一遍库入口初始化。
+    let main = pkg.join(LIB).join("main.n");
+    let main_dic =
+        nebula::NebulaDic::from_file(&main.to_string_lossy()).expect("加载库入口失败");
+    let _ = nebula::runner::dic_run(&main_dic, "无此触发");
+
+    let sandbox_dic =
+        nebula::NebulaDic::from_file(&panel.to_string_lossy()).expect("加载面板词库失败");
+    let payload = r#"{"dic":"private/bot/qq","dic_file":"private/bot/qq/dic/dic.n","msg":"菜单","private":false,"group_id":"123","user_id":"456","images":[],"user":{"id":"456","name":"测试"}}"#;
+    sandbox_dic
+        .val
+        .root()
+        .set("接口数据", nebula::Value::Str(payload.to_string()));
+    let sandbox = nebula::runner::call_func(&sandbox_dic, "沙箱", &[]);
+    let v = parse("沙箱", &sandbox);
+    let messages = v
+        .get("messages")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("沙箱缺 messages 数组：{sandbox}"));
+    assert!(
+        !messages.is_empty(),
+        "沙箱没有拦截到发送内容（测试消息会真的发出去）：{sandbox}"
+    );
+    let content = messages[0]
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    assert!(
+        content.contains("功能菜单"),
+        "沙箱记录内容不对：{sandbox}"
+    );
+
     let _ = fs::remove_dir_all(&base);
 }
