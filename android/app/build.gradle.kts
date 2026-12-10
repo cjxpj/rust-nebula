@@ -17,8 +17,8 @@ android {
         applicationId = "com.cjxpj.nebula"
         minSdk = 30
         targetSdk = 34
-        versionCode = 600
-        versionName = "0.6.0"
+        versionCode = 700
+        versionName = "0.7.0"
 
         // JNI 桥接层：编译 jni_bridge.cpp 并链接预编译的 libnebula.so
         externalNativeBuild {
