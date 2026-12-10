@@ -186,7 +186,7 @@ mod test_support;
 #[doc(hidden)]
 pub mod fuzz_support;
 
-pub const VERSION: &str = "0.6.0";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// 扩展库适配号：库依赖的引擎能力发生破坏性变更时递增。
 ///
