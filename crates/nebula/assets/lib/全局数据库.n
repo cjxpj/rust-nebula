@@ -6,44 +6,44 @@
 如果:%键%==
     $报错 key不能为空$
 如果尾
-库_连接:$系统变量 全局数据库$
-如果:%库_连接%==
+连接:$系统变量 全局数据库$
+如果:%连接%==
     $报错 全局数据库未连接：请在启动词库 [f]初始化 里设置系统变量 全局数据库$
 如果尾
-库_完整键:%键%
+完整键:%键%
 如果:%命名空间%!=
-    库_完整键:%命名空间%/%键%
+    完整键:%命名空间%/%键%
 如果尾
-库_吞:$库_连接.写 fs_files %库_完整键% %数据%$
+_:$连接.写 fs_files %完整键% %数据%$
 
 // 读全局键：只给命名空间时列出该命名空间下全部键，否则按键读取（缺失返回默认值）。
 [公开函数]db_读 命名空间 键 默认值
-库_连接:$系统变量 全局数据库$
-如果:%库_连接%==
+连接:$系统变量 全局数据库$
+如果:%连接%==
     $报错 全局数据库未连接：请在启动词库 [f]初始化 里设置系统变量 全局数据库$
 如果尾
 如果:%键%==
-    库_前缀:%命名空间%/
+    前缀:%命名空间%/
     如果:%命名空间%==
-        库_前缀:
+        前缀:
     如果尾
-    库_语句:SELECT COALESCE(json_group_array(k),'[]') AS j FROM (SELECT substr(key,length(?)+1) AS k FROM fs_files WHERE substr(key,1,length(?))=? ORDER BY key)
-    库_果:$库_连接.查询 %库_语句% %库_前缀% %库_前缀% %库_前缀%$
-    返回 %库_果.0.j%
+    语句:SELECT COALESCE(json_group_array(k),'[]') AS j FROM (SELECT substr(key,length(?)+1) AS k FROM fs_files WHERE substr(key,1,length(?))=? ORDER BY key)
+    果:$连接.查询 %语句% %前缀% %前缀% %前缀%$
+    返回 %果.0.j%
 如果尾
-库_完整键:%键%
+完整键:%键%
 如果:%命名空间%!=
-    库_完整键:%命名空间%/%键%
+    完整键:%命名空间%/%键%
 如果尾
-库_原:$库_连接.读 fs_files %库_完整键% %默认值%$
-库_标:$取前字符 1 %库_原%$
-匹配:%库_标%
+原:$连接.读 fs_files %完整键% %默认值%$
+标:$取前字符 1 %原%$
+匹配:%标%
     如果是:n
         返回
     如果是:b|i|f|s|j
-        返回 $截取 %库_原% 2$
+        返回 $截取 %原% 2$
     否则
-        %库_原%
+        %原%
 结束
 
 // 删除指定表里的键（表名必须是库内已存在的表）。
@@ -51,27 +51,27 @@
 如果:%表名%==
     $报错 表名不能为空$
 如果尾
-库_连接:$系统变量 全局数据库$
-如果:%库_连接%==
+连接:$系统变量 全局数据库$
+如果:%连接%==
     $报错 全局数据库未连接：请在启动词库 [f]初始化 里设置系统变量 全局数据库$
 如果尾
-库_语句:SELECT name FROM sqlite_master WHERE type='table' AND name=?
-库_表果:$库_连接.查询 %库_语句% %表名%$
-库_表数:$JSON长度 %库_表果%$
-如果:%库_表数%==0
+语句:SELECT name FROM sqlite_master WHERE type='table' AND name=?
+表果:$连接.查询 %语句% %表名%$
+表数:$JSON长度 %表果%$
+如果:%表数%==0
     $报错 表不存在：%表名%$
 如果尾
 // lint-disable-next-line T3-002 表名已校验存在，键走参数绑定
-库_删:DELETE FROM "%表名%" WHERE key=?
-库_吞:$库_连接.执行 %库_删% %键%$
+删:DELETE FROM "%表名%" WHERE key=?
+_:$连接.执行 %删% %键%$
 
 // 删除全局键。
 [公开函数]db_删除文件 键
-库_连接:$系统变量 全局数据库$
-如果:%库_连接%==
+连接:$系统变量 全局数据库$
+如果:%连接%==
     $报错 全局数据库未连接：请在启动词库 [f]初始化 里设置系统变量 全局数据库$
 如果尾
-$库_连接.删除文件 %键%$
+$连接.删除文件 %键%$
 
 // 删除全局键（文件夹语义与文件相同，兼容旧函数名）。
 [公开函数]db_删除文件夹 键
@@ -85,20 +85,20 @@ $db_删除文件 %键%$
 如果:%账号%==
     $报错 类型和账号不能为空$
 如果尾
-库_连接:$系统变量 全局数据库$
-如果:%库_连接%==
+连接:$系统变量 全局数据库$
+如果:%连接%==
     $报错 全局数据库未连接：请在启动词库 [f]初始化 里设置系统变量 全局数据库$
 如果尾
-库_量:%数量%
-库_整:$匹配整数 %数量%$
-如果:%库_整%==false
-    库_量:0
+量:%数量%
+整:$匹配整数 %数量%$
+如果:%整%==false
+    量:0
 如果尾
-库_语句:INSERT INTO money(`type`,`account`,`balance`) VALUES(?,?,CAST(? AS INTEGER)) ON CONFLICT(`type`,`account`) DO UPDATE SET `balance`=`balance`+CAST(? AS INTEGER)
-库_吞:$库_连接.执行 %库_语句% %类型% %账号% %库_量% %库_量%$
-库_语句:SELECT `balance` AS b FROM money WHERE `type`=? AND `account`=?
-库_果:$库_连接.查询 %库_语句% %类型% %账号%$
-%库_果.0.b%
+语句:INSERT INTO money(`type`,`account`,`balance`) VALUES(?,?,CAST(? AS INTEGER)) ON CONFLICT(`type`,`account`) DO UPDATE SET `balance`=`balance`+CAST(? AS INTEGER)
+_:$连接.执行 %语句% %类型% %账号% %量% %量%$
+语句:SELECT `balance` AS b FROM money WHERE `type`=? AND `account`=?
+果:$连接.查询 %语句% %类型% %账号%$
+%果.0.b%
 
 // 经济系统减少：返回操作后的余额。
 [公开函数]db_减少 类型 账号 数量
@@ -108,20 +108,20 @@ $db_删除文件 %键%$
 如果:%账号%==
     $报错 类型和账号不能为空$
 如果尾
-库_连接:$系统变量 全局数据库$
-如果:%库_连接%==
+连接:$系统变量 全局数据库$
+如果:%连接%==
     $报错 全局数据库未连接：请在启动词库 [f]初始化 里设置系统变量 全局数据库$
 如果尾
-库_量:%数量%
-库_整:$匹配整数 %数量%$
-如果:%库_整%==false
-    库_量:0
+量:%数量%
+整:$匹配整数 %数量%$
+如果:%整%==false
+    量:0
 如果尾
-库_语句:INSERT INTO money(`type`,`account`,`balance`) VALUES(?,?,CAST(-? AS INTEGER)) ON CONFLICT(`type`,`account`) DO UPDATE SET `balance`=`balance`-CAST(? AS INTEGER)
-库_吞:$库_连接.执行 %库_语句% %类型% %账号% %库_量% %库_量%$
-库_语句:SELECT `balance` AS b FROM money WHERE `type`=? AND `account`=?
-库_果:$库_连接.查询 %库_语句% %类型% %账号%$
-%库_果.0.b%
+语句:INSERT INTO money(`type`,`account`,`balance`) VALUES(?,?,CAST(-? AS INTEGER)) ON CONFLICT(`type`,`account`) DO UPDATE SET `balance`=`balance`-CAST(? AS INTEGER)
+_:$连接.执行 %语句% %类型% %账号% %量% %量%$
+语句:SELECT `balance` AS b FROM money WHERE `type`=? AND `account`=?
+果:$连接.查询 %语句% %类型% %账号%$
+%果.0.b%
 
 // 经济系统设置：直接写入余额并返回。
 [公开函数]db_设置 类型 账号 余额
@@ -131,91 +131,91 @@ $db_删除文件 %键%$
 如果:%账号%==
     $报错 类型和账号不能为空$
 如果尾
-库_连接:$系统变量 全局数据库$
-如果:%库_连接%==
+连接:$系统变量 全局数据库$
+如果:%连接%==
     $报错 全局数据库未连接：请在启动词库 [f]初始化 里设置系统变量 全局数据库$
 如果尾
-库_量:%余额%
-库_整:$匹配整数 %余额%$
-如果:%库_整%==false
-    库_量:0
+量:%余额%
+整:$匹配整数 %余额%$
+如果:%整%==false
+    量:0
 如果尾
-库_语句:INSERT INTO money(`type`,`account`,`balance`) VALUES(?,?,CAST(? AS INTEGER)) ON CONFLICT(`type`,`account`) DO UPDATE SET `balance`=CAST(? AS INTEGER)
-库_吞:$库_连接.执行 %库_语句% %类型% %账号% %库_量% %库_量%$
-返回 %库_量%
+语句:INSERT INTO money(`type`,`account`,`balance`) VALUES(?,?,CAST(? AS INTEGER)) ON CONFLICT(`type`,`account`) DO UPDATE SET `balance`=CAST(? AS INTEGER)
+_:$连接.执行 %语句% %类型% %账号% %量% %量%$
+返回 %量%
 
 // 经济系统查询：不给账号返回整表 {账号:余额}，给了返回 {余额,排名}。
 [公开函数]db_查询 类型 账号
 如果:%类型%==
     $报错 类型不能为空$
 如果尾
-库_连接:$系统变量 全局数据库$
-如果:%库_连接%==
+连接:$系统变量 全局数据库$
+如果:%连接%==
     $报错 全局数据库未连接：请在启动词库 [f]初始化 里设置系统变量 全局数据库$
 如果尾
 如果:%账号%==
-    库_语句:SELECT COALESCE(json_group_object(a,b),'{}') AS j FROM (SELECT `account` AS a, `balance` AS b FROM money WHERE `type`=? ORDER BY `account`)
-    库_果:$库_连接.查询 %库_语句% %类型%$
-    返回 %库_果.0.j%
+    语句:SELECT COALESCE(json_group_object(a,b),'{}') AS j FROM (SELECT `account` AS a, `balance` AS b FROM money WHERE `type`=? ORDER BY `account`)
+    果:$连接.查询 %语句% %类型%$
+    返回 %果.0.j%
 如果尾
-库_语句:SELECT COALESCE((SELECT `balance` FROM money WHERE `type`=? AND `account`=?),0) AS b
-库_果:$库_连接.查询 %库_语句% %类型% %账号%$
-库_余额:%库_果.0.b%
-库_语句:SELECT COUNT(*)+1 AS r FROM money WHERE `type`=? AND (`balance`>CAST(? AS INTEGER) OR (`balance`=CAST(? AS INTEGER) AND `account`<?))
-库_排:$库_连接.查询 %库_语句% %类型% %库_余额% %库_余额% %账号%$
-{"余额":%库_余额%,"排名":%库_排.0.r%}
+语句:SELECT COALESCE((SELECT `balance` FROM money WHERE `type`=? AND `account`=?),0) AS b
+果:$连接.查询 %语句% %类型% %账号%$
+余额:%果.0.b%
+语句:SELECT COUNT(*)+1 AS r FROM money WHERE `type`=? AND (`balance`>CAST(? AS INTEGER) OR (`balance`=CAST(? AS INTEGER) AND `account`<?))
+排:$连接.查询 %语句% %类型% %余额% %余额% %账号%$
+{"余额":%余额%,"排名":%排.0.r%}
 
 // 经济系统排名：余额降序、同分账号升序；不带页数返回全部。
 [公开函数]db_查询排名 类型 页数 条数
 如果:%类型%==
     $报错 类型不能为空$
 如果尾
-库_连接:$系统变量 全局数据库$
-如果:%库_连接%==
+连接:$系统变量 全局数据库$
+如果:%连接%==
     $报错 全局数据库未连接：请在启动词库 [f]初始化 里设置系统变量 全局数据库$
 如果尾
-库_内:SELECT `account` AS a, `balance` AS b, ROW_NUMBER() OVER (ORDER BY `balance` DESC,`account` ASC) AS r FROM money WHERE `type`=?
+内:SELECT `account` AS a, `balance` AS b, ROW_NUMBER() OVER (ORDER BY `balance` DESC,`account` ASC) AS r FROM money WHERE `type`=?
 如果:%页数%==
     // lint-disable-next-line T3-002 子查询为本函数内部固定 SQL
-    库_语句:SELECT COALESCE(json_group_array(json_object('账号',a,'余额',b,'排名',r)),'[]') AS j FROM (%库_内% ORDER BY r)
-    库_果:$库_连接.查询 %库_语句% %类型%$
-    返回 %库_果.0.j%
+    语句:SELECT COALESCE(json_group_array(json_object('账号',a,'余额',b,'排名',r)),'[]') AS j FROM (%内% ORDER BY r)
+    果:$连接.查询 %语句% %类型%$
+    返回 %果.0.j%
 如果尾
-库_页:1
-库_是页:$匹配整数 %页数%$
-如果:%库_是页%==true
-    库_页:%页数%
+页:1
+是页:$匹配整数 %页数%$
+如果:%是页%==true
+    页:%页数%
 如果尾
-如果:%库_页%<1
-    库_页:1
+如果:%页%<1
+    页:1
 如果尾
-库_条:10
-库_是条:$匹配整数 %条数%$
-如果:%库_是条%==true
-    库_条:%条数%
+条:10
+是条:$匹配整数 %条数%$
+如果:%是条%==true
+    条:%条数%
 如果尾
-如果:%库_条%<1
-    库_条:10
+如果:%条%<1
+    条:10
 如果尾
-库_偏:[%库_页%*%库_条%-%库_条%]
-如果:%库_偏%<0
-    库_偏:0
+偏:[%页%*%条%-%条%]
+如果:%偏%<0
+    偏:0
 如果尾
 // lint-disable-next-line T3-002 子查询为本函数内部固定 SQL
-库_语句:SELECT COALESCE(json_group_array(json_object('账号',a,'余额',b,'排名',r)),'[]') AS j FROM (%库_内% ORDER BY r LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER))
-库_果:$库_连接.查询 %库_语句% %类型% %库_条% %库_偏%$
-返回 %库_果.0.j%
+语句:SELECT COALESCE(json_group_array(json_object('账号',a,'余额',b,'排名',r)),'[]') AS j FROM (%内% ORDER BY r LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER))
+果:$连接.查询 %语句% %类型% %条% %偏%$
+返回 %果.0.j%
 
 // 清空经济系统：不给类型清空所有类型。
 [公开函数]db_清空经济系统 类型
-库_连接:$系统变量 全局数据库$
-如果:%库_连接%==
+连接:$系统变量 全局数据库$
+如果:%连接%==
     $报错 全局数据库未连接：请在启动词库 [f]初始化 里设置系统变量 全局数据库$
 如果尾
 如果:%类型%==
-    库_语句:DELETE FROM money
-    库_吞:$库_连接.执行 %库_语句%$
+    语句:DELETE FROM money
+    _:$连接.执行 %语句%$
 否则
-    库_语句:DELETE FROM money WHERE `type`=?
-    库_吞:$库_连接.执行 %库_语句% %类型%$
+    语句:DELETE FROM money WHERE `type`=?
+    _:$连接.执行 %语句% %类型%$
 如果尾

@@ -384,7 +384,7 @@ vm::run + interp::run_leaf              栈式 VM + 叶子执行
 | --- | --- |
 | 连接 | 启动词库 `$系统变量 全局数据库 <连接>` |
 | 数据文件 | `<工作目录>/<读写储存目录>/data.db`，`读写储存目录` 缺省 `database` |
-| 表 | `fs_files(key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)` |
+| 表 | `fs_files(key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)`；`money(type TEXT, account TEXT, balance INTEGER, PRIMARY KEY(type, account))` |
 | 目录 | 打开数据库时自动创建，无需手动建目录 |
 
 ### 9.2 键值
@@ -407,9 +407,9 @@ vm::run + interp::run_leaf              栈式 VM + 叶子执行
 | `$db_设置 类型 账号 余额$` | 直接设置余额 |
 | `$db_查询 类型 [账号]$` | 整表返回 `{账号:余额}`；给账号返回 `{余额,排名}` |
 | `$db_查询排名 类型 [页数] [条数]$` | 余额降序、同分按账号升序，返回排名列表 |
-| `$db_清空经济系统 [类型]$` | 不给类型清空全部类型的 `money/` 键 |
+| `$db_清空经济系统 [类型]$` | 不给类型清空整张 `money` 表 |
 
-键为 `money/类型<US>账号`（`<US>` 是 U+001F），值为整数余额；仅支持整数，非整数按 0 处理。
+直接读写 `money` 表（`type` / `account` / `balance`），按 `(type, account)` 唯一；仅支持整数，非整数按 0 处理。
 
 ### 9.4 平台
 
