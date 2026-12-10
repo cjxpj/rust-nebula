@@ -72,7 +72,7 @@
       <template v-else>
         <div class="lib-grid">
           <article
-            v-for="lib in pagedLibs"
+            v-for="lib in filteredLibs"
             :key="lib.name"
             class="lib-card"
             role="button"
@@ -196,17 +196,6 @@
               </div>
             </div>
           </article>
-        </div>
-
-        <div v-if="filteredLibs.length > pageSize" class="pager">
-          <ElPagination
-            v-model:current-page="page"
-            v-model:page-size="pageSize"
-            background
-            layout="total, sizes, prev, pager, next"
-            :total="filteredLibs.length"
-            :page-sizes="[12, 24, 48, 96]"
-          />
         </div>
       </template>
     </section>
@@ -444,9 +433,6 @@ const categories = [
   { label: '已安装', value: 'installed' },
   { label: '可下载', value: 'downloadable' },
 ]
-const page = ref(1)
-const pageSize = ref(12)
-
 const detailVisible = ref(false)
 const detailLib = ref(null)
 const queueVisible = ref(false)
@@ -521,11 +507,6 @@ const filteredLibs = computed(() => {
   return list
 })
 
-const pagedLibs = computed(() => {
-  const start = (page.value - 1) * pageSize.value
-  return filteredLibs.value.slice(start, start + pageSize.value)
-})
-
 const hasFilter = computed(
   () => !!keyword.value.trim() || category.value !== 'all' || !showCloud.value
 )
@@ -549,18 +530,6 @@ function clearFilters() {
   category.value = 'all'
   showCloud.value = true
 }
-
-// 切换过滤条件或每页条数后回到第一页；总数变少时把越界的页码收回来。
-watch([showCloud, category, keyword, pageSize], () => {
-  page.value = 1
-})
-watch(
-  () => filteredLibs.value.length,
-  (total) => {
-    const maxPage = Math.max(1, Math.ceil(total / pageSize.value))
-    if (page.value > maxPage) page.value = maxPage
-  }
-)
 
 // 卡片头像：用名字的哈希取一组 Element Plus 语义色，背景由 currentColor 混出，明暗主题都成立。
 const TONES = ['primary', 'success', 'warning', 'danger', 'info']
@@ -987,8 +956,8 @@ async function remove(name) {
   }
 }
 
-// 翻页 / 过滤后卡片重建，重新测量描述行数。
-watch([pagedLibs, expanded], async () => {
+// 过滤后卡片重建，重新测量描述行数。
+watch([filteredLibs, expanded], async () => {
   await nextTick()
   measureDescriptions()
 })
@@ -1404,12 +1373,6 @@ onUnmounted(() => {
 
 .state-text span {
   font-size: 12px;
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 18px;
 }
 
 /* 详情抽屉 */
