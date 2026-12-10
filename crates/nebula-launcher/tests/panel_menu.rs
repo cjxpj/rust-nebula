@@ -143,6 +143,96 @@ fn open_lib_config_runs_entry() {
         bad.contains("没有配置入口"),
         "没有配置入口的库应返回可读错误：{bad}"
     );
+    // 失败响应本身必须是 JSON：执行完配置入口后调用方的 `@错误{…}` 模板要还在，
+    // 否则前端拿到的是一段 `_结构N.error::…@错误` 文本，只会提示「执行失败」。
+    let bv: serde_json::Value = serde_json::from_str(&bad)
+        .unwrap_or_else(|e| panic!("失败响应不是合法 JSON（{e}）：{bad}"));
+    assert_eq!(bv["status"].as_str(), Some("error"), "失败响应缺 status：{bv}");
+
+    let _ = std::fs::remove_dir_all(&app);
+}
+
+/// 递归复制目录：为旧式配置入口造一个独立的 pkg。
+fn copy_dir(src: &std::path::Path, dst: &std::path::Path) {
+    std::fs::create_dir_all(dst).unwrap();
+    for entry in std::fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir(&from, &to);
+        } else {
+            std::fs::copy(&from, &to).unwrap();
+        }
+    }
+}
+
+/// 造一个只带 `入口/配置.n` 的库；`body` 是 打开配置 的函数体。
+fn write_config_lib(pkg: &std::path::Path, name: &str, body: &str) {
+    let lib = pkg.join(name);
+    std::fs::create_dir_all(lib.join("入口")).unwrap();
+    std::fs::write(
+        lib.join("main.n"),
+        format!("\n[JSON]配置页\npage:?\ntitle:?\nicon:?\n\n[公开函数]初始化\n返回 true\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        lib.join("入口/配置.n"),
+        format!("\n$引入 {name}\n\n[公开函数]打开配置\n{body}"),
+    )
+    .unwrap();
+}
+
+/// 旧式配置入口：`返回 @配置页{…}` 与裸 `@配置页响应{…}` 结构块都要能打开。
+///
+/// 配置入口是按需执行的（`$执行词库函数` 不跑目标文件头部），库头部里的
+/// `[JSON]` 模板因此不在作用域。结构块必须按空对象起步，否则整块退化成
+/// `_结构N.键::值@类型` 文本，面板只会报「配置入口没有返回页面 JSON」。
+#[test]
+fn open_legacy_config_entry_returns_page() {
+    let _guard = SERIAL.lock().unwrap();
+    nebula::init();
+    let (assets, app) = prepare("legacy-config");
+    let pkg = app.join("pkg");
+    copy_dir(&assets.join("pkg"), &pkg);
+    write_config_lib(
+        &pkg,
+        "旧库甲",
+        "返回 @配置页{\n    page::legacy-a\n    title::旧库甲\n    icon::Box\n}\n",
+    );
+    write_config_lib(
+        &pkg,
+        "旧库乙",
+        "@配置页响应{\n    page::legacy-b\n    title::旧库乙\n}\n",
+    );
+    // 返回不是 JSON 时的失败响应：执行完配置入口后调用方的 `@错误{…}` 模板必须还在。
+    write_config_lib(&pkg, "坏库", "这里只有一段文本\n");
+
+    nebula::layout::set_program_dir(&app.to_string_lossy());
+    nebula::runner::clear_lib_init_done();
+    let d = dic_of(&pkg.join("管理面板").join("WS").join("main.n"));
+    nebula::runner::dic_run(&d, "main");
+
+    for (name, page) in [("旧库甲", "legacy-a"), ("旧库乙", "legacy-b")] {
+        let out = nebula::runner::call_func(
+            &d,
+            "打开库配置",
+            &[format!("{{\"name\":\"{name}\"}}")],
+        );
+        let v: serde_json::Value = serde_json::from_str(&out)
+            .unwrap_or_else(|e| panic!("{name} 打开配置返回的不是合法 JSON（{e}）：{out}"));
+        assert_eq!(v["page"].as_str(), Some(page), "{name} 配置页 id 不对：{v}");
+    }
+
+    // 入口返回文本而不是 JSON：失败响应本身也得是 JSON，前端才能拿到 error。
+    let bad = nebula::runner::call_func(&d, "打开库配置", &[r#"{"name":"坏库"}"#.to_string()]);
+    let bv: serde_json::Value = serde_json::from_str(&bad)
+        .unwrap_or_else(|e| panic!("失败响应不是合法 JSON（{e}）：{bad}"));
+    assert_eq!(bv["status"].as_str(), Some("error"), "失败响应缺 status：{bv}");
+    assert!(
+        bv["error"].as_str().unwrap_or("").contains("没有返回页面 JSON"),
+        "失败原因不对：{bv}"
+    );
 
     let _ = std::fs::remove_dir_all(&app);
 }

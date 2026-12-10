@@ -3782,6 +3782,14 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
                         return;
                     }
                 }
+                // 模板不在作用域（`$执行词库函数` 不跑目标文件头部，库头部的 `[JSON]名`
+                // 就没有登记）：按空对象起步，结构块 `@名{ … }` 展开出来的
+                // `_结构N:@名` + `_结构N.键::值` 才能照常建对象。否则整块退化成
+                // 文本 `_结构N.键::值@名`，调用方拿到的就不是 JSON 了。
+                if parts.len() == 1 {
+                    put_var_typed(ctx, decl, prefix, Value::map_empty(), ty);
+                    return;
+                }
             }
         }
     }

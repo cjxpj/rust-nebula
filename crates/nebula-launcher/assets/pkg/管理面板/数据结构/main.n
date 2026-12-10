@@ -229,6 +229,7 @@ connected:?
 instances:?
 
 [JSON]重载配置
+section:?
 open:?
 dic:?
 path:?

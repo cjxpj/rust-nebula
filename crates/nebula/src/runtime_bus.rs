@@ -727,6 +727,8 @@ pub type SandboxFn =
 
 struct BotEntry {
     status: BotStatus,
+    /// 处理重载 / 停止的管理词库路径：同一路径的账号共享一次重载（库内部自己遍历账号）。
+    admin: String,
     reload: ReloadFn,
     stop: StopFn,
     sandbox: Option<SandboxFn>,
@@ -741,11 +743,12 @@ fn bot_key(platform: &str, account: &str) -> String {
     format!("{}|{}", platform, account)
 }
 
-/// 注册一个机器人（插件启动时调用）。
+/// 注册一个机器人（插件启动时调用）。`admin` 是处理重载 / 停止的管理词库路径。
 pub fn register_bot(
     platform: &str,
     account: &str,
     running: bool,
+    admin: &str,
     reload: ReloadFn,
     stop: StopFn,
     sandbox: Option<SandboxFn>,
@@ -759,11 +762,13 @@ pub fn register_bot(
                 account: account.to_string(),
                 ..Default::default()
             },
+            admin: admin.to_string(),
             reload: reload.clone(),
             stop: stop.clone(),
             sandbox: None,
         });
     entry.status.running = running;
+    entry.admin = admin.to_string();
     entry.reload = reload;
     entry.stop = stop;
     if sandbox.is_some() {
@@ -806,20 +811,36 @@ pub fn bot_statuses() -> Vec<BotStatus> {
 }
 
 /// 重载某平台机器人的配置（传 config 为该平台配置节；空对象表示重读文件）。
+///
+/// 同一 `admin` 词库只调用一次：一个库通常用一个管理词库管全部账号（如 QQ 的
+/// `main.n` 按配置节自己遍历），逐个账号重复执行会让每次保存都重连 N 遍。
+///
+/// 回调会重新登记机器人（`注册机器人` 也要拿 bots 锁），所以必须先把回调取出来、
+/// 释放锁再执行——持锁调用会自锁。
 pub fn reload_bot(platform: &str, config: &serde_json::Value) -> Result<(), String> {
-    let g = bots_slot().lock().unwrap();
-    let mut hit = false;
-    for e in g.values() {
-        if e.status.platform == platform {
-            (e.reload)(config)?;
-            hit = true;
+    let calls: Vec<ReloadFn> = {
+        let g = bots_slot().lock().unwrap();
+        let mut seen: Vec<&str> = Vec::new();
+        let mut out = Vec::new();
+        for e in g.values() {
+            if e.status.platform != platform {
+                continue;
+            }
+            if seen.contains(&e.admin.as_str()) {
+                continue;
+            }
+            seen.push(e.admin.as_str());
+            out.push(e.reload.clone());
         }
+        out
+    };
+    if calls.is_empty() {
+        return Err(format!("未找到运行中的机器人：{}", platform));
     }
-    if hit {
-        Ok(())
-    } else {
-        Err(format!("未找到运行中的机器人：{}", platform))
+    for f in calls {
+        f(config)?;
     }
+    Ok(())
 }
 
 /// 从运行中移除某机器人。
@@ -865,15 +886,17 @@ pub fn bot_sandbox(
     platform: &str,
     payload: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let g = bots_slot().lock().unwrap();
-    for e in g.values() {
-        if e.status.platform == platform {
-            if let Some(f) = &e.sandbox {
-                return f(payload);
-            }
-        }
+    // 沙箱词库可能再碰机器人总线（注册 / 状态），取出回调后必须先释放锁。
+    let f = {
+        let g = bots_slot().lock().unwrap();
+        g.values()
+            .find(|e| e.status.platform == platform)
+            .and_then(|e| e.sandbox.clone())
+    };
+    match f {
+        Some(f) => f(payload),
+        None => Err(format!("{} 未提供沙箱运行能力", platform)),
     }
-    Err(format!("{} 未提供沙箱运行能力", platform))
 }
 
 /// 供内置函数使用：按平台取状态（不存在返回 None）。

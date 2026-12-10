@@ -20,7 +20,7 @@ pub mod code {
     pub const DEP_MISMATCH: &str = "NEB0023";
     /// `$引入` 写在头部之外：不引入任何内容，也不报错。
     pub const IMPORT_OUTSIDE_HEADER: &str = "NEB0025";
-    /// `@名称` 在本库找不到：运行期原样输出成文本。
+    /// `@名称` 在本库找不到：运行期作右值时按空对象起步，其他位置原样输出成文本。
     pub const UNKNOWN_STRUCT_REF: &str = "NEB0026";
     pub const NESTED_CALL: &str = "NEB0030";
     pub const UNCLOSED_CALL: &str = "NEB0031";
@@ -311,7 +311,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::EXT_LOAD_FAILED, severity: Severity::Error, title: "扩展加载失败", hint: "检查 DLL 架构、依赖与 settings.rs 的 ALLOW_EXTENSIONS。" },
     CodeInfo { code: code::DEP_MISMATCH, severity: Severity::Error, title: "依赖版本不匹配", hint: "调整 nebula.ini 版本约束，或更新 lock 文件。" },
     CodeInfo { code: code::IMPORT_OUTSIDE_HEADER, severity: Severity::Warning, title: "$引入 不在头部", hint: "把 $引入 移到文件最前面（第一个块外空行之前）；如果是删掉某个引入，请连该行一起删除，别留下空行把头部截断。" },
-    CodeInfo { code: code::UNKNOWN_STRUCT_REF, severity: Severity::Warning, title: "@ 结构体未找到", hint: "检查 [JSON]名称 是否拼错，或声明它的库是否漏了 $引入；运行期找不到会原样输出成文本而不报错。" },
+    CodeInfo { code: code::UNKNOWN_STRUCT_REF, severity: Severity::Warning, title: "@ 结构体未找到", hint: "检查 [JSON]名称 是否拼错，或声明它的库是否漏了 $引入；运行期作右值时按空对象起步（结构块照样建 JSON），其他位置原样输出成文本而不报错。" },
     CodeInfo { code: code::NESTED_CALL, severity: Severity::Error, title: "嵌套 $...$", hint: "把内层调用先赋给变量，再在外层引用 %变量%。" },
     CodeInfo { code: code::UNCLOSED_CALL, severity: Severity::Error, title: "未闭合的调用", hint: "检查 $函数 参数$ 的结尾 $。" },
     CodeInfo { code: code::UNCLOSED_STRING, severity: Severity::Error, title: "字符串未闭合", hint: "补上结尾的双引号，或检查转义是否吃掉了引号。" },

@@ -81,17 +81,20 @@ fn register_bot() {
             let platform = d.inputs.string(1);
             let account = d.inputs.string(2);
             let running = d.inputs.bool(3);
-            let admin = crate::funcs::expand_at_path(&d.inputs.string(4));
+            let admin_path = crate::funcs::expand_at_path(&d.inputs.string(4));
+            let admin = admin_path.clone();
             let reload: ReloadFn = {
                 let admin = admin.clone();
                 Arc::new(move |cfg: &serde_json::Value| {
                     run_dic(&admin, "重载", &[("配置", cfg.to_string())]).map(|_| ())
                 })
             };
+            // 停止回调带上账号：删一个实例只断开它自己的连接，不连坐同库其它账号。
             let stop: StopFn = {
                 let admin = admin.clone();
+                let account = account.clone();
                 Arc::new(move || {
-                    let _ = run_dic(&admin, "停止", &[]);
+                    let _ = run_dic(&admin, "停止", &[("账号", account.clone())]);
                 })
             };
             let sandbox: Option<SandboxFn> = if admin.trim().is_empty() {
@@ -103,7 +106,15 @@ fn register_bot() {
                         .map_err(|e| format!("沙箱输出不是合法 JSON：{}", e))
                 }))
             };
-            runtime_bus::register_bot(&platform, &account, running, reload, stop, sandbox);
+            runtime_bus::register_bot(
+                &platform,
+                &account,
+                running,
+                &admin_path,
+                reload,
+                stop,
+                sandbox,
+            );
             Ok(Value::Str(String::new()))
         }),
     );

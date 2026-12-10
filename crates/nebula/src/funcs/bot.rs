@@ -36,8 +36,9 @@ pub fn register() {
         };
         let stop: StopFn = {
             let admin = admin.clone();
+            let account = account.clone();
             Arc::new(move || {
-                let _ = run_admin(&admin, "停止", &[]);
+                let _ = run_admin(&admin, "停止", &[("账号", account.clone())]);
             })
         };
         let sandbox: Option<SandboxFn> = if admin.trim().is_empty() {
@@ -50,7 +51,9 @@ pub fn register() {
                     .map_err(|e| format!("沙箱输出不是合法 JSON：{}", e))
             }))
         };
-        runtime_bus::register_bot(&platform, &account, running, reload, stop, sandbox);
+        runtime_bus::register_bot(
+            &platform, &account, running, &admin, reload, stop, sandbox,
+        );
         Ok(Value::Str(String::new()))
     });
 
@@ -75,8 +78,8 @@ pub fn register() {
         Ok(Value::Str(json.to_string()))
     });
 
-    // 重载机器人：把新配置推给正在运行的实例。
-    // 没有运行中的实例时静默成功（与面板保存配置的行为一致，不阻断保存）。
+    // 重载机器人：把新配置推给正在运行的实例，返回 true 表示已应用。
+    // 该平台还没有任何登记实例时返回 false，调用方（面板）据此补一次库入口执行。
     reg("重载机器人", 2, false, |d| {
         let raw = d_str(d, 2);
         let cfg: serde_json::Value = if raw.trim().is_empty() {
@@ -84,8 +87,9 @@ pub fn register() {
         } else {
             serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}))
         };
-        let _ = runtime_bus::reload_bot(&d_str(d, 1), &cfg);
-        Ok(Value::Str(String::new()))
+        Ok(Value::Bool(
+            runtime_bus::reload_bot(&d_str(d, 1), &cfg).is_ok(),
+        ))
     });
 
     reg("机器人移除", 2, false, |d| {

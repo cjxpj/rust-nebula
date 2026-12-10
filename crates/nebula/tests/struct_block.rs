@@ -483,3 +483,29 @@ o:@{
         serde_json::json!({"子":[{"名":"李四"}]})
     );
 }
+
+/// 模板不在作用域（按需执行的入口文件不跑库头部）：结构块按空对象起步，
+/// 仍然建出 JSON，而不是退化成 `_结构N.键::值@名` 文本。
+#[test]
+fn struct_block_without_template_still_builds_object() {
+    let src = "
+[f]main
+返回 @配置页{
+page::legacy-panel
+title::老库
+}
+";
+    assert_eq!(
+        last_json(&run_src(src)),
+        serde_json::json!({"page":"legacy-panel","title":"老库"})
+    );
+
+    // 匿名结构块：块结束时把实例当输出。
+    let anon = "
+[f]main
+@配置页响应{
+page::adapter-qq
+}
+";
+    assert_eq!(last_json(&run_src(anon)), serde_json::json!({"page":"adapter-qq"}));
+}

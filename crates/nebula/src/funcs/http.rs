@@ -276,13 +276,23 @@ fn exec_dic_func(
     let mut dic = NebulaDic::from_file(&path)?;
     let root = d.v.root();
     dic.val.scope = root.clone();
-    if let Some(lib) = crate::runner::lib_name_of_path(&path) {
+    // 调用方根帧临时挂到目标库模块上：子库函数里 `%库目录%` / 库模块变量都能读到。
+    // 但必须用完还原——直接把父帧换掉会让调用方自己的模块链断掉，之后它的
+    // `@错误{…}` / `@库项 …` 就找不到模板，退化成 `_结构N.键::值@类型` 文本，
+    // 面板的失败响应也就成了不可解析的字符串。
+    let saved_parent = if let Some(lib) = crate::runner::lib_name_of_path(&path) {
         let module = crate::runner::lib_module(&lib);
         // 调用方根帧本身就是该库模块时不能再把父帧指向自己：自引用会让变量查找无限递归。
-        if !std::sync::Arc::ptr_eq(&root, &module) {
+        if std::sync::Arc::ptr_eq(&root, &module) {
+            None
+        } else {
+            let prev = root.parent();
             root.set_parent(Some(module));
+            Some(prev)
         }
-    }
+    } else {
+        None
+    };
     {
         let bv = dic.build_mut();
         for (k, v) in d.dic.my_func.iter() {
@@ -313,7 +323,11 @@ fn exec_dic_func(
         }
         *bv.func_index.lock().unwrap() = None;
     }
-    Ok(crate::runner::call_func(&dic, func, args))
+    let out = crate::runner::call_func(&dic, func, args);
+    if let Some(prev) = saved_parent {
+        root.set_parent(prev);
+    }
+    Ok(out)
 }
 
 pub struct ExecOutcome {

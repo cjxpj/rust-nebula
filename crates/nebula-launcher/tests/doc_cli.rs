@@ -111,7 +111,8 @@ fn repo_json_separates_categories_and_has_no_drift() {
     assert_eq!(abs["kind"], "alias");
     assert_eq!(abs["alias_of"], "绝对值");
 
-    let assertion = find(&value["internal"], "断言").expect("断言 应作为内部函数报告");
+    // `断言` 已经有正式文档（文档/函数/引擎/测试断言.md），这里换一个仍未文档化的内部函数。
+    let assertion = find(&value["internal"], "抛出").expect("抛出 应作为内部函数报告");
     assert_eq!(assertion["kind"], "internal");
 
     let zip = find(&value["allowlisted"], "ZIP压缩").expect("ZIP压缩 应作为库函数白名单");

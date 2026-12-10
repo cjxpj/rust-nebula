@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, inject } from 'vue'
 import {
-  Refresh, Plus, Delete, CopyDocument, Connection,
+  Refresh, Plus, Delete, CopyDocument, Connection, Cpu,
   ChatDotRound, Link, Key, FolderOpened, Operation, SwitchButton,
   WarningFilled, Setting, QuestionFilled,
 } from '@element-plus/icons-vue'
@@ -18,7 +18,8 @@ const adding = ref(false)
 const savingMap = ref({})
 let pollTimer = null
 
-function getTitle(i) { return i.remark || `实例 ${i.section}` }
+// 显示名：备注名优先；留空用 APPID；连 APPID 都没有（刚添加）才退回实例号。
+function getTitle(i) { return i.remark || i.appid || `实例 ${i.section}` }
 
 const dialogVisible = ref(false)
 const dialogMode = ref('edit')
@@ -110,8 +111,13 @@ async function saveInstance(instance, silent) {
   if (loadFailed.value) return false
   if (instance.open && !instance.path) { ElMessage.error('访问路径不能为空'); return false }
   if (instance.open && !instance.appid) { ElMessage.error('APPID 不能为空'); return false }
-  const dup = instances.value.find(i => i !== instance && i.remark === instance.remark)
-  if (dup) { ElMessage.error(`备注名 "${instance.remark}" 已被使用`); return false }
+  // 备注名可选：留空时列表回退显示 APPID（机器人上线后显示机器人名字），只有填了才要求唯一。
+  const remark = (instance.remark || '').trim()
+  instance.remark = remark
+  if (remark) {
+    const dup = instances.value.find(i => i !== instance && (i.remark || '').trim() === remark)
+    if (dup) { ElMessage.error(`备注名 "${remark}" 已被使用`); return false }
+  }
   savingMap.value[instance.section] = true
   try {
     await apiPost({ type: 'save_qq', data: { section: instance.section, config: {
@@ -125,8 +131,15 @@ async function saveInstance(instance, silent) {
   finally { savingMap.value[instance.section] = false }
 }
 
-// 启用开关快速切换（静默保存）
-function onOpenChange(instance) { saveInstance(instance, true) }
+// 启用开关快速切换（静默保存）；保存失败要把开关拨回去，
+// 否则界面显示已关闭、后端其实还在跑，看起来就像「关了不生效」。
+async function onOpenChange(instance) {
+  const ok = await saveInstance(instance, true)
+  if (!ok) {
+    instance.open = !instance.open
+    ElMessage.error('保存失败，已恢复原状态')
+  }
+}
 
 // ================= 弹窗编辑 =================
 function openEdit(inst) {
@@ -175,9 +188,12 @@ function openAdd() {
 
 async function saveAdd() {
   if (!editForm.value) return
-  if (!editForm.value.remark) return ElMessage.error('备注名不能为空')
-  const dup = instances.value.find(i => i.remark === editForm.value.remark)
-  if (dup) return ElMessage.error(`备注名 "${editForm.value.remark}" 已被使用`)
+  // 备注名可选：留空时列表与弹窗标题回退显示 APPID（机器人上线后显示机器人名字）。
+  editForm.value.remark = (editForm.value.remark || '').trim()
+  if (editForm.value.remark) {
+    const dup = instances.value.find(i => (i.remark || '').trim() === editForm.value.remark)
+    if (dup) return ElMessage.error(`备注名 "${editForm.value.remark}" 已被使用`)
+  }
   adding.value = true
   try {
     const data = await apiPost({ type: 'add_qq' })
@@ -256,6 +272,11 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else v-loading="loading" class="instance-list">
+      <div v-if="!loading && instances.length === 0" class="empty-state">
+        <el-icon class="empty-icon"><Cpu /></el-icon>
+        <p class="empty-title">还没有机器人呢~</p>
+        <p class="empty-sub">快去添加一个吧！</p>
+      </div>
       <div
         v-for="(inst, idx) in instances"
         :key="inst.section"
@@ -269,7 +290,7 @@ onBeforeUnmount(() => {
             </ElAvatar>
             <div class="inst-text">
               <div class="inst-name" :title="inst.bot_name || getTitle(inst)">{{ inst.bot_name || getTitle(inst) }}</div>
-              <div v-if="inst.bot_name" class="inst-remark" :title="inst.remark || inst.section">{{ inst.remark || inst.section }}</div>
+              <div v-if="inst.bot_name" class="inst-remark" :title="inst.remark || inst.appid || inst.section">{{ inst.remark || inst.appid || inst.section }}</div>
             </div>
           </div>
 
@@ -325,7 +346,7 @@ onBeforeUnmount(() => {
           <el-row :gutter="24">
             <el-col :span="24">
               <ElFormItem label="备注名">
-                <ElInput v-model="editForm.remark" placeholder="用于区分多个实例" />
+                <ElInput v-model="editForm.remark" placeholder="可选，留空时显示 APPID，上线后显示机器人名字" />
               </ElFormItem>
             </el-col>
           </el-row>
@@ -471,6 +492,34 @@ onBeforeUnmount(() => {
 
 .error-icon {
   font-size: 32px;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 56px 20px;
+  text-align: center;
+}
+
+.empty-icon {
+  font-size: 42px;
+  color: var(--el-color-primary-light-3);
+}
+
+.empty-title {
+  margin: 6px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.empty-sub {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
 }
 
 .instance-list {

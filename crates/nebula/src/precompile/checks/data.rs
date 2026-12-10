@@ -64,7 +64,8 @@ pub(crate) fn check_import_outside_header(
     }
 }
 
-/// `@名称` 运行期按变量查，查不到就原样输出成文本、不报错。库内完全找不到这个名字时告警。
+/// `@名称` 运行期按变量查，查不到就在右值位置按空对象起步、其他位置原样输出成文本，都不报错。
+/// 库内完全找不到这个名字时告警。
 /// 库根解析不出来（词库不在 `<程序目录>/pkg` 下）时直接跳过：这种场景下无法区分
 /// 「真的漏了」和「声明在别的库/别的文件」，报了也是误报。
 pub(crate) fn check_unknown_struct_ref(
@@ -120,7 +121,7 @@ pub(crate) fn check_unknown_struct_ref(
             (i + 1) as i64,
             crate::diagnostic::indent_column(&lines[i]),
             format!(
-                "`@{name}` 在本库找不到：`[JSON]{name}` 可能拼错，或它所在的库漏了 `$引入`；运行期会原样输出成文本"
+                "`@{name}` 在本库找不到：`[JSON]{name}` 可能拼错，或它所在的库漏了 `$引入`；运行期按空对象起步（作右值）或原样输出成文本"
             ),
         ));
     }

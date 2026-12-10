@@ -76,7 +76,7 @@ function loadSandboxBot() {
   const injected = sandboxInject.value
   if (injected && (injected.dic || injected.bot_name || injected.remark)) {
     sandboxBotForm.value = {
-      name: injected.bot_name || injected.remark || '',
+      name: injected.bot_name || injected.remark || injected.appid || '',
       avatar: injected.bot_avatar || '',
       dic: injected.dic || platform.value.defaultDic,
     }
