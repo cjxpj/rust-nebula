@@ -25,7 +25,7 @@ export function dbMainPath(path) {
   return String(path || '').replace(/-(wal|shm|journal)$/i, '')
 }
 
-/** 是否是数据库文件（主库或附属文件） */
+/** 是否是「应该用数据库浏览器打开」的文件（主库或附属文件） */
 export function isDbOpenable(path) {
   return isDbFile(path) || isDbSidecar(path)
 }

@@ -4,7 +4,7 @@ import { Search, Folder, Document, Plus, MoreFilled, Lock, Refresh, Close, Menu,
 import { apiPost, onPush } from '@/api.js'
 import { uploadFileTo } from '@/fileUpload.js'
 import { useMobile } from '@/composables/useMobile.js'
-import { isDbFile, isDbSidecar, isDbOpenable } from '@/utils/dbFile.js'
+import { isDbFile, isDbSidecar, isDbOpenable, dbMainPath } from '@/utils/dbFile.js'
 import { monaco } from '@/monacoNebula.js'
 import { peekModelText } from '@/editorModels.js'
 import RunOutputPanel from '@/components/RunOutputPanel.vue'
@@ -48,6 +48,7 @@ function openAppNav() {
 }
 
 const MonacoEditor = defineAsyncComponent(() => import('@/components/MonacoEditor.vue'))
+const DbBrowser = defineAsyncComponent(() => import('@/components/DbBrowser.vue'))
 
 const DIR_STORAGE_KEYS = ['nebula_fm_pane0_dir', 'nebula_fm_pane1_dir']
 const PAGE_SIZE = 50
@@ -367,7 +368,7 @@ async function runSearch() {
   }
 }
 
-// 点击搜索结果：文件夹跳转到活动栏，词库文件进入编辑区，图片文件预览，db 文件提示不支持在线查看，其他文件打开编辑
+// 点击搜索结果：文件夹跳转到活动栏，词库文件进入编辑区，图片文件预览，db 文件打开数据库浏览器，其他文件打开编辑
 async function onSearchResultClick(entry) {
   if (!(await ensureEntryUnlocked(entry))) return
   searchVisible.value = false
@@ -383,8 +384,13 @@ async function onSearchResultClick(entry) {
     viewImage(entry.path)
     return
   }
-  if (isDbFile(entry.path) || isDbSidecar(entry.path)) {
-    ElMessage.info('数据库文件不支持在线查看，请用词库或外部工具打开')
+  if (isDbFile(entry.path)) {
+    openDbBrowser(entry.path)
+    return
+  }
+  if (isDbSidecar(entry.path)) {
+    openDbBrowser(dbMainPath(entry.path))
+    ElMessage.info('-wal / -shm 是 SQLite 的运行时日志，已打开主库，数据都在里面')
     return
   }
   if (isMobile.value) openEditDialog(entry.path)
@@ -411,7 +417,7 @@ function isImageFile(path) {
   return /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i.test(path)
 }
 
-// isDbFile / isDbSidecar 来自 @/utils/dbFile.js：资源管理器和
+// isDbFile / isDbSidecar / dbMainPath 来自 @/utils/dbFile.js：资源管理器和
 // 文件管理必须共用同一套判定，否则总有一个入口把库文件当文本打开。
 
 // 文件图标配色：目录橙、词库蓝、数据库绿、数据库附属文件淡灰、其他灰
@@ -534,7 +540,7 @@ async function removeLock(entry) {
   }
 }
 
-// 打开条目：文件夹进入浏览；词库文件进入编辑区；图片文件预览；db 文件提示不支持在线查看；其他文件打开编辑
+// 打开条目：文件夹进入浏览；词库文件进入编辑区；图片文件预览；db 文件打开数据库浏览器；其他文件打开编辑
 async function openEntry(entry, index) {
   if (entry.dir) {
     enterDir(index, entry)
@@ -549,8 +555,13 @@ async function openEntry(entry, index) {
     viewImage(entry.path)
     return
   }
-  if (isDbFile(entry.path) || isDbSidecar(entry.path)) {
-    ElMessage.info('数据库文件不支持在线查看，请用词库或外部工具打开')
+  if (isDbFile(entry.path)) {
+    openDbBrowser(entry.path)
+    return
+  }
+  if (isDbSidecar(entry.path)) {
+    openDbBrowser(dbMainPath(entry.path))
+    ElMessage.info('-wal / -shm 是 SQLite 的运行时日志，已打开主库，数据都在里面')
     return
   }
   if (isMobile.value) openEditDialog(entry.path)
@@ -758,7 +769,7 @@ async function onCtxMenuCommand(cmd) {
   if (cmd === 'open') enterDir(index, entry)
   else if (cmd === 'dic') openEditorFile(entry.path)
   else if (cmd === 'view') viewImage(entry.path)
-  else if (cmd === 'db') ElMessage.info('数据库文件不支持在线查看，请用词库或外部工具打开')
+  else if (cmd === 'db') openDbBrowser(dbMainPath(entry.path))
   else if (cmd === 'edit') openEditorFile(entry.path)
   else if (cmd === 'encrypt-dic') encryptDicFile(index, entry)
   else if (cmd === 'publish-dic') openPublishDialog(entry)
@@ -919,6 +930,20 @@ function onPreviewDragEnd() {
   previewDrag = null
   document.removeEventListener('mousemove', onPreviewDragMove)
   document.removeEventListener('mouseup', onPreviewDragEnd)
+}
+
+// 移动端没有标签栏，数据库只能用全屏浮层（带「返回」）；桌面端进编辑器标签
+const dbVisible = ref(false)
+const dbPath = ref('')
+
+function openDbBrowser(path) {
+  const main = dbMainPath(path)
+  if (!isMobile.value) {
+    openDesktopTab(main)
+    return
+  }
+  dbPath.value = main
+  dbVisible.value = true
 }
 
 const editVisible = ref(false)
@@ -1476,7 +1501,7 @@ watch(activeTabPath, (path) => {
   // 共享 model 可能已被另一个编辑器组改过（本标签之前没挂编辑器，内容没同步到），
   // 切回来先以 model 为准，否则会用旧内容把对面的编辑覆盖掉
   const tab = desktopTabs.value.find((t) => t.path === path)
-  if (tab && !tab.binary && !tab.image) {
+  if (tab && !tab.db && !tab.binary && !tab.image) {
     const live = peekModelText(path)
     if (live != null && live !== tab.content) tab.content = live
   }
@@ -1489,6 +1514,8 @@ function baseName(path) {
 // 当前标签是否有未保存改动
 function isTabDirty(tab) {
   if (!tab) return false
+  // 数据库标签的改动在数据库浏览器内部（待保存的单元格），由 dirty-change 上报
+  if (tab.db) return !!tab.dirty
   if (tab.loading || tab.binary) return false
   // 共享 model 时以 model 为准：同一文件开在另一个组里，本组缓存可能还没跟上
   const live = peekModelText(tab.path)
@@ -1519,12 +1546,15 @@ function removeTabByPath(path) {
 // 编辑区共用一个标签页：打开新文件时替换当前标签内容
 let tabLoadSeq = 0
 
-async function openDesktopTab(path) {
+async function openDesktopTab(rawPath) {
+  // 数据库用主库路径当标签身份：点了 data.db-wal 也只会有一个 data.db 标签
+  const isDb = isDbOpenable(rawPath)
+  const path = isDb ? dbMainPath(rawPath) : rawPath
   if (isTabOpen(path)) {
     activateTab(path)
     return
   }
-  const isImage = isImageFile(path)
+  const isImage = !isDb && isImageFile(path)
   let tab = desktopTabs.value[0]
   if (!tab) {
     desktopTabs.value.push({
@@ -1533,6 +1563,7 @@ async function openDesktopTab(path) {
       content: '',
       loadedContent: '',
       binary: false,
+      db: false,
       dirty: false,
       image: false,
       imageSrc: '',
@@ -1567,7 +1598,19 @@ async function openDesktopTab(path) {
   tab.content = liveText != null ? liveText : ''
   tab.loadedContent = ''
   tab.binary = false
+  tab.db = isDb
   tab.dirty = false
+  if (isDb) {
+    // 数据库不读文件内容：交给内嵌的数据库浏览器，切标签只 v-show 隐藏
+    tab.image = false
+    tab.imageSrc = ''
+    tab.imageError = ''
+    tab.loading = false
+    tab.saving = false
+    tab.externalChanged = false
+    activeTabPath.value = path
+    return
+  }
   tab.image = isImage
   tab.imageSrc = ''
   tab.imageError = ''
@@ -1698,7 +1741,7 @@ async function reloadDesktopTabFromPush(tab) {
   // 隐藏的文件标签（HomeView 用 v-show 常驻）不再访问磁盘
   if (!props.active) return
   // 数据库 / 图片等标签有自己的实时刷新，不走文本重读
-  if (!tab || tab.image || tab.loading || tab.saving || tab.binary) return
+  if (!tab || tab.db || tab.image || tab.loading || tab.saving || tab.binary) return
   const path = tab.path
   try {
     const { content, binary } = await readEditFile(path, true)
@@ -2281,8 +2324,9 @@ onMounted(() => {
   offFilePush = onPush(onFilePush)
   window.addEventListener(FILE_SAVED_EVENT, onFileSavedElsewhere)
   if (singleMode.value) {
-    // 单文件编辑器模式兜底：数据库文件不能按文本读，直接提示
-    if (isDbOpenable(props.filePath)) ElMessage.info('数据库文件不支持在线查看，请用词库或外部工具打开')
+    // 单文件编辑器模式兜底：数据库文件不能按文本读，落到数据库浏览器。
+    // （HomeView 的 openFile 已经分流，这里防的是旧工作区状态等旁路）
+    if (isDbOpenable(props.filePath)) openDbBrowser(dbMainPath(props.filePath))
     else openDesktopTab(props.filePath)
   } else {
     loadEntries(false, 0)
@@ -2613,7 +2657,16 @@ watch(hasMore, async (vals) => {
         <section class="fm-main">
           <div class="fm-editor-area">
             <template v-if="activeTab">
-              <div v-if="activeTab.loading" v-loading="true" class="fm-editor-loading"></div>
+              <!-- 数据库标签：内嵌在编辑区里，和文件标签共用同一套标签栏。
+                   key 用路径：单标签区复用同一个位置，换库时必须重建组件 -->
+              <DbBrowser
+                v-if="activeTab.db"
+                :key="activeTab.path"
+                :path="activeTab.path"
+                embedded
+                @dirty-change="(dirty) => (activeTab.dirty = dirty)"
+              />
+              <div v-else-if="activeTab.loading" v-loading="true" class="fm-editor-loading"></div>
               <template v-else-if="activeTab.image">
                 <ElEmpty v-if="activeTab.imageError" :description="activeTab.imageError" />
                 <div v-else class="fm-image-view" @wheel.prevent="onPreviewWheel" @mousedown="onPreviewMouseDown">
@@ -2716,6 +2769,8 @@ watch(hasMore, async (vals) => {
         </div>
       </div>
     </Teleport>
+
+    <DbBrowser v-if="dbVisible" :path="dbPath" @close="dbVisible = false" />
 
     <ElDialog
       v-model="createVisible"

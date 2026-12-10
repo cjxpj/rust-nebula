@@ -465,6 +465,24 @@
                   @dirty-change="(dirty) => (tab.dirty = dirty)"
                 />
 
+                <!-- 数据库标签：和文件标签一样常驻，切换只 v-show 隐藏，
+                     已选的表 / 写了一半的 SQL 都不会丢。
+                     外面必须包一层 div：组件根是 Teleport，v-show 挂不到它上面 -->
+                <div
+                  v-for="tab in dbTabs"
+                  v-show="tab.id === activeTabId"
+                  :key="tab.id"
+                  class="vsc-db-host"
+                >
+                  <component
+                    :is="DbBrowserView"
+                    v-if="DbBrowserView"
+                    :path="tab.path"
+                    embedded
+                    @dirty-change="(dirty) => (tab.dirty = dirty)"
+                  />
+                </div>
+
                 <!-- 运行输出标签：由底部调试面板拖到标签栏生成，
                      输出 / 问题 / 预览三种视图与底部面板完全一致 -->
                 <div
@@ -550,6 +568,18 @@
                       :active="pane.active === paneTabKey(t)"
                       @dirty-change="(dirty) => (t.dirty = dirty)"
                     />
+                  </template>
+                  <template v-for="t in paneTabsOf(pane, 'db')" :key="'d:' + t.path">
+                    <!-- 外面必须包一层 div：DbBrowser 的根是 Teleport，v-show 挂不到它上面 -->
+                    <div v-show="pane.active === paneTabKey(t)" class="vsc-db-host">
+                      <component
+                        :is="DbBrowserView"
+                        v-if="DbBrowserView"
+                        :path="t.path"
+                        embedded
+                        @dirty-change="(dirty) => (t.dirty = dirty)"
+                      />
+                    </div>
                   </template>
                   <template v-for="t in paneTabsOf(pane, 'page')" :key="'p:' + t.pageId">
                     <component
@@ -647,6 +677,9 @@
       </ElDrawer>
     </div>
   </ElConfigProvider>
+
+  <!-- 数据库文件不进文本编辑器：资源管理器 / 拖拽打开时直接给数据库浏览器 -->
+  <component :is="DbBrowserView" v-if="DbBrowserView && dbBrowserVisible" :path="dbBrowserPath" @close="dbBrowserVisible = false" />
 </template>
 
 <script setup>
@@ -695,7 +728,7 @@ import { apiPost, onPush } from '@/api.js'
 import { uploadFileTo } from '@/fileUpload.js'
 import RunOutputPanel from '@/components/RunOutputPanel.vue'
 import { useMobile } from '@/composables/useMobile.js'
-import { isDbOpenable } from '@/utils/dbFile.js'
+import { isDbOpenable, dbMainPath } from '@/utils/dbFile.js'
 import {
   createTempDic,
   ensureTempDic,
@@ -722,15 +755,56 @@ import {
 
 const DEFAULT_BG = ''
 
-// ===== 数据库文件：不支持在线查看，统一提示用词库或外部工具打开 =====
+// ===== 数据库文件：不进文本编辑器，用数据库浏览器打开 =====
 // 资源管理器 / 拖拽 / 右键「打开」都汇到 openFile()，在那里分流，
 // 否则 data.db 会被当成普通文件读，只能显示「不支持在线编辑」。
-function openDbBrowser() {
-  ElMessage.info('数据库文件不支持在线查看，请用词库或外部工具打开')
+const DbBrowserView = shallowRef(null)
+const dbBrowserVisible = ref(false) // 仅移动端：没有标签栏，浮层才有「返回」
+const dbBrowserPath = ref('')
+
+function preloadDbBrowser() {
+  if (DbBrowserView.value) return
+  import('@/components/DbBrowser.vue')
+    .then((m) => {
+      DbBrowserView.value = m.default
+    })
+    .catch((e) => {
+      console.error('加载数据库浏览器失败:', e)
+      ElMessage.error('数据库浏览器加载失败: ' + (e.message || '未知错误'))
+    })
+}
+
+// 数据库在桌面端也是一个编辑器标签：能和 main.n 并排对照，切走再切回来
+// 已选的表、写了一半的 SQL 都还在（浮层一关就全丢了）。
+// 主库和它的 -wal / -shm / -journal 共用一个 id，天然只会开一个标签。
+function dbTabId(path) {
+  return 'db:' + dbMainPath(path)
+}
+
+function openDbBrowser(path) {
+  const main = dbMainPath(path)
+  // 标签内容就是 DbBrowser 组件本身，模块没取回来时标签会是空白，先加载
+  preloadDbBrowser()
+  if (!isMobile.value) {
+    const id = dbTabId(main)
+    if (!tabById(id)) {
+      openTabs.value.push({
+        id,
+        type: 'db',
+        path: main,
+        name: main.split('/').pop() || main,
+        dirty: false,
+      })
+    }
+    activateTab(id)
+    return
+  }
+  dbBrowserPath.value = main
+  dbBrowserVisible.value = true
 }
 
 // ===== SOLO 模式左侧常驻 AI 面板 =====
-// 先取回模块再渲染：不用 defineAsyncComponent，
+// 与数据库浏览器一样先取回模块再渲染：不用 defineAsyncComponent，
 // 避免慢速隧道下异步组件回填时把整棵渲染树打断（表现为白屏）。
 const AiChatView = shallowRef(null)
 let aiChatLoading = false
@@ -1378,7 +1452,7 @@ function updateTabsAfterPathChange(oldPath, newPath) {
       tab.id = 'output:' + next
     } else {
       tab.name = next.split('/').pop() || next
-      tab.id = fileTabId(next)
+      tab.id = tab.type === 'db' ? dbTabId(next) : fileTabId(next)
     }
     if (wasActive) activeTabId.value = tab.id
   }
@@ -1732,6 +1806,8 @@ function tabById(id) {
 
 const fileTabs = computed(() => openTabs.value.filter((t) => t.type === 'file'))
 
+const dbTabs = computed(() => openTabs.value.filter((t) => t.type === 'db'))
+
 // 运行输出标签：由编辑区底部调试面板拖到标签栏生成
 const outputTabs = computed(() => openTabs.value.filter((t) => t.type === 'output'))
 
@@ -1856,9 +1932,11 @@ function normalizePaneTab(raw) {
   const customUrl = String(raw.customUrl || '')
   if (!path && !pageId) return null
   let kind = raw.kind
-  if (kind !== 'page' && kind !== 'file') kind = 'file'
-  // 数据库文件不支持在线查看，旧工作区里的数据库窗格标签直接丢弃
-  if (kind === 'file' && isDbOpenable(path)) return null
+  if (kind !== 'page' && kind !== 'db' && kind !== 'file') {
+    kind = path && isDbOpenable(path) ? 'db' : 'file'
+  }
+  if (kind === 'file' && isDbOpenable(path)) kind = 'db'
+  if (kind === 'db' && !path) kind = 'file'
   return {
     kind,
     path,
@@ -2059,6 +2137,7 @@ function tabToPaneTab(tab) {
 async function preparePaneTab(t) {
   if (!t) return
   if (t.kind === 'page') await loadPanePage(t)
+  if (t.kind === 'db') preloadDbBrowser()
 }
 
 // 向右拆分当前标签：新开一格，里面先放当前标签
@@ -2355,7 +2434,7 @@ function addPaneTab(pane, t) {
 function openPaneTabInMain(t) {
   if (!t) return
   if (t.kind === 'file') openFile(t.path)
-  else if (t.kind === 'db') openDbBrowser()
+  else if (t.kind === 'db') openDbBrowser(t.path)
   else if (t.kind === 'page') openPage(t.pageId)
 }
 
@@ -2966,8 +3045,10 @@ function preloadFileManager() {
 }
 if (typeof requestIdleCallback === 'function') {
   requestIdleCallback(preloadFileManager, { timeout: 5000 })
+  requestIdleCallback(preloadDbBrowser, { timeout: 8000 })
 } else {
   setTimeout(preloadFileManager, 2500)
+  setTimeout(preloadDbBrowser, 4000)
 }
 
 // ================= URL 工具 =================
@@ -3170,25 +3251,28 @@ onMounted(async () => {
   await loadPluginMenus()
   // 先确认 AI 协作库是否已安装：入口与 SOLO 停靠区都依赖它，避免恢复时闪出打不开的面板
   await loadAiCollaborationAvailable()
-  // 恢复上次打开的文件标签（数据库文件不支持在线查看，跳过）
+  // 恢复上次打开的文件标签（含数据库标签）
   const restoredFileIds = []
   const savedFileTabs = Array.isArray(savedWorkspace.fileTabs) ? savedWorkspace.fileTabs : []
   for (const path of savedFileTabs) {
     if (typeof path !== 'string' || !path) continue
-    if (isDbOpenable(path)) continue
-    const id = fileTabId(path)
+    const isDb = isDbOpenable(path)
+    const target = isDb ? dbMainPath(path) : path
+    const id = isDb ? dbTabId(target) : fileTabId(target)
     if (!tabById(id)) {
       openTabs.value.push({
         id,
-        type: 'file',
-        path,
-        name: path.split('/').pop() || path,
+        type: isDb ? 'db' : 'file',
+        path: target,
+        name: target.split('/').pop() || target,
         dirty: false,
       })
     }
     restoredFileIds.push(id)
   }
-  // 恢复拆分窗格里的页面内容（组件都是异步取的）
+  // 恢复出数据库标签时立刻取回组件（否则标签内容是空的，要等闲置预加载）
+  if (openTabs.value.some((t) => t.type === 'db')) preloadDbBrowser()
+  // 恢复拆分窗格里的页面 / 数据库内容（组件都是异步取的）
   for (const pane of splitPanes.value) {
     for (const t of pane.tabs) {
       if (t.kind === 'page') {
@@ -3203,11 +3287,15 @@ onMounted(async () => {
           if (!t.name) t.name = tempDicTitle(t.pageId)
         }
         loadPanePage(t)
-      }
+      } else if (t.kind === 'db') preloadDbBrowser()
     }
   }
   const savedActivePath = savedWorkspace.activeFile
-  const savedActiveId = savedActivePath ? fileTabId(savedActivePath) : ''
+  const savedActiveId = savedActivePath
+    ? isDbOpenable(savedActivePath)
+      ? dbTabId(savedActivePath)
+      : fileTabId(savedActivePath)
+    : ''
   let page = getPageFromUrl()
   // 桌面端不再有「文件编辑」页，URL 残留时回到默认页
   if (!isMobile.value && page === 'file-manager') page = ''
