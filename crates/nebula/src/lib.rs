@@ -48,6 +48,7 @@ pub mod atomic_fs;
 pub mod broadcast;
 pub mod cancel;
 pub mod channel;
+#[cfg(not(target_arch = "wasm32"))]
 mod chunked;
 pub mod cond;
 pub mod console;

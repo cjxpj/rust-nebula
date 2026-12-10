@@ -13,6 +13,7 @@ if (-not (Test-Path $so -PathType Leaf)) {
 }
 
 Write-Step "构建 Linux 启动器与打包器"
+$target = Use-TargetDir "linux"
 cargo zigbuild --target x86_64-unknown-linux-gnu -p nebula-launcher --bin nebula-launcher --release
 Assert-Ok "cargo zigbuild nebula-launcher"
 cargo build -p nebula-launcher --no-default-features --bin nebula-pack --release
@@ -20,10 +21,10 @@ Assert-Ok "cargo build nebula-pack"
 
 # UPX 必须跑在 nebula-pack 之前：UPX 压缩 ELF 会在尾部追加自身元数据，
 # 反过来会让 NEBULABUNDLE-V2 不在最后 16 字节，read_self() 读不到包体（静默不释放资源）。
-$launcher = "target/x86_64-unknown-linux-gnu/release/nebula-launcher"
+$launcher = "$target/x86_64-unknown-linux-gnu/release/nebula-launcher"
 if (Test-Command "upx") {
     Write-Step "upx -9 启动器（须先于 pack）"
-    $launcherUpx = "target/x86_64-unknown-linux-gnu/release/nebula-launcher.upx"
+    $launcherUpx = "$target/x86_64-unknown-linux-gnu/release/nebula-launcher.upx"
     Copy-Item $launcher $launcherUpx -Force
     upx -9 $launcherUpx
     Assert-Ok "upx"
@@ -33,7 +34,7 @@ if (Test-Command "upx") {
 }
 
 Write-Step "内嵌原生库：$so"
-./target/release/nebula-pack.exe --launcher $launcher `
+& "$target/release/nebula-pack.exe" --launcher $launcher `
     --pkg crates/nebula-launcher/assets/pkg `
     --start crates/nebula-launcher/assets/start `
     --dll $so `
@@ -42,6 +43,6 @@ Assert-Ok "nebula-pack"
 Assert-BundleTail "dist/linux/nebula"
 
 Remove-Item dist/linux/nebula-portable, dist/linux/pkg, dist/linux/start -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item target/x86_64-unknown-linux-gnu/release/nebula-launcher.upx -Force -ErrorAction SilentlyContinue
-Remove-Item target/release/nebula-pack.exe -Force -ErrorAction SilentlyContinue
+Remove-Item "$target/x86_64-unknown-linux-gnu/release/nebula-launcher.upx" -Force -ErrorAction SilentlyContinue
+Remove-Item "$target/release/nebula-pack.exe" -Force -ErrorAction SilentlyContinue
 Show-Output "dist/linux/nebula"

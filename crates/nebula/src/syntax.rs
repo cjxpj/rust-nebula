@@ -1392,6 +1392,7 @@ fn end_block_header(t: &str) -> Option<EndKind> {
 }
 
 /// 供 `.wn` 静态检查：块头是否为判断块（不是块头时返回 None）。
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn end_block_is_if(line: &str) -> Option<bool> {
     end_block_header(line).map(|kind| kind == EndKind::If)
 }

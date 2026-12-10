@@ -304,7 +304,7 @@ extern "C" fn on_unix_signal(_signal: libc::c_int) {
 fn install_platform_handlers() -> std::result::Result<(), String> {
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = on_unix_signal as usize;
+        action.sa_sigaction = on_unix_signal as *const () as usize;
         action.sa_flags = libc::SA_RESTART as libc::c_int;
         libc::sigemptyset(&mut action.sa_mask);
         for signo in [libc::SIGTERM, libc::SIGINT] {

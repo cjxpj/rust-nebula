@@ -89,6 +89,7 @@ pub(crate) enum UiKind {
 }
 
 /// 输入框描述。
+#[cfg_attr(not(windows), allow(dead_code))] // 字段仅由 Windows 原生窗口渲染读取。
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UiInput {
     pub name: String,
@@ -97,6 +98,7 @@ pub(crate) struct UiInput {
 }
 
 /// 已解码的图片（BGRA，供 Win32 `CreateDIBSection` / `AlphaBlend` 直接使用）。
+#[cfg_attr(not(windows), allow(dead_code))] // 字段仅由 Windows 原生窗口渲染读取。
 #[derive(Debug)]
 pub(crate) struct ImageData {
     pub width: u32,
@@ -105,6 +107,7 @@ pub(crate) struct ImageData {
 }
 
 /// 图片描述；`data` 为空表示解码失败或远程地址，原生窗口退化为替代文字。
+#[cfg_attr(not(windows), allow(dead_code))] // 字段仅由 Windows 原生窗口渲染读取。
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UiImage {
     pub alt: String,
@@ -112,6 +115,7 @@ pub(crate) struct UiImage {
 }
 
 /// 一个统一 UI 组件。
+#[cfg_attr(not(windows), allow(dead_code))] // 文本 / 链接 / 输入 / 图片字段仅由 Windows 原生窗口渲染读取。
 #[derive(Clone, Debug, Default)]
 pub(crate) struct UiWidget {
     pub kind: UiKind,
@@ -171,6 +175,7 @@ impl UiWidget {
     }
 
     /// 该组件在行布局里是否按内联元素排布（按钮 / 链接 / 图片）。
+    #[cfg_attr(not(windows), allow(dead_code))] // 仅 Windows 原生窗口布局调用。
     pub fn is_inline(&self) -> bool {
         matches!(
             self.kind,

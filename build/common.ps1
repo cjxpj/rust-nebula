@@ -22,6 +22,15 @@ function New-Dir([string]$Path) {
     New-Item -ItemType Directory -Force $Path | Out-Null
 }
 
+# 切到平台独立 target 目录：Cargo 的 build directory 锁按 target 根判定，
+# 各平台分到 target/<平台> 后才能真正并行，也不会互相删中间产物。
+function Use-TargetDir([string]$Name) {
+    $dir = Join-Path $Root "target/$Name"
+    New-Dir $dir
+    $env:CARGO_TARGET_DIR = $dir
+    return $dir
+}
+
 # 命令是否存在（用于 upx / cargo-zigbuild 等可选工具检查）。
 function Test-Command([string]$Name) {
     return [bool](Get-Command $Name -ErrorAction SilentlyContinue)

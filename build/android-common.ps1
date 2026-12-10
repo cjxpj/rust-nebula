@@ -1,6 +1,10 @@
 ﻿# Android 打包共用：NDK 定位、ABI 静态库编译、资源包、Gradle 与 APK 拷贝。
 . "$PSScriptRoot/common.ps1"
 
+# Android 两个 ABI 共用 target/android，Gradle 一次 assembleRelease 出全部分包；
+# 与 win / linux / wasm 并行时互不抢 Cargo 锁。
+$target = Use-TargetDir "android"
+
 # 解析 NDK 路径：显式参数 → ANDROID_NDK_HOME → 本机默认目录。
 function Resolve-NdkPath([string]$NdkPath) {
     if (-not [string]::IsNullOrWhiteSpace($NdkPath)) { return $NdkPath }
@@ -39,7 +43,7 @@ function Build-AndroidStaticLib([string]$NdkPath, [string]$RustTarget, [string]$
     Write-Step "编译静态库 $RustTarget（$Abi）"
     cargo rustc -p nebula --features full --release --lib --target $RustTarget --crate-type staticlib
     Assert-Ok "cargo rustc $RustTarget"
-    Copy-Item "target/$RustTarget/release/libnebula.a" "android/app/src/main/cpp/prebuilt/$Abi/libnebula.a" -Force
+    Copy-Item "$target/$RustTarget/release/libnebula.a" "android/app/src/main/cpp/prebuilt/$Abi/libnebula.a" -Force
 }
 
 # 重建内置词库资源包（pkg/ + start/ 的 zstd 归档）。

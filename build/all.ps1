@@ -1,12 +1,15 @@
-﻿# 一键打包全部平台：管理面板前端 → Windows → Linux → WASM → Android。
+﻿# 一键打包全部平台：管理面板前端 → Windows / Linux / WASM / Android 并行。
 #
-# 为什么串行而不并行：Cargo 对整个 target/ 只有一把 build directory 锁，
-# 不同 triple 的 cargo 并发也会排队（日志刷 Blocking waiting for file lock on
-# build directory），并行只会让日志交错、总耗时基本不变。真要并行，得先让
-# win.ps1 / linux.ps1 不再写死 target/... 路径、支持独立 CARGO_TARGET_DIR。
+# 为什么现在能并行：每个平台脚本都会调用 common.ps1 的 Use-TargetDir 切到自己的
+# target/<平台> 目录，Cargo 的 build directory 锁按 target 根判定，分目录后互不排队；
+# nebula-pack 等中间产物也各在各的目录里，不会再出现一个任务删掉另一个正在用的二进制。
+# 代价是每个平台各自编一遍依赖（首次多一份全量编译时间与磁盘），之后增量仍然很快。
+#
+# 面板前端必须先串行构建完：win / linux 的 nebula-pack 与 android 的资源包都要内嵌
+# crates/nebula-launcher/assets/pkg/管理面板/public。
 #
 # 用法：
-#   ./build/all.ps1                 全量（含面板前端）
+#   ./build/all.ps1                 全量并行（含面板前端）
 #   ./build/all.ps1 -Clean          先清空 dist 再开始
 #   ./build/all.ps1 -SkipFrontend   跳过面板前端（前端没改时）
 #   ./build/all.ps1 -SkipAndroid    只打桌面三端
@@ -52,6 +55,28 @@ function Step([string]$No, [string]$Name) {
     Write-Host "===== [$No] $Name =====" -ForegroundColor Magenta
 }
 
+# 把多个脚本拼成一条子进程命令：任一脚本退出码非 0 就整体退出。
+function Join-Scripts([string[]]$Paths) {
+    $parts = foreach ($p in $Paths) { "& '" + $p + "'" }
+    return ($parts -join '; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; ')
+}
+
+# 在独立 powershell 子进程里跑一个平台阶段；子进程与父进程共用控制台，日志实时可见。
+# 不用 Start-Process -PassThru：PS 5.1 下它的 ExitCode 在 WaitForExit 之后取不到，
+# 失败会被当成成功，这里直接用 System.Diagnostics.Process 拿真实退出码。
+function Start-Stage([string]$Name, [string]$Command) {
+    Write-Host "启动 [$Name]" -ForegroundColor DarkGray
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "powershell"
+    $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -Command "' + $Command + '"'
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $false
+    return [pscustomobject]@{
+        Name    = $Name
+        Process = [System.Diagnostics.Process]::Start($psi)
+    }
+}
+
 $rc = Resolve-RcPath
 if ($rc) {
     $env:RC_PATH = $rc
@@ -80,37 +105,40 @@ if (-not $SkipFrontend) {
     }
 }
 
+# 各平台互不依赖，前端构建完后一次性并行启动。
+$running = @()
 if (-not $SkipWindows) {
-    Step "2/5" "Windows：nebula.dll → nebula.exe"
-    & "$PSScriptRoot/dll.ps1"
-    & "$PSScriptRoot/win.ps1"
+    $running += Start-Stage "Windows" (Join-Scripts @("$PSScriptRoot/dll.ps1", "$PSScriptRoot/win.ps1"))
+}
+if (-not $SkipLinux) {
+    $running += Start-Stage "Linux" (Join-Scripts @("$PSScriptRoot/so.ps1", "$PSScriptRoot/linux.ps1"))
+}
+if (-not $SkipWasm) {
+    $running += Start-Stage "WASM" (Join-Scripts @("$PSScriptRoot/wasm.ps1"))
+}
+if (-not $SkipAndroid) {
+    $running += Start-Stage "Android" (Join-Scripts @("$PSScriptRoot/android.ps1"))
 }
 
-if (-not $SkipLinux) {
-    Step "3/5" "Linux：libnebula.so → nebula-linux-x64"
-    & "$PSScriptRoot/so.ps1"
-    & "$PSScriptRoot/linux.ps1"
+$failed = @()
+foreach ($stage in $running) {
+    $stage.Process.WaitForExit()
+    if ($stage.Process.ExitCode -ne 0) {
+        Write-Host ("[$($stage.Name)] 失败（退出码 $($stage.Process.ExitCode)）") -ForegroundColor Red
+        $failed += $stage.Name
+    } else {
+        Write-Host ("[$($stage.Name)] 完成") -ForegroundColor Green
+    }
+}
+
+if (-not $SkipLinux -and (Test-Path "dist/linux/nebula" -PathType Leaf)) {
     # 发布资产名由 GitHub Release 决定（nebula-linux-x64），脚本产物仍叫 nebula
     Copy-Item "dist/linux/nebula" "dist/linux/nebula-linux-x64" -Force
 }
 
-if (-not $SkipWasm) {
-    Step "4/5" "WebAssembly：wasm-pack → nebula-wasm.zip"
-    & "$PSScriptRoot/wasm.ps1"
-}
-
-if (-not $SkipAndroid) {
-    Step "5/5" "Android：双 ABI 静态库 → 资源包 → Gradle"
-    # 直接复用 android-common 的构件，避免再走主-android-*.ps1 重编一遍静态库
-    . "$PSScriptRoot/android-common.ps1"
-    $ndk = Resolve-NdkPath ""
-    Assert-Ndk $ndk
-    Build-AndroidStaticLib $ndk "aarch64-linux-android" "arm64-v8a" "aarch64-linux-android30-clang.cmd"
-    Build-AndroidStaticLib $ndk "x86_64-linux-android" "x86_64" "x86_64-linux-android30-clang.cmd"
-    New-AndroidResPack
-    Invoke-AndroidGradle $ndk
-    Copy-AndroidApk "arm64-v8a" "nebula-android-arm64-v8a.apk"
-    Copy-AndroidApk "x86_64" "nebula-android-x86_64.apk"
+if ($failed.Count -gt 0) {
+    Write-Host ("并行打包失败：$($failed -join ' / ')") -ForegroundColor Red
+    exit 1
 }
 
 Step "完成" "产物汇总"

@@ -8,6 +8,7 @@ if (-not (Test-Path $dll -PathType Leaf)) {
 }
 
 Write-Step "构建启动器与打包器"
+$target = Use-TargetDir "win"
 cargo build -p nebula-launcher --bin nebula-launcher --release
 Assert-Ok "cargo build nebula-launcher"
 cargo build -p nebula-launcher --no-default-features --bin nebula-pack --release
@@ -16,10 +17,10 @@ Assert-Ok "cargo build nebula-pack"
 # UPX 必须跑在 nebula-pack 之前：包体一旦先追加，尾部能否保住取决于 UPX 对 PE overlay 的处理，
 # 顺序反了就只是在赌它原样保留（Windows 正确、ELF 直接坏）。先压缩启动器副本再追加包体，
 # NEBULABUNDLE-V2 就一定落在文件最后 16 字节，与 Linux / CI 顺序保持一致。
-$launcher = "target/release/nebula-launcher.exe"
+$launcher = "$target/release/nebula-launcher.exe"
 if (Test-Command "upx") {
     Write-Step "upx --lzma -9 启动器（须先于 pack）"
-    $launcherUpx = "target/release/nebula-launcher.upx.exe"
+    $launcherUpx = "$target/release/nebula-launcher.upx.exe"
     Copy-Item $launcher $launcherUpx -Force
     upx --lzma -9 $launcherUpx
     Assert-Ok "upx"
@@ -29,7 +30,7 @@ if (Test-Command "upx") {
 }
 
 Write-Step "内嵌原生库：$dll"
-./target/release/nebula-pack.exe --launcher $launcher `
+& "$target/release/nebula-pack.exe" --launcher $launcher `
     --pkg crates/nebula-launcher/assets/pkg `
     --start crates/nebula-launcher/assets/start `
     --dll $dll `
@@ -40,5 +41,5 @@ Assert-Ok "nebula-pack"
 Assert-BundleTail "dist/nebula.exe"
 
 Remove-Item dist/nebula-portable.exe, dist/pkg, dist/start, dist/nebula.dll -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item target/release/nebula-launcher.exe, target/release/nebula-launcher.upx.exe, target/release/nebula-pack.exe -Force -ErrorAction SilentlyContinue
+Remove-Item "$target/release/nebula-launcher.exe", "$target/release/nebula-launcher.upx.exe", "$target/release/nebula-pack.exe" -Force -ErrorAction SilentlyContinue
 Show-Output "dist/nebula.exe"

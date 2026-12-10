@@ -538,6 +538,7 @@ fn ext_loaded_libs() -> &'static Mutex<HashSet<String>> {
 
 /// 原生扩展默认不自动加载：DLL 在进程内执行、可完全绕过词库沙箱，
 /// 属于供应链信任边界。只有运行期 `ALLOW_EXTENSIONS` 为 true 时才启用。
+#[cfg(not(target_arch = "wasm32"))]
 fn extensions_allowed() -> bool {
     crate::settings::bool_of("ALLOW_EXTENSIONS", crate::settings::ALLOW_EXTENSIONS)
 }

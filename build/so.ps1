@@ -7,9 +7,10 @@ if (-not (Test-Command "cargo-zigbuild")) {
 }
 
 Write-Step "打包so：cargo zigbuild --target x86_64-unknown-linux-gnu -p nebula --lib --release"
+$target = Use-TargetDir "linux"
 cargo zigbuild --target x86_64-unknown-linux-gnu -p nebula --lib --release
 Assert-Ok "cargo zigbuild nebula"
 
 New-Dir "dist/linux/sdk"
-Copy-Item "target/x86_64-unknown-linux-gnu/release/libnebula.so" "dist/linux/sdk" -Force
+Copy-Item "$target/x86_64-unknown-linux-gnu/release/libnebula.so" "dist/linux/sdk" -Force
 Show-Output "dist/linux/sdk/libnebula.so"

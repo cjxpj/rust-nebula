@@ -23,14 +23,17 @@ thread_local! {
 }
 
 /// 进入执行器子词库作用域：本词库的 `[变量]` 正文以运行帧（含注入变量）为父帧，离开时恢复上一层。
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct GetterRootGuard(Option<(Arc<BuildValue>, Arc<Val>)>);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for GetterRootGuard {
     fn drop(&mut self) {
         GETTER_ROOT.with(|c| *c.borrow_mut() = self.0.take());
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn enter_getter_root(dic: Arc<BuildValue>, root: Arc<Val>) -> GetterRootGuard {
     GetterRootGuard(GETTER_ROOT.with(|c| c.replace(Some((dic, root)))))
 }
