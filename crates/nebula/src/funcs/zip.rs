@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::json;
 use zip::write::SimpleFileOptions;
@@ -11,8 +11,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use super::{err, reg};
 use crate::error::Result;
 use crate::inputs::DicInputs;
-use crate::model::{ClassInstance, NasFunc};
-use crate::value::Value;
+use crate::model::{ClassInstance, DicClass, NasFunc};
+use crate::value::{Val, Value};
 
 pub fn register() {
     #[cfg(not(target_arch = "wasm32"))]
@@ -30,6 +30,22 @@ fn normalize_mode(s: &str) -> Option<&'static str> {
         "x" | "新建" | "独占" => Some("x"),
         _ => None,
     }
+}
+
+/// 校验路径与模式并按需初始化 zip 文件，返回归一后的模式。
+fn prepare_zip_file(file: &str, raw_mode: &str, prefix: &str) -> Result<&'static str> {
+    let mode = normalize_mode(raw_mode)
+        .ok_or_else(|| err(format!("{prefix}：模式只能是 r/读、w/写、a/追加、x/新建")))?;
+    crate::sandbox::guard_path_arg(file)?;
+    let exists = Path::new(file).exists();
+    match mode {
+        "r" if !exists => return Err(err(format!("{prefix}：文件不存在：{}", file))),
+        "x" if exists => return Err(err(format!("{prefix}：文件已存在（x 模式不覆盖）"))),
+        "x" | "w" => reset_zip(file)?,
+        "a" if !exists => reset_zip(file)?,
+        _ => {}
+    }
+    Ok(mode)
 }
 
 fn tool_instance(d: &DicInputs) -> Result<Arc<ClassInstance>> {
@@ -56,33 +72,24 @@ fn tool_file(d: &DicInputs) -> Result<(Arc<ClassInstance>, String, String)> {
     Ok((inst, file, mode))
 }
 
-/// 原生类 ZIP工具：参考 Python zipfile.ZipFile 的状态化封装。
-fn register_zip_tool_class() {
+/// ZIP工具 的方法表：实例只能由自由函数 `打开压缩文件` 构造。
+fn tool_methods() -> Arc<HashMap<String, NasFunc>> {
+    static METHODS: OnceLock<Arc<HashMap<String, NasFunc>>> = OnceLock::new();
+    METHODS
+        .get_or_init(|| Arc::new(build_tool_methods()))
+        .clone()
+}
+
+fn build_tool_methods() -> HashMap<String, NasFunc> {
     let mut methods: HashMap<String, NasFunc> = HashMap::new();
 
+    // 旧构造入口的墓碑：明确报错，避免 `new $ZIP工具` 静默构造空对象。
     methods.insert(
         "new".to_string(),
-        Arc::new(|d: &mut DicInputs| -> Result<Value> {
-            let file = d.inputs.string(1).trim().to_string();
-            if file.is_empty() {
-                return Err(err("ZIP工具：未指定 zip 文件"));
-            }
-            crate::sandbox::guard_path_arg(&file)?;
-            let mode = normalize_mode(&d.inputs.string(2))
-                .ok_or_else(|| err("ZIP工具：模式只能是 r/读、w/写、a/追加、x/新建"))?;
-            let inst = tool_instance(d)?;
-            let exists = Path::new(&file).exists();
-            match mode {
-                "r" if !exists => return Err(err(format!("ZIP工具：文件不存在：{}", file))),
-                "x" if exists => return Err(err("ZIP工具：文件已存在（x 模式不覆盖）")),
-                "x" => reset_zip(&file)?,
-                "w" => reset_zip(&file)?,
-                "a" if !exists => reset_zip(&file)?,
-                _ => {}
-            }
-            inst.local_value.set("文件", Value::Str(file));
-            inst.local_value.set("模式", Value::Str(mode.to_string()));
-            Ok(Value::Str(String::new()))
+        Arc::new(|_d: &mut DicInputs| -> Result<Value> {
+            Err(err(
+                "ZIP工具：new 构造入口已移除，请改用 $打开压缩文件 路径 [模式]$",
+            ))
         }) as NasFunc,
     );
 
@@ -189,7 +196,37 @@ fn register_zip_tool_class() {
             as NasFunc,
     );
 
-    crate::imports::register_injected_class("ZIP工具", methods);
+    methods
+}
+
+fn register_zip_tool_class() {
+    crate::imports::register_injected_class("ZIP工具", (*tool_methods()).clone());
+    reg("打开压缩文件", 1, true, open_zip_file);
+}
+
+/// `$打开压缩文件 路径 [模式]$`：返回已绑定 zip 路径的 ZIP工具 对象，直接调用其全套方法。
+/// 第二参省略时为 `r`；传 `w` / `a` / `x` 可创建或改写 zip。
+fn open_zip_file(d: &mut DicInputs) -> Result<Value> {
+    let file = d.inputs.string(1).trim().to_string();
+    if file.is_empty() {
+        return Err(err("打开压缩文件：未指定 zip 路径"));
+    }
+    let raw_mode = d.inputs.string(2);
+    let raw_mode = if raw_mode.trim().is_empty() {
+        "r"
+    } else {
+        raw_mode.as_str()
+    };
+    let mode = prepare_zip_file(&file, raw_mode, "打开压缩文件")?;
+    let local = Val::arc();
+    local.set_class_name(Some("ZIP工具".to_string()));
+    local.set("文件", Value::Str(file));
+    local.set("模式", Value::Str(mode.to_string()));
+    Ok(Value::Class(Arc::new(DicClass {
+        local_value: local,
+        dic_funcs: Arc::new(HashMap::new()),
+        fn_map: tool_methods(),
+    })))
 }
 
 /// 注册原生类 ZIP：面向对象的 ZIP 操作（方法参数全部显式，便于在 lib 中封装）。

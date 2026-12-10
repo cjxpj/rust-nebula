@@ -218,9 +218,7 @@ pub fn dic_val_text(dv: &DicVal, content: &Value) -> Value {
 /// 解析变量名（优先当前帧，再实例根）。*p / p 按变量指针解引用。
 fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
     if let Some(rest) = key.strip_prefix('*') {
-        if let Some(v) = resolve(p, g, rest).and_then(|v| crate::value::value_deref(&v)) {
-            return Some(v);
-        }
+        return resolve(p, g, rest).and_then(|v| crate::value::value_deref(&v));
     }
     if let Some(v) = p
         .get_raw_inner(key)

@@ -1611,9 +1611,6 @@ pub extern "C" fn NebulaHostLoadPlugin(
     if id.is_empty() || path.is_empty() {
         return -1;
     }
-    // 数据根：插件目录的父目录 + `_data`。globaldb 的 data.db 由此和词库其他运行数据
-    // 收在一处，不再落到进程工作目录下的 database/。
-    crate::globaldb::set_data_root(&path);
     // 与主词库同样走会话作用域：插件里也能用宿主注入的类，且不会被别的会话看见。
     let dic = compile_in_session(session, &path, &text);
     session.plugins.insert(id, HostPlugin { path, dic });

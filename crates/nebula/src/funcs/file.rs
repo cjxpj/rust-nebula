@@ -764,6 +764,9 @@ fn temp_file_ext(raw: &str) -> std::result::Result<String, String> {
 }
 
 pub fn register() {
+    #[cfg(not(target_arch = "wasm32"))]
+    file_object::register();
+
     reg("读", 3, false, |d| {
         let path = input_path(d, &d.inputs.string(1));
         if path.is_empty() {
@@ -1383,6 +1386,531 @@ pub fn register() {
                 .map_err(|e| err(format!("释放文件锁失败：{}", e)))?;
             Ok(Value::Bool(true))
         });
+    }
+}
+
+/// 文件对象：`$打开文件 路径 模式$` 持有一个打开的句柄，后续读写都走同一个游标。
+/// 句柄放进全局表，对象里只保存编号，方法通过实例取编号再查表。
+#[cfg(not(target_arch = "wasm32"))]
+mod file_object {
+    use super::*;
+    use crate::error::Result;
+    use std::io::{Seek, SeekFrom, Write};
+
+    struct FileHandle {
+        file: Option<fs::File>,
+        path: PathBuf,
+        mode: String,
+        readable: bool,
+        writable: bool,
+    }
+
+    static FILE_NEXT: AtomicU64 = AtomicU64::new(1);
+
+    fn file_table() -> &'static Mutex<HashMap<u64, Arc<Mutex<FileHandle>>>> {
+        static TABLE: std::sync::OnceLock<Mutex<HashMap<u64, Arc<Mutex<FileHandle>>>>> =
+            std::sync::OnceLock::new();
+        TABLE.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    /// 打开文件：注册自由函数，并把方法表注册成原生类 `文件`（供 `$new 文件$` 与沙箱守卫使用）。
+    pub(super) fn register() {
+        reg("打开文件", 2, false, open_func);
+        crate::imports::register_injected_class("文件", (*methods()).clone());
+    }
+
+    /// 模式别名归一到 r / w / a / rw / x。
+    fn normalize_mode(raw: &str) -> Option<&'static str> {
+        match raw.trim() {
+            "" | "读" | "只读" | "r" => Some("r"),
+            "写" | "覆盖" | "w" => Some("w"),
+            "追加" | "a" => Some("a"),
+            "读写" | "r+" | "rw" => Some("rw"),
+            "新建" | "x" => Some("x"),
+            _ => None,
+        }
+    }
+
+    fn mode_label(code: &str) -> &'static str {
+        match code {
+            "r" => "读",
+            "w" => "写",
+            "a" => "追加",
+            "rw" => "读写",
+            "x" => "新建",
+            _ => "",
+        }
+    }
+
+    fn open_handle(raw_path: &str, raw_mode: &str) -> Result<FileHandle> {
+        let mode = normalize_mode(raw_mode)
+            .ok_or_else(|| err("文件：模式只能是 读/写/追加/读写/新建"))?;
+        let path = path_of(raw_path);
+        let mut opts = fs::OpenOptions::new();
+        let (readable, writable) = match mode {
+            "r" => {
+                opts.read(true);
+                (true, false)
+            }
+            "w" => {
+                opts.write(true).create(true).truncate(true);
+                (false, true)
+            }
+            "a" => {
+                opts.append(true).create(true);
+                (false, true)
+            }
+            "rw" => {
+                opts.read(true).write(true);
+                (true, true)
+            }
+            "x" => {
+                opts.write(true).create_new(true);
+                (false, true)
+            }
+            _ => unreachable!(),
+        };
+        let file = opts
+            .open(&path)
+            .map_err(|e| err(format!("打开文件失败：{}", e)))?;
+        Ok(FileHandle {
+            file: Some(file),
+            path,
+            mode: mode_label(mode).to_string(),
+            readable,
+            writable,
+        })
+    }
+
+    fn install(id: u64, handle: FileHandle) -> Result<()> {
+        file_table()
+            .lock()
+            .map_err(|_| err("文件：句柄表已损坏"))?
+            .insert(id, Arc::new(Mutex::new(handle)));
+        Ok(())
+    }
+
+    fn make_object(handle: FileHandle) -> Result<Value> {
+        let id = FILE_NEXT.fetch_add(1, Ordering::Relaxed);
+        let local = Val::arc();
+        local.set_class_name(Some("文件".to_string()));
+        local.set("编号", Value::Str(id.to_string()));
+        local.set("路径", Value::Str(handle.path.to_string_lossy().into_owned()));
+        local.set("模式", Value::Str(handle.mode.clone()));
+        install(id, handle)?;
+        Ok(Value::Class(Arc::new(DicClass {
+            local_value: local,
+            dic_funcs: Arc::new(HashMap::new()),
+            fn_map: methods(),
+        })))
+    }
+
+    fn open_func(d: &mut DicInputs) -> Result<Value> {
+        let path = input_path(d, &d.inputs.string(1));
+        if path.trim().is_empty() {
+            return Err(err("打开文件：路径不能为空"));
+        }
+        make_object(open_handle(&path, &d.inputs.string(2))?)
+    }
+
+    fn self_instance(d: &DicInputs) -> Result<Arc<DicClass>> {
+        d.v.scope
+            .self_class()
+            .ok_or_else(|| err("文件：缺少实例上下文"))
+    }
+
+    fn instance_id(inst: &Arc<DicClass>) -> Option<u64> {
+        match inst.local_value.get("编号") {
+            Some(Value::Str(s)) => s.trim().parse::<u64>().ok(),
+            Some(Value::Int(i)) if i >= 0 => Some(i as u64),
+            _ => None,
+        }
+    }
+
+    fn current_handle(d: &DicInputs) -> Result<Arc<Mutex<FileHandle>>> {
+        let inst = self_instance(d)?;
+        let id = instance_id(&inst).ok_or_else(|| err("文件：对象没有文件句柄"))?;
+        file_table()
+            .lock()
+            .map_err(|_| err("文件：句柄表已损坏"))?
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| err("文件：句柄已关闭"))
+    }
+
+    fn with_state<R>(d: &DicInputs, f: impl FnOnce(&mut FileHandle) -> Result<R>) -> Result<R> {
+        let handle = current_handle(d)?;
+        let mut state = handle.lock().map_err(|_| err("文件：句柄状态损坏"))?;
+        f(&mut state)
+    }
+
+    fn data_arg(d: &DicInputs, i: usize) -> Vec<u8> {
+        match d.inputs.get(i) {
+            Some(Value::Bytes(b)) => b.to_vec(),
+            Some(v) => crate::util::any_to_string(v).into_bytes(),
+            None => Vec::new(),
+        }
+    }
+
+    /// 合法 UTF-8 返回文本，二进制返回原始字节（与 `$读文件$` 一致）。
+    fn bytes_value(b: Vec<u8>) -> Value {
+        match String::from_utf8(b) {
+            Ok(s) => Value::Str(s),
+            Err(e) => Value::Bytes(Arc::new(e.into_bytes())),
+        }
+    }
+
+    fn read_remaining(f: &mut fs::File) -> Result<Value> {
+        let limit = crate::limits::max_allocation_bytes();
+        let mut buf = Vec::new();
+        if limit == usize::MAX {
+            f.read_to_end(&mut buf)
+                .map_err(|e| err(format!("读取失败：{}", e)))?;
+        } else {
+            f.take(limit as u64 + 1)
+                .read_to_end(&mut buf)
+                .map_err(|e| err(format!("读取失败：{}", e)))?;
+            if buf.len() > limit {
+                return Err(err(format!(
+                    "单次分配超限：读取文件需要超过 {} 字节，上限 {} 字节（settings.rs 的 MAX_ALLOCATION_BYTES）",
+                    limit, limit
+                )));
+            }
+        }
+        crate::quota::add_alloc(buf.len()).map_err(|m| err(m))?;
+        Ok(bytes_value(buf))
+    }
+
+    /// 读一行；到文件尾返回 None，行尾 `\r?\n` 不返回。
+    fn read_one_line(f: &mut fs::File) -> std::io::Result<Option<String>> {
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            let n = f.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            if let Some(pos) = chunk[..n].iter().position(|&b| b == b'\n') {
+                buf.extend_from_slice(&chunk[..=pos]);
+                let extra = n - pos - 1;
+                if extra > 0 {
+                    f.seek(SeekFrom::Current(-(extra as i64)))?;
+                }
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        if buf.is_empty() {
+            return Ok(None);
+        }
+        if buf.last() == Some(&b'\n') {
+            buf.pop();
+            if buf.last() == Some(&b'\r') {
+                buf.pop();
+            }
+        }
+        Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+    }
+
+    fn methods() -> Arc<HashMap<String, NasFunc>> {
+        static METHODS: std::sync::OnceLock<Arc<HashMap<String, NasFunc>>> =
+            std::sync::OnceLock::new();
+        METHODS.get_or_init(|| Arc::new(build_methods())).clone()
+    }
+
+    fn build_methods() -> HashMap<String, NasFunc> {
+        let mut m: HashMap<String, NasFunc> = HashMap::new();
+
+        m.insert(
+            "new".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                let inst = self_instance(d)?;
+                let path = input_path(d, &d.inputs.string(1));
+                if path.trim().is_empty() {
+                    return Err(err("文件：路径不能为空"));
+                }
+                let handle = open_handle(&path, &d.inputs.string(2))?;
+                let id = FILE_NEXT.fetch_add(1, Ordering::Relaxed);
+                let path_s = handle.path.to_string_lossy().into_owned();
+                let mode = handle.mode.clone();
+                install(id, handle)?;
+                inst.local_value.set("编号", Value::Str(id.to_string()));
+                inst.local_value.set("路径", Value::Str(path_s));
+                inst.local_value.set("模式", Value::Str(mode));
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "读".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                let count = d.inputs.get(1).map(|_| d.inputs.int(1));
+                with_state(d, |st| {
+                    if !st.readable {
+                        return Err(err("文件：当前模式不可读取"));
+                    }
+                    let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
+                    match count {
+                        Some(n) => {
+                            if n < 0 {
+                                return Err(err("文件：读取字节数不能为负"));
+                            }
+                            let n = n as usize;
+                            crate::limits::check(n, "读取文件").map_err(|m| err(m))?;
+                            let mut buf = Vec::new();
+                            f.take(n as u64)
+                                .read_to_end(&mut buf)
+                                .map_err(|e| err(format!("读取失败：{}", e)))?;
+                            Ok(bytes_value(buf))
+                        }
+                        None => read_remaining(f),
+                    }
+                })
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "读行".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                with_state(d, |st| {
+                    if !st.readable {
+                        return Err(err("文件：当前模式不可读取"));
+                    }
+                    let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
+                    match read_one_line(f).map_err(|e| err(format!("读取失败：{}", e)))? {
+                        Some(line) => Ok(Value::Str(line)),
+                        None => Ok(Value::Str(String::new())),
+                    }
+                })
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "读行集".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                let count = d.inputs.get(1).map(|_| d.inputs.int(1));
+                with_state(d, |st| {
+                    if !st.readable {
+                        return Err(err("文件：当前模式不可读取"));
+                    }
+                    let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
+                    let max = count.map(|n| n.max(0) as usize);
+                    let mut lines: Vec<String> = Vec::new();
+                    loop {
+                        if let Some(max) = max {
+                            if lines.len() >= max {
+                                break;
+                            }
+                        }
+                        match read_one_line(f).map_err(|e| err(format!("读取失败：{}", e)))? {
+                            Some(line) => lines.push(line),
+                            None => break,
+                        }
+                    }
+                    let total: usize = lines.iter().map(|l| l.len().saturating_add(1)).sum();
+                    crate::limits::check(total, "读取文件").map_err(|m| err(m))?;
+                    Ok(Value::Str(
+                        serde_json::to_string(&lines).unwrap_or_else(|_| "[]".to_string()),
+                    ))
+                })
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "写".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                let data = data_arg(d, 1);
+                with_state(d, |st| {
+                    if !st.writable {
+                        return Err(err("文件：当前模式不可写入"));
+                    }
+                    let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
+                    f.write_all(&data)
+                        .map_err(|e| err(format!("写入失败：{}", e)))?;
+                    Ok(Value::Int(data.len() as i64))
+                })
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "写行".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                let mut data = data_arg(d, 1);
+                data.push(b'\n');
+                with_state(d, |st| {
+                    if !st.writable {
+                        return Err(err("文件：当前模式不可写入"));
+                    }
+                    let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
+                    f.write_all(&data)
+                        .map_err(|e| err(format!("写入失败：{}", e)))?;
+                    Ok(Value::Int(data.len() as i64))
+                })
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "追加".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                let data = data_arg(d, 1);
+                with_state(d, |st| {
+                    if !st.writable {
+                        return Err(err("文件：当前模式不可写入"));
+                    }
+                    let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
+                    f.seek(SeekFrom::End(0))
+                        .map_err(|e| err(format!("追加失败：{}", e)))?;
+                    f.write_all(&data)
+                        .map_err(|e| err(format!("追加失败：{}", e)))?;
+                    Ok(Value::Int(data.len() as i64))
+                })
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "定位".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                let pos = d.inputs.int(1);
+                if pos < 0 {
+                    return Err(err("文件：定位位置不能为负"));
+                }
+                with_state(d, |st| {
+                    let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
+                    f.seek(SeekFrom::Start(pos as u64))
+                        .map_err(|e| err(format!("定位失败：{}", e)))?;
+                    Ok(Value::Int(pos))
+                })
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "位置".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                with_state(d, |st| {
+                    let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
+                    let pos = f
+                        .stream_position()
+                        .map_err(|e| err(format!("读取位置失败：{}", e)))?;
+                    Ok(Value::Int(pos as i64))
+                })
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "大小".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                with_state(d, |st| {
+                    let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
+                    let len = f
+                        .metadata()
+                        .map_err(|e| err(format!("读取大小失败：{}", e)))?
+                        .len();
+                    Ok(Value::Int(len as i64))
+                })
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "截断".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                let explicit = d.inputs.get(1).is_some();
+                let len = d.inputs.int(1);
+                if explicit && len < 0 {
+                    return Err(err("文件：截断长度不能为负"));
+                }
+                with_state(d, |st| {
+                    if !st.writable {
+                        return Err(err("文件：当前模式不可写入"));
+                    }
+                    let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
+                    let target = if explicit {
+                        len as u64
+                    } else {
+                        f.stream_position()
+                            .map_err(|e| err(format!("读取位置失败：{}", e)))?
+                    };
+                    f.set_len(target)
+                        .map_err(|e| err(format!("截断失败：{}", e)))?;
+                    Ok(Value::Int(target as i64))
+                })
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "刷新".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                with_state(d, |st| {
+                    let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
+                    f.flush()
+                        .map_err(|e| err(format!("刷新失败：{}", e)))?;
+                    Ok(Value::Str(String::new()))
+                })
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "关闭".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                let inst = self_instance(d)?;
+                if let Some(id) = instance_id(&inst) {
+                    if let Ok(mut table) = file_table().lock() {
+                        if let Some(handle) = table.remove(&id) {
+                            if let Ok(mut st) = handle.lock() {
+                                st.file.take();
+                            }
+                        }
+                    }
+                }
+                Ok(Value::Bool(true))
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "已关闭".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                let inst = self_instance(d)?;
+                let closed = match instance_id(&inst) {
+                    Some(id) => match file_table().lock() {
+                        Ok(table) => match table.get(&id) {
+                            Some(handle) => handle
+                                .lock()
+                                .map(|st| st.file.is_none())
+                                .unwrap_or(true),
+                            None => true,
+                        },
+                        Err(_) => true,
+                    },
+                    None => true,
+                };
+                Ok(Value::Bool(closed))
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "路径".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                let inst = self_instance(d)?;
+                let path = match inst.local_value.get("路径") {
+                    Some(Value::Str(s)) => s,
+                    _ => String::new(),
+                };
+                Ok(Value::Str(path))
+            }) as NasFunc,
+        );
+
+        m.insert(
+            "模式".to_string(),
+            Arc::new(|d: &mut DicInputs| -> Result<Value> {
+                let inst = self_instance(d)?;
+                let mode = match inst.local_value.get("模式") {
+                    Some(Value::Str(s)) => s,
+                    _ => String::new(),
+                };
+                Ok(Value::Str(mode))
+            }) as NasFunc,
+        );
+
+        m
     }
 }
 

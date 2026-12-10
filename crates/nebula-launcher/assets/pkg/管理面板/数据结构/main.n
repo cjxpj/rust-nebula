@@ -204,9 +204,6 @@ changed:?
 [JSON]函数清单体
 cmds:?
 
-[JSON]库表结果
-tables:?
-
 [JSON]QQ实例体
 section:?
 config:?

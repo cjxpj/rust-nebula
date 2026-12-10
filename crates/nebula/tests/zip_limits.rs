@@ -34,7 +34,7 @@ fn zip_dsl_extracts_entry_and_archive() {
 
     // 单条目解压：目标目录下只出现被点名的条目。
     let got = run(&format!(
-        "[f]main\nz:new $ZIP工具 {} r$\n$z.解压 a.txt {}$",
+        "[f]main\nz:$打开压缩文件 {} r$\n$z.解压 a.txt {}$",
         zip.display(),
         out_entry.display()
     ));

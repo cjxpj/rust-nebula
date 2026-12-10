@@ -21,9 +21,6 @@
 | `$连接.关闭$` | 无 | 否 | 无 | [查看](#连接对象方法) |
 | `$读sqlite$` | 文件路径,键（可选）,默认值（可选） | 否 | 文本,JSON | [查看](#快捷读写) |
 | `$写sqlite$` | 文件路径,键,值 | 是 | 无 | [查看](#快捷读写) |
-| `$数据库表$` | 文件路径 | 是 | JSON | [查看](#数据库浏览) |
-| `$数据库查询$` | 文件路径,SQL | 否 | JSON | [查看](#数据库浏览) |
-| `$数据库改格$` | 文件路径,表名,列名,新值,行号 | 是 | JSON | [查看](#数据库浏览) |
 
 ```n
 连接:$打开sqlite database/data.db$              // 文件记得用 .db 后缀
@@ -147,16 +144,6 @@ $读sqlite database/data.db 键 默认值$
 $读sqlite database/data.db$            // 全部键
 $写sqlite database/data.db 键 值$
 ```
-
-## 数据库浏览
-
-```n
-表:$数据库表 database/data.db$
-果:$数据库查询 database/data.db "SELECT * FROM fs_files LIMIT 20"$
-$数据库改格 database/data.db fs_files value 新值 3$
-```
-
-查询返回 `{columns, rows, editable, table}`，写入返回 `{rows_affected, last_insert_id}`，SQL 出错返回 `{error}`；路径相对数据目录，绝对路径原样使用。
 
 ## 默认设置
 

@@ -3375,12 +3375,12 @@ fn cond_eval(ctx: &ExecCtx, cond: &str) -> bool {
     }
 }
 
-/// 解析指针写入目标：*p / p → (目标变量表, 目标键)。
-fn deref_slot(ctx: &ExecCtx, key: &str) -> Option<(std::sync::Arc<crate::value::Val>, String)> {
+/// 解析指针写入目标：*p / p → 变量指针（持有真实槽位地址）。
+fn ptr_target(ctx: &ExecCtx, key: &str) -> Option<std::sync::Arc<crate::value::PtrRef>> {
     let rest = key.strip_prefix('*')?;
     match ctx.val.get(rest)? {
         Value::Ptr(p) => match &*p {
-            crate::value::PtrRef::Var { val, name } => val.upgrade().map(|v| (v, name.clone())),
+            crate::value::PtrRef::Var { .. } => Some(p),
             crate::value::PtrRef::Func { .. } => None,
         },
         _ => None,
@@ -3412,24 +3412,19 @@ fn current_module(ctx: &ExecCtx) -> Option<Arc<Val>> {
     crate::runner::lib_module_get(&name)
 }
 
-/// 取变量地址：&a → 变量指针。
+/// 取变量地址：&a → 变量指针（记录所属帧与静态槽 ID）。
 fn var_pointer(ctx: &ExecCtx, name: &str) -> Value {
-    let slot = current_module(ctx)
-        .filter(|m| m.has(name))
-        .unwrap_or_else(|| {
-            if let Some(scope) = ctx.val.scope.scope_owning(name) {
-                return scope;
-            }
-            if ctx.val.scope.has_own(name) {
-                ctx.val.scope.clone()
-            } else if ctx.val.root().has_own(name) {
-                ctx.val.root().clone()
-            } else {
-                ctx.val.scope.clone()
-            }
-        });
+    let slot = ctx
+        .val
+        .scope
+        .owner_of(name)
+        .or_else(|| current_module(ctx).filter(|m| m.has_own(name)))
+        // 目标尚未定义时，落到隐式赋值的落点（库内为库模块，普通词库为当前帧）。
+        .or_else(|| current_module(ctx))
+        .unwrap_or_else(|| ctx.val.scope.clone());
     Value::Ptr(std::sync::Arc::new(crate::value::PtrRef::Var {
         val: std::sync::Arc::downgrade(&slot),
+        id: crate::value::lookup_id(name),
         name: name.to_string(),
     }))
 }
@@ -3448,13 +3443,11 @@ fn warn_deref_failed(ctx: &ExecCtx, key: &str) {
     ));
 }
 
-/// 执行 *p:值 指针写入：成功则改写目标，失败则告警且不写入 （避免把 *p 当普通变量名创建出字面键）。
+/// 执行 *p:值 指针写入：成功则改写目标槽位，失败则告警且不写入 （避免把 *p 当普通变量名创建出字面键）。
 fn put_ptr_var(ctx: &ExecCtx, key: &str, val: Value) {
-    match deref_slot(ctx, key) {
-        Some((slot, name)) => {
-            slot.set(&name, val);
-        }
-        None => warn_deref_failed(ctx, key),
+    match ptr_target(ctx, key) {
+        Some(p) if p.write_target(val) => {}
+        _ => warn_deref_failed(ctx, key),
     }
 }
 

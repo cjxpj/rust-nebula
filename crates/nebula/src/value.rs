@@ -257,6 +257,8 @@ impl ErrorValue {
 pub enum PtrRef {
     Var {
         val: Weak<Val>,
+        /// 静态槽 ID；动态键名（含 `%` 插值）为 None，按 `name` 定位。
+        id: Option<u32>,
         name: String,
     },
     Func {
@@ -276,6 +278,37 @@ impl std::fmt::Debug for PtrRef {
 }
 
 impl PtrRef {
+    /// 读取指针目标的当前值：直接读目标帧自己的槽位，不再按名字重新解析作用域。
+    pub fn read_target(&self) -> Option<Value> {
+        match self {
+            PtrRef::Var { val, id, name } => {
+                let frame = val.upgrade()?;
+                match id {
+                    Some(id) => frame.get_own_id(*id),
+                    None => frame.get_own(name),
+                }
+            }
+            PtrRef::Func { .. } => None,
+        }
+    }
+
+    /// 写入指针目标：直接改目标帧自己的槽位；目标帧已释放时返回 false。
+    pub fn write_target(&self, value: Value) -> bool {
+        match self {
+            PtrRef::Var { val, id, name } => {
+                let Some(frame) = val.upgrade() else {
+                    return false;
+                };
+                match id {
+                    Some(id) => frame.set_base_id(*id, value),
+                    None => frame.set_base_local(name, value),
+                }
+                true
+            }
+            PtrRef::Func { .. } => false,
+        }
+    }
+
     /// 按词库文件共享的函数指针编译缓存。
     pub fn shared_cache(file: &str) -> Arc<Mutex<Option<(String, Arc<crate::model::BuildValue>)>>> {
         static MAP: OnceLock<
@@ -347,10 +380,7 @@ impl Default for Value {
 /// 解引用一个值：变量指针返回其目标的当前值；其它值返回 None。
 pub fn value_deref(v: &Value) -> Option<Value> {
     match v {
-        Value::Ptr(p) => match &**p {
-            PtrRef::Var { val, name } => val.upgrade().and_then(|v| v.get_raw_inner(name)),
-            PtrRef::Func { .. } => None,
-        },
+        Value::Ptr(p) => p.read_target(),
         _ => None,
     }
 }
@@ -913,12 +943,10 @@ impl Val {
         self.set_raw_inner(key, val);
     }
 
-    /// Get：读本表。*p / p 按变量指针解引用。
+    /// Get：读本表。*p / p 按变量指针解引用（只认指针，不回退成 `*p` 字面键）。
     pub fn get(&self, key: &str) -> Option<Value> {
         if let Some(rest) = key.strip_prefix('*') {
-            if let Some(v) = self.get(rest).and_then(|v| value_deref(&v)) {
-                return Some(v);
-            }
+            return self.get(rest).and_then(|v| value_deref(&v));
         }
         self.get_raw_inner(key)
     }
@@ -1117,6 +1145,35 @@ impl Val {
             }
         }
         self.obj.lock().unwrap().contains_key(key)
+    }
+
+    /// 只读本帧自身的静态槽（不查块级作用域 / 外层帧），一次性变量按读取消费。
+    pub fn get_own_id(&self, id: u32) -> Option<Value> {
+        let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
+        if f.has_once && f.once.remove(&id) {
+            let v = f.vals.remove(&id);
+            if f.once.is_empty() {
+                f.has_once = false;
+            }
+            return v;
+        }
+        f.vals.get(&id).cloned()
+    }
+
+    /// 只读本帧自身的变量（静态槽或动态键名）。
+    pub fn get_own(&self, key: &str) -> Option<Value> {
+        if let Some(id) = lookup_id(key) {
+            return self.get_own_id(id);
+        }
+        {
+            let mut once = self.once.lock().unwrap();
+            if once.contains(key) {
+                once.remove(key);
+                drop(once);
+                return self.obj.lock().unwrap().remove(key);
+            }
+        }
+        self.obj.lock().unwrap().get(key).cloned()
     }
 
     /// SetOnce：写入一次性变量，读取一次后销毁。
@@ -1449,6 +1506,34 @@ impl Val {
         scopes.iter().rev().find(|s| s.has_own(key)).cloned()
     }
 
+    /// 变量绑定的真实所属帧：块级作用域 → 本帧 → 赋值 / 词法外层链。
+    ///
+    /// 取地址时用它确定槽位，避免指针写入再按名字重新解析到别的帧。
+    pub fn owner_of(self: &Arc<Self>, key: &str) -> Option<Arc<Val>> {
+        if let Some(scope) = self.scope_owning(key) {
+            return Some(scope);
+        }
+        if self.has_own(key) {
+            return Some(self.clone());
+        }
+        let mut cur = self.next_assign_frame();
+        let mut depth = 0usize;
+        while let Some(frame) = cur {
+            depth += 1;
+            if depth > 128 {
+                return None;
+            }
+            if let Some(scope) = frame.scope_owning(key) {
+                return Some(scope);
+            }
+            if frame.has_own(key) {
+                return Some(frame);
+            }
+            cur = frame.next_assign_frame();
+        }
+        None
+    }
+
     /// 压入一个块级作用域并返回当前深度。
     pub fn push_scope(&self) -> usize {
         let frame = Val::arc();
@@ -1684,9 +1769,7 @@ impl DicVal {
     /// Get：沿作用域链读取；仍未命中回退进程级系统变量。
     pub fn get(&self, key: &str) -> Option<Value> {
         if let Some(rest) = key.strip_prefix('*') {
-            if let Some(v) = self.get(rest).and_then(|v| value_deref(&v)) {
-                return Some(v);
-            }
+            return self.get(rest).and_then(|v| value_deref(&v));
         }
         self.scope
             .get_raw_inner(key)

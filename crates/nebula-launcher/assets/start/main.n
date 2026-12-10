@@ -4,6 +4,13 @@ $引入 管理面板$
 $系统变量 读写储存目录 database$
 $系统变量 私有目录 private$
 $系统变量 日志目录 database/log$
+// 全局数据库：启动库连接一次，把连接句柄放进系统变量，lib/全局数据库.n 的 db_* 直接复用。
+全局数据库:$打开sqlite %工作目录%/%读写储存目录%/data.db$
+$系统变量 全局数据库 %全局数据库%$
+建:CREATE TABLE IF NOT EXISTS fs_files (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)
+吞:$全局数据库.执行 %建%$
+建经济:CREATE TABLE IF NOT EXISTS money (`type` TEXT NOT NULL, `account` TEXT NOT NULL, `balance` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`type`,`account`))
+吞:$全局数据库.执行 %建经济%$"
 // 启用词库编译内存缓存：路由 / 网页词库按请求重复加载时直接复用编译产物。
 $系统变量 DIC_CACHE_MEM 开启$
 // 先启动服务器：随后在 [f]main 广播服务器启动时把服务器对象作为参数传给各库。

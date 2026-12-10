@@ -209,6 +209,20 @@ fn prepare_app_dir(tag: &str) -> (PathBuf, String) {
     (root, dic.to_string_lossy().to_string())
 }
 
+/// 面板初始化会调用 `db_*`；先按启动词库的方式打开全局数据库并放进系统变量。
+fn connect_db(root: &std::path::Path) {
+    let db = root
+        .join("database")
+        .join("data.db")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let src = format!(
+        "\n[f]main\n连接:$打开sqlite {db}$\n$系统变量 全局数据库 %连接%$\n建:CREATE TABLE IF NOT EXISTS fs_files (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)\n吞:$连接.执行 %建%$\n"
+    );
+    let d = nebula::NebulaDic::from_text("connect.n", &src);
+    nebula::dic_run(&d, "main");
+}
+
 /// 预热库初始化（真实宿主由启动词库的 `$引入 管理面板$` 完成；这里等价地跑一次导入）。
 fn warm_up_libs() {
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
@@ -219,7 +233,7 @@ fn warm_up_libs() {
     let d = nebula::NebulaDic::from_file(&panel.to_string_lossy()).expect("加载 管理面板 失败");
     nebula::runner::dic_run(&d, "main");
     // 管理面板 [f]初始化 会为首次启动生成随机登录密码；本用例稍后要验证「首次保存口令」，先清掉。
-    nebula::globaldb::delete("panel/password").expect("清理面板口令失败");
+    nebula::runner::call_func(&d, "db_删除文件", &["panel/password".to_string()]);
 }
 
 #[test]
@@ -227,6 +241,7 @@ fn dic_ws_panel_basic_protocol() {
     let _guard = SERIAL.lock().unwrap();
     nebula::init();
     let (root, dic_path) = prepare_app_dir("basic");
+    connect_db(&root);
     warm_up_libs();
 
     let port = free_port();
@@ -885,62 +900,6 @@ fn dic_ws_panel_basic_protocol() {
         json!("机密")
     );
 
-    // 数据库浏览
-    let db = root.join("private/demo.db");
-    nebula::sqlite_query(&db.to_string_lossy(), "CREATE TABLE t(x TEXT)", 0, 0)
-        .expect("建表失败");
-    let tables = c.call("file_db_tables", json!({ "path": "private/demo.db" }));
-    assert!(
-        tables["tables"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t["name"] == json!("t") && t["type"] == json!("table")),
-        "表列表不对：{tables}"
-    );
-    let ins = c.call(
-        "file_db_query",
-        json!({ "path": "private/demo.db", "sql": "INSERT INTO t VALUES('a')" }),
-    );
-    assert_eq!(ins["rows_affected"], json!(1), "INSERT 结果不对：{ins}");
-    let q = c.call(
-        "file_db_query",
-        json!({ "path": "private/demo.db", "sql": "SELECT rowid, x FROM t" }),
-    );
-    let cols: Vec<String> = q["columns"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| c.as_str().unwrap_or("").to_string())
-        .collect();
-    assert!(cols.contains(&"rowid".to_string()) && cols.contains(&"x".to_string()), "列不对：{cols:?}");
-    let xi = cols.iter().position(|c| c == "x").unwrap();
-    assert_eq!(q["rows"][0][xi], json!("a"));
-    assert_eq!(q["editable"], json!(true));
-    assert_eq!(
-        c.call(
-            "file_db_update_cell",
-            json!({ "path": "private/demo.db", "table": "t", "column": "x", "value": "b", "rowid": 1 })
-        )["rows_affected"],
-        json!(1)
-    );
-    let q = c.call(
-        "file_db_query",
-        json!({ "path": "private/demo.db", "sql": "SELECT x FROM t" }),
-    );
-    let xi = q["columns"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|c| c == &json!("x"))
-        .expect("缺 x 列");
-    assert_eq!(q["rows"][0][xi], json!("b"), "改格没生效：{q}");
-    let bad = c.call(
-        "file_db_query",
-        json!({ "path": "private/demo.db", "sql": "SELECT * FROM nope" }),
-    );
-    assert!(bad["error"].is_string(), "SQL 出错应回 error 字段：{bad}");
-
     // QQ 实例：空表 → 连续新增 → 保存 → 读回 → 删除
     let qq = c.call("get_qq_list", json!({}));
     assert_eq!(qq["instances"], json!([]), "初始不该有 QQ 实例：{qq}");
@@ -1147,6 +1106,7 @@ fn panel_file_watch_pushes_file_changed() {
     let _guard = SERIAL.lock().unwrap();
     nebula::init();
     let (root, dic_path) = prepare_app_dir("watch");
+    connect_db(&root);
     warm_up_libs();
 
     let port = free_port();

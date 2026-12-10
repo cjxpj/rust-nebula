@@ -24,7 +24,7 @@ pub fn render_template(data: &[u8]) {
 
 /// 把字节流写成临时 zip，再交给生产解压入口。
 ///
-/// 路径穿越、符号链接、条目大小上限等都由 `archive::unzip` 自身拦截；
+/// 路径穿越、符号链接、条目大小上限等都由 `funcs::archive::unzip` 自身拦截；
 /// 临时目录按进程 + 序号隔离，结束后尽力清理。
 #[cfg(not(target_arch = "wasm32"))]
 pub fn unzip_bytes(data: &[u8]) {
@@ -37,7 +37,7 @@ pub fn unzip_bytes(data: &[u8]) {
     if std::fs::write(&zip_path, data).is_err() {
         return;
     }
-    let _ = crate::archive::unzip(&zip_path.to_string_lossy(), &out_dir.to_string_lossy());
+    let _ = crate::funcs::archive::unzip(&zip_path.to_string_lossy(), &out_dir.to_string_lossy());
     let _ = std::fs::remove_dir_all(&out_dir);
     let _ = std::fs::remove_dir_all(&base);
     let _ = std::fs::remove_file(&zip_path);

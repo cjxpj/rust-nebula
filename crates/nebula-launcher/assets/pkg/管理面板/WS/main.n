@@ -349,12 +349,6 @@ sk0:$JSON解析 %请求数据% 参数0$
         $移文件锁 %请求数据%$
     如果是:file_unlock
         $解锁文件 %请求数据%$
-    如果是:file_db_tables
-        $库表 %请求数据%$
-    如果是:file_db_query
-        $库查询 %请求数据%$
-    如果是:file_db_update_cell
-        $库改格 %请求数据%$
     如果是:get_qq_list
         $取QQ列表$
     如果是:save_qq

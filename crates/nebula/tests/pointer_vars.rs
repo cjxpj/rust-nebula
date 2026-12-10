@@ -44,6 +44,17 @@ fn pointer_caches_until_file_changes() {
 }
 
 #[test]
+fn pointer_writes_exact_slot_not_shadowed_name() {
+    nebula::init();
+    // 块内 let 同名变量只是新槽位，指针必须改写取地址时的真实槽位。
+    let src = "指针槽位\nx:1\np:%&x%\n如果:1\n    let x:2\n    *p:9\n    块内=%x%\n如果尾\n外层=%x%\n";
+    let dic = NebulaDic::from_text("ptr_slot.n", src);
+    let out = dic_run(&dic, "指针槽位");
+    assert!(out.contains("块内=2"), "块内同名变量被指针误改：{out}");
+    assert!(out.contains("外层=9"), "指针未写入取地址时的槽位：{out}");
+}
+
+#[test]
 fn pointer_in_condition_and_loops() {
     nebula::init();
     let src = "指针流程\na:10\np:%&a%\n如果:%*p%>=10\n    *p:0\n否则\n    *p:20\n结束\n条件读1=%a%\n计数:0\ncp:%&计数%\n循环:i=3\n    *cp+:1\n结束\n循环读=%计数%\nn:0\nnp:%&n%\n条件循环:%*np%<3\n    *np+:1\n结束\nwhile读=%n%\nx:1\ny:2\nq:%&x%\n如果:%x%==1\n    q:%&y%\n结束\n切换=%*q%\n";

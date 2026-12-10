@@ -46,7 +46,6 @@ pub mod mail;
 pub mod math;
 pub mod memory;
 pub mod misc;
-pub mod money;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mongo;
 #[cfg(not(target_arch = "wasm32"))]
@@ -181,7 +180,6 @@ pub fn register_all() {
     #[cfg(not(target_arch = "wasm32"))]
     classes::register();
     misc::register();
-    money::register();
     sync::register();
     #[cfg(not(target_arch = "wasm32"))]
     sys::register();

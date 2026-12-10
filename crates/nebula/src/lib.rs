@@ -56,8 +56,6 @@ pub mod defer;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod filelock;
 pub mod funcs;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod globaldb;
 pub mod imports;
 pub mod inputs;
 pub mod interp;
@@ -71,7 +69,6 @@ pub mod runner;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runtime_bus;
 pub mod shared_state;
-pub mod storage;
 pub mod task;
 pub mod template;
 pub mod util;
@@ -82,7 +79,6 @@ pub mod vm;
 // 宿主与网络：引擎外壳、HTTP/WS、配置、会话、数据源
 // ============================================================================
 
-pub mod archive;
 pub mod config;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod engine;
@@ -254,8 +250,6 @@ pub fn dependency_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use funcs::db::{sqlite_query, sqlite_tables, sqlite_update_cell, SqliteQuery, SqliteTable};
-#[cfg(not(target_arch = "wasm32"))]
 pub use funcs::server::register_object_method;
 #[cfg(not(target_arch = "wasm32"))]
 pub use engine::{log_tag, log_tag_err, Engine, EngineConfig};
@@ -289,12 +283,12 @@ pub mod runtime {
         output_segments, pool, regex_util, runner, shared_state, task, template, util, value, vm,
     };
     #[cfg(not(target_arch = "wasm32"))]
-    pub use crate::{broadcast, filelock, globaldb, runtime_bus};
+    pub use crate::{broadcast, filelock, runtime_bus};
 }
 
 /// 宿主与网络入口：引擎外壳、HTTP/WS、配置、会话、数据源。
 pub mod host {
-    pub use crate::{archive, config, logger};
+    pub use crate::{config, logger};
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::{
         engine, http_types, httpd, multipart, mysql_pool, process, session, shutdown, startup,

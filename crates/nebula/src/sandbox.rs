@@ -646,6 +646,7 @@ pub(crate) const PATH_FUNCS: &[(&str, &[usize])] = &[
     ("文件属性", &[1]),
     ("设置文件属性", &[1]),
     ("读字节", &[1]),
+    ("打开文件", &[1]),
     ("下载文件", &[2]),
     ("执行词库文件", &[1, 3]),
     // 创建mysql 的第 5 参是可选根证书路径；第 3 参主机由 NET_FUNCS 校验。
@@ -841,12 +842,12 @@ pub struct NativeMethodSpec {
 /// 新增注入类或方法时必须同步补表，否则 `guard_native` 会按「未知原生方法」拒绝；
 /// `tests/native_class_guard.rs` 的自检测试会遍历 injected_classes() 校验完整性。
 static NATIVE_METHODS: &[NativeMethodSpec] = &[
-    // ZIP工具：构造函数打开 ZIP 文件，后续方法通过文件句柄操作。
+    // ZIP工具：实例由 $打开压缩文件$ 构造，方法通过实例里的路径操作。
     NativeMethodSpec {
         class: "ZIP工具",
         method: "new",
-        params: &["文件路径", "模式"],
-        guard: NativeGuard::Path(&[0]),
+        params: &[],
+        guard: NativeGuard::None,
     },
     NativeMethodSpec {
         class: "ZIP工具",
@@ -905,6 +906,103 @@ static NATIVE_METHODS: &[NativeMethodSpec] = &[
     NativeMethodSpec {
         class: "ZIP工具",
         method: "关闭",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    // 文件：打开后通过句柄读写，只有构造函数带路径参数。
+    NativeMethodSpec {
+        class: "文件",
+        method: "new",
+        params: &["路径", "模式"],
+        guard: NativeGuard::Path(&[0]),
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "读",
+        params: &["字节数"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "读行",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "读行集",
+        params: &["行数"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "写",
+        params: &["数据"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "写行",
+        params: &["数据"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "追加",
+        params: &["数据"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "定位",
+        params: &["位置"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "位置",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "大小",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "截断",
+        params: &["长度"],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "刷新",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "关闭",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "已关闭",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "路径",
+        params: &[],
+        guard: NativeGuard::None,
+    },
+    NativeMethodSpec {
+        class: "文件",
+        method: "模式",
         params: &[],
         guard: NativeGuard::None,
     },

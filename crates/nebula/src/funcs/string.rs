@@ -622,14 +622,22 @@ mod tests {
     fn range_matches_native_golden() {
         let rng = |a: &str| run(&format!("\n[f]main\n$范围 {}$\n", a));
         assert_eq!(rng("1 5"), "[1,2,3,4,5]");
-        assert_eq!(rng("5 1"), "");
         assert_eq!(rng("3 3"), "[3]");
         assert_eq!(rng("0 0"), "[0]");
-        assert_eq!(rng("a 5"), "");
-        assert_eq!(rng("1 b"), "");
         assert_eq!(rng("-2 1"), "[-2,-1,0,1]");
-        assert_eq!(rng("1 1.0"), "");
-        assert_eq!(rng("1 99999999999999999999"), "");
-        assert_eq!(rng("99999999999999999999 1"), "");
+        assert!(rng("5 1").contains("范围最小值不能大于最大值"));
+        for bad in [
+            "a 5",
+            "1 b",
+            "1 1.0",
+            "1 99999999999999999999",
+            "99999999999999999999 1",
+        ] {
+            let out = rng(bad);
+            assert!(
+                out.contains("范围参数须为整数"),
+                "{bad} 应报错，实际 {out:?}"
+            );
+        }
     }
 }
