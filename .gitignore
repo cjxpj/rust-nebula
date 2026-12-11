@@ -17,6 +17,9 @@ target*
 /android/.gradle
 # Android Gradle 生成的 CMake 构建缓存（存本机绝对路径，换目录后会失效）
 /android/app/.cxx
+# Android 打包产物（build/android-common.ps1 交叉编译与 nebula-res-pack 生成，可随时重建）
+/android/app/src/main/cpp/prebuilt
+/android/app/src/main/assets/nebula-res.bin
 /.workbuddy
 /.screenshots
 /crates/nebula/tenants
