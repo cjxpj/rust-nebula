@@ -141,13 +141,6 @@ entries:?
 [JSON]库表结果
 tables:?
 
-// 数据库查询结果：查询返回 columns + rows，写入返回 rows_affected / last_insert_id。
-[JSON]库查询结果
-columns:?
-rows:?
-rows_affected:?
-last_insert_id:?
-
 
 [JSON]文本内容
 path:?
