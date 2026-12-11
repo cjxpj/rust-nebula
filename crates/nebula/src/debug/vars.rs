@@ -204,7 +204,7 @@ fn snapshot(
         return snap;
     }
     match value {
-        Value::List(items) => {
+        Value::List(items) | Value::Tuple(items) => {
             snap.shown = format!("列表（{} 项）", items.len());
             if items.is_empty() {
                 return snap;
@@ -314,6 +314,7 @@ fn type_name(value: &Value) -> &'static str {
         Value::Str(_) => "文本",
         Value::Bytes(_) => "二进制",
         Value::List(_) => "列表",
+        Value::Tuple(_) => "参数组",
         Value::Map(_) => "映射",
         Value::Class(_) => "类",
         Value::Func(_) => "函数",

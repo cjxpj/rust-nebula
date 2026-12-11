@@ -381,7 +381,7 @@ fn valid_header_value(s: &str) -> bool {
 fn json_headers(v: Option<&Value>) -> Option<HashMap<String, String>> {
     let j = match v? {
         Value::Str(s) => serde_json::from_str::<serde_json::Value>(s).ok()?,
-        v @ (Value::Map(_) | Value::List(_)) => crate::util::value_to_json(v),
+        v @ (Value::Map(_) | Value::List(_) | Value::Tuple(_)) => crate::util::value_to_json(v),
         v => serde_json::from_str::<serde_json::Value>(&crate::util::any_to_string(v)).ok()?,
     };
     match j {

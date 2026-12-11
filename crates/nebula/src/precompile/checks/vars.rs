@@ -4,10 +4,10 @@ use crate::model::BuildWarning;
 use crate::syntax::parse_trigger_prefix;
 use std::collections::{HashMap, HashSet};
 
-use crate::parser::shared::{code_lines, for_each_code_line, is_code_entry, is_library_path};
 use super::calls::assigns_value;
 use super::data::plain_read_target;
 use super::syntax::is_empty_output_line;
+use crate::parser::shared::{code_lines, for_each_code_line, is_code_entry, is_library_path};
 #[derive(Default)]
 pub(crate) struct VarScope {
     pub(crate) names: HashSet<String>,
@@ -37,6 +37,11 @@ impl VarScope {
         for (i, p) in spec.names.iter().enumerate() {
             self.names.insert(p.name.clone());
             self.names.insert(format!("参数{}", i + 1));
+        }
+        if let Some(rest) = &spec.rest {
+            self.names.insert(rest.name.clone());
+            // 变长参数后仍可按位置读 `%参数N%`，个数由调用方决定。
+            self.dyn_prefixes.push("参数".to_string());
         }
         if let Some(max) = spec.max {
             for i in 1..=max {
@@ -201,6 +206,7 @@ pub(crate) fn is_system_var(name: &str) -> bool {
             | "工作目录"
             | "程序目录"
             | "库目录"
+            | "函数指针"
             | "Class"
             | "事件"
             | "事件名"
@@ -459,6 +465,9 @@ pub(crate) fn check_unused_vars(
             for (i, p) in spec.names.iter().enumerate() {
                 skip.insert(p.name.clone());
                 skip.insert(format!("参数{}", i + 1));
+            }
+            if let Some(rest) = &spec.rest {
+                skip.insert(rest.name.clone());
             }
             if let Some(max) = spec.max {
                 for i in 1..=max {
@@ -907,11 +916,12 @@ pub(crate) fn entry_params(head: &str) -> Vec<String> {
     let Some(h) = crate::syntax::parse_entry_head(head.trim()) else {
         return Vec::new();
     };
-    crate::inputs::parse_param_spec(&h.param)
-        .names
-        .into_iter()
-        .map(|p| p.name)
-        .collect()
+    let spec = crate::inputs::parse_param_spec(&h.param);
+    let mut names: Vec<String> = spec.names.into_iter().map(|p| p.name).collect();
+    if let Some(rest) = spec.rest {
+        names.push(rest.name);
+    }
+    names
 }
 
 /// 一行是否给变量写值：赋值 / 复合赋值 / 字段写入 / 循环绑定 / try 捕获 / JSON 函数改写。

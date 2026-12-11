@@ -373,7 +373,7 @@ pub fn register() {
     reg("字符拼接", 2, false, |d| {
         let sep = d.inputs.string(1);
         let arr: Vec<String> = match d.inputs.get(2) {
-            Some(Value::List(items)) => {
+            Some(Value::List(items)) | Some(Value::Tuple(items)) => {
                 let mut out = Vec::with_capacity(items.len());
                 for v in items.iter() {
                     match v {

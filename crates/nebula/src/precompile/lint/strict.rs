@@ -337,7 +337,7 @@ fn collect_func_params<'a>(lines: &[Line<'a>]) -> HashMap<&'a str, usize> {
         }
         let params = tail
             .split_whitespace()
-            .filter(|p| !p.is_empty() && !p.contains('='))
+            .filter(|p| !p.is_empty() && !p.contains('=') && !p.starts_with(".."))
             .count();
         map.insert(name, params);
     }

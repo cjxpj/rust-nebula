@@ -18,6 +18,8 @@ pub enum Value {
     Str(String),
     Bytes(Arc<Vec<u8>>),
     List(Arc<Vec<Value>>),
+    /// 参数组（元组）：变长参数 `...名称` 收集出的只读序列，JSON 视图等同数组。
+    Tuple(Arc<Vec<Value>>),
     Map(Arc<IndexMap<String, Value>>),
     Class(Arc<ClassInstance>),
     Func(Arc<FuncBox>),
@@ -335,8 +337,21 @@ impl Value {
     pub fn list(items: Vec<Value>) -> Value {
         Value::List(Arc::new(items))
     }
+    pub fn tuple(items: Vec<Value>) -> Value {
+        Value::Tuple(Arc::new(items))
+    }
     pub fn map(items: IndexMap<String, Value>) -> Value {
         Value::Map(Arc::new(items))
+    }
+    /// 序列（列表 / 参数组）的元素切片视图。
+    pub fn as_seq(&self) -> Option<&[Value]> {
+        match self {
+            Value::List(items) | Value::Tuple(items) => Some(items.as_slice()),
+            _ => None,
+        }
+    }
+    pub fn is_tuple(&self) -> bool {
+        matches!(self, Value::Tuple(_))
     }
     /// 值 → JSON（供插件/控制面板序列化；不依赖 serde derive）。
     pub fn to_json(&self) -> serde_json::Value {
@@ -350,6 +365,9 @@ impl Value {
             Value::Bytes(b) => serde_json::Value::String(String::from_utf8_lossy(b).to_string()),
             Value::Time(t) => serde_json::Value::String(t.format("%Y-%m-%d %H:%M:%S").to_string()),
             Value::List(items) => {
+                serde_json::Value::Array(items.iter().map(|v| v.to_json()).collect())
+            }
+            Value::Tuple(items) => {
                 serde_json::Value::Array(items.iter().map(|v| v.to_json()).collect())
             }
             Value::Map(m) => {

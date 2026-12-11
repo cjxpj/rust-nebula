@@ -1453,7 +1453,7 @@ fn database_bind_set(d: &DicInputs, start: usize) -> std::result::Result<BindSet
     let first = d.inputs.get_cloned(start);
     if d.inputs.len() == start {
         match &first {
-            Value::List(items) => {
+            Value::List(items) | Value::Tuple(items) => {
                 let mut out = Vec::with_capacity(items.len());
                 for v in items.iter() {
                     out.push(bind_from_value(v)?);

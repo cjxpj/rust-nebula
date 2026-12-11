@@ -15,7 +15,7 @@
           <ElTag size="small" type="info" effect="plain">nebula.n-language</ElTag>
         </div>
         <p class="hero-desc">
-          Nebula 词库语言支持：语法高亮、预编译诊断、断点调试、格式化、补全、悬停、跳转、重命名与规则检查。
+          Nebula 语言支持：语法高亮、预编译诊断、断点调试、格式化、补全、悬停、跳转、重命名与规则检查。
         </p>
         <div class="hero-tags">
           <span v-for="f in FEATURES" :key="f">{{ f }}</span>

@@ -1535,7 +1535,7 @@ function activate(context) {
   if (vscode.workspace.textDocuments.some(isNebula)) {
     ensureServer().catch(() => {});
   }
-  log('Nebula 词库插件已激活');
+  log('Nebula 语言插件已激活');
 }
 
 async function deactivate() {

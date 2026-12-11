@@ -205,7 +205,7 @@ pub fn value_type(v: &Value) -> Type {
         Value::Decimal(_) => Type::Decimal,
         Value::Str(_) => Type::Text,
         Value::Bytes(_) => Type::Bytes,
-        Value::List(_) => Type::List(Box::new(Type::Any)),
+        Value::List(_) | Value::Tuple(_) => Type::List(Box::new(Type::Any)),
         Value::Map(_) => Type::Map(Box::new(Type::Text), Box::new(Type::Any)),
         Value::Time(_) => Type::Time,
         _ => Type::Any,
@@ -281,7 +281,7 @@ pub fn substitute(ty: &Type, bindings: &HashMap<String, Type>) -> Type {
 
 fn list_value(value: &Value) -> Option<Vec<Value>> {
     match value {
-        Value::List(l) => Some((**l).clone()),
+        Value::List(l) | Value::Tuple(l) => Some((**l).clone()),
         Value::Str(s) => json_list(s),
         _ => None,
     }
@@ -306,6 +306,7 @@ pub fn value_type_name(v: &Value) -> &'static str {
         Value::Str(_) => "文本",
         Value::Bytes(_) => "字节",
         Value::List(_) => "列表",
+        Value::Tuple(_) => "参数组",
         Value::Map(_) => "映射",
         Value::Class(_) => "类",
         Value::Func(_) => "函数",
@@ -358,6 +359,7 @@ pub fn value_kind(v: &Value) -> &'static str {
         Value::Str(_) => "文本",
         Value::Bytes(_) => "字节",
         Value::List(_) => "列表",
+        Value::Tuple(_) => "参数组",
         Value::Map(_) => "对象",
         Value::Class(_) => "面对象",
         Value::Func(_) => "函数",
@@ -447,7 +449,7 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
         }
         Type::List(inner) => {
             let list: Option<Vec<Value>> = match v {
-                Value::List(l) => Some((**l).clone()),
+                Value::List(l) | Value::Tuple(l) => Some((**l).clone()),
                 Value::Str(s) => json_list(s),
                 _ => None,
             };
@@ -516,6 +518,7 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             }
             Value::Map(_)
             | Value::List(_)
+            | Value::Tuple(_)
             | Value::Int(_)
             | Value::Float(_)
             | Value::Bool(_)
@@ -541,7 +544,7 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
         }
         Type::Tuple(ts) => {
             let list: Option<Vec<Value>> = match v {
-                Value::List(l) => Some((**l).clone()),
+                Value::List(l) | Value::Tuple(l) => Some((**l).clone()),
                 Value::Str(s) => json_list(s),
                 _ => None,
             };

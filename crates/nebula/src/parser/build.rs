@@ -11,6 +11,11 @@ use crate::value::Val;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use super::shared::{
+    auto_import_alias, collect_json_struct_types, is_library_path, is_websocket_session_path,
+    json_field_uses_old_syntax, json_optional_field_decl, json_struct_type_decl, parse_return_type,
+    same_library_root, text_box_open, MAX_INDENT_ISSUES,
+};
 use crate::precompile::checks::{
     check_bare_bracket_assign, check_block_before_return, check_bracket_spaces,
     check_compound_shortcut, check_cond_bracket_group, check_default_if_ternary,
@@ -25,11 +30,6 @@ use crate::precompile::checks::{
     check_unclosed_dollar, check_undefined_funcs, check_undefined_vars, check_unknown_struct_ref,
     check_unused_vars, collect_known_funcs, collect_local_arity, collect_var_scope,
     warn_text_box_json,
-};
-use super::shared::{
-    auto_import_alias, collect_json_struct_types, is_library_path, is_websocket_session_path,
-    json_field_uses_old_syntax, json_optional_field_decl, json_struct_type_decl, parse_return_type,
-    same_library_root, text_box_open, MAX_INDENT_ISSUES,
 };
 /// Nebula2归一化，并把块结构诊断并入编译告警。
 pub(crate) fn normalize_indent_body(
@@ -294,6 +294,8 @@ pub(crate) fn build_dic_opts(
     let source_lib: Option<Arc<str>> = crate::runner::lib_name_of_path(dic_path).map(Arc::from);
     let mut resources: HashMap<String, crate::value::Value> = HashMap::new();
     let once_resources: HashSet<String> = HashSet::new();
+    // 装饰器收集的函数指针列表：本文件求值结果 + 引入文件的合并结果。
+    let mut deco_vars: Vec<(String, Vec<String>)> = Vec::new();
     let mut resource_block: Option<bool> = None;
     let mut dic_text: Vec<Arc<BuildDic>> = Vec::new();
     let mut chajian_text: HashMap<String, Vec<Arc<BuildDic>>> = HashMap::new();
@@ -740,6 +742,8 @@ pub(crate) fn build_dic_opts(
                         for (k, v) in li.value.enums.iter() {
                             enums.entry(k.clone()).or_insert_with(|| v.clone());
                         }
+                        // 装饰器收集的函数指针列表随引入合并。
+                        crate::imports::merge_deco_vars(&mut deco_vars, &li.value.deco_vars);
                         // JSON 结构体字段元数据随引入合并，供 `@结构体名 参数...` 按位置填值。
                         for (k, v) in li.value.json_fields.iter() {
                             json_fields.entry(k.clone()).or_insert_with(|| v.clone());
@@ -1109,8 +1113,7 @@ pub(crate) fn build_dic_opts(
                         let (name, type_params) = crate::syntax::split_type_params(&rest);
                         f_type_params = type_params;
                         dic_trigger = name;
-                        if crate::funcs::type_methods::get(&kind, dic_trigger.as_str()).is_some()
-                        {
+                        if crate::funcs::type_methods::get(&kind, dic_trigger.as_str()).is_some() {
                             warnings.push(BuildWarning::new(
                                 crate::diagnostic::code::TYPE_METHOD_SHADOWED,
                                 "warning",
@@ -1341,6 +1344,7 @@ pub(crate) fn build_dic_opts(
                             && dic_trigger != crate::model::INIT_TRIGGER,
                         auto_import: false,
                         decorators: std::mem::take(&mut pending_decorators),
+                        tags: Vec::new(),
                         compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
                         compiled_lines: Arc::new(std::sync::Mutex::new(
                             crate::model::CompiledBody::None,
@@ -1493,6 +1497,7 @@ pub(crate) fn build_dic_opts(
             private: false,
             auto_import: false,
             decorators: Vec::new(),
+            tags: Vec::new(),
             compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
             compiled_lines: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
             compiled_debug: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
@@ -1550,8 +1555,15 @@ pub(crate) fn build_dic_opts(
         dic_path,
     ));
 
-    // 构建期装饰器：在未定义函数 / 类型检查之前求值，被 false 移除的词条不再参与后续检查。
-    crate::decorator::apply_decorators(dic_path, &mut chajian_text, &mut dic_text, &mut warnings);
+    // 构建期装饰器：在未定义函数 / 类型检查之前求值，返回非函数值的词条不再参与后续检查。
+    // 返回值是装饰器收集的函数指针列表（`f+:%函数指针%`），由运行期还原成函数值。
+    let local_deco = crate::decorator::apply_decorators(
+        dic_path,
+        &mut chajian_text,
+        &mut dic_text,
+        &mut warnings,
+    );
+    crate::imports::merge_deco_vars(&mut deco_vars, &local_deco);
 
     // `//@注册`：装饰器求值后再注册，被移除的词条不会留下注册名。
     apply_registrations(
@@ -1735,6 +1747,7 @@ pub(crate) fn build_dic_opts(
         },
         resources,
         once_resources,
+        deco_vars,
         deps: stack.deps.clone(),
         dir: String::new(),
         sandbox: false,

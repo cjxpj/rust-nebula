@@ -62,8 +62,20 @@ pub fn any_to_string(v: &Value) -> String {
             image_bytes_marker(b).unwrap_or_else(|| String::from_utf8_lossy(b).to_string())
         }
         Value::Ptr(_) => "[指针]".to_string(),
+        // 函数值取词条名：装饰器把它追加进列表时落成函数名，运行期再按名还原成指针。
+        Value::Func(f) => match &f.body {
+            crate::model::FuncBody::Entry(e) => e.trigger.clone(),
+            crate::model::FuncBody::Text { .. } => {
+                if f.self_name.is_empty() {
+                    "[函数]".to_string()
+                } else {
+                    f.self_name.clone()
+                }
+            }
+        },
         Value::Task(handle) => handle.display(),
         Value::Error(e) => e.text(),
+        Value::Tuple(items) => tuple_text(items),
         _ => match serde_json::to_string(&value_to_json(v)) {
             Ok(s) => s,
             Err(_) => String::new(),
@@ -71,8 +83,25 @@ pub fn any_to_string(v: &Value) -> String {
     }
 }
 
+/// 参数组（元组）的展示文本：`(A, B)`，单元素补尾逗号、空元组 `()`。
+fn tuple_text(items: &[Value]) -> String {
+    let parts: Vec<String> = items
+        .iter()
+        .map(|v| match v {
+            Value::Str(s) => s.clone(),
+            other => any_to_string(other),
+        })
+        .collect();
+    match parts.len() {
+        0 => "()".to_string(),
+        1 => format!("({},)", parts[0]),
+        _ => format!("({})", parts.join(", ")),
+    }
+}
+
 /// 图片字节 → ±img=<base64>±；非图片返回 None。
-fn image_bytes_marker(b: &[u8]) -> Option<String> {    let is_image = b.starts_with(b"\x89PNG\r\n\x1a\n")
+fn image_bytes_marker(b: &[u8]) -> Option<String> {
+    let is_image = b.starts_with(b"\x89PNG\r\n\x1a\n")
         || b.starts_with(b"\xff\xd8\xff")
         || b.starts_with(b"GIF87a")
         || b.starts_with(b"GIF89a")
@@ -129,6 +158,7 @@ fn value_to_json_at(v: &Value, depth: usize) -> serde_json::Value {
         Value::Str(s) => J::String(s.clone()),
         Value::Bytes(b) => J::String(base64_encode(b)),
         Value::List(l) => J::Array(l.iter().map(|x| value_to_json_at(x, depth)).collect()),
+        Value::Tuple(l) => J::Array(l.iter().map(|x| value_to_json_at(x, depth)).collect()),
         Value::Map(m) => {
             let mut o = serde_json::Map::new();
             for (k, val) in m.iter() {
@@ -762,7 +792,6 @@ pub fn monotonic_secs() -> f64 {
         js_sys::Date::now() / 1000.0
     }
 }
-
 
 #[cfg(test)]
 mod tests {

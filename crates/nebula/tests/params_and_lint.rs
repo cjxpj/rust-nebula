@@ -266,10 +266,10 @@ fn undefined_names_carry_spelling_suggestion() {
     );
 }
 
-/// 实参超过声明上限：编译期告警（运行期会报参数数量错误）；.. 不告警。
+/// 实参超过声明上限：编译期告警（运行期会报参数数量错误）；末尾 `...名称` 不告警。
 #[test]
 fn too_many_args_warns_like_runtime() {
-    let src = "\n[函数]接 甲 乙\n%甲%%乙%\n\n[函数]接多 甲 ..\n%甲%\n\n[f]main\n$接 1 2 3$\n$接多 1 2 3$\n";
+    let src = "\n[函数]接 甲 乙\n%甲%%乙%\n\n[函数]接多 甲 ...余\n%甲%\n\n[f]main\n$接 1 2 3$\n$接多 1 2 3$\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -1714,6 +1714,34 @@ fn struct_copy_append_block_warns() {
         dic_run(&d, "main"),
         dic_run(&build(merged), "main"),
         "追加块与原写法输出应一致"
+    );
+}
+
+/// 空实例 `项:@甲{}` 与裸复制等价，同样可合并成追加对象块（NEB0109）。
+#[test]
+fn struct_copy_append_block_empty_instance_warns() {
+    let src = "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲{}\n项.v::1\n列+:%项%\n%列%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0109")
+        .collect();
+    assert_eq!(hits.len(), 1, "空实例应报且只报一次：{:?}", d.data.warnings);
+    assert!(
+        hits[0].text.contains("列+:@甲{"),
+        "建议应给出追加块写法：{}",
+        hits[0].text
+    );
+
+    // 花括号里带字段的内联实例不是空复制，不报。
+    let filled = "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲{v:1}\n项.v::2\n列+:%项%\n%列%\n";
+    let d = build(filled);
+    assert!(
+        !d.data.warnings.iter().any(|w| w.code == "NEB0109"),
+        "非空实例不应报 NEB0109：{:?}",
+        d.data.warnings
     );
 }
 

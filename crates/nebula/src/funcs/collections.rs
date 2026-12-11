@@ -16,7 +16,7 @@ type E = crate::error::EngineError;
 fn number_list(d: &DicInputs, i: usize) -> Result<Vec<f64>, E> {
     let v = d.inputs.get(i);
     let values: Vec<Value> = match v {
-        Some(Value::List(items)) => (**items).clone(),
+        Some(Value::List(items)) | Some(Value::Tuple(items)) => (**items).clone(),
         Some(Value::Str(s)) => match crate::util::is_json_result(s) {
             Some(Value::List(items)) => (*items).clone(),
             _ => return Err(err(format!("参数 {} 需要 JSON 数组", i))),

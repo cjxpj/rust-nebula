@@ -172,13 +172,20 @@ pub struct ParamName {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParamSpec {
     pub names: Vec<ParamName>,
+    /// 末尾命名变长参数 `...名称`：接收其余全部实参，运行时绑定为数组。
+    pub rest: Option<ParamName>,
     pub max: Option<usize>,
 }
 
 impl ParamSpec {
     /// 是否为命名规则（需要向函数帧注入 %名%）。
     pub fn is_named(&self) -> bool {
-        !self.names.is_empty()
+        !self.names.is_empty() || self.rest.is_some()
+    }
+
+    /// 固定参数个数（不含变长参数）。
+    pub fn fixed_len(&self) -> usize {
+        self.names.len()
     }
 }
 
@@ -333,12 +340,14 @@ fn unquote_default(s: &str) -> String {
 /// 解析函数参数规则（数字规则 / 命名规则；命名参数可带 `:类型` 标注）。
 ///
 /// 命名参数用空格分隔，例如 `甲 乙=默认乙 丙:整数`；默认值含空格时用双引号包住，
-/// 类型里的空格（如 `{名: 文本}`）由花括号保护。
+/// 类型里的空格（如 `{名: 文本}`）由花括号保护。末尾 `...名称` 为变长参数，
+/// 接收其余全部实参并绑定为参数组。
 pub fn parse_param_spec(rule: &str) -> ParamSpec {
     let rule = rule.trim();
     if rule.is_empty() {
         return ParamSpec {
             names: Vec::new(),
+            rest: None,
             max: Some(0),
         };
     }
@@ -346,6 +355,7 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
         if bound.trim().parse::<usize>().is_ok() {
             return ParamSpec {
                 names: Vec::new(),
+                rest: None,
                 max: None,
             };
         }
@@ -353,24 +363,47 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
     if let Ok(n) = rule.parse::<usize>() {
         return ParamSpec {
             names: Vec::new(),
+            rest: None,
             max: Some(n),
         };
     }
+    let items = split_top_level_ws(rule);
+    let total = items.iter().filter(|s| !s.trim().is_empty()).count();
     let mut names = Vec::new();
+    let mut rest: Option<ParamName> = None;
     let mut unlimited = false;
-    for item in split_top_level_ws(rule) {
+    let mut seen = 0usize;
+    for item in items {
         let item = item.trim();
         if item.is_empty() {
             continue;
         }
-        if item == ".." {
-            unlimited = true;
-            continue;
-        }
+        seen += 1;
         let (head, default) = match split_once_top_level(item, '=') {
             Some((n, d)) => (n.trim(), Some(unquote_default(d))),
             None => (item, None),
         };
+        // 变长参数 `...名称[:类型]`：只能出现一次且必须是最后一项。
+        if let Some(rest_head) = head.strip_prefix("...") {
+            let (name, ty) = match split_once_top_level(rest_head, ':') {
+                Some((n, t)) => (n.trim(), Some(t.trim().to_string())),
+                None => (rest_head.trim(), None),
+            };
+            if rest.is_some() || default.is_some() || !valid_param_name(name) || seen != total {
+                return ParamSpec {
+                    names: Vec::new(),
+                    rest: None,
+                    max: Some(0),
+                };
+            }
+            rest = Some(ParamName {
+                name: name.to_string(),
+                default: None,
+                ty,
+            });
+            unlimited = true;
+            continue;
+        }
         // 类型标注：`名:类型`。只按顶层冒号拆，结构类型里的冒号留给类型解析器。
         let (name, ty) = match split_once_top_level(head, ':') {
             Some((n, t)) => (n.trim(), Some(t.trim().to_string())),
@@ -379,6 +412,7 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
         if !valid_param_name(name) {
             return ParamSpec {
                 names: Vec::new(),
+                rest: None,
                 max: Some(0),
             };
         }
@@ -391,6 +425,7 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
     ParamSpec {
         max: if unlimited { None } else { Some(names.len()) },
         names,
+        rest,
     }
 }
 
@@ -531,5 +566,35 @@ mod tests {
         assert_eq!(spec.max, Some(2));
         assert_eq!(spec.names[1].name, "乙");
         assert_eq!(spec.names[1].default.as_deref(), Some("默认 值"));
+    }
+
+    /// 末尾 `...名称` 是变长参数：不进 names、不设上限，且可带类型。
+    #[test]
+    fn rest_param_parses_tail_name() {
+        let spec = parse_param_spec("甲 ...余");
+        assert_eq!(spec.names.len(), 1);
+        assert_eq!(spec.names[0].name, "甲");
+        assert_eq!(spec.rest.as_ref().map(|p| p.name.as_str()), Some("余"));
+        assert_eq!(spec.max, None);
+        assert!(spec.is_named());
+
+        let typed = parse_param_spec("...余:文本");
+        assert_eq!(typed.rest.as_ref().and_then(|p| p.ty.as_deref()), Some("文本"));
+    }
+
+    /// 变长参数必须最后一项，也不能带默认值；非法写法按 0 参数处理。
+    #[test]
+    fn rest_param_must_be_last_without_default() {
+        assert_eq!(parse_param_spec("...余 甲").max, Some(0));
+        assert_eq!(parse_param_spec("...余=默认").max, Some(0));
+    }
+
+    /// 单独的 `..` 已移除：不再表示无上限，按非法参数处理。
+    #[test]
+    fn standalone_dotdot_is_rejected() {
+        let spec = parse_param_spec("甲 ..");
+        assert_eq!(spec.max, Some(0));
+        assert!(spec.names.is_empty());
+        assert!(spec.rest.is_none());
     }
 }

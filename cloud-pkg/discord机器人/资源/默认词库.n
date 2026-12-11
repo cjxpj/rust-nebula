@@ -11,18 +11,17 @@ $引入 用户端$
 消息：%MsgId%
 
 撤回
-D:new $Discord$
-$D.撤回 %discord当前频道% %MsgId%$
+$撤回 %discord当前频道% %MsgId%$
 
 正在输入
-D:new $Discord$
-$D.输入中 %discord当前频道%$
+$输入中 %discord当前频道%$
 这就发
 
 取频道信息
-D:new $Discord$
-$D.频道 %discord当前频道%$
+$频道信息 %discord当前频道%$
+
+取图片
+$IMG 1$
 
 发图片(.+)
-D:new $Discord$
-$D.发送图片 %discord当前频道% %括号1%$
+$发送图片 %discord当前频道% %括号1%$

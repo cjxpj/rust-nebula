@@ -1331,10 +1331,17 @@ fn infer_variables(text: &str) -> VarTypes {
                 merge_declared(&mut declared, "自己", "面对象");
             }
         }
-        for p in crate::inputs::parse_param_spec(&head.param).names {
+        let spec = crate::inputs::parse_param_spec(&head.param);
+        for p in spec.names {
             names.insert(p.name.clone());
             if let Some(ty) = p.ty {
                 merge_declared(&mut declared, &p.name, &ty);
+            }
+        }
+        if let Some(rest) = spec.rest {
+            names.insert(rest.name.clone());
+            if let Some(ty) = rest.ty {
+                merge_declared(&mut declared, &rest.name, &ty);
             }
         }
         if head.category != "广播函数" {

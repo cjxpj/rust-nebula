@@ -1032,6 +1032,7 @@ fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
         "source_path": d.source_path.as_ref(),
         "auto_import": d.auto_import,
         "decorators": d.decorators,
+        "tags": d.tags,
         "code": code,
     })
 }
@@ -1103,6 +1104,7 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .cloned()
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default(),
+        tags: strs("tags"),
         compiled,
         compiled_lines,
         compiled_debug: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
@@ -1213,6 +1215,11 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
         res_obj.insert(k.clone(), crate::util::value_to_json(val));
     }
     let once: Vec<String> = v.once_resources.iter().cloned().collect();
+    let deco_vars: Vec<serde_json::Value> = v
+        .deco_vars
+        .iter()
+        .map(|(name, funcs)| serde_json::json!({ "name": name, "funcs": funcs }))
+        .collect();
     let warnings: Vec<serde_json::Value> = v
         .warnings
         .iter()
@@ -1240,6 +1247,7 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
         "warnings": warnings,
         "resources": serde_json::Value::Object(res_obj),
         "once_resources": once,
+        "deco_vars": deco_vars,
     }))
 }
 
@@ -1434,6 +1442,24 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
         v.once_resources = a
             .iter()
             .filter_map(|x| x.as_str().map(|s| s.to_string()))
+            .collect();
+    }
+    if let Some(a) = j.get("deco_vars").and_then(|x| x.as_array()) {
+        v.deco_vars = a
+            .iter()
+            .filter_map(|x| {
+                let name = x.get("name")?.as_str()?.to_string();
+                let funcs = x
+                    .get("funcs")
+                    .and_then(|f| f.as_array())
+                    .map(|fs| {
+                        fs.iter()
+                            .filter_map(|f| f.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some((name, funcs))
+            })
             .collect();
     }
     Some(v)
@@ -1665,9 +1691,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-struct ScopedClassesGuard(
-    Option<std::sync::Arc<HashMap<String, HashMap<String, NasFunc>>>>,
-);
+struct ScopedClassesGuard(Option<std::sync::Arc<HashMap<String, HashMap<String, NasFunc>>>>);
 
 impl Drop for ScopedClassesGuard {
     fn drop(&mut self) {
@@ -1723,12 +1747,7 @@ pub fn clear_injected_classes() {
 
 /// 注入原生类的类名集合（序列化豁免 + 反序列化重建用）。
 fn injected_class_names() -> HashSet<String> {
-    let mut out: HashSet<String> = INJECTED_CLASSES
-        .lock()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect();
+    let mut out: HashSet<String> = INJECTED_CLASSES.lock().unwrap().keys().cloned().collect();
     if let Some(extra) = SCOPED_CLASSES.with(|c| c.borrow().clone()) {
         out.extend(extra.keys().cloned());
     }
@@ -2242,7 +2261,10 @@ impl ImportStack {
             self.add_error(
                 crate::diagnostic::code::IMPORT_ERROR,
                 0,
-                &format!("库不存在（库必须是含 main.n 的目录；只写「库名」）：{}", target),
+                &format!(
+                    "库不存在（库必须是含 main.n 的目录；只写「库名」）：{}",
+                    target
+                ),
             );
             return Ok(LoadedImport {
                 is_dir: false,
@@ -2463,8 +2485,26 @@ fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) 
     for (k, v) in z.my_func.iter() {
         pkg.my_func.entry(k.clone()).or_insert_with(|| v.clone());
     }
+    // 装饰器收集的函数指针列表随引入合并：引入方在自己的 `[f]初始化` 之后还原成函数值。
+    merge_deco_vars(&mut pkg.deco_vars, &z.deco_vars);
     pkg.refresh_has_classes();
     *pkg.class_values.lock().unwrap() = None;
+}
+
+/// 合并装饰器收集的函数指针列表：同名变量按出现顺序去重追加。
+pub(crate) fn merge_deco_vars(dst: &mut Vec<(String, Vec<String>)>, src: &[(String, Vec<String>)]) {
+    for (name, funcs) in src {
+        match dst.iter_mut().find(|(n, _)| n == name) {
+            Some((_, list)) => {
+                for f in funcs {
+                    if !list.contains(f) {
+                        list.push(f.clone());
+                    }
+                }
+            }
+            None => dst.push((name.clone(), funcs.clone())),
+        }
+    }
 }
 
 /// 把「启动文件夹」里的全部 .n 合并成单个启动包（Go 包式合并）。
@@ -2490,9 +2530,8 @@ pub fn build_dic_from_dir(dir: &Path) -> Result<BuildValue> {
     // Go 包是扁平的：一个目录一份包，只收集顶层 .n，不递归子目录。
     // `.` / `_` 开头的文件按 Go 工具链约定跳过（用于放数据 / 独立入口，避免被并进包）。
     let mut files: Vec<PathBuf> = Vec::new();
-    let rd = fs::read_dir(dir).map_err(|e| {
-        EngineError::new(format!("读取启动文件夹失败 {}：{}", dir.display(), e))
-    })?;
+    let rd = fs::read_dir(dir)
+        .map_err(|e| EngineError::new(format!("读取启动文件夹失败 {}：{}", dir.display(), e)))?;
     for entry in rd.flatten() {
         let p = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -2619,7 +2658,10 @@ mod tests {
             unclosed.len(),
             1,
             "漏结尾 $ 必须报且只报一次（多文件会重复抄 stack 诊断）：{:?}",
-            pkg.warnings.iter().map(|w| (&w.code, &w.file, w.line)).collect::<Vec<_>>()
+            pkg.warnings
+                .iter()
+                .map(|w| (&w.code, &w.file, w.line))
+                .collect::<Vec<_>>()
         );
         assert_eq!(unclosed[0].line, 6, "行号要对得上原文件");
         assert!(unclosed[0].file.ends_with("main.n"));
@@ -2650,7 +2692,10 @@ mod tests {
         std::fs::write(sub.join("兄弟.n"), "\n[函数]兄弟\n1\n").unwrap();
 
         let sub_text = sub.to_string_lossy().into_owned();
-        assert!(is_package_dir(&sub_text), "绝对路径的库内子包必须按词库包合并");
+        assert!(
+            is_package_dir(&sub_text),
+            "绝对路径的库内子包必须按词库包合并"
+        );
         assert!(
             package_main_dir(&sub.join("main.n").to_string_lossy()).is_some(),
             "main.n 必须识别为词库包入口"

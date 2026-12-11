@@ -565,14 +565,14 @@ fn process_scalar(v: &Value) -> Option<String> {
 fn parse_process_args(v: &Value) -> Result<Vec<String>, String> {
     let items = match v {
         Value::Null => return Ok(Vec::new()),
-        Value::List(items) => items.as_ref().clone(),
+        Value::List(items) | Value::Tuple(items) => items.as_ref().clone(),
         Value::Str(s) if s.trim().is_empty() => return Ok(Vec::new()),
         Value::Str(s) => {
             let j: serde_json::Value =
                 serde_json::from_str(s).map_err(|e| format!("参数不是有效 JSON：{e}"))?;
             let parsed = crate::util::json_to_value(&j);
             match parsed {
-                Value::List(items) => items.as_ref().clone(),
+                Value::List(items) | Value::Tuple(items) => items.as_ref().clone(),
                 _ => return Err("参数需要 JSON 数组或列表".to_string()),
             }
         }
@@ -635,7 +635,7 @@ fn parse_process_env(v: &Value) -> Result<Vec<(String, String)>, String> {
                 out.push((k.clone(), s));
             }
         }
-        Value::List(items) => {
+        Value::List(items) | Value::Tuple(items) => {
             for item in items.iter() {
                 let Some(s) = process_scalar(item) else {
                     return Err("环境变量列表只能包含字符串".to_string());
@@ -950,7 +950,7 @@ pub fn register() {
         let args: Vec<String> = if d.inputs.list.len() > 2 {
             let second = d.inputs.get_cloned(2);
             let array_like = match &second {
-                Value::List(_) => true,
+                Value::List(_) | Value::Tuple(_) => true,
                 Value::Str(s) => s.trim_start().starts_with('['),
                 _ => false,
             };

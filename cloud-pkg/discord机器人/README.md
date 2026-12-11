@@ -2,7 +2,7 @@
 
 网关长连接收消息 → 执行用户词库 → REST 回复。
 
-- 版本：0.1.11
+- 版本：0.1.13
 - 适配版本：3（引擎词库 API 代次；不一致会提示更新库或引擎）
 - 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/discord机器人`
 
@@ -61,19 +61,21 @@ $引入 discord机器人$
 
 ## 主动发送
 
-词库里直接用类 `Discord`：
+分发链路用 `$创建执行 独立$` 跑账号词库，用装饰器把 `用户端` 里带 `@$机器人函数$` 的函数指针收进 `f`，再 `$执.注入函数指针 %f%$` 整表注入，因此直接按裸名调用、不用建实例；文本可含空格：
 
 ```n
-D:new $Discord$
-$D.发送 %discord当前频道% 你好$
-$D.回复 %discord当前频道% %MsgId% 引用回复$
-$D.发送图片 %discord当前频道% https://example.com/a.png 说明文字$
-$D.撤回 %discord当前频道% %MsgId%$
-$D.表情回应 %discord当前频道% %MsgId% 名称:id$
-$D.输入中 %discord当前频道%$
-$D.频道 %discord当前频道%$
-$D.成员 %discord当前服务器% %QQ%$
+$发送 %discord当前频道% 你好$
+$回复 %discord当前频道% %MsgId% 引用回复$
+$发送图片 %discord当前频道% https://example.com/a.png 说明文字$
+$撤回 %discord当前频道% %MsgId%$
+$表情回应 %discord当前频道% %MsgId% 名称:id$
+$输入中 %discord当前频道%$
+$频道信息 %discord当前频道%$
+$成员 %discord当前服务器% %QQ%$
+$IMG 1$
 ```
+
+需要显式实例（固定配置 / 脱离分发）时再用类 `Discord`：`D:new $Discord$` 后 `$D.发送 …$`，方法签名与上面一致。
 
 单条超过 1900 字符会自动分段发送（最多 20 段）。
 

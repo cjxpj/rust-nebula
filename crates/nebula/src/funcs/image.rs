@@ -106,7 +106,7 @@ fn parse_color(v: Option<&Value>) -> Option<Rgba<u8>> {
             };
             Some(Rgba([r, g, b, a]))
         }
-        Value::List(l) if l.len() >= 3 => {
+        Value::List(l) | Value::Tuple(l) if l.len() >= 3 => {
             let comp = |i: usize, d: u8| -> u8 {
                 match l.get(i) {
                     Some(Value::Int(n)) => *n as u8,

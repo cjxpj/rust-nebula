@@ -111,8 +111,12 @@ pub(crate) fn collect_ref_names(
                 }
                 "函数" | "公开函数" | "广播函数" | "装饰器" | "类型函数" | "公开类型函数" => {
                     if !param.is_empty() {
-                        for p in crate::inputs::parse_param_spec(&param).names {
+                        let spec = crate::inputs::parse_param_spec(&param);
+                        for p in spec.names {
                             out.insert(p.name);
+                        }
+                        if let Some(rest) = spec.rest {
+                            out.insert(rest.name);
                         }
                     }
                 }

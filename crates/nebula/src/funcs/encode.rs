@@ -559,7 +559,7 @@ pub fn register() {
     reg("Byte转String", 1, false, |d| match d.inputs.get(1) {
         None | Some(Value::Null) => Err(err("Byte转String失败: 参数为空")),
         Some(Value::Bytes(b)) => Ok(Value::Bytes(b.clone())),
-        Some(Value::List(l)) => {
+        Some(Value::List(l)) | Some(Value::Tuple(l)) => {
             let mut out = Vec::with_capacity(l.len());
             for v in l.iter() {
                 match v {

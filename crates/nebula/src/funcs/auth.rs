@@ -102,7 +102,9 @@ fn token_sign(d: &mut DicInputs) -> Result<Value> {
         return Err(err("密钥不能为空"));
     }
     let payload = match d.inputs.get(1) {
-        Some(v @ (Value::Map(_) | Value::List(_))) => crate::util::value_to_json(v),
+        Some(v @ (Value::Map(_) | Value::List(_) | Value::Tuple(_))) => {
+            crate::util::value_to_json(v)
+        }
         _ => serde_json::from_str::<J>(&s_at(d, 1)).unwrap_or(J::Null),
     };
     let mut obj = match payload {

@@ -185,7 +185,7 @@ fn selected(channel: &str, text: &str) -> Value {
 /// 读通道列表：Value::List、JSON 数组字符串或逗号分隔文本。
 fn handles(d: &DicInputs, index: usize) -> Result<Vec<String>> {
     let items = match d.inputs.get(index) {
-        Some(Value::List(items)) => items
+        Some(Value::List(items)) | Some(Value::Tuple(items)) => items
             .iter()
             .map(|item| match item {
                 Value::Str(text) => text.clone(),

@@ -249,7 +249,7 @@ pub(crate) fn check_func_header_params(
                     let spec = crate::inputs::parse_param_spec(&header.params);
                     if !header.params.trim().is_empty()
                         && spec.names.is_empty()
-                        && header.params.trim() != ".."
+                        && spec.rest.is_none()
                     {
                         warnings.push(BuildWarning::new(
                             crate::diagnostic::code::INVALID_FUNC_PARAM,
@@ -257,7 +257,7 @@ pub(crate) fn check_func_header_params(
                             dic_path,
                             (i + 1) as i64,
                             crate::diagnostic::indent_column(&lines[i]),
-                            "函数框头只允许空格分隔的命名参数（如 `变量:[函数]甲 乙=默认值`），不支持数字规则",
+                            "函数框头只允许空格分隔的命名参数（如 `变量:[函数]甲 乙=默认值`），末尾变长参数写 `...名称`",
                         ));
                     }
                     for p in &spec.names {
@@ -320,14 +320,14 @@ pub(crate) fn check_func_header_params(
                 if !param.is_empty() {
                     let spec = crate::inputs::parse_param_spec(&param);
                     let (_, type_params) = crate::syntax::split_type_params(&name);
-                    if spec.names.is_empty() && param.trim() != ".." {
+                    if spec.names.is_empty() && spec.rest.is_none() {
                         warnings.push(BuildWarning::new(
                             crate::diagnostic::code::INVALID_FUNC_PARAM,
                             "error",
                             dic_path,
                             (i + 1) as i64,
                             crate::diagnostic::indent_column(&lines[i]),
-                            "函数头只允许空格分隔的命名参数（如 `[函数]名称 甲 乙=默认值`），不支持数字规则",
+                            "函数头只允许空格分隔的命名参数（如 `[函数]名称 甲 乙=默认值`），末尾变长参数写 `...名称`",
                         ));
                     }
                     for p in &spec.names {
@@ -590,7 +590,8 @@ pub(crate) fn collect_local_arity(lines: &[String]) -> HashMap<String, Vec<(usiz
                     let header = crate::syntax::parse_func_box_header(rest);
                     let spec = crate::inputs::parse_param_spec(&header.params);
                     if !header.params.trim().is_empty()
-                        && (spec.names.is_empty() && header.params.trim() != "..")
+                        && spec.names.is_empty()
+                        && spec.rest.is_none()
                     {
                         // 非法参数写法由 NEB0018 报，不参与实参个数检查。
                         return;

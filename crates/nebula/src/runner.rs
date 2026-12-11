@@ -5,8 +5,7 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::error::{EngineError, Result};
 use crate::interp::{
-    dic_run_entry, dic_run_instrs_boundary, dic_run_instrs_meta_boundary, run_for,
-    run_for_indexed,
+    dic_run_entry, dic_run_instrs_boundary, dic_run_instrs_meta_boundary, run_for, run_for_indexed,
 };
 use crate::model::{BuildValue, ExecCtx, SysState, HEADER_TRIGGER, INIT_TRIGGER, MAIN_TRIGGER};
 use crate::parser::build_dic;
@@ -182,8 +181,7 @@ fn build_dic_cached(
             crate::parser::build_dic_with_tests(path, lines)
         } else if package_main {
             // main.n 所在目录是词库包：按 Go 包语义并入同目录全部顶层 .n。
-            crate::imports::build_package_from_main(path)
-                .unwrap_or_else(|_| build_dic(path, lines))
+            crate::imports::build_package_from_main(path).unwrap_or_else(|_| build_dic(path, lines))
         } else {
             build_dic(path, lines)
         };
@@ -851,6 +849,123 @@ fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     out
 }
 
+/// 构建期装饰器的共享作用域：先执行本文件的 `[f]初始化`，装饰器随后在同一作用域里执行。
+///
+/// 只跑本文件自己的初始化：引入库的初始化已改名成 `库初始化::<库名>`，不在这里执行。
+pub(crate) fn decorator_scope(d: &NebulaDic) -> Arc<Val> {
+    let root = d.val.root();
+    // 只挂 `库目录`，不接库模块父帧：装饰器是构建期行为，读写都留在本次求值作用域里，
+    // 不会把半成品状态写进进程级库模块。
+    set_lib_dir_var(&root, &d.path);
+    let inits = d.data.lifecycle_entries(INIT_TRIGGER);
+    if inits.is_empty() {
+        return root;
+    }
+    let ctx = decorator_ctx(d, None);
+    let _func_index =
+        crate::template::enter_func_index(d.data.get_func_index(), d.data.clone(), root.clone());
+    for entry in inits {
+        if entry.owner.is_some() {
+            continue;
+        }
+        let _ = dic_run_entry(&ctx, &entry);
+    }
+    root
+}
+
+/// 在装饰器共享作用域里执行 `[装饰器]名称`：`%函数指针%` 指向被装饰词条，写入落在该作用域。
+pub(crate) fn call_decorator(
+    d: &NebulaDic,
+    func: &str,
+    args: &[String],
+    target: &Arc<crate::model::BuildDic>,
+) -> Option<String> {
+    let entry = lookup_func_in(&d.data, func, args.len(), "装饰器", d.lib_name(), &d.path)?;
+    let root = d.val.root();
+    root.set(
+        "函数指针",
+        Value::Func(crate::model::FuncBox::from_entry(target)),
+    );
+    bind_decorator_params(&root, &entry, func, args);
+    let ctx = decorator_ctx(d, entry.owner.clone());
+    let _func_index =
+        crate::template::enter_func_index(d.data.get_func_index(), d.data.clone(), root);
+    let _dbg_src = crate::debug::enter_source(&entry.source_path);
+    let _source = enter_source_path(&entry.source_path);
+    Some(dic_run_entry(&ctx, &entry))
+}
+
+/// 装饰器实参按 `参数N` 落位，并按声明把命名参数写进共享作用域。
+fn bind_decorator_params(
+    scope: &Arc<Val>,
+    entry: &crate::model::BuildDic,
+    func: &str,
+    args: &[String],
+) {
+    scope.set("触发词", Value::Str(func.to_string()));
+    scope.set("触发", Value::Str(func.to_string()));
+    scope.set("括号0", Value::Str(args.join(" ")));
+    for (i, a) in args.iter().enumerate() {
+        let id = param_id(i + 1);
+        if id != 0 {
+            scope.set_id(id, Value::Str(a.clone()));
+        } else {
+            scope.set(&format!("参数{}", i + 1), Value::Str(a.clone()));
+        }
+    }
+    // 共享作用域跨调用复用：声明了但没传的位置补空，避免读到上一个装饰器的实参。
+    let cap_rule = if entry.param_rule.is_empty() {
+        "0"
+    } else {
+        entry.param_rule.as_str()
+    };
+    if let Some(cap) = crate::inputs::rule_max(cap_rule) {
+        for i in (args.len() + 1)..=cap {
+            let id = param_id(i);
+            if id != 0 {
+                scope.set_id(id, Value::Str(String::new()));
+            } else {
+                scope.set(&format!("参数{}", i), Value::Str(String::new()));
+            }
+        }
+    }
+    let spec = crate::inputs::parse_param_spec(&entry.param_rule);
+    if !spec.is_named() {
+        return;
+    }
+    for (i, p) in spec.names.iter().enumerate() {
+        let pos = format!("参数{}", i + 1);
+        let provided = scope.get(&pos);
+        let value = provided.unwrap_or_else(|| Value::Str(p.default.clone().unwrap_or_default()));
+        scope.set(&p.name, value);
+    }
+    if let Some(rest) = &spec.rest {
+        let items: Vec<Value> = args
+            .iter()
+            .skip(spec.names.len())
+            .cloned()
+            .map(Value::Str)
+            .collect();
+        scope.set(&rest.name, Value::list(items));
+    }
+}
+
+/// 装饰器求值用的执行上下文：作用域直接是共享根帧，写入不会被丢弃。
+fn decorator_ctx(d: &NebulaDic, owner: Option<Arc<str>>) -> ExecCtx {
+    ExecCtx {
+        dic: d.data.clone(),
+        val: DicVal {
+            scope: d.val.root(),
+        },
+        sys: SysState::new(),
+        output: crate::model::SingleValue::arc(),
+        trigger: false,
+        cur_line: std::sync::atomic::AtomicI64::new(0),
+        owner,
+        caller_p: None,
+    }
+}
+
 fn run_middleware(ctx: &mut ExecCtx) -> String {
     // 词库包（一个目录 = 一个包）里每个 `.n` 都可能带自己的头部；
     // 按 Go 包语义全部执行，否则只有排序最前的那个文件的顶层声明生效。
@@ -1115,6 +1230,8 @@ fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
     // 触发词未命中只表示「没有正文可跑」，头部与 [f]初始化 照常执行：只要词库被执行，它们就在执行范围内。
     let run_middleware = run_middleware(&mut ctx);
     let run_init = run_init_once(&mut ctx, d);
+    // 装饰器在构建期收集的函数指针列表：初始化里的 `f:[]` 之后填入真实指针。
+    d.data.apply_deco_vars(&ctx.val.root());
     // 库正文使用独立调用帧：否则 put_var_slot 会把词条局部变量写进库的共享模块作用域，
     // 同一库的并发请求（如面板静态资源路由）会互相覆盖 `%请求路径%` 这类中间变量。
     if run_body && lib_name_of_path(&d.path).is_some() && !ctx.val.scope.is_call_frame() {
@@ -1346,6 +1463,7 @@ pub fn dic_run_test(d: &NebulaDic, name: &str) -> Option<TestOutcome> {
     ctx.cur_line
         .store(entry.trigger_line, std::sync::atomic::Ordering::Relaxed);
     let mut output = run_init_once(&mut ctx, d);
+    d.data.apply_deco_vars(&ctx.val.root());
     output.push_str(&run_middleware(&mut ctx));
     output.push_str(&dic_run_entry(&ctx, &entry));
     let error = p
@@ -1474,7 +1592,13 @@ pub fn call_category_func(
 ) -> Option<String> {
     let entry = lookup_func_in(&d.data, func, args.len(), category, d.lib_name(), &d.path)?;
     let values: Vec<Value> = args.iter().cloned().map(Value::Str).collect();
-    Some(call_entry_with_values_p(d, &entry, func, &values, Val::arc()))
+    Some(call_entry_with_values_p(
+        d,
+        &entry,
+        func,
+        &values,
+        Val::arc(),
+    ))
 }
 
 /// 同 [call_func]，但把调用方传入的变量表 p 作为种子复制进新的函数帧 （如 WS 链路预置的 类型）；函数内赋值不会回写调用方变量表。
@@ -1485,7 +1609,6 @@ pub fn call_func_with_p(d: &NebulaDic, func: &str, args: &[String], p: Arc<Val>)
     let values: Vec<Value> = args.iter().cloned().map(Value::Str).collect();
     call_entry_with_values_p(d, &entry, func, &values, p)
 }
-
 
 /// 执行 `[广播函数]` 类别的函数（仅由 `广播 $名称 数据$` 广播使用，返回值丢弃）。
 pub fn call_broadcast_func(d: &NebulaDic, func: &str, data: &str, p: Arc<Val>) -> String {
@@ -1585,6 +1708,10 @@ fn call_entry_with_values_p(
                 provided.unwrap_or_else(|| Value::Str(p.default.clone().unwrap_or_default()));
             frame.set(&p.name, value);
         }
+        if let Some(rest) = &spec.rest {
+            let items: Vec<Value> = args.iter().skip(spec.names.len()).cloned().collect();
+            frame.set(&rest.name, Value::List(std::sync::Arc::new(items)));
+        }
     }
     if frame.parent().is_none() {
         if let Some(o) = entry.owner.as_deref() {
@@ -1605,11 +1732,8 @@ fn call_entry_with_values_p(
     };
     data.apply_resources(&ctx.val.scope);
     // 广播函数 / 函数值入口也要切换函数表：否则函数体里的 `%函数@名%` 取不到同库函数。
-    let _func_index = crate::template::enter_func_index(
-        data.get_func_index(),
-        data.clone(),
-        ctx.val.root(),
-    );
+    let _func_index =
+        crate::template::enter_func_index(data.get_func_index(), data.clone(), ctx.val.root());
     let _dbg_src = crate::debug::enter_source(&entry.source_path);
     let _source = enter_source_path(&entry.source_path);
     dic_run_instrs_meta_boundary(&ctx, &instrs.instrs, instrs.skip_line)

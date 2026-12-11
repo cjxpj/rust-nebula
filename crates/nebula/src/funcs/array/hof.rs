@@ -19,7 +19,7 @@ fn list_arg(d: &DicInputs, i: usize) -> Result<Vec<Value>> {
         .get(i)
         .ok_or_else(|| err("缺少数组参数（JSON 数组）"))?;
     match &v {
-        Value::List(items) => Ok((**items).clone()),
+        Value::List(items) | Value::Tuple(items) => Ok((**items).clone()),
         Value::Str(s) => match crate::util::is_json_result(s) {
             Some(Value::List(items)) => Ok((*items).clone()),
             _ => Err(err(format!("需要 JSON 数组，实际为：{}", s))),
@@ -128,7 +128,7 @@ fn field_value(item: &Value, path: &str) -> Value {
     for seg in path.split('.') {
         cur = match cur {
             Value::Map(m) => m.get(seg).cloned().unwrap_or(Value::Str(String::new())),
-            Value::List(l) => seg
+            Value::List(l) | Value::Tuple(l) => seg
                 .parse::<usize>()
                 .ok()
                 .and_then(|i| l.get(i).cloned())

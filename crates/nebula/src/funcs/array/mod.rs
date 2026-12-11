@@ -164,7 +164,7 @@ impl Nd {
             Value::Float(f) => Ok(Nd::scalar(*f)),
             Value::Bool(b) => Ok(Nd::scalar(if *b { 1.0 } else { 0.0 })),
             Value::Null => Ok(Nd::scalar(f64::NAN)),
-            Value::List(items) => {
+            Value::List(items) | Value::Tuple(items) => {
                 if items.is_empty() {
                     return Ok(Nd {
                         shape: vec![0],
@@ -300,6 +300,7 @@ pub(super) fn array_arg(d: &DicInputs, i: usize) -> Result<Nd> {
     match d.inputs.get(i) {
         Some(v @ Value::Str(_))
         | Some(v @ Value::List(_))
+        | Some(v @ Value::Tuple(_))
         | Some(v @ Value::Int(_))
         | Some(v @ Value::Float(_))
         | Some(v @ Value::Bool(_))
@@ -312,7 +313,7 @@ pub(super) fn array_arg(d: &DicInputs, i: usize) -> Result<Nd> {
 pub(super) fn shape_args(d: &DicInputs, start: usize) -> Result<Vec<usize>> {
     let mut dims = Vec::new();
     for i in start..=d.inputs.len() {
-        if let Some(v @ Value::List(_)) = d.inputs.get(i) {
+        if let Some(v @ (Value::List(_) | Value::Tuple(_))) = d.inputs.get(i) {
             let nd = Nd::from_value(v)?;
             if nd.ndim() != 1 {
                 return Err(err("形状必须是一维整数数组"));
@@ -357,7 +358,7 @@ fn dim_of(v: f64) -> Result<usize> {
 pub(super) fn shape_args_signed(d: &DicInputs, start: usize) -> Result<Vec<i64>> {
     let mut dims = Vec::new();
     for i in start..=d.inputs.len() {
-        if let Some(v @ Value::List(_)) = d.inputs.get(i) {
+        if let Some(v @ (Value::List(_) | Value::Tuple(_))) = d.inputs.get(i) {
             let nd = Nd::from_value(v)?;
             if nd.ndim() != 1 {
                 return Err(err("形状必须是一维整数数组"));

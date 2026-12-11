@@ -220,7 +220,7 @@ pub fn register() {
             .skip(3)
             .map(crate::util::any_to_string)
             .collect();
-        match exec_dic_func(d, &path, &func, &args) {
+        match exec_dic_func(d, &path, &func, &args, None) {
             Ok(out) => Ok(Value::Str(out)),
             Err(e) => Err(err(format!("执行词库函数：{}", e.message))),
         }
@@ -262,14 +262,96 @@ pub fn register() {
     });
 
     reg("创建执行", 2, false, |d| Ok(create_runner(d)));
+
+    // 装饰函数 <装饰名> [词库文件]：列出带该装饰器标签的顶层函数名（`[函数]` / `[公开函数]`）。
+    // 不传文件时查当前词库。
+    reg("装饰函数", 2, false, |d| {
+        let tag = d.inputs.string(1);
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return Ok(Value::Str("[]".to_string()));
+        }
+        let path = d.inputs.string(2);
+        let names = if path.trim().is_empty() {
+            tagged_names(&d.dic, tag)
+        } else {
+            let dic = NebulaDic::from_file(path.trim())
+                .map_err(|e| err(format!("装饰函数：加载词库失败 {}：{}", path, e)))?;
+            tagged_names(&dic.data, tag)
+        };
+        let list: Vec<Value> = names.into_iter().map(Value::Str).collect();
+        Ok(Value::List(Arc::new(list)))
+    });
+}
+
+/// 收集带指定装饰器标签的顶层函数名（`[函数]` / `[公开函数]`），按声明顺序去重。
+///
+/// 标签形如 `名称` 或 `名称 参数…`；这里按首段比较，`装饰函数 机器人函数` 能命中
+/// `@$机器人函数 用户端$` 这类带参数的标记。
+fn tagged_names(dic: &crate::model::BuildValue, tag: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for cat in ["函数", "公开函数"] {
+        let Some(list) = dic.dic_funcs.get(cat) else {
+            continue;
+        };
+        for f in list.iter() {
+            if !f.tags.iter().any(|t| t.split(' ').next() == Some(tag)) {
+                continue;
+            }
+            if !out.contains(&f.trigger) {
+                out.push(f.trigger.clone());
+            }
+        }
+    }
+    out
+}
+
+/// 从函数值 / 函数值列表里取 (词库文件, 函数名)：只认词条函数值
+/// （`%函数@名%` 或装饰器里的 `%函数指针%`）。
+fn pointer_targets(v: &Value, out: &mut Vec<(String, String)>) -> crate::error::Result<()> {
+    match v {
+        Value::Func(b) => {
+            match &b.body {
+                crate::model::FuncBody::Entry(e) => {
+                    let path = e.source_path.to_string();
+                    if path.is_empty() {
+                        return Err(crate::error::EngineError::new(format!(
+                            "注入函数指针：函数 {} 没有来源文件",
+                            e.trigger
+                        )));
+                    }
+                    out.push((path, e.trigger.clone()));
+                }
+                crate::model::FuncBody::Text { .. } => return Err(crate::error::EngineError::new(
+                    "注入函数指针：匿名函数块没有可注入的名字，请用 %函数@名% 或装饰器 %函数指针%",
+                )),
+            }
+        }
+        Value::List(items) | Value::Tuple(items) => {
+            for item in items.iter() {
+                pointer_targets(item, out)?;
+            }
+        }
+        // 空列表（`f:[]` 还没被装饰器填过）视作没有要注入的函数。
+        Value::Str(s) if s.trim() == "[]" => {}
+        other => {
+            return Err(crate::error::EngineError::new(format!(
+                "注入函数指针：需要函数指针或函数指针列表，实际为 {}",
+                crate::util::any_to_string(other)
+            )))
+        }
+    }
+    Ok(())
 }
 
 /// 执行词库函数 <路径> <函数名> [参数…]：加载子词库文件并按名调用其函数。
+/// seed 为注入函数准备的上下文变量（执行器 `设置变量` 的产物），会作为函数局部变量注入。
 fn exec_dic_func(
     d: &crate::inputs::DicInputs,
     path: &str,
     func: &str,
     args: &[String],
+    seed: Option<&HashMap<String, Value>>,
 ) -> crate::error::Result<String> {
     crate::init();
     let path = crate::funcs::expand_at_path(path);
@@ -323,7 +405,13 @@ fn exec_dic_func(
         }
         *bv.func_index.lock().unwrap() = None;
     }
-    let out = crate::runner::call_func(&dic, func, args);
+    let seed_p = Val::arc();
+    if let Some(seed) = seed {
+        for (k, v) in seed {
+            seed_p.set(k, v.clone());
+        }
+    }
+    let out = crate::runner::call_func_with_p(&dic, func, args, seed_p);
     if let Some(prev) = saved_parent {
         root.set_parent(prev);
     }
@@ -1070,6 +1158,7 @@ fn create_runner(d: &DicInputs) -> Value {
 
     {
         let funcs = funcs.clone();
+        let vars = vars.clone();
         fn_map.insert(
             "注入函数".to_string(),
             Arc::new(move |d: &mut DicInputs| {
@@ -1090,16 +1179,48 @@ fn create_runner(d: &DicInputs) -> Value {
                 };
                 let path = path.clone();
                 let func = func.clone();
+                let vars = vars.clone();
                 let handler: NasFunc = Arc::new(move |di: &mut DicInputs| {
                     let mut args: Vec<String> = Vec::new();
                     for i in 1..=di.inputs.len() {
                         args.push(di.inputs.string(i));
                     }
-                    let out = exec_dic_func(di, &path, &func, &args)?;
+                    let seed = vars.lock().unwrap().clone();
+                    let out = exec_dic_func(di, &path, &func, &args, Some(&seed))?;
                     Ok(Value::Str(out))
                 });
                 funcs.lock().unwrap().insert(alias, handler);
                 Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let funcs = funcs.clone();
+        let vars = vars.clone();
+        fn_map.insert(
+            "注入函数指针".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let mut targets: Vec<(String, String)> = Vec::new();
+                pointer_targets(&d.inputs.get_cloned(1), &mut targets)?;
+                let mut count: i64 = 0;
+                for (path, name) in targets {
+                    let p = path;
+                    let f = name.clone();
+                    let vars = vars.clone();
+                    let handler: NasFunc = Arc::new(move |di: &mut DicInputs| {
+                        let mut args: Vec<String> = Vec::new();
+                        for i in 1..=di.inputs.len() {
+                            args.push(di.inputs.string(i));
+                        }
+                        let seed = vars.lock().unwrap().clone();
+                        let out = exec_dic_func(di, &p, &f, &args, Some(&seed))?;
+                        Ok(Value::Str(out))
+                    });
+                    funcs.lock().unwrap().insert(name, handler);
+                    count += 1;
+                }
+                Ok(Value::Int(count))
             }) as NasFunc,
         );
     }
@@ -1187,6 +1308,7 @@ fn create_runner(d: &DicInputs) -> Value {
                     dic,
                     &trigger,
                     ChildSource::Inline(data),
+                    None,
                 )
             }) as NasFunc,
         );
@@ -1270,6 +1392,53 @@ fn create_runner(d: &DicInputs) -> Value {
                     dic,
                     &trigger,
                     ChildSource::File { path, real },
+                    None,
+                )
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let local = local.clone();
+        let vars = vars.clone();
+        let funcs = funcs.clone();
+        let imports = imports.clone();
+        let caller_p = caller_p.clone();
+        fn_map.insert(
+            "执行事件".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let path = crate::funcs::expand_at_path(&d.inputs.string(1));
+                let kind = d.inputs.string(2);
+                let trigger = d.inputs.string_default(3, crate::model::MAIN_TRIGGER);
+                if path.trim().is_empty() || kind.trim().is_empty() {
+                    return Err(crate::error::EngineError::new(
+                        "执行事件：词库文件与事件分类不能为空",
+                    ));
+                }
+                // 事件分类要在父进程的事件表里执行，worker 侧没有这张表。
+                if isolation_on(&local) {
+                    return Err(crate::error::EngineError::new(
+                        "执行事件：事件分类依赖父进程事件表，不能与 `设置隔离 true` 同时使用",
+                    ));
+                }
+                crate::sandbox::guard_call("执行词库文件", &d.inputs)?;
+                let mut dic = NebulaDic::from_file(&path).map_err(|e| {
+                    crate::error::EngineError::new(format!("执行事件：{}", e.message))
+                })?;
+                apply_imports(&mut dic, &imports)?;
+                run_runner(
+                    d,
+                    &local,
+                    &vars,
+                    &funcs,
+                    caller_p.as_ref(),
+                    Some(dic),
+                    &trigger,
+                    ChildSource::File {
+                        path,
+                        real: String::new(),
+                    },
+                    Some(kind.trim()),
                 )
             }) as NasFunc,
         );
@@ -1299,7 +1468,8 @@ fn apply_imports(
     Ok(())
 }
 
-/// 执行器面对象的 执行 / 执行文件 统一入口：读取当前模式与黑白名单后运行， 返回带 结果 / 变量 两个闭包函数的结果面对象。
+/// 执行器面对象的 执行 / 执行文件 / 执行事件 统一入口：读取当前模式与黑白名单后运行，
+/// 返回带 结果 / 变量 两个闭包函数的结果面对象。
 fn run_runner(
     d: &mut DicInputs,
     local: &Arc<Val>,
@@ -1309,9 +1479,14 @@ fn run_runner(
     dic: Option<NebulaDic>,
     trigger: &str,
     source: ChildSource,
+    mode_override: Option<&str>,
 ) -> crate::error::Result<Value> {
     let isolate = isolation_on(local);
-    let mode = local.get_str("模式");
+    // `执行事件` 用分类名代替执行模式（事件模式下变量按独立帧 + 注入变量走）。
+    let mode = match mode_override {
+        Some(m) => m.to_string(),
+        None => local.get_str("模式"),
+    };
     let blocked = parse_names(&local.get_str("禁用函数"));
     let allowed = parse_names(&local.get_str("允许函数"));
     let injected = vars.lock().unwrap().clone();

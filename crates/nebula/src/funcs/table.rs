@@ -349,7 +349,9 @@ fn table_to_objects(d: &mut DicInputs) -> Result<Value> {
 
 fn objects_to_table(d: &mut DicInputs) -> Result<Value> {
     let j: J = match d.inputs.get(1) {
-        Some(v @ (Value::Map(_) | Value::List(_))) => crate::util::value_to_json(v),
+        Some(v @ (Value::Map(_) | Value::List(_) | Value::Tuple(_))) => {
+            crate::util::value_to_json(v)
+        }
         _ => {
             let text = s_at(d, 1);
             serde_json::from_str(text.trim()).map_err(|_| err("JSON转表格需要 JSON 数组文本"))?
@@ -400,7 +402,7 @@ fn table_row(d: &mut DicInputs) -> Result<Value> {
 fn selectors(d: &DicInputs, start: usize, t: &Table) -> Result<Vec<usize>> {
     let mut raw: Vec<String> = Vec::new();
     for i in start..=d.inputs.len() {
-        if let Some(Value::List(items)) = d.inputs.get(i) {
+        if let Some(Value::List(items) | Value::Tuple(items)) = d.inputs.get(i) {
             raw.extend(items.iter().map(crate::util::any_to_string));
             continue;
         }

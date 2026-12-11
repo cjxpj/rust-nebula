@@ -52,7 +52,6 @@ pub mod code {
     pub const ENUM_MATCH_INCOMPLETE: &str = "NEB0081";
     pub const DECORATOR_UNKNOWN: &str = "NEB0082";
     pub const DECORATOR_INVALID: &str = "NEB0083";
-    pub const DECORATOR_RESULT: &str = "NEB0084";
     /// 类型方法调用未命中，或方法名含点号（疑似链式调用）。
     pub const TYPE_METHOD_MISSING: &str = "NEB0085";
     /// 自定义类型方法与内置类型方法同名（内置优先，自定义不生效）。
@@ -156,7 +155,6 @@ pub mod code {
         ENUM_MATCH_INCOMPLETE,
         DECORATOR_UNKNOWN,
         DECORATOR_INVALID,
-        DECORATOR_RESULT,
         TYPE_METHOD_MISSING,
         TYPE_METHOD_SHADOWED,
         REGISTER_INVALID,
@@ -304,7 +302,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::INDENT_IF_INDENT, severity: Severity::Error, title: "块结构错误", hint: "如果块用 `如果尾` 闭合，其它块用 `结束`；`如果:` / `否则如果:` 的条件末尾不要再加冒号。" },
     CodeInfo { code: code::UNDEFINED_VAR, severity: Severity::Warning, title: "未定义变量", hint: "先赋值再读取，或检查变量名拼写。" },
     CodeInfo { code: code::UNDEFINED_FUNC, severity: Severity::Warning, title: "未知函数", hint: "检查函数名/库是否引入，或用 $列出内置函数$ 查找。" },
-    CodeInfo { code: code::INVALID_FUNC_PARAM, severity: Severity::Error, title: "函数参数不合法", hint: "参数用逗号分隔，默认值写成 名=默认值。" },
+    CodeInfo { code: code::INVALID_FUNC_PARAM, severity: Severity::Error, title: "函数参数不合法", hint: "参数用空格分隔，默认值写成 名=默认值，变长参数写末尾 ...名称。" },
     CodeInfo { code: code::UNUSED_VAR, severity: Severity::Warning, title: "未使用变量", hint: "删除未使用变量，或确认是否漏用了 %变量% 插值。" },
     CodeInfo { code: code::REGEX_CHAR_CLASS, severity: Severity::Warning, title: "正则字符类写法可疑", hint: "字符类应写成 [0-9]；在表达式中注意与算术方括号区分。" },
     CodeInfo { code: code::TOO_MANY_ARGS, severity: Severity::Warning, title: "实参数量超出", hint: "检查函数签名，或把多余参数合并为列表/映射。" },
@@ -340,7 +338,6 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::ENUM_MATCH_INCOMPLETE, severity: Severity::Warning, title: "枚举匹配未覆盖全部变体", hint: "匹配 :%值.变体% 时补齐所有变体分支，或末尾写 `否则` / `如果是:_` 兜底；枚举新增变体后，这里的缺项会随之增加。" },
     CodeInfo { code: code::DECORATOR_UNKNOWN, severity: Severity::Error, title: "装饰器未声明", hint: "先写 `[装饰器]名称 参数...`；`@$名称 参数...$` 必须能解析到同文件或已引入库的装饰器。" },
     CodeInfo { code: code::DECORATOR_INVALID, severity: Severity::Error, title: "装饰器用法无效", hint: "`@$名称 参数...$` 必须紧邻下一个顶层函数词条；装饰器不能用于 JSON 结构体、类方法，也不能再被装饰。" },
-    CodeInfo { code: code::DECORATOR_RESULT, severity: Severity::Error, title: "装饰器返回值无效", hint: "装饰器正文最后一个非空行必须输出 true（保留）或 false（移除目标词条）。" },
     CodeInfo { code: code::TYPE_METHOD_MISSING, severity: Severity::Error, title: "类型方法调用无效", hint: "`$变量.方法$` 不支持链式调用：先把中间结果赋给变量；方法名写错时会明确报错，取对象键请用 `%变量.键%`。" },
     CodeInfo { code: code::TYPE_METHOD_SHADOWED, severity: Severity::Warning, title: "类型方法与内置方法重名", hint: "内置类型方法优先且不可覆盖：请给自定义方法改名。" },
     CodeInfo { code: code::REGISTER_INVALID, severity: Severity::Error, title: "注册用法无效", hint: "`//@注册 类名.方法` 必须紧邻顶层 `[函数]` / `[公开函数]`，把函数注入类命名空间（等价原静态函数）；多个可调用名写在函数头 `[f]a|b|c`。" },
@@ -365,7 +362,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::DEFAULT_IF_TERNARY, severity: Severity::Warning, title: "默认值可改用三目", hint: "`变量:0` 后紧跟 `如果:%源%!=` / `变量:%源%` / `如果尾` 时，源为空取默认、非空取源值，正好是 `[...]` 里的 elvis：合并成 `变量:[%源%?:0]`，四行变一行，空文本 / 缺失回退、其余原样取值（按文本）。只建议默认值写成标准 `0` 的兜底：源值文本 `\"0\"` 会被 elvis 当假而回退到 0，和原来「保留 0」输出一致；默认值为空文本 / 其它文本时两者可能不同，不提示。`0.0` / `00` / `0+1-1` / `\"0\"` 这些赋值原文可能被展示，也不当标准 0；源值是对象 / 列表（Map / List）时 `[...]` 会转成文本、不做结构复制，保持原写法。" },
     CodeInfo { code: code::REDUNDANT_EMPTY_DECL, severity: Severity::Warning, title: "多余的预赋值", hint: "`变量:` 的空声明下一行就重新赋值为非空（`变量:值`）：第一行只把变量重置为空、随即被覆盖，中间没有任何读取，属于多余的预赋值，直接删掉即可，输出与作用域都不变。下一行是复合赋值（`+:` / `-:` 等，会读旧值）、右值引用了同名变量（`%变量%` / `%变量.字段%`）、两行缩进不同（下一行可能在块里、不一定执行）、或声明用了显式 `let` / `var`（作用域可能受声明影响）时不提示。" },
     CodeInfo { code: code::SAME_VALUE_ASSIGN, severity: Severity::Warning, title: "同值赋值可合并", hint: "连续几行给不同变量赋同一个值（`横:0` / `纵:0` / `宽:0` / `高:0`）时，可合并成一行多值赋值 `横,纵,宽,高:0`：右值只求值一次，每个变量都写入同一个值。右值整段是 `$调用$` 时写多键会变成 JSON 数组解构，含 `$` 的右值合并后会少求值一次，值链 / 结构块 / 文本框写法合并后会变语义，都不提示；空声明（`甲:` / `乙:`）常用于预留变量，也不提示；`[JSON]` 结构体正文与结构块 / JSON 块正文里的 `键:值` 不是赋值，不提示。" },
-    CodeInfo { code: code::STRUCT_COPY_APPEND_BLOCK, severity: Severity::Warning, title: "结构体可改追加块", hint: "`let 项:@名` 复制结构体后逐字段赋 `项.键:值` / `项.键::值`，最后用 `列+:%项%` 整体追加进数组：可合并成追加对象块 `列+:@名{ … }`——块内直接写 `键:值` / `键::值`（省略变量名），闭合处把复制好的实例追加进数组，少一次 JSON 读写。字段值里读了这个变量本身、变量在追加后还会被用、字段写入与追加不同缩进（可能在分支里）、结构体未声明、追加的不是纯变量引用时都不提示。" },
+    CodeInfo { code: code::STRUCT_COPY_APPEND_BLOCK, severity: Severity::Warning, title: "结构体可改追加块", hint: "`let 项:@名`（含空实例 `let 项:@名{}`）复制结构体后逐字段赋 `项.键:值` / `项.键::值`，最后用 `列+:%项%` 整体追加进数组：可合并成追加对象块 `列+:@名{ … }`——块内直接写 `键:值` / `键::值`（省略变量名），闭合处把复制好的实例追加进数组，少一次 JSON 读写。字段值里读了这个变量本身、变量在追加后还会被用、字段写入与追加不同缩进（可能在分支里）、结构体未声明、追加的不是纯变量引用时都不提示。" },
     CodeInfo { code: code::NESTED_IF_MERGE, severity: Severity::Warning, title: "嵌套判断可合并", hint: "外层判断 `如果:a` 的块体只有一条缩进更深的 `如果:b`、两层都没有 `否则` / `否则如果` 时，等价于 `如果:a&&b`：合并后少一层缩进和一条 `如果尾`。条件里含 `||` / `|` / 方括号 / 括号 / 三目 / `$调用$` 时不提示：合并会改变运算符优先级、方括号求值路径，或让原本不执行的条件被提前求值；外层块体还有别的语句、或内层 `如果尾` 后不是紧跟外层 `如果尾` 时也不提示。" },
 ];
 
@@ -518,7 +515,11 @@ mod tests {
             assert!(!info.title.is_empty());
             assert!(!info.hint.is_empty());
         }
-        assert_eq!(code::ALL.len(), CODES.len(), "code::ALL 与 CODES 数量必须一致");
+        assert_eq!(
+            code::ALL.len(),
+            CODES.len(),
+            "code::ALL 与 CODES 数量必须一致"
+        );
     }
 
     #[test]

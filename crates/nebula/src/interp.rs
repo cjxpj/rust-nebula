@@ -391,21 +391,81 @@ fn resolve_call_args(ctx: &ExecCtx, args: &Args) -> Args {
     inputs
 }
 
+/// 绑定变长参数 `...名称`：固定参数之后的实参收成数组写入 `%名称%`。
+fn apply_rest_param(rule: &str, funcv: &Val, values: &[Value]) {
+    let spec = crate::inputs::parse_param_spec(rule);
+    let Some(rest) = &spec.rest else {
+        return;
+    };
+    let items: Vec<Value> = values.iter().skip(spec.names.len()).cloned().collect();
+    funcv.set(&rest.name, Value::tuple(items));
+}
+
+/// 实参是否为展开写法 `...表达式`（`\...` 表示字面量省略号，不展开）。
+fn is_spread_arg(s: &str) -> bool {
+    s.starts_with("...") && s.len() > 3 && !s.starts_with("\\...")
+}
+
+/// 实参里是否有需要展开的 `...%数组%`。
+fn has_spread_args(args: &Args) -> bool {
+    args.list
+        .iter()
+        .skip(1)
+        .any(|v| matches!(v, Value::Str(s) if is_spread_arg(s)))
+}
+
+/// 展开 `...%数组%`：数组元素逐个作为独立实参；非数组按单个实参处理。
+fn expand_spread_args(ctx: &ExecCtx, args: &Args) -> Args {
+    let mut out = Vec::with_capacity(args.list.len());
+    if let Some(first) = args.list.first() {
+        out.push(first.clone());
+    }
+    for arg in args.list.iter().skip(1) {
+        let Value::Str(s) = arg else {
+            out.push(arg.clone());
+            continue;
+        };
+        if let Some(lit) = s.strip_prefix("\\...") {
+            // `\...` 转义：还原成字面量省略号，不做展开。
+            out.push(Value::Str(format!("...{}", lit)));
+            continue;
+        }
+        if let Some(rest) = s.strip_prefix("...") {
+            if !rest.is_empty() {
+                match eval_arg_text(ctx, rest) {
+                    Value::List(items) | Value::Tuple(items) => {
+                        for it in items.iter() {
+                            out.push(Value::Str(any_to_string(it)));
+                        }
+                    }
+                    other => out.push(Value::Str(any_to_string(&other))),
+                }
+                continue;
+            }
+        }
+        out.push(arg.clone());
+    }
+    Args { list: out }
+}
+
 /// 用真实的参数列表覆盖 run_trigger_interp 按空格切分出的 参数1..。
-fn apply_positional_args(ctx: &ExecCtx, raw_args: &[String], funcv: &Val) {
+fn apply_positional_args(ctx: &ExecCtx, raw_args: &[String], funcv: &Val) -> Vec<Value> {
     let values: Vec<Value> = raw_args.iter().map(|s| Value::Str(s.clone())).collect();
-    apply_positional_args_values(ctx, &values, funcv);
+    apply_positional_args_values(ctx, &values, funcv)
 }
 
 /// Value 版本：结构化实参（List / Map / Func 等）不再被 `string_after_list` 抹成空串。
-fn apply_positional_args_values(ctx: &ExecCtx, values: &[Value], funcv: &Val) {
+fn apply_positional_args_values(ctx: &ExecCtx, values: &[Value], funcv: &Val) -> Vec<Value> {
+    let mut out = Vec::with_capacity(values.len());
     for (i, v) in values.iter().enumerate() {
         let resolved = match v {
             Value::Str(s) => eval_arg_text(ctx, s),
             other => other.clone(),
         };
-        funcv.set(&format!("参数{}", i + 1), resolved);
+        funcv.set(&format!("参数{}", i + 1), resolved.clone());
+        out.push(resolved);
     }
+    out
 }
 
 /// 按触发词匹配词条。
@@ -1112,8 +1172,9 @@ fn eval_arg_text(ctx: &ExecCtx, text: &str) -> Value {
     if text.starts_with('%') && text.ends_with('%') && text.len() > 2 {
         let name = &text[1..text.len() - 1];
         if crate::value::is_plain_render_name(name) {
-            if let Some(v @ (Value::List(_) | Value::Map(_) | Value::Func(_) | Value::Bytes(_))) =
-                ctx.val.get(name)
+            if let Some(
+                v @ (Value::List(_) | Value::Tuple(_) | Value::Map(_) | Value::Func(_) | Value::Bytes(_)),
+            ) = ctx.val.get(name)
             {
                 return v.clone();
             }
@@ -1870,13 +1931,14 @@ fn run_type_method(
     funcv.set("触发", Value::Str(method_args[0].clone()));
     funcv.set("触发词", Value::Str(t_str.clone()));
     run_trigger_eval(ctx, &t_str, &method_args[0], &funcv);
-    apply_positional_args(ctx, &method_args[1..], &funcv);
+    let bound = apply_positional_args(ctx, &method_args[1..], &funcv);
     if let Some(cap) = crate::inputs::rule_max(cap_rule) {
         for i in method_args.len()..=cap {
             funcv.set(&format!("参数{}", i), Value::Str(String::new()));
         }
     }
     apply_named_params(ctx, cap_rule, &funcv);
+    apply_rest_param(cap_rule, &funcv, &bound);
     let type_bindings = match crate::types::check_rule_frame_bind(
         cap_rule,
         &funcv,
@@ -1938,16 +2000,26 @@ fn run_type_method(
 
 /// 函数调用分发。
 pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
-    funcs_impl(ctx, args, &[])
+    funcs_impl(ctx, args, &[], true)
 }
 
 /// 函数调用分发的内部实现；slots 为实参「单个 %变量%」的静态槽 ID（可为空）。
-fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value> {
+fn funcs_impl(
+    ctx: &ExecCtx,
+    args: &Args,
+    slots: &[Option<u32>],
+    allow_spread: bool,
+) -> Result<Value> {
     if args.list.is_empty() {
         return Ok(Value::Str("$$".to_string()));
     }
     if ctx.stop() {
         return Ok(Value::Str(String::new()));
+    }
+    // `$函数 ...%数组%$`：数组元素逐个展开成实参；展开后槽位对不上，按无槽重跑一次。
+    if allow_spread && has_spread_args(args) {
+        let expanded = expand_spread_args(ctx, args);
+        return funcs_impl(ctx, &expanded, &[], false);
     }
     if ctx.sys.no_func.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(Value::Str(format!("${}$", args.string_list().join(" "))));
@@ -2252,6 +2324,7 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                         None
                     };
                     let mut has_space = false;
+                    let mut rest_values: Vec<Value> = Vec::new();
                     for (i, arg) in args.list.iter().skip(1).enumerate() {
                         let raw = match arg {
                             Value::Str(s) => s.as_str(),
@@ -2284,6 +2357,9 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                         }
                         if matches!(&v, Value::Str(s) if s.contains(' ')) {
                             has_space = true;
+                        }
+                        if named_spec.rest.is_some() {
+                            rest_values.push(v.clone());
                         }
                         if need_params {
                             let id = crate::runner::param_id(i + 1);
@@ -2330,6 +2406,9 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     if named_rule {
                         apply_named_params(ctx, cap_rule, &funcv);
                     }
+                    if named_spec.rest.is_some() {
+                        apply_rest_param(cap_rule, &funcv, &rest_values);
+                    }
                     match crate::types::check_rule_frame_bind(
                         cap_rule,
                         &funcv,
@@ -2364,13 +2443,14 @@ fn funcs_impl(ctx: &ExecCtx, args: &Args, slots: &[Option<u32>]) -> Result<Value
                     funcv.set("触发", Value::Str(fname.to_string()));
                     funcv.set("触发词", Value::Str(text.clone()));
                     run_trigger_eval(ctx, &text, fname, &funcv);
-                    apply_positional_args_values(ctx, &args.list[1..], &funcv);
+                    let bound = apply_positional_args_values(ctx, &args.list[1..], &funcv);
                     if let Some(cap) = crate::inputs::rule_max(cap_rule) {
                         for i in args.list.len()..=cap {
                             funcv.set(&format!("参数{}", i), Value::Str(String::new()));
                         }
                     }
                     apply_named_params(ctx, cap_rule, &funcv);
+                    apply_rest_param(cap_rule, &funcv, &bound);
                     match crate::types::check_rule_frame_bind(
                         cap_rule,
                         &funcv,
@@ -2621,6 +2701,7 @@ fn create_json_struct(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
             }
         }
         Value::Map(_) | Value::List(_) => raw.clone(),
+        Value::Tuple(items) => Value::List(Arc::clone(items)),
         _ => {
             let msg = "创建JSON 原数据应为 JSON 文本或对象/数组".to_string();
             return Ok(Value::Str(handle_func_error(ctx, "创建JSON", &msg, capture_err)));
@@ -2781,13 +2862,14 @@ fn invoke_class_entry(
     funcv.set("Class", Value::Class(class_data.clone()));
     funcv.set_self_class(Some(class_data.clone()));
     run_trigger_eval(ctx, &t_str, &method_args[0], &funcv);
-    apply_positional_args(ctx, &method_args[1..], &funcv);
+    let bound = apply_positional_args(ctx, &method_args[1..], &funcv);
     if let Some(cap) = crate::inputs::rule_max(cap_rule) {
         for i in method_args.len()..=cap {
             funcv.set(&format!("参数{}", i), Value::Str(String::new()));
         }
     }
     apply_named_params(ctx, cap_rule, &funcv);
+    apply_rest_param(cap_rule, &funcv, &bound);
     let type_bindings = match crate::types::check_rule_frame_bind(
         cap_rule,
         &funcv,
@@ -2891,13 +2973,14 @@ fn run_script_ctor(
     funcv.set("Class", Value::Class(class_data.clone()));
     funcv.set_self_class(Some(class_data.clone()));
     run_trigger_eval(ctx, &msg, "new", &funcv);
-    apply_positional_args(ctx, extra, &funcv);
+    let bound = apply_positional_args(ctx, extra, &funcv);
     if let Some(cap) = crate::inputs::rule_max(cap_rule) {
         for i in (extra.len() + 1)..=cap {
             funcv.set(&format!("参数{}", i), Value::Str(String::new()));
         }
     }
     apply_named_params(ctx, cap_rule, &funcv);
+    apply_rest_param(cap_rule, &funcv, &bound);
     let type_bindings = match crate::types::check_rule_frame_bind(
         cap_rule,
         &funcv,
@@ -3588,7 +3671,7 @@ fn assign_multi(ctx: &ExecCtx, decl: Decl, keys: &str, call: &str) {
         return;
     }
     let items = match &v {
-        Value::List(l) => Some((**l).clone()),
+        Value::List(l) | Value::Tuple(l) => Some((**l).clone()),
         Value::Str(s) => match is_json_result(s) {
             Some(Value::List(l)) => Some((*l).clone()),
             _ => None,
@@ -3754,7 +3837,7 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
                     &Value::Str(rest.to_string()),
                 );
                 let is_struct = match &v {
-                    Value::Map(_) | Value::List(_) => true,
+                    Value::Map(_) | Value::List(_) | Value::Tuple(_) => true,
                     Value::Str(s) => crate::util::is_json(s),
                     _ => false,
                 };
@@ -3770,7 +3853,7 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
             if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
                 if let Some(v) = ctx.val.get(name) {
                     let is_struct = match &v {
-                        Value::Map(_) | Value::List(_) => true,
+                        Value::Map(_) | Value::List(_) | Value::Tuple(_) => true,
                         Value::Str(s) => crate::util::is_json(s),
                         _ => false,
                     };
@@ -3822,7 +3905,7 @@ fn empty_struct_literal_name(text: &str) -> Option<&str> {
 fn struct_copy(ctx: &ExecCtx, name: &str) -> Option<Value> {
     let v = ctx.val.get(name)?;
     match &v {
-        Value::Map(_) | Value::List(_) => Some(v),
+        Value::Map(_) | Value::List(_) | Value::Tuple(_) => Some(v),
         Value::Str(s) if crate::util::is_json(s) => Some(v),
         _ => None,
     }
@@ -3841,7 +3924,7 @@ fn struct_ref_value(ctx: &ExecCtx, text: &str) -> Option<Value> {
         }
         let v = ctx.val.get(name)?;
         return match &v {
-            Value::Map(_) | Value::List(_) => Some(v),
+            Value::Map(_) | Value::List(_) | Value::Tuple(_) => Some(v),
             Value::Str(s) if crate::util::is_json(s) => Some(v),
             _ => None,
         };
@@ -4045,6 +4128,9 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
             let force_string = v_type == 9;
             let right = run_num_operand(ctx, suffix);
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
+            if left.is_tuple() {
+                return fail_arith(ctx, "参数组（元组）不可追加".to_string());
+            }
             let json_text = match &left {
                 Value::Str(s) => Some(s.clone()),
                 Value::List(_) | Value::Map(_) => Some(any_to_string(&left)),
@@ -4607,7 +4693,7 @@ impl<'a> Runtime for Interp<'a> {
         if v_type == 2 {
             match self.ctx.val.get_id(id) {
                 Some(Value::Str(s)) if crate::util::is_json_result(&s).is_some() => return false,
-                Some(Value::List(_)) | Some(Value::Map(_)) => return false,
+                Some(Value::List(_)) | Some(Value::Tuple(_)) | Some(Value::Map(_)) => return false,
                 _ => {}
             }
         }
@@ -4710,7 +4796,7 @@ impl<'a> Runtime for Interp<'a> {
     }
 
     fn call_fast(&mut self, args: &crate::inputs::Args, slots: &[Option<u32>]) -> String {
-        let s = match funcs_impl(self.ctx, args, slots) {
+        let s = match funcs_impl(self.ctx, args, slots, true) {
             Ok(Value::Str(s)) => s,
             Ok(Value::Null) => String::new(),
             Ok(other) => any_to_string(&other),
@@ -4729,7 +4815,7 @@ impl<'a> Runtime for Interp<'a> {
         args: &crate::inputs::Args,
         slots: &[Option<u32>],
     ) -> bool {
-        match funcs_impl(self.ctx, args, slots) {
+        match funcs_impl(self.ctx, args, slots, true) {
             Ok(Value::Str(s)) => put_var_slot(self.ctx, id, Value::Str(s)),
             Ok(other) => put_var_slot(self.ctx, id, other),
             Err(e) => put_var_slot(self.ctx, id, Value::Str(e.message)),
@@ -4966,6 +5052,10 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     // `变量.字段::值` 按字符串写（等价 `$JSON设置文本`）。
     if let Some((base, path, value_at, str_)) = crate::syntax::json_member_write_path(text) {
         let base_val = ctx.val.get(base);
+        if matches!(&base_val, Some(Value::Tuple(_))) {
+            fail_arith(ctx, "参数组（元组）不可修改".to_string());
+            return String::new();
+        }
         let json_text = match &base_val {
             Some(Value::Str(s)) => Some(s.clone()),
             Some(Value::List(_)) | Some(Value::Map(_)) => {
@@ -5458,6 +5548,8 @@ fn run_func_box(
         funcv.set(&format!("括号{}", i), value.clone());
     }
     apply_named_params(ctx, &f.params, &funcv);
+    let bound: Vec<Value> = args.list.iter().skip(1).cloned().collect();
+    apply_rest_param(&f.params, &funcv, &bound);
     // 声明的参数个数内，未传的位置补空串（与普通函数的 `参数1..N` 一致）。
     if let Some(max) = spec.max {
         for i in 1..=max {
@@ -5954,6 +6046,11 @@ fn for_each_init(ctx: &ExecCtx, frames: &mut Vec<FeFrame>, depth: usize, text: &
     frames[depth].items = Vec::new();
 
     if !value_expr.is_empty() {
+        // 参数组（元组）不是 JSON 文本，先按原值展开成「下标 → 元素」。
+        if let Some(items) = tuple_items_of(ctx, value_expr) {
+            frames[depth].items = items;
+            return frames[depth].items.len() as i64;
+        }
         let run_text = any_to_string(&runs(ctx, &any_to_string(&count_text(ctx, value_expr))));
         if let Ok(j) = serde_json::from_str::<serde_json::Value>(&run_text) {
             let items = match j {
@@ -5984,6 +6081,36 @@ fn for_each_init(ctx: &ExecCtx, frames: &mut Vec<FeFrame>, depth: usize, text: &
         }
     }
     frames[depth].items.len() as i64
+}
+
+/// `遍历` 头里的纯 `%名%`：变量是参数组时直接返回「下标 → 元素文本」，
+/// 避免先渲染成 `(A, B)` 再按 JSON 解析而丢掉全部元素。
+fn tuple_items_of(ctx: &ExecCtx, expr: &str) -> Option<Vec<(Value, String)>> {
+    let trimmed = expr.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() < 3 || chars[0] != '%' || chars[chars.len() - 1] != '%' {
+        return None;
+    }
+    let name: String = chars[1..chars.len() - 1].iter().collect();
+    if name.contains('%') {
+        return None;
+    }
+    let Value::Tuple(items) = ctx.val.get(&name)? else {
+        return None;
+    };
+    Some(
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                let text = match v {
+                    Value::Str(s) => s.clone(),
+                    other => any_to_string(other),
+                };
+                (Value::Int(i as i64), text)
+            })
+            .collect(),
+    )
 }
 
 fn for_each_next(ctx: &ExecCtx, frames: &mut [FeFrame], depth: usize, idx: i64) -> bool {

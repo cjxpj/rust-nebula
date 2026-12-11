@@ -34,7 +34,7 @@ const MIL_TO_RAD: f64 = std::f64::consts::PI / 3200.0;
 fn parse_float_list(d: &DicInputs) -> Vec<f64> {
     if d.inputs.len() == 1 {
         match d.inputs.get(1) {
-            Some(Value::List(items)) => return value_floats(items),
+            Some(Value::List(items)) | Some(Value::Tuple(items)) => return value_floats(items),
             Some(Value::Str(s)) => {
                 let s = s.trim();
                 if s.starts_with('[') {
@@ -123,10 +123,10 @@ fn complex_args(d: &DicInputs) -> ((f64, f64), (f64, f64)) {
 /// 矩阵参数：原样 JSON 框存下的二维数组直接使用，字符串按 JSON 文本解析。
 fn matrix_arg(d: &DicInputs, i: usize) -> Option<Vec<Vec<f64>>> {
     match d.inputs.get(i)? {
-        Value::List(rows) => {
+        Value::List(rows) | Value::Tuple(rows) => {
             let mut out = Vec::with_capacity(rows.len());
             for row in rows.iter() {
-                let Value::List(cells) = row else {
+                let (Value::List(cells) | Value::Tuple(cells)) = row else {
                     return None;
                 };
                 let mut r = Vec::with_capacity(cells.len());

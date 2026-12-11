@@ -535,12 +535,19 @@ pub(crate) fn check_member_after_struct_block(
 }
 
 /// 单行结构体复制声明：`let 名:@结构` / `名:@结构`，返回（变量名, 结构体名）。
+///
+/// 空实例 `名:@结构{}` / `名:@结构{ }` 与裸复制等价（花括号里没有字段），一并识别。
 pub(crate) fn struct_copy_decl(t: &str) -> Option<(String, String)> {
     let a = crate::syntax::lex_assign(t)?;
     if a.op != crate::syntax::AssignOp::Value {
         return None;
     }
-    let value = a.value.trim();
+    let mut value = a.value.trim();
+    if let Some(head) = value.strip_suffix('}') {
+        if let Some(head) = head.trim_end().strip_suffix('{') {
+            value = head.trim_end();
+        }
+    }
     if !is_plain_struct_ref(value) {
         return None;
     }
@@ -551,7 +558,7 @@ pub(crate) fn struct_copy_decl(t: &str) -> Option<(String, String)> {
     Some((key.to_string(), value[1..].trim().to_string()))
 }
 
-/// 结构体复制后逐字段赋值、最后整体追加进数组：`let 项:@名` + `项.键:值`… + `列+:%项%`。
+/// 结构体复制后逐字段赋值、最后整体追加进数组：`let 项:@名`（或空实例 `let 项:@名{}`）+ `项.键:值`… + `列+:%项%`。
 ///
 /// 三段等价于追加对象块 `列+:@名{ … }`：块内直接子行就是 `键:值` / `键::值`，
 /// 闭合处把复制好的实例整体追加进数组，省掉中间变量与逐次 JSON 读写。

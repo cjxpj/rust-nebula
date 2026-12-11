@@ -33,10 +33,15 @@ fn json_input(d: &DicInputs, i: usize) -> Option<Value> {
     match d.inputs.get(i)? {
         v @ (Value::Map(_)
         | Value::List(_)
+        | Value::Tuple(_)
         | Value::Null
         | Value::Bool(_)
         | Value::Int(_)
-        | Value::Float(_)) => Some(v.clone()),
+        | Value::Float(_)) => Some(match v {
+            // 参数组按数组读取（Python 的 json 同样把 tuple 当数组）。
+            Value::Tuple(items) => Value::List(items.clone()),
+            other => other.clone(),
+        }),
         v => parse(&crate::util::any_to_string(v)).map(|j| crate::util::json_to_value(&j)),
     }
 }
@@ -47,6 +52,7 @@ fn json_input_j(d: &DicInputs, i: usize) -> Option<J> {
         Value::Str(s) => parse(s),
         v @ (Value::Map(_)
         | Value::List(_)
+        | Value::Tuple(_)
         | Value::Null
         | Value::Bool(_)
         | Value::Int(_)
@@ -186,7 +192,10 @@ fn query_json(d: &mut DicInputs) -> crate::error::Result<Value> {
         return Err(err("参数错误"));
     }
     let keys: Vec<String> = (2..=len).map(|i| d.inputs.string(i)).collect();
-    let input = d.inputs.get_cloned(1);
+    let mut input = d.inputs.get_cloned(1);
+    if let Value::Tuple(items) = input {
+        input = Value::List(items);
+    }
     if matches!(input, Value::Map(_) | Value::List(_)) {
         let mut cur = input;
         for key in &keys {
@@ -245,6 +254,9 @@ fn is_json_fn(d: &mut DicInputs) -> crate::error::Result<Value> {
 /// JSON设置 / JSON设置文本：参数 2.. 每个参数是一层键（不再按 . 拆分），最后一个参数是值。
 fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Value> {
     let input = d.inputs.get_cloned(1);
+    if matches!(input, Value::Tuple(_)) {
+        return Err(err("参数组（元组）不可修改"));
+    }
     let obj = match &input {
         Value::Map(_) | Value::List(_) => input,
         Value::Str(s) if s.is_empty() => return Err(err("不是json格式")),
@@ -269,6 +281,9 @@ fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Val
 /// JSON追加 / JSON追加文本
 fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Value> {
     let input = d.inputs.get_cloned(1);
+    if matches!(input, Value::Tuple(_)) {
+        return Err(err("参数组（元组）不可修改"));
+    }
     let mut obj = match &input {
         Value::Map(_) | Value::List(_) => input,
         Value::Str(s) if s.is_empty() => return Err(err("不是json格式")),
@@ -331,6 +346,9 @@ fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::error::Result<Val
 /// JSON删
 fn json_delete(d: &mut DicInputs) -> crate::error::Result<Value> {
     let input = d.inputs.get_cloned(1);
+    if matches!(input, Value::Tuple(_)) {
+        return Err(err("参数组（元组）不可修改"));
+    }
     let mut obj = match &input {
         Value::Map(_) | Value::List(_) => input,
         Value::Str(s) if s.is_empty() => return Err(err("不是json格式")),
@@ -483,7 +501,9 @@ fn json_query_by_name(d: &mut DicInputs) -> crate::error::Result<Value> {
         return Err(err("参数错误"));
     }
     let obj: J = match d.inputs.get(1) {
-        Some(v @ Value::Map(_)) | Some(v @ Value::List(_)) => crate::util::value_to_json(v),
+        Some(v @ Value::Map(_)) | Some(v @ Value::List(_)) | Some(v @ Value::Tuple(_)) => {
+            crate::util::value_to_json(v)
+        }
         _ => match parse_dup(&d.inputs.string(1)) {
             Some(v) => v,
             None => return Err(err("不是json格式")),
@@ -734,6 +754,7 @@ fn short_text(raw: &str) -> String {
 fn json_obj_of(input: Value) -> crate::error::Result<Value> {
     match input {
         Value::Map(_) | Value::List(_) => Ok(input),
+        Value::Tuple(items) => Ok(Value::List(items)),
         Value::Str(s) if s.is_empty() => Err(err("不是json格式")),
         Value::Str(s) => match parse(&s) {
             Some(v) => Ok(crate::util::json_to_value(&v)),

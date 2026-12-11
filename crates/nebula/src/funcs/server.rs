@@ -748,7 +748,7 @@ fn parse_ws_protocols(value: Value) -> Result<Vec<String>> {
                 raw.split(',').map(|s| s.trim().to_string()).collect()
             }
         }
-        Value::List(list) => list
+        Value::List(list) | Value::Tuple(list) => list
             .iter()
             .map(|v| match v {
                 Value::Str(s) => Ok(s.clone()),
@@ -1651,7 +1651,9 @@ fn client_request(url: &str, headers: Option<&Value>) -> Result<tungstenite::htt
     let parsed = match headers {
         Some(Value::Str(s)) if s.trim().is_empty() => None,
         Some(Value::Str(s)) => serde_json::from_str::<serde_json::Value>(s).ok(),
-        Some(v @ (Value::Map(_) | Value::List(_))) => Some(crate::util::value_to_json(v)),
+        Some(v @ (Value::Map(_) | Value::List(_) | Value::Tuple(_))) => {
+            Some(crate::util::value_to_json(v))
+        }
         Some(v) => serde_json::from_str::<serde_json::Value>(&crate::util::any_to_string(v)).ok(),
         None => None,
     };

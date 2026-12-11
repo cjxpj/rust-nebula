@@ -53,6 +53,8 @@ pub struct BuildDic {
     pub auto_import: bool,
     /// `@$装饰器 参数...$`：构建期求值后清空，不进运行时。
     pub decorators: Vec<DecoratorCall>,
+    /// 装饰器求值通过后保留的标签（`装饰器名` 或 `装饰器名 参数`），供 `$装饰函数$` 查询。
+    pub tags: Vec<String>,
     pub compiled: Arc<Mutex<CompiledBody>>,
     pub compiled_lines: Arc<Mutex<CompiledBody>>,
     /// 调试器挂载时的字节码槽（禁用函数折叠）：函数断点与单步进入函数体都依赖它。
@@ -131,6 +133,7 @@ impl BuildDic {
             private: false,
             auto_import: false,
             decorators: Vec::new(),
+            tags: Vec::new(),
             compiled: Arc::new(Mutex::new(CompiledBody::None)),
             compiled_lines: Arc::new(Mutex::new(CompiledBody::None)),
             compiled_debug: Arc::new(Mutex::new(CompiledBody::None)),
@@ -474,6 +477,9 @@ pub struct BuildValue {
     pub warnings: Vec<BuildWarning>,
     pub resources: HashMap<String, Value>,
     pub once_resources: HashSet<String>,
+    /// 构建期装饰器收集的函数指针列表：变量名 → 函数名（按追加顺序）。
+    /// 运行期在 `[f]初始化` 之后还原成 `Value::Func` 列表写回作用域。
+    pub deco_vars: Vec<(String, Vec<String>)>,
     pub deps: HashMap<String, String>,
     pub dir: String,
     pub sandbox: bool,
@@ -530,6 +536,7 @@ impl BuildValue {
             warnings: Vec::new(),
             resources: HashMap::new(),
             once_resources: HashSet::new(),
+            deco_vars: Vec::new(),
             deps: HashMap::new(),
             dir: String::new(),
             sandbox: false,
@@ -591,6 +598,7 @@ impl BuildValue {
             warnings: self.warnings.clone(),
             resources: self.resources.clone(),
             once_resources: self.once_resources.clone(),
+            deco_vars: self.deco_vars.clone(),
             deps: self.deps.clone(),
             dir: self.dir.clone(),
             sandbox: self.sandbox,
@@ -692,11 +700,7 @@ impl BuildValue {
     }
 
     /// 解析类脚本方法（函数/公开函数，沿继承链），带 类名 -> 方法名 缓存。
-    pub fn resolve_class_method(
-        &self,
-        class_name: &str,
-        method: &str,
-    ) -> Option<Arc<BuildDic>> {
+    pub fn resolve_class_method(&self, class_name: &str, method: &str) -> Option<Arc<BuildDic>> {
         {
             let cache = self.method_cache.lock().unwrap();
             if let Some(inner) = cache.get(class_name) {
@@ -843,6 +847,43 @@ impl BuildValue {
                 val.set(name, content.clone());
             }
         }
+    }
+
+    /// 还原装饰器收集的函数指针列表：按函数名找回词条，写成 `Value::Func` 列表。
+    ///
+    /// 必须在 `[f]初始化` 之后调用：初始化里的 `f:[]` 会先占位，再由这里填入真实指针。
+    pub fn apply_deco_vars(&self, val: &Arc<Val>) {
+        if self.deco_vars.is_empty() {
+            return;
+        }
+        for (name, funcs) in &self.deco_vars {
+            let mut items = Vec::with_capacity(funcs.len());
+            for f in funcs {
+                if let Some(entry) = self.find_callable(f) {
+                    items.push(Value::Func(FuncBox::from_entry(&entry)));
+                }
+            }
+            val.set(name, Value::list(items));
+        }
+    }
+
+    /// 按函数名找可调用词条（精确名优先，其次匹配合并后的 `别名.名`）。
+    fn find_callable(&self, name: &str) -> Option<Arc<BuildDic>> {
+        let mut suffix = None;
+        for cat in ["函数", "公开函数"] {
+            let Some(list) = self.dic_funcs.get(cat) else {
+                continue;
+            };
+            for e in list.iter() {
+                if e.trigger == name {
+                    return Some(e.clone());
+                }
+                if suffix.is_none() && e.trigger.ends_with(&format!(".{name}")) {
+                    suffix = Some(e.clone());
+                }
+            }
+        }
+        suffix
     }
 }
 

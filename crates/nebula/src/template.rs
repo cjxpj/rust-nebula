@@ -187,7 +187,9 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                 match &processed {
                     Value::Str(s) => result.push_str(s),
                     Value::Int(_) | Value::Float(_) => result.push_str(&any_to_string(&processed)),
-                    Value::Map(_) | Value::List(_) => result.push_str(&any_to_string(&processed)),
+                    Value::Map(_) | Value::List(_) | Value::Tuple(_) => {
+                        result.push_str(&any_to_string(&processed))
+                    }
                     _ if single => return processed,
                     _ => result.push_str(&any_to_string(&processed)),
                 }
@@ -196,7 +198,9 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                 Some(processed) => match &processed {
                     Value::Str(s) => result.push_str(s),
                     Value::Int(_) | Value::Float(_) => result.push_str(&any_to_string(&processed)),
-                    Value::Map(_) | Value::List(_) => result.push_str(&any_to_string(&processed)),
+                    Value::Map(_) | Value::List(_) | Value::Tuple(_) => {
+                        result.push_str(&any_to_string(&processed))
+                    }
                     _ if single => return processed,
                     _ => result.push_str(&any_to_string(&processed)),
                 },
@@ -604,7 +608,7 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
             // 同名文本 / 映射 / 列表（JSON）优先，命名空间只在基名不是这些值时才生效。
             let base_is_json = matches!(
                 resolve(v, vv, class_name),
-                Some(Value::Str(_)) | Some(Value::Map(_)) | Some(Value::List(_))
+                Some(Value::Str(_)) | Some(Value::Map(_)) | Some(Value::List(_)) | Some(Value::Tuple(_))
             );
             if !base_is_json {
                 if let Some(m) = v.module_named_chain(class_name) {
@@ -648,7 +652,7 @@ fn json_path_value(v: &Val, vv: Option<&Val>, path: &str) -> Option<Value> {
     let value = resolve(v, vv, base)?;
     let mut cur = match &value {
         Value::Str(s) => crate::util::is_json_result(s)?,
-        Value::Map(_) | Value::List(_) | Value::Error(_) => value.clone(),
+        Value::Map(_) | Value::List(_) | Value::Tuple(_) | Value::Error(_) => value.clone(),
         _ => return None,
     };
     for key in keys {
@@ -681,7 +685,7 @@ fn optional_path_value(v: &Val, vv: Option<&Val>, base: &str, path: &str) -> Opt
         }
         cur = match cur {
             Value::Map(m) => m.get(key).cloned()?,
-            Value::List(l) => l.get(key.parse::<usize>().ok()?).cloned()?,
+            Value::List(l) | Value::Tuple(l) => l.get(key.parse::<usize>().ok()?).cloned()?,
             Value::Class(c) => resolve(&c.local_value, None, key)?,
             Value::Str(s) => {
                 let parsed = crate::util::is_json_result(&s)?;
@@ -696,7 +700,7 @@ fn optional_path_value(v: &Val, vv: Option<&Val>, base: &str, path: &str) -> Opt
 fn nav_json(v: &Value, key: &str) -> Option<Value> {
     match v {
         Value::Map(m) => m.get(key).cloned(),
-        Value::List(l) => {
+        Value::List(l) | Value::Tuple(l) => {
             let idx: usize = key.parse().ok()?;
             l.get(idx).cloned()
         }
@@ -714,7 +718,7 @@ fn go_type_name(v: &Value) -> String {
         Value::Decimal(_) => "decimal.Decimal".to_string(),
         Value::Str(_) => "string".to_string(),
         Value::Bytes(_) => "[]uint8".to_string(),
-        Value::List(_) => "[]interface {}".to_string(),
+        Value::List(_) | Value::Tuple(_) => "[]interface {}".to_string(),
         Value::Map(_) => "map[string]interface {}".to_string(),
         Value::Class(_) => "*dto.DicClass".to_string(),
         Value::Func(_) => "*dto.FuncBox".to_string(),

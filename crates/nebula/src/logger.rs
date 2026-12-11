@@ -511,6 +511,7 @@ pub fn value_kind(value: &crate::value::Value) -> &'static str {
         crate::value::Value::Str(_) => "文本",
         crate::value::Value::Bytes(_) => "字节",
         crate::value::Value::List(_) => "列表",
+        crate::value::Value::Tuple(_) => "参数组",
         crate::value::Value::Map(_) => "映射",
         crate::value::Value::Class(_) => "类实例",
         crate::value::Value::Func(_) => "函数",
