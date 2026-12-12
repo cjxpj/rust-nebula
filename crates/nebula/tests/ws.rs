@@ -23,7 +23,7 @@ fn inputs(list: Vec<Value>) -> DicInputs {
     )
 }
 
-/// 调用 WS 客户端对象的方法（设置词库 / 设置变量 / 启动 …）。
+/// 调用 WS 客户端对象的方法（监听 / 设置变量 / 启动 …）。
 fn call_method(obj: &Value, method: &str, args: &[&str]) -> Value {
     let Value::Class(cls) = obj else {
         panic!("不是对象");
@@ -469,7 +469,7 @@ fn create_ws_validates_arguments_and_returns_object() {
     }
     for m in [
         "设置跨域",
-        "设置词库路径",
+        "监听",
         "设置访问路径",
         "设置子协议",
         "设置变量",
@@ -687,7 +687,7 @@ fn ws_client_connect_returns_handle() {
     };
     assert!(cls.fn_map.contains_key("发送"));
     assert!(cls.fn_map.contains_key("断开连接"));
-    assert!(cls.fn_map.contains_key("设置词库"));
+    assert!(cls.fn_map.contains_key("监听"));
     assert!(cls.fn_map.contains_key("设置变量"));
     assert!(cls.fn_map.contains_key("设置心跳"));
     assert!(cls.fn_map.contains_key("启动"));
@@ -724,7 +724,7 @@ fn ws_client_send_receive_and_close() {
     let mut d = inputs(vec![s("WS连接"), s(&format!("ws://127.0.0.1:{}/rt", port))]);
     let obj = (conn.func)(&mut d).expect("ws_connect 失败");
     let client_dic_s = client_dic.to_string_lossy().to_string();
-    call_method(&obj, "设置词库", &[&client_dic_s]);
+    call_method(&obj, "监听", &[&client_dic_s]);
     call_method(&obj, "启动", &[]);
     std::thread::sleep(Duration::from_millis(200));
 
@@ -745,6 +745,38 @@ fn ws_client_send_receive_and_close() {
     assert!(ok, "客户端未收到服务端 `ho` 回包");
 
     call_method(&obj, "断开连接", &[]);
+
+    srv.close();
+}
+
+/// 客户端会话可直接传函数值：连接事件经 `事件` 回调（连接成功 / 消息 / 心跳），`设置变量` 注入回调作用域。
+#[test]
+fn ws_client_func_session_receives_events() {
+    nebula::init();
+    let dir = std::env::temp_dir().join(format!("nebula_ws_func_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mark = dir.join("events.txt");
+    let mark_s = mark.to_string_lossy().replace('\\', "/");
+
+    let (port, srv) = start_ws_server(
+        "/fcli",
+        "\n[内部]连接成功\nwelcome\n\n[函数]消息\nho\n",
+        "fcli",
+    );
+
+    let src = format!(
+        "\n[f]main\nW:$WS连接 ws://127.0.0.1:{port}/fcli false 200$\n$W.监听 %函数@处理%$\n$W.设置变量 标记 甲$\n$W.启动$\n$延迟 700$\n$W.断开连接$\n\n[函数]处理 参数1\n$追加写文件 {mark_s} %事件%|%参数1%|%标记%$\n如果:%事件%==心跳\n    心\n    返回\n如果尾\n"
+    );
+    let d = NebulaDic::from_text("client_func.n", &src);
+    dic_run(&d, "main");
+    std::thread::sleep(Duration::from_millis(200));
+
+    let text = std::fs::read_to_string(&mark).unwrap_or_default();
+    assert!(text.contains("连接成功"), "缺少连接成功回调：{text}");
+    assert!(text.contains("消息|welcome"), "缺少消息回调：{text}");
+    assert!(text.contains("|甲"), "设置变量 未注入回调作用域：{text}");
+    assert!(text.contains("心跳"), "缺少心跳回调：{text}");
 
     srv.close();
 }
@@ -805,7 +837,7 @@ fn ws_client_heartbeat_pings_and_closes_dead_link() {
     let mut d = inputs(vec![s("WS连接"), s(&format!("ws://127.0.0.1:{}/", port))]);
     let obj = (conn.func)(&mut d).expect("ws_connect 失败");
     let client_dic_s = client_dic.to_string_lossy().to_string();
-    call_method(&obj, "设置词库", &[&client_dic_s]);
+    call_method(&obj, "监听", &[&client_dic_s]);
     call_method(&obj, "设置心跳", &["150", "300"]);
     call_method(&obj, "启动", &[]);
 
@@ -851,7 +883,7 @@ fn ws_client_auto_reconnect_when_server_appears() {
     let obj = (conn.func)(&mut d).expect("自动重连不应因连不上报错");
     assert!(matches!(obj, Value::Class(_)), "应返回句柄对象");
     let client_dic_s = client_dic.to_string_lossy().to_string();
-    call_method(&obj, "设置词库", &[&client_dic_s]);
+    call_method(&obj, "监听", &[&client_dic_s]);
     call_method(&obj, "启动", &[]);
 
     let srv_dic = dir.join("server.n");

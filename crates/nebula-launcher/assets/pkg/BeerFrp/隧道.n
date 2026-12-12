@@ -37,7 +37,7 @@ $!追加写文件 %工作目录%/private/system/frp-debug.log %时% 隧道启动
 W:
 try=错:
     W:$WS连接 wss://frp.cjxpj.com/api/ws true 30000$
-    $W.设置词库 %湖%$
+    $W.监听 %湖%$
     $W.设置变量 密钥 %键%$
     $W.设置变量 本地地址 %本%$
     $W.启动$

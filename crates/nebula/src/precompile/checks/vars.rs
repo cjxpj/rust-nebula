@@ -479,11 +479,23 @@ pub(crate) fn check_unused_vars(
 
     let mut first: HashMap<String, usize> = HashMap::new();
     let mut assigned: HashMap<String, usize> = HashMap::new();
+    let mut in_json = false;
     for_each_code_line(lines, |idx, raw| {
         if excluded.contains(&idx) {
             return;
         }
-        let Some(a) = crate::syntax::lex_assign(raw.trim()) else {
+        let t = raw.trim();
+        if t.starts_with('[') {
+            let (category, _, _, _) = parse_trigger_prefix(t);
+            in_json = matches!(category.as_str(), "JSON" | "公开JSON");
+            return;
+        }
+        // `[JSON]` 正文的 `键:值` / `键:?` / `键:@结构体` 是结构体字段声明，不是变量赋值：
+        // 字段只作为 JSON 键存在，不会以 `%键%` 读取，不参与只赋不读判断。
+        if in_json {
+            return;
+        }
+        let Some(a) = crate::syntax::lex_assign(t) else {
             return;
         };
         // 库内（含 [JSON] 模板字段）的隐式赋值写库模块，可能被库内其它文件读取：
@@ -1053,6 +1065,28 @@ mod tests {
             .filter(|x| x.code == crate::diagnostic::code::UNUSED_VAR)
             .collect();
         assert_eq!(hits.len(), 1, "只应报告 未用：{:?}", hits);
+        assert!(hits[0].text.contains("未用"), "{}", hits[0].text);
+    }
+
+    /// `[JSON]` 正文的字段（含 `键:?` 可缺省声明、`键:@结构体` 类型声明）是结构体字段，
+    /// 不是变量赋值：不会报只赋不读。
+    #[test]
+    fn unused_var_skips_json_struct_fields() {
+        let src = r#"[JSON]上下文
+来源:?
+robot:?
+名称:甲
+子:@上下文
+
+[函数]入口
+未用:1
+"#;
+        let w = build(src);
+        let hits: Vec<&BuildWarning> = w
+            .iter()
+            .filter(|x| x.code == crate::diagnostic::code::UNUSED_VAR)
+            .collect();
+        assert_eq!(hits.len(), 1, "只应报告普通变量 未用：{:?}", hits);
         assert!(hits[0].text.contains("未用"), "{}", hits[0].text);
     }
 

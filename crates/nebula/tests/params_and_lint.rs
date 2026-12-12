@@ -794,6 +794,103 @@ fn member_after_struct_block_groups_and_skips() {
     }
 }
 
+/// 建对象后连续写字段（含 `.成员:` 简写里的 `$JSON设置[$]`）：告警 NEB0111，并进块后输出一致。
+#[test]
+fn struct_block_field_merge_warns() {
+    // 结构体复制后直接写字段：可改成 `体:@记录{ … }`。
+    let src = "\n[JSON]记录\n甲::无\n乙::无\n\n[f]main\n体:@记录{}\n体.甲::1\n体.乙::2\n%体.甲%|%体.乙%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0111")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].level, "warning");
+    assert_eq!(hits[0].line, 8, "应指向第一处字段写入：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("体:@记录{ … }"),
+        "应给出结构块写法：{}",
+        hits[0].text
+    );
+    let merged =
+        "\n[JSON]记录\n甲::无\n乙::无\n\n[f]main\n体:@记录{\n甲::1\n乙::2\n}\n%体.甲%|%体.乙%\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(merged), "main"),
+        "并进块前后输出应一致"
+    );
+
+    // 结构体只在运行期存在（这里没声明）：NEB0109 不报，按追加对象块提示。
+    let src = "\n[f]main\n列:[]\n项:@未声明结构\n项.名::甲\n项.量:1\n列+:%项%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0111")
+        .collect();
+    assert_eq!(hits.len(), 1, "追加块写法应报 NEB0111：{:?}", d.data.warnings);
+    assert!(
+        hits[0].text.contains("列+:@未声明结构{"),
+        "应给出追加块写法：{}",
+        hits[0].text
+    );
+
+    // 结构体复制 + 成员简写：副本上的字段写入和赋给成员后的字段写入能一起并进块里。
+    let src = "\n[JSON]上下文\n来源::无\nrobot::无\nappid::无\n\n[函数:人]new 参数1 参数2\n上下文值:@上下文{}\n上下文值.来源::%参数1%\n.上下文:%上下文值%\n.上下文:$JSON设置文本 %自己.上下文% robot %参数2%$\n.上下文:$JSON设置文本 %自己.上下文% appid %参数1%$\n\n[函数:人]看\n%自己.上下文.来源%|%自己.上下文.robot%|%自己.上下文.appid%\n\n[f]main\np:new $人 甲 乙$\n$p.看$\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0111")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert!(
+        hits[0].text.contains("上下文值:@上下文{ … }") && hits[0].text.contains("上下文:%上下文值%"),
+        "应给出结构块写法并点名成员：{}",
+        hits[0].text
+    );
+    let merged = "\n[JSON]上下文\n来源::无\nrobot::无\nappid::无\n\n[函数:人]new 参数1 参数2\n上下文值:@上下文{\n来源::%参数1%\nrobot::%参数2%\nappid::%参数1%\n}\n.上下文:%上下文值%\n\n[函数:人]看\n%自己.上下文.来源%|%自己.上下文.robot%|%自己.上下文.appid%\n\n[f]main\np:new $人 甲 乙$\n$p.看$\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(merged), "main"),
+        "并进块前后输出应一致"
+    );
+}
+
+/// 只有一处字段写入、字段值读到对象本身、换缩进、整体追加、成员写入对不上目标时都不报 NEB0111。
+#[test]
+fn struct_block_field_merge_skips() {
+    for src in [
+        // 只有一处字段写入，合并收益太小
+        "\n[JSON]记录\n甲::无\n\n[f]main\n体:@记录{}\n体.甲::1\n%体.甲%\n",
+        // 字段值读到对象本身：块内还没有这个变量
+        "\n[JSON]记录\n甲::无\n乙::无\n\n[f]main\n体:@记录{}\n体.甲:1\n体.乙:%体.甲%\n%体.乙%\n",
+        // 字段写入在分支里，缩进不同
+        "\n[JSON]记录\n甲::无\n乙::无\n\n[f]main\n体:@记录{}\n如果:1\n    体.甲::1\n    体.乙::2\n如果尾\n",
+        // 整体追加交给 NEB0109
+        "\n[JSON]项\n名::无\n\n[f]main\n列:[]\n项:@项\n项.名::甲\n项.量:1\n列+:%项%\n",
+        // 成员写入的实参不是 `%自己.成员%`
+        "\n[JSON]记录\n甲::无\n\n[f]main\n体:@记录{}\n体.甲::1\n.上下文:$JSON设置文本 %自己.别的% 乙 2$\n",
+        // 空声明后的字段写入运行期不是对象写入，不并进块
+        "\n[f]main\n体:\n体.甲::1\n体.乙::2\n%体.甲%\n",
+        // 结构块正文里的 `键:值` 不是赋值
+        "\n[f]main\n消:@{\nrole::user\n温度:0.7\n}\n%消%\n",
+    ] {
+        let d = build(src);
+        let hits: Vec<_> = d
+            .data
+            .warnings
+            .iter()
+            .filter(|w| w.code == "NEB0111")
+            .collect();
+        assert!(hits.is_empty(), "误报 NEB0111：{src:?} => {hits:?}");
+    }
+}
+
 /// `上2:[%图数%]` + `循环:j=0~%上2%`：方括号不算算术，中间变量只当上界，告警 NEB0095 并给出内联写法。
 #[test]
 fn bare_bracket_assign_warns_when_only_loop_bound() {
@@ -1773,6 +1870,34 @@ fn struct_copy_append_block_skips() {
             d.data.warnings
         );
     }
+}
+
+/// 同名变量在**别的词条**里被读取，不压制本词条的 NEB0109（作用域只看本词条）。
+#[test]
+fn struct_copy_append_block_ignores_other_entries() {
+    let src = "\n[JSON]甲\nv:?\n\n[f]建\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%列%\n\n[f]读\n项:别的\n%项%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0109")
+        .collect();
+    assert_eq!(
+        hits.len(),
+        1,
+        "别的词条读同名变量不应压制提示：{:?}",
+        d.data.warnings
+    );
+
+    // 本词条里追加之后还读，仍然不报。
+    let same = "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%项%\n";
+    let d = build(same);
+    assert!(
+        !d.data.warnings.iter().any(|w| w.code == "NEB0109"),
+        "本词条复用变量时不应报 NEB0109：{:?}",
+        d.data.warnings
+    );
 }
 
 /// 外层判断体只套一条嵌套判断：两个条件可合并成一条 `&&` 条件（NEB0110）。

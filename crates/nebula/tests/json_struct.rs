@@ -6,7 +6,7 @@ fn run_src(src: &str) -> String {
     dic_run(&d, "main")
 }
 
-/// [JSON] 结构体深度相等：对象字段顺序无关、数值按数值比较（Go 的 struct == 语义）。
+/// [JSON] 结构体深度相等：对象字段顺序无关、数值按数值比较。
 #[test]
 fn json_struct_deep_equal_order_insensitive() {
     let src = "
@@ -227,6 +227,52 @@ fn json_struct_equals_ref_is_plain_text() {
         run_src(src).contains("{\"名\":\"张三\",\"地址\":\"地址\"}"),
         "`=` 引用结构体名应退化为文本"
     );
+}
+
+/// `键:?@{}` / `键:?@[]` 内联结构声明只声明类型，不产生值。
+#[test]
+fn json_inline_shape_declarations_are_type_only() {
+    let src = "
+[JSON]上下文
+私聊用户:?@{}
+群成员:?@[]
+
+[f]main
+%上下文%
+";
+    assert_eq!(run_src(src).trim(), "{}");
+}
+
+/// 嵌套内联结构声明 `键:?@{ … }` 连同块内声明一起只声明类型，不产生值。
+#[test]
+fn json_inline_nested_shape_declaration_is_type_only() {
+    let src = "
+[JSON]上下文
+群:?@{
+    群号:?
+    成员:?@{}
+}
+
+[f]main
+%上下文%
+";
+    assert_eq!(run_src(src).trim(), "{}");
+}
+
+/// 内联结构声明不参与常量正文：带默认值的字段仍照常产生值。
+#[test]
+fn json_inline_shape_keeps_default_fields() {
+    let src = "
+[JSON]上下文
+来源::测试
+私聊用户:?@{
+    QQ:?
+}
+
+[f]main
+%上下文%
+";
+    assert_eq!(run_src(src).trim(), "{\"来源\":\"测试\"}");
 }
 
 /// `@结构体名 参数...` 按字段声明顺序填值。

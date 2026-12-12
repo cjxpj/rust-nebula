@@ -45,6 +45,48 @@ fn class_method_args_are_evaluated() {
     assert!(out.contains("E=5"), "类方法实参 %n% 应被求值: {out}");
 }
 
+/// `.成员:@名{ … }` / `.成员:@{ … }` / `.成员:@[ … ]` / `.成员:{ … }`：成员块与普通变量块等价。
+#[test]
+fn member_block_forms_behave_like_variable_blocks() {
+    nebula::init();
+    let src = "\n[JSON]上下文\n来源::无\nrobot::无\n\n[函数:演示]new 参数1 参数2\n.上下文:@上下文{\n    来源::%参数1%\n    robot::%参数2%\n}\n.补充:@{\n    数:7\n}\n.标签:@[\n    甲\n    乙\n]\n.内联:{\n    \"k\": \"v\"\n}\n\n[函数:演示]看\n源:$JSON解析 %自己.上下文% 来源$\n器:$JSON解析 %自己.上下文% robot$\n数:$JSON解析 %自己.补充% 数$\n%源%|%器%|%数%|$JSON长度 %自己.标签%$|%自己.标签%|%自己.内联%\n\n[f]main\np:new $演示 输入 机器人$\n$p.看$\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert!(
+        d.data.warnings.iter().all(|w| w.level != "error"),
+        "{:?}",
+        d.data.warnings
+    );
+    let out = dic_run(&d, "main");
+    assert!(
+        out.contains("输入|机器人|7|2|"),
+        "成员结构块 / 对象块应逐字段写入: {out}"
+    );
+    assert!(out.contains("甲") && out.contains("乙"), "成员数组块: {out}");
+    assert!(out.contains("\"k\""), "成员内联 JSON 块应按 JSON 存: {out}");
+}
+
+/// `.成员:右值` 与普通赋值的右值语义一致：`@名` 复制、`@[…]`、`[…]` 算式、`$函数$`、`::` 原样。
+#[test]
+fn member_assign_uses_plain_assign_value_semantics() {
+    nebula::init();
+    let src = "\n[JSON]上下文\n来源::无\nrobot::无\n\n[函数:演示]填 参数1\n.甲:@上下文\n.乙:@[1,2,3]\n.丙:[%参数1%+1]\n.丁:$计算 2 + 3$\n.戊::固定文本\n.己:@[]\n.庚:@{\"x\":1}\n\n[函数:演示]看\n源:$JSON解析 %自己.甲% 来源$\n长:$JSON长度 %自己.乙%$\n%源%|%长%|%自己.丙%|%自己.丁%|%自己.戊%|$JSON长度 %自己.己%$|$JSON解析 %自己.庚% x$\n\n[f]main\np:new $演示$\n$p.填 41$\n$p.看$\n";
+    let d = NebulaDic::from_text("t.n", src);
+    let out = dic_run(&d, "main");
+    assert!(
+        out.contains("无|3|42|5|固定文本|0|1"),
+        "成员赋值应与普通赋值同语义: {out}"
+    );
+}
+
+/// `.成员::右值` 按原样文本存，不做 `@名` 复制 / JSON 解析。
+#[test]
+fn member_raw_text_assign_keeps_literal() {
+    let src = "\n[函数:演示]填\n.甲::@上下文\n\n[函数:演示]看\n文=%自己.甲%\n\n[f]main\np:new $演示$\n$p.填$\n$p.看$\n";
+    let d = NebulaDic::from_text("t.n", src);
+    let out = dic_run(&d, "main");
+    assert!(out.contains("文=@上下文"), "`::` 应原样存文本: {out}");
+}
+
 /// 实例方法解析缓存：重复调用 / 继承链 / 未命中（含 ! 捕获错误）语义不变。
 #[test]
 fn method_resolution_cache_keeps_semantics() {

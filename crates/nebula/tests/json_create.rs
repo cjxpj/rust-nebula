@@ -166,6 +166,131 @@ u:$创建JSON 用户 {"名":"李四"}$
     assert!(out.contains("李四"), "可缺省字段缺失应通过: {out:?}");
 }
 
+/// `键:?@{}`：键可缺省，出现时必须是对象。
+#[test]
+fn create_json_inline_object_shape() {
+    let src = r#"
+[JSON]上下文
+私聊用户:?@{}
+
+[f]main
+u:$创建JSON 上下文 {"私聊用户":{"QQ":"1"}}$
+QQ=%u.私聊用户.QQ%
+"#;
+    let out = run_src(src);
+    assert!(out.contains("QQ=1"), "出现时应按对象读取: {out:?}");
+}
+
+/// `键:?@{}`：键缺省时通过校验。
+#[test]
+fn create_json_inline_object_shape_may_be_missing() {
+    let src = r#"
+[JSON]上下文
+私聊用户:?@{}
+
+[f]main
+u:$创建JSON 上下文 {}$
+%u%
+"#;
+    assert_eq!(run_src(src).trim(), "{}");
+}
+
+/// `键:?@{}`：出现但不是对象时报可捕获的类型错误。
+#[test]
+fn create_json_inline_object_shape_rejects_non_object() {
+    let src = r#"
+[JSON]上下文
+私聊用户:?@{}
+
+[f]main
+try=错:
+    $创建JSON 上下文 {"私聊用户":"文本"}$
+结束
+类型=%错.类型%
+"#;
+    let out = run_src(src);
+    assert!(out.contains("类型=类型"), "非对象应报类型错误: {out:?}");
+}
+
+/// `键:?@[]`：元素必须是对象，`[1]` 报类型错误。
+#[test]
+fn create_json_inline_object_array_shape() {
+    let src = r#"
+[JSON]上下文
+成员:?@[]
+
+[f]main
+u:$创建JSON 上下文 {"成员":[{"QQ":"1"}]}$
+QQ=%u.成员.0.QQ%
+"#;
+    let out = run_src(src);
+    assert!(out.contains("QQ=1"), "对象数组应通过: {out:?}");
+
+    let bad = r#"
+[JSON]上下文
+成员:?@[]
+
+[f]main
+try=错:
+    $创建JSON 上下文 {"成员":[1]}$
+结束
+类型=%错.类型%
+"#;
+    let out = run_src(bad);
+    assert!(out.contains("类型=类型"), "非对象元素应报类型错误: {out:?}");
+}
+
+/// 嵌套内联结构声明：块内字段按声明类型逐项校验。
+#[test]
+fn create_json_inline_nested_shape_validates_fields() {
+    let src = r#"
+[JSON]上下文
+群:?@{
+    群号:?
+    成员:?@[]
+}
+
+[f]main
+u:$创建JSON 上下文 {"群":{"群号":"123","成员":[{"QQ":"1"}]}}$
+群号=%u.群.群号%
+"#;
+    let out = run_src(src);
+    assert!(out.contains("群号=123"), "嵌套结构应通过: {out:?}");
+
+    let bad = r#"
+[JSON]上下文
+群:?@{
+    群号:?
+    成员:?@[]
+}
+
+[f]main
+try=错:
+    $创建JSON 上下文 {"群":{"群号":"123","成员":[1]}}$
+结束
+类型=%错.类型%
+"#;
+    let out = run_src(bad);
+    assert!(out.contains("类型=类型"), "嵌套字段不符应报类型错误: {out:?}");
+}
+
+/// 内联结构允许出现未声明的多余键。
+#[test]
+fn create_json_inline_shape_allows_extra_keys() {
+    let src = r#"
+[JSON]上下文
+私聊用户:?@{
+    QQ:?
+}
+
+[f]main
+u:$创建JSON 上下文 {"私聊用户":{"QQ":"1","额外":2}}$
+额外=%u.私聊用户.额外%
+"#;
+    let out = run_src(src);
+    assert!(out.contains("额外=2"), "多余键应被保留: {out:?}");
+}
+
 /// 额外字段被忽略（与 `=> 结构体名` 返回类型校验一致）。
 #[test]
 fn create_json_ignores_extra_fields() {

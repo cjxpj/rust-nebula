@@ -388,7 +388,7 @@ a+:%t%
     );
 }
 
-/// `变量+:@[ … ]`：建临时数组，闭合时整体追加进外层数组。
+/// `变量+:@[ … ]`：建临时数组，闭合时整体追加进外层数组；裸元素按 JSON 值推断。
 #[test]
 fn inc_at_array_block_appends_array() {
     let src = "
@@ -400,7 +400,107 @@ a+:@[
 ]
 %a%
 ";
-    assert_eq!(last_json(&run_src(src)), serde_json::json!([["1","2"]]));
+    assert_eq!(last_json(&run_src(src)), serde_json::json!([[1, 2]]));
+}
+
+/// `变量:@[ … ]` 裸元素：能解析成 JSON 值（数字 / 布尔 / null / 数组）就按值存，其余仍是文本。
+#[test]
+fn at_array_block_infers_json_scalar_elements() {
+    let src = "
+[f]main
+n:5
+列:@[
+1
+2.5
+true
+false
+null
+[3,4]
+%n%
+文本
+]
+%列%
+";
+    assert_eq!(
+        last_json(&run_src(src)),
+        serde_json::json!([1, 2.5, true, false, null, [3, 4], 5, "文本"])
+    );
+}
+
+/// `返回 @[ … ]`：闭合时把数组作为返回值带出，与 `返回 @{ … }` 对称。
+#[test]
+fn return_at_array_block_returns_list() {
+    let src = "
+[函数]取列
+返回 @[
+甲
+乙
+]
+
+[f]main
+r:$取列$
+%r%
+";
+    assert_eq!(last_json(&run_src(src)), serde_json::json!(["甲", "乙"]));
+}
+
+/// `返回 @[ … ]` 直接作顶层返回值（不经变量）。
+#[test]
+fn return_at_array_block_with_nested_array() {
+    let src = "
+[函数]取表 => [文本]
+返回 @[
+甲
+乙
+]
+
+[f]main
+r:$取表$
+数:$JSON长度 %r%$
+%数%
+";
+    assert_eq!(last_json(&run_src(src)), serde_json::json!(2));
+}
+
+/// 单行显式字面量 `变量:@[…]` / `变量:@{…}`：剥掉 `@` 后按 JSON 求值，不能原样存成文本。
+#[test]
+fn single_line_at_literal_assigns_structure() {
+    let src = "
+[f]main
+表:@[1,2]
+空表:@[]
+对象:@{\"k\":1}
+%表%|%空表%|%对象%
+";
+    let out = run_src(src);
+    assert_eq!(out.trim(), "[1,2]|[]|{\"k\":1}", "单行 `@` 字面量: {out:?}");
+}
+
+/// 块内注释行整段跳过：`@[` 里不成为元素，`@{}` 里不漏成 `变量.// …` 输出行。
+#[test]
+fn comments_inside_blocks_are_skipped() {
+    let src = "
+[f]main
+列:@[
+// 单行注释
+甲
+/* 多行
+注释 */
+乙
+]
+体:@{
+a:1
+// 注释
+b:2
+}
+%列%|%体%
+";
+    let out = run_src(src);
+    assert_eq!(
+        out.trim(),
+        "[\"甲\",\"乙\"]|{\"a\":1,\"b\":2}",
+        "块内注释应整段跳过: {out:?}"
+    );
 }
 
 /// `+::` 仍是强制文本：`@` 原样保留，不进结构。

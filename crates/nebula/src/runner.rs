@@ -180,7 +180,7 @@ fn build_dic_cached(
         let mut v = if keep_tests {
             crate::parser::build_dic_with_tests(path, lines)
         } else if package_main {
-            // main.n 所在目录是词库包：按 Go 包语义并入同目录全部顶层 .n。
+            // main.n 所在目录是词库包：按包语义并入同目录全部顶层 .n。
             crate::imports::build_package_from_main(path).unwrap_or_else(|_| build_dic(path, lines))
         } else {
             build_dic(path, lines)
@@ -516,7 +516,7 @@ fn flat_lib_entry(path: &str) -> Option<String> {
     }
 }
 
-/// 库的模块作用域（进程级单例，类比 Node 的 require.cache / Python 的 sys.modules）。
+/// 库的模块作用域（进程级单例）。
 fn lib_modules() -> &'static Mutex<HashMap<String, Arc<Val>>> {
     static C: OnceLock<Mutex<HashMap<String, Arc<Val>>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashMap::new()))
@@ -968,7 +968,7 @@ fn decorator_ctx(d: &NebulaDic, owner: Option<Arc<str>>) -> ExecCtx {
 
 fn run_middleware(ctx: &mut ExecCtx) -> String {
     // 词库包（一个目录 = 一个包）里每个 `.n` 都可能带自己的头部；
-    // 按 Go 包语义全部执行，否则只有排序最前的那个文件的顶层声明生效。
+    // 按包语义全部执行，否则只有排序最前的那个文件的顶层声明生效。
     let entries = ctx.dic.lifecycle_entries(HEADER_TRIGGER);
     if entries.is_empty() {
         return String::new();
@@ -978,7 +978,7 @@ fn run_middleware(ctx: &mut ExecCtx) -> String {
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let mut out = String::new();
     // 包内多个文件常带同一份引入头（例如都 `$引入 数据结构$`）：同 owner + 同文本的纯引入头只执行一次。
-    // 含普通语句的头部不去重，保证每个文件里的顶层声明都按 Go 包语义各执行一次。
+    // 含普通语句的头部不去重，保证每个文件里的顶层声明都按包语义各执行一次。
     let mut seen: HashSet<(Option<Arc<str>>, String)> = HashSet::new();
     for entry in entries {
         let import_only = entry.text.iter().all(|l| {

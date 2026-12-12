@@ -13,7 +13,7 @@ pub fn run_start(path: &Path) -> Result<String> {
 
 /// 显式执行启动文件夹（库形式启动）：目录下全部 .n 合并成一个启动词库后执行 `main`。
 ///
-/// 与 [run_start] 的单文件入口相对，这里走 Go 包式合并——`main.n` 是主词库，
+/// 与 [run_start] 的单文件入口相对，这里走目录包合并——`main.n` 是主词库，
 /// 其余 `.n` 自动并入同一命名空间，跨文件可直接调用函数、共享初始化 / 头部。
 pub fn run_start_dir(dir: &Path) -> Result<String> {
     let pkg = crate::imports::build_dic_from_dir(dir)?;

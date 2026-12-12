@@ -38,7 +38,7 @@ fn json_input(d: &DicInputs, i: usize) -> Option<Value> {
         | Value::Bool(_)
         | Value::Int(_)
         | Value::Float(_)) => Some(match v {
-            // 参数组按数组读取（Python 的 json 同样把 tuple 当数组）。
+            // 参数组按数组读取：元组在 JSON 里当作数组处理。
             Value::Tuple(items) => Value::List(items.clone()),
             other => other.clone(),
         }),

@@ -102,6 +102,8 @@ pub mod code {
     pub const STRUCT_COPY_APPEND_BLOCK: &str = "NEB0109";
     /// 外层判断体只套一条嵌套判断：两个条件可合并成一条 `&&` 条件。
     pub const NESTED_IF_MERGE: &str = "NEB0110";
+    /// 同一对象建好后连续写字段（`变量.键:值` / `$JSON设置[$]` / `.成员:` 简写）：可一次写进建对象的块。
+    pub const STRUCT_BLOCK_FIELD_MERGE: &str = "NEB0111";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -180,6 +182,7 @@ pub mod code {
         SAME_VALUE_ASSIGN,
         STRUCT_COPY_APPEND_BLOCK,
         NESTED_IF_MERGE,
+        STRUCT_BLOCK_FIELD_MERGE,
     ];
 }
 
@@ -364,6 +367,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::SAME_VALUE_ASSIGN, severity: Severity::Warning, title: "同值赋值可合并", hint: "连续几行给不同变量赋同一个值（`横:0` / `纵:0` / `宽:0` / `高:0`）时，可合并成一行多值赋值 `横,纵,宽,高:0`：右值只求值一次，每个变量都写入同一个值。右值整段是 `$调用$` 时写多键会变成 JSON 数组解构，含 `$` 的右值合并后会少求值一次，值链 / 结构块 / 文本框写法合并后会变语义，都不提示；空声明（`甲:` / `乙:`）常用于预留变量，也不提示；`[JSON]` 结构体正文与结构块 / JSON 块正文里的 `键:值` 不是赋值，不提示。" },
     CodeInfo { code: code::STRUCT_COPY_APPEND_BLOCK, severity: Severity::Warning, title: "结构体可改追加块", hint: "`let 项:@名`（含空实例 `let 项:@名{}`）复制结构体后逐字段赋 `项.键:值` / `项.键::值`，最后用 `列+:%项%` 整体追加进数组：可合并成追加对象块 `列+:@名{ … }`——块内直接写 `键:值` / `键::值`（省略变量名），闭合处把复制好的实例追加进数组，少一次 JSON 读写。字段值里读了这个变量本身、变量在追加后还会被用、字段写入与追加不同缩进（可能在分支里）、结构体未声明、追加的不是纯变量引用时都不提示。" },
     CodeInfo { code: code::NESTED_IF_MERGE, severity: Severity::Warning, title: "嵌套判断可合并", hint: "外层判断 `如果:a` 的块体只有一条缩进更深的 `如果:b`、两层都没有 `否则` / `否则如果` 时，等价于 `如果:a&&b`：合并后少一层缩进和一条 `如果尾`。条件里含 `||` / `|` / 方括号 / 括号 / 三目 / `$调用$` 时不提示：合并会改变运算符优先级、方括号求值路径，或让原本不执行的条件被提前求值；外层块体还有别的语句、或内层 `如果尾` 后不是紧跟外层 `如果尾` 时也不提示。" },
+    CodeInfo { code: code::STRUCT_BLOCK_FIELD_MERGE, severity: Severity::Warning, title: "字段写入可并进结构块", hint: "`变量:@名` / `变量:@名{}` 复制出实例后连续写同一个变量的字段——`变量.键:值` / `变量.键::值`，以及 `.成员:%变量%`（或 `自己.成员:%变量%`）之后对成员的 `$JSON设置` / `$JSON设置文本`——这些字段可以直接写进建对象的结构块 `变量:@名{ … }`：块内直接写 `键:值` / `键::值`（省略变量名），少一次 JSON 读写。只统计同一缩进、紧邻的连续写入；字段值里读了这个变量本身、结构块正文、少于两处字段写入、复制行带 `let` / `var` / `const` 声明前缀时都不提示；写完紧跟 `列+:%变量%` 时，结构体已声明交给「结构体可改追加块」（NEB0109），否则按追加对象块写法提示。" },
 ];
 
 /// 按诊断码查静态元信息。

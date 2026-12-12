@@ -8,7 +8,7 @@ use crate::parser::shared::{
     for_each_code_line, struct_refs, text_box_open,
 };
 use super::syntax::{
-    bracket_close, is_plain_struct_ref, key_used_after, key_used_before, leading_width,
+    bracket_close, is_plain_struct_ref, key_used_before, key_used_in, leading_width,
     loop_bound_with, struct_block_close, var_ref,
 };
 use super::vars::{is_block_key, is_system_var, var_base_name, var_refs};
@@ -631,8 +631,10 @@ pub(crate) fn check_struct_copy_append(
         {
             continue;
         }
+        // 追加之后是否还会读这个变量：只看本词条，同名变量在别的词条里互不相干。
+        let entry_stop = next_entry_line(lines, append_idx + 1);
         if key_used_before(lines, entry_start, idx, &var)
-            || key_used_after(lines, &code_set, append_idx + 1, &var)
+            || key_used_in(lines, &code_set, append_idx + 1, entry_stop, &var)
         {
             continue;
         }
@@ -659,6 +661,211 @@ pub(crate) fn check_struct_copy_append(
             text,
         ));
     }
+}
+
+/// 同一对象建好后连续写字段：`变量:@名` / `变量:@名{}` 复制出实例后紧接 `变量.键:值` / `变量.键::值`，
+/// 以及 `.成员:%变量%`（`自己.成员:%变量%`）之后对成员的 `$JSON设置[$] %自己.成员% 键 值$`——
+/// 这些字段都能并进建对象的结构块，省掉逐次 JSON 读写。
+///
+/// 只认同缩进、紧邻的连续写入；字段值里读到变量本身（块内还没有这个变量）时不提示。
+pub(crate) fn check_struct_block_field_merge(
+    lines: &[String],
+    dic_path: &str,
+    structs: &HashMap<String, Vec<(String, crate::types::Type)>>,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.len() < 3 {
+        return;
+    }
+    for (pos, &idx) in code.iter().enumerate() {
+        let t = lines[idx].trim();
+        let Some((var, name)) = struct_copy_decl(t) else {
+            continue;
+        };
+        // 显式声明前缀（`let` / `var` / `const`）的结构块头不被语法识别，改写成块会非法。
+        if ["let ", "var ", "const "]
+            .iter()
+            .any(|kw| t.starts_with(kw))
+        {
+            continue;
+        }
+        if is_system_var(&var) || is_block_key(&var) {
+            continue;
+        }
+        let indent = crate::lint::indent_width(&lines[idx]);
+        let mut next = pos + 1;
+        let mut first = None;
+        let mut direct = 0usize;
+        let mut fields: Vec<String> = Vec::new();
+        let mut reads_self = false;
+        while let Some(&n) = code.get(next) {
+            if crate::lint::indent_width(&lines[n]) != indent {
+                break;
+            }
+            let line = lines[n].trim();
+            let Some((base, path, value_at, _)) = crate::syntax::json_member_write_path(line) else {
+                break;
+            };
+            if base != var.as_str() {
+                break;
+            }
+            reads_self |= reads_var(&line[value_at..], &var);
+            first.get_or_insert(n);
+            fields.push(path.join("."));
+            direct += 1;
+            next += 1;
+        }
+        // 写完整体追加 `列+:%变量%`：结构体已声明时归 NEB0109，不重复提示；
+        // 结构体只在运行期存在（跨库引入没解析到）时 NEB0109 不报，这里按追加块写法补一条。
+        let mut append: Option<String> = None;
+        if let Some(&n) = code.get(next) {
+            if crate::lint::indent_width(&lines[n]) == indent {
+                if let Some(target) = append_of(lines[n].trim(), &var) {
+                    if structs.contains_key(&name) {
+                        continue;
+                    }
+                    append = Some(target);
+                    next += 1;
+                }
+            }
+        }
+        // 桥接：`成员:%变量%` 之后写成员字段，落在同一个对象上，一样能并进块里。
+        let mut member: Option<String> = None;
+        if append.is_none() {
+            if let Some(&n) = code.get(next) {
+                if crate::lint::indent_width(&lines[n]) == indent {
+                    if let Some(m) = member_alias(lines[n].trim(), &var) {
+                        member = Some(m);
+                        next += 1;
+                    }
+                }
+            }
+        }
+        let mut aliased = 0usize;
+        if let Some(m) = member.as_deref() {
+            while let Some(&n) = code.get(next) {
+                if crate::lint::indent_width(&lines[n]) != indent {
+                    break;
+                }
+                let Some((key, value)) = member_json_write(lines[n].trim(), m) else {
+                    break;
+                };
+                reads_self |= reads_var(&value, &var);
+                first.get_or_insert(n);
+                fields.push(key);
+                aliased += 1;
+                next += 1;
+            }
+        }
+        // 少于两处字段写入时合并收益太小；字段值里读到对象本身时块内还没有它，改写会改语义。
+        let Some(first) = first else { continue };
+        if fields.len() < 2 || reads_self {
+            continue;
+        }
+        let block = format!("{var}:@{name}{{ … }}");
+        let text = match (append.as_deref(), member.as_deref()) {
+            (Some(target), _) => format!(
+                "`{var}` 复制后写了 {} 个字段（`{}`），再 `{target}+:%{var}%` 追加：可直接写追加对象块 `{target}+:@{name}{{ … }}`（块内直接写 `键:值` / `键::值`、省略变量名），少一次 JSON 读写",
+                fields.len(),
+                fields.join("` / `")
+            ),
+            (None, Some(m)) if direct > 0 => format!(
+                "`{var}` 建好（第 {} 行）后写了 {direct} 个字段，`{m}:%{var}%` 之后又写了 {aliased} 个：把字段都并进建对象的块里 `{block}`（块内直接写 `键:值` / `键::值`、省略变量名），少一次 JSON 读写",
+                idx + 1
+            ),
+            (None, Some(m)) => format!(
+                "`{var}` 建好（第 {} 行）后先赋给 `{m}`、又写了 {aliased} 个字段：把这些字段并进建对象的块里 `{block}`（块内直接写 `键:值` / `键::值`、省略变量名），`{m}:%{var}%` 只留一次赋值",
+                idx + 1
+            ),
+            (None, None) => format!(
+                "`{var}` 建好后连续写了 {} 个字段（`{}`）：可以一次写进结构块 `{block}`，块内直接写 `键:值` / `键::值`（省略变量名），少一次 JSON 读写",
+                fields.len(),
+                fields.join("` / `")
+            ),
+        };
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::STRUCT_BLOCK_FIELD_MERGE,
+            "warning",
+            dic_path,
+            (first + 1) as i64,
+            crate::diagnostic::indent_column(&lines[first]),
+            text,
+        ));
+    }
+}
+
+/// 从 `from` 起下一个顶层词条头所在行；到文件末尾都没有时返回行数。
+fn next_entry_line(lines: &[String], from: usize) -> usize {
+    (from..lines.len())
+        .find(|&i| {
+            !lines[i].starts_with([' ', '\t'])
+                && crate::syntax::parse_entry_head(lines[i].trim()).is_some()
+        })
+        .unwrap_or(lines.len())
+}
+
+/// 整体追加 `列+:%变量%`：返回追加目标（列）。
+fn append_of(t: &str, var: &str) -> Option<String> {
+    let a = crate::syntax::lex_assign(t)?;
+    if a.op != crate::syntax::AssignOp::Inc || a.value.trim() != format!("%{var}%") {
+        return None;
+    }
+    let key = a.key.trim();
+    if key.is_empty() || key == var {
+        return None;
+    }
+    Some(key.to_string())
+}
+
+/// `成员:%变量%`（`.成员:%变量%` / `自己.成员:%变量%`）：返回成员名。
+///
+/// `.成员:` 简写不是 `lex_assign` 认的赋值行（键不能以 `.` 开头），这里按文本拆。
+fn member_alias(t: &str, var: &str) -> Option<String> {
+    let (lhs, rhs) = t.split_once(':')?;
+    if rhs.trim() != format!("%{var}%") {
+        return None;
+    }
+    let lhs = lhs.trim();
+    let member = lhs
+        .strip_prefix('.')
+        .or_else(|| lhs.strip_prefix("自己."))?;
+    let plain = !member.is_empty() && member.chars().all(|c| c.is_alphanumeric() || c == '_');
+    plain.then(|| member.to_string())
+}
+
+/// 成员对象上的固定键写入：`.成员:$JSON设置[$] %自己.成员% 键 值$`，返回（键, 值原文）。
+fn member_json_write(t: &str, member: &str) -> Option<(String, String)> {
+    let (lhs, rest) = t.split_once(':')?;
+    let lhs = lhs.trim();
+    if lhs != format!(".{member}") && lhs != format!("自己.{member}") {
+        return None;
+    }
+    let call = rest.trim().strip_prefix('$')?.strip_suffix('$')?;
+    let (fname, args) = match call.split_once(char::is_whitespace) {
+        Some((fname, args)) => (fname.trim(), args),
+        None => return None,
+    };
+    if !matches!(fname, "JSON设置" | "JSON设置文本") {
+        return None;
+    }
+    let args: Vec<&str> = args.split_whitespace().collect();
+    if args.len() != 3 || args[0].trim() != format!("%自己.{member}%") {
+        return None;
+    }
+    let key = args[1].trim().trim_matches('"');
+    if !plain_json_key(key) {
+        return None;
+    }
+    Some((key.to_string(), args[2].trim().to_string()))
+}
+
+/// 文本里是否读到该变量本身（含 `%变量.字段%`）。
+fn reads_var(text: &str, var: &str) -> bool {
+    var_refs(text)
+        .iter()
+        .any(|(_, seg)| var_base_name(seg) == Some(var))
 }
 
 /// 结构块头里的变量名（`变量:@名{` / `变量:@{`）；匿名块与内联 JSON 块返回 None。

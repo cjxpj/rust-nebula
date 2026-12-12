@@ -757,7 +757,7 @@ pub(super) fn flip_axis(a: &Nd, ax: usize) -> Nd {
     }
 }
 
-/// Python 风格的一维切片下标。
+/// 一维切片下标解析。
 pub(super) fn slice_indices(
     len: usize,
     start: Option<i64>,

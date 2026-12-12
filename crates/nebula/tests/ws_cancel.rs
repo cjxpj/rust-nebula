@@ -450,7 +450,7 @@ fn auto_reconnect_reopens_inbox_for_waiters() {
     ]);
     let obj = (f.func)(&mut d).expect("自动重连不应因连不上报错");
     let client_dic_s = client_dic.to_string_lossy().to_string();
-    call_method_res(&obj, "设置词库", &[&client_dic_s]).expect("设置词库失败");
+    call_method_res(&obj, "监听", &[&client_dic_s]).expect("监听失败");
     call_method_res(&obj, "启动", &[]).expect("启动失败");
 
     let got = call_method_res(&obj, "等待", &["3000"]).expect("等待失败");

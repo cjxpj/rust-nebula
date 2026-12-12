@@ -283,7 +283,7 @@ fn json_value_eq(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     }
 }
 
-/// 两个文本是否都是 JSON 对象/数组，并按结构深度相等比较（Go 的 struct == 语义）。
+/// 两个文本是否都是 JSON 对象/数组，并按结构深度相等比较。
 /// 至少一方不是结构体（标量 / 非法 JSON）时返回 None，由调用方回退到字符串 / 数值比较。
 pub fn json_structures_equal(a: &str, b: &str) -> Option<bool> {
     let x = serde_json::from_str::<serde_json::Value>(a).ok()?;

@@ -335,7 +335,8 @@ pub(crate) fn json_field_uses_old_syntax(line: &str) -> bool {
     }
 }
 
-/// `[JSON]` 正文里的字段类型声明：`键:@结构体` / `键:@[]结构体`（只声明类型，不产生值）。
+/// `[JSON]` 正文里的字段类型声明：`键:@结构体` / `键:@[]结构体` / `键:@{}` / `键:@[]`，
+/// 以及可缺省写法 `键:?@…`（只声明类型，不产生值）。
 pub(crate) fn json_struct_type_decl(line: &str) -> bool {
     let t = line.trim();
     let Some(colon) = t.find(':') else {
@@ -344,7 +345,9 @@ pub(crate) fn json_struct_type_decl(line: &str) -> bool {
     if t[colon..].starts_with("::") {
         return false;
     }
-    t[colon + 1..].trim().starts_with('@')
+    let value = t[colon + 1..].trim();
+    let value = value.strip_prefix('?').map(str::trim_start).unwrap_or(value);
+    value.starts_with('@')
 }
 
 /// `[JSON]` 正文里的可缺省字段声明：`键:?`（只声明键，不产生值；未赋值时不出现）。
@@ -430,6 +433,87 @@ pub(crate) fn insert_struct_field(
     fields.push(((*first).to_string(), Type::Record(sub)));
 }
 
+/// 解析一段 `[JSON]` 字段声明；`nested` 为真时读到单独的 `}` 为止。
+///
+/// 值写法：`键:?` 可缺省；`键:@{}` / `键:?@{}` 内联对象结构（可换行写成 `键:?@{ … }`）；
+/// `键:@[]` 对象数组；`键:@名称` / `键:@[]名称` 引用已声明结构体；其余按默认值推断。
+fn parse_json_field_block(
+    lines: &[String],
+    i: &mut usize,
+    structs: &HashMap<String, (usize, crate::types::Type)>,
+    nested: bool,
+) -> Vec<(String, crate::types::Type)> {
+    use crate::types::Type;
+    let mut fields: Vec<(String, Type)> = Vec::new();
+    while *i < lines.len() {
+        let body = lines[*i].trim();
+        if body.is_empty() {
+            if nested {
+                *i += 1;
+                continue;
+            }
+            break;
+        }
+        if nested && body == "}" {
+            *i += 1;
+            break;
+        }
+        if body.starts_with("//") {
+            *i += 1;
+            continue;
+        }
+        let Some((key, value, as_string)) = split_json_field(body) else {
+            *i += 1;
+            continue;
+        };
+        let path: Vec<&str> = key
+            .trim()
+            .split('.')
+            .map(str::trim)
+            .filter(|p| !p.is_empty() && *p != "[]")
+            .collect();
+        if path.is_empty() {
+            *i += 1;
+            continue;
+        }
+        if as_string {
+            insert_struct_field(&mut fields, &path, Type::Text);
+            *i += 1;
+            continue;
+        }
+        let (optional, rest) = match value.trim().strip_prefix('?') {
+            Some(r) => (true, r.trim_start()),
+            None => (false, value.trim()),
+        };
+        let mut consumed = false;
+        let base = if rest.is_empty() {
+            Type::Any
+        } else if rest == "@{}" {
+            Type::Record(Vec::new())
+        } else if rest == "@{" {
+            // 多行内联结构块：递归读取字段声明，闭合行 `}` 由递归消耗。
+            *i += 1;
+            consumed = true;
+            Type::Record(parse_json_field_block(lines, i, structs, true))
+        } else if rest == "@[]" {
+            // 对象数组：元素必须是对象，但不细校验对象里的字段。
+            Type::List(Box::new(Type::Record(Vec::new())))
+        } else {
+            json_struct_ref_type(rest, structs).unwrap_or_else(|| json_default_type(rest, false))
+        };
+        let ty = if optional {
+            Type::Optional(Box::new(base))
+        } else {
+            base
+        };
+        insert_struct_field(&mut fields, &path, ty);
+        if !consumed {
+            *i += 1;
+        }
+    }
+    fields
+}
+
 /// 收集 `[JSON]名称` 定义的结构体字段类型（附定义行号），供 `=> 名称` 返回类型引用。
 pub(crate) fn collect_json_struct_types(
     lines: &[String],
@@ -474,34 +558,9 @@ pub(crate) fn collect_json_struct_types(
             i += 1;
             continue;
         }
-        let mut fields: Vec<(String, Type)> = Vec::new();
         let def_line = i;
         i += 1;
-        while i < lines.len() && !lines[i].trim().is_empty() {
-            let body = lines[i].trim();
-            if !body.starts_with("//") {
-                if let Some((key, value, as_string)) = split_json_field(body) {
-                    let path: Vec<&str> = key
-                        .trim()
-                        .split('.')
-                        .map(str::trim)
-                        .filter(|p| !p.is_empty() && *p != "[]")
-                        .collect();
-                    if !path.is_empty() {
-                        let ty = if as_string {
-                            Type::Text
-                        } else if value.trim() == "?" {
-                            Type::Optional(Box::new(Type::Any))
-                        } else {
-                            json_struct_ref_type(value, &out)
-                                .unwrap_or_else(|| json_default_type(value, false))
-                        };
-                        insert_struct_field(&mut fields, &path, ty);
-                    }
-                }
-            }
-            i += 1;
-        }
+        let fields = parse_json_field_block(lines, &mut i, &out, false);
         out.insert(name.trim().to_string(), (def_line, Type::Record(fields)));
     }
     out

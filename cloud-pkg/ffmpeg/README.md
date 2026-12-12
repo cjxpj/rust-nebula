@@ -1,14 +1,14 @@
 # ffmpeg
 
-FFmpeg 的词库封装。和 Python 的 `ffmpeg-python` 一个思路：词库负责拼参数，底层用 `$启动进程$` 以 **argv** 形式拉起 `ffmpeg` / `ffprobe`，不经 shell，不做字符串拼接注入。
+FFmpeg 的词库封装。词库负责拼参数，底层用 `$启动进程$` 以 **argv** 形式拉起 `ffmpeg` / `ffprobe`，不经 shell，不做字符串拼接注入。
 
-- 版本：0.1.3
+- 版本：0.1.4
 - 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/ffmpeg`
 - 依赖：系统已安装 `ffmpeg` 与 `ffprobe`（在 PATH 里，或用 `$ffmpeg.设置程序$` 指定完整路径）
 
 ## 和 dll 的关系
 
-`ffmpeg-python` 本身并不加载 `avcodec` / `avformat` 动态库，它的 `_run.py` 最终就是 `subprocess.Popen([cmd, ...])`。本库同构：词库拼 argv，引擎的进程原语启动 `ffmpeg.exe`。
+本库不加载 `avcodec` / `avformat` 动态库：词库拼 argv，引擎的进程原语启动 `ffmpeg.exe`。
 
 真正的 `av*` 动态库绑定需要 FFmpeg 开发包（头文件 + 导入库）并手写 C 扩展，运行期还要匹配 dll 大版本；本库不做这件事，换来的是零编译、跨平台、升级 ffmpeg 不用重编。
 

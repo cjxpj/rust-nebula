@@ -306,27 +306,45 @@ fn tagged_names(dic: &crate::model::BuildValue, tag: &str) -> Vec<String> {
     out
 }
 
+/// 注入函数的处理器：调用时把执行器 `设置变量` 的变量作为函数局部变量带入目标函数。
+fn injected_handler(
+    vars: &Arc<Mutex<HashMap<String, Value>>>,
+    path: String,
+    func: String,
+) -> NasFunc {
+    let vars = vars.clone();
+    Arc::new(move |di: &mut DicInputs| {
+        let mut args: Vec<String> = Vec::new();
+        for i in 1..=di.inputs.len() {
+            args.push(di.inputs.string(i));
+        }
+        let seed = vars.lock().unwrap().clone();
+        let out = exec_dic_func(di, &path, &func, &args, Some(&seed))?;
+        Ok(Value::Str(out))
+    })
+}
+
 /// 从函数值 / 函数值列表里取 (词库文件, 函数名)：只认词条函数值
 /// （`%函数@名%` 或装饰器里的 `%函数指针%`）。
 fn pointer_targets(v: &Value, out: &mut Vec<(String, String)>) -> crate::error::Result<()> {
     match v {
-        Value::Func(b) => {
-            match &b.body {
-                crate::model::FuncBody::Entry(e) => {
-                    let path = e.source_path.to_string();
-                    if path.is_empty() {
-                        return Err(crate::error::EngineError::new(format!(
-                            "注入函数指针：函数 {} 没有来源文件",
-                            e.trigger
-                        )));
-                    }
-                    out.push((path, e.trigger.clone()));
+        Value::Func(b) => match &b.body {
+            crate::model::FuncBody::Entry(e) => {
+                let path = e.source_path.to_string();
+                if path.is_empty() {
+                    return Err(crate::error::EngineError::new(format!(
+                        "注入函数：函数 {} 没有来源文件",
+                        e.trigger
+                    )));
                 }
-                crate::model::FuncBody::Text { .. } => return Err(crate::error::EngineError::new(
-                    "注入函数指针：匿名函数块没有可注入的名字，请用 %函数@名% 或装饰器 %函数指针%",
-                )),
+                out.push((path, e.trigger.clone()));
             }
-        }
+            crate::model::FuncBody::Text { .. } => {
+                return Err(crate::error::EngineError::new(
+                    "注入函数：匿名函数块没有可注入的名字，请用 %函数@名% 或装饰器 %函数指针%",
+                ))
+            }
+        },
         Value::List(items) | Value::Tuple(items) => {
             for item in items.iter() {
                 pointer_targets(item, out)?;
@@ -336,7 +354,7 @@ fn pointer_targets(v: &Value, out: &mut Vec<(String, String)>) -> crate::error::
         Value::Str(s) if s.trim() == "[]" => {}
         other => {
             return Err(crate::error::EngineError::new(format!(
-                "注入函数指针：需要函数指针或函数指针列表，实际为 {}",
+                "注入函数：需要函数指针或函数指针列表，实际为 {}",
                 crate::util::any_to_string(other)
             )))
         }
@@ -912,6 +930,101 @@ fn parse_names(s: &str) -> HashSet<String> {
         .unwrap_or_default()
 }
 
+/// 解析 `设置变量` 的单参数批量写法：对象值直接取键值，`{…}` 文本先按 JSON 对象解析，
+/// 失败再按顶层逗号拆 `键:值` / `键=值`（键值两端引号去掉，值按文本写入）。
+/// 返回 None 表示不是对象写法（沿用「变量名」单参数旧行为），`{…}` 写坏时报错。
+fn batch_var_pairs(v: &Value) -> crate::Result<Option<Vec<(String, Value)>>> {
+    if let Value::Map(map) = v {
+        return Ok(Some(
+            map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        ));
+    }
+    let Value::Str(s) = v else {
+        return Ok(None);
+    };
+    let text = s.trim();
+    let Some(inner) = text.strip_prefix('{').and_then(|t| t.strip_suffix('}')) else {
+        return Ok(None);
+    };
+    if let Some(Value::Map(map)) = crate::util::is_json_result(text) {
+        return Ok(Some(
+            map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        ));
+    }
+    let mut out: Vec<(String, Value)> = Vec::new();
+    for raw in split_loose_var_items(inner) {
+        let item = raw.trim();
+        if item.is_empty() {
+            continue;
+        }
+        match crate::inputs::split_once_top_level(item, ':')
+            .or_else(|| crate::inputs::split_once_top_level(item, '='))
+        {
+            Some((k, val)) => {
+                let key = unquote_key_value(k.trim());
+                if key.is_empty() {
+                    return Err(crate::error::EngineError::new("设置变量：变量名不能为空"));
+                }
+                out.push((key, Value::Str(val.trim().to_string())));
+            }
+            // 值里带逗号时会被拆成多段：没有 `键:` 的段并回上一项的值。
+            None => match out.last_mut() {
+                Some((_, Value::Str(prev))) => {
+                    prev.push(',');
+                    prev.push_str(item);
+                }
+                _ => {
+                    return Err(crate::error::EngineError::new(
+                        "设置变量：对象写法需要 `键:值`，或改用 JSON 对象 `{\"键\":值}`",
+                    ))
+                }
+            },
+        }
+    }
+    for (_, v) in out.iter_mut() {
+        if let Value::Str(s) = v {
+            *s = unquote_key_value(s.trim());
+        }
+    }
+    Ok(Some(out))
+}
+
+/// 按顶层逗号拆分 `{…}` 内容：只跟踪括号深度、不把引号当结构，
+/// 这样值里的引号不会吞掉后续键值对（逗号造成的碎段由调用方并回上一个值）。
+fn split_loose_var_items(inner: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0i32;
+    let mut escaped = false;
+    for (i, c) in inner.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' => escaped = true,
+            '[' | '{' | '(' => depth += 1,
+            ']' | '}' | ')' => depth = (depth - 1).max(0),
+            ',' if depth == 0 => {
+                out.push(&inner[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&inner[start..]);
+    out
+}
+
+/// 去掉键值两端成对的引号（`"名"` / `'名'`）。
+fn unquote_key_value(s: &str) -> String {
+    let b = s.as_bytes();
+    if b.len() >= 2 && (b[0] == b'"' || b[0] == b'\'') && b[b.len() - 1] == b[0] {
+        return s[1..s.len() - 1].to_string();
+    }
+    s.to_string()
+}
+
 /// 创建执行：返回执行器面对象。
 fn create_runner(d: &DicInputs) -> Value {
     let mode = d.inputs.string_default(1, "独立");
@@ -1146,6 +1259,19 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "设置变量".to_string(),
             Arc::new(move |d: &mut DicInputs| {
+                // 单参数写 `{…}` 对象时一次写入整张变量表；其余写法仍按「变量名 值」写单个变量。
+                if d.inputs.len() == 1 {
+                    match batch_var_pairs(&d.inputs.get_cloned(1))? {
+                        Some(pairs) => {
+                            let mut g = vars.lock().unwrap();
+                            for (k, v) in pairs {
+                                g.insert(k, v);
+                            }
+                            return Ok(Value::Str(String::new()));
+                        }
+                        None => {}
+                    }
+                }
                 let name = d.inputs.string(1);
                 if name.is_empty() {
                     return Err(crate::error::EngineError::new("设置变量：变量名不能为空"));
@@ -1162,6 +1288,20 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "注入函数".to_string(),
             Arc::new(move |d: &mut DicInputs| {
+                // 也可以直接注入函数指针 / 函数指针列表（装饰器收集的 `%f%`）：
+                // 词库文件与函数名都从指针本身取，按词条名注入，返回注入个数。
+                let first = d.inputs.get_cloned(1);
+                if matches!(first, Value::Func(_) | Value::List(_) | Value::Tuple(_)) {
+                    let mut targets: Vec<(String, String)> = Vec::new();
+                    pointer_targets(&first, &mut targets)?;
+                    let mut count: i64 = 0;
+                    for (path, name) in targets {
+                        let handler = injected_handler(&vars, path, name.clone());
+                        funcs.lock().unwrap().insert(name, handler);
+                        count += 1;
+                    }
+                    return Ok(Value::Int(count));
+                }
                 let path = d.inputs.string(1);
                 let func = d.inputs.string(2);
                 if path.trim().is_empty() || func.trim().is_empty() {
@@ -1177,50 +1317,9 @@ fn create_runner(d: &DicInputs) -> Value {
                         a
                     }
                 };
-                let path = path.clone();
-                let func = func.clone();
-                let vars = vars.clone();
-                let handler: NasFunc = Arc::new(move |di: &mut DicInputs| {
-                    let mut args: Vec<String> = Vec::new();
-                    for i in 1..=di.inputs.len() {
-                        args.push(di.inputs.string(i));
-                    }
-                    let seed = vars.lock().unwrap().clone();
-                    let out = exec_dic_func(di, &path, &func, &args, Some(&seed))?;
-                    Ok(Value::Str(out))
-                });
+                let handler = injected_handler(&vars, path, func);
                 funcs.lock().unwrap().insert(alias, handler);
                 Ok(Value::Str(String::new()))
-            }) as NasFunc,
-        );
-    }
-
-    {
-        let funcs = funcs.clone();
-        let vars = vars.clone();
-        fn_map.insert(
-            "注入函数指针".to_string(),
-            Arc::new(move |d: &mut DicInputs| {
-                let mut targets: Vec<(String, String)> = Vec::new();
-                pointer_targets(&d.inputs.get_cloned(1), &mut targets)?;
-                let mut count: i64 = 0;
-                for (path, name) in targets {
-                    let p = path;
-                    let f = name.clone();
-                    let vars = vars.clone();
-                    let handler: NasFunc = Arc::new(move |di: &mut DicInputs| {
-                        let mut args: Vec<String> = Vec::new();
-                        for i in 1..=di.inputs.len() {
-                            args.push(di.inputs.string(i));
-                        }
-                        let seed = vars.lock().unwrap().clone();
-                        let out = exec_dic_func(di, &p, &f, &args, Some(&seed))?;
-                        Ok(Value::Str(out))
-                    });
-                    funcs.lock().unwrap().insert(name, handler);
-                    count += 1;
-                }
-                Ok(Value::Int(count))
             }) as NasFunc,
         );
     }

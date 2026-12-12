@@ -11,7 +11,7 @@ pub struct Manifest {
     pub author: String,
     pub version: String,
     pub desc: String,
-    /// 安装 / 更新地址（Go 式导入路径，如 `github.com/cjxpj/rust-nebula/管理面板`）。
+    /// 安装 / 更新地址（如 `github.com/cjxpj/rust-nebula/管理面板`）。
     /// 留空表示只跟本地库：不写模块锁，也不去远程更新。
     pub address: String,
     /// `依赖 = ...` 行（原始文本，可由 `dependency::parse_entry` 解析）。

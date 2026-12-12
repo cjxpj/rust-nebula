@@ -1221,7 +1221,19 @@ pub(crate) fn key_used_after(
     from: usize,
     key: &str,
 ) -> bool {
-    for (i, raw) in lines.iter().enumerate().skip(from) {
+    key_used_in(lines, code, from, lines.len(), key)
+}
+
+/// 同上，但只扫 `from..to`：按词条边界收窄，同名变量在别的词条里互不相干。
+pub(crate) fn key_used_in(
+    lines: &[String],
+    code: &HashSet<usize>,
+    from: usize,
+    to: usize,
+    key: &str,
+) -> bool {
+    let to = to.min(lines.len());
+    for (i, raw) in lines.iter().enumerate().skip(from).take(to.saturating_sub(from)) {
         let t = raw.trim();
         if t.is_empty() {
             continue;

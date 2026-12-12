@@ -94,3 +94,55 @@ fn executor_injected_vars_visible_in_lazy_variables() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 设置变量 单参数一键写入：JSON 对象 / `{键:值}` 文本 / 对象值三种写法都写进运行帧。
+#[test]
+fn executor_sets_variables_in_one_call() {
+    init();
+    let dir = std::env::temp_dir().join(format!("nebula_exec_batch_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let child = dir.join("child.n");
+    std::fs::write(&child, "\n[f]main\n%名字%|%群号%\n").unwrap();
+    let child_s = child.to_string_lossy().replace('\\', "/");
+
+    let src = format!(
+        "\n[f]main\ns:$创建执行$\n$s.设置变量 {{\"名字\":\"张三\",\"群号\":123}}$\nr:$s.执行文件 {} main$\n$r.结果$\n",
+        child_s
+    );
+    let d = NebulaDic::from_text("batch_json.n", &src);
+    assert_eq!(dic_run(&d, "main"), "张三|123");
+
+    let src = format!(
+        "\n[f]main\ns:$创建执行$\n$s.设置变量 {{名字:李四,群号:456}}$\nr:$s.执行文件 {} main$\n$r.结果$\n",
+        child_s
+    );
+    let d = NebulaDic::from_text("batch_text.n", &src);
+    assert_eq!(dic_run(&d, "main"), "李四|456");
+
+    let src = format!(
+        "\n[f]main\ns:$创建执行$\nm:{{\"名字\":\"王五\",\"群号\":789}}\n$s.设置变量 %m%$\nr:$s.执行文件 {} main$\n$r.结果$\n",
+        child_s
+    );
+    let d = NebulaDic::from_text("batch_map.n", &src);
+    assert_eq!(dic_run(&d, "main"), "王五|789");
+
+    // 值里带逗号 / 冒号：逗号碎段并回上一个值，冒号只在键后第一个生效。
+    let src = format!(
+        "\n[f]main\ns:$创建执行$\n甲:a,b\n乙:x:y\n$s.设置变量 {{名字:%甲%,群号:%乙%}}$\nr:$s.执行文件 {} main$\n$r.结果$\n",
+        child_s
+    );
+    let d = NebulaDic::from_text("batch_punct.n", &src);
+    assert_eq!(dic_run(&d, "main"), "a,b|x:y");
+
+    // 对象字面量先建表再单参传入：值里的逗号不影响解析，数字类型保留。
+    let src = format!(
+        "\n[f]main\ns:$创建执行$\n甲:a,b\n乙:[1+2]\ng:{{\"名字\":%甲%,\"群号\":%乙%}}\n$s.设置变量 %g%$\nr:$s.执行文件 {} main$\n$r.结果$\n",
+        child_s
+    );
+    let d = NebulaDic::from_text("batch_literal.n", &src);
+    assert_eq!(dic_run(&d, "main"), "a,b|3");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

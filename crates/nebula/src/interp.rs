@@ -27,6 +27,9 @@ thread_local! {
     static CALL_DEPTH: Cell<usize> = Cell::new(0);
 }
 
+/// 成员赋值 `.成员:右值` 求值用的临时变量名：右值先按普通赋值写进它，再整体回写成员。
+const MEMBER_TEMP: &str = "_成员值_";
+
 pub(crate) struct CallDepthGuard;
 
 impl Drop for CallDepthGuard {
@@ -414,7 +417,7 @@ fn has_spread_args(args: &Args) -> bool {
         .any(|v| matches!(v, Value::Str(s) if is_spread_arg(s)))
 }
 
-/// 展开 `...%数组%`：数组元素逐个作为独立实参；非数组按单个实参处理。
+/// 展开 `...%数组%`：数组元素逐个作为独立实参并保留原始类型；非数组按单个实参处理。
 fn expand_spread_args(ctx: &ExecCtx, args: &Args) -> Args {
     let mut out = Vec::with_capacity(args.list.len());
     if let Some(first) = args.list.first() {
@@ -434,9 +437,8 @@ fn expand_spread_args(ctx: &ExecCtx, args: &Args) -> Args {
             if !rest.is_empty() {
                 match eval_arg_text(ctx, rest) {
                     Value::List(items) | Value::Tuple(items) => {
-                        for it in items.iter() {
-                            out.push(Value::Str(any_to_string(it)));
-                        }
+                        // 展开后保留元素原始类型：结构化值（数组 / 对象 / 类等）不转成字符串。
+                        out.extend(items.iter().cloned());
                     }
                     other => out.push(Value::Str(any_to_string(&other))),
                 }
@@ -2707,8 +2709,18 @@ fn create_json_struct(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
             return Ok(Value::Str(handle_func_error(ctx, "创建JSON", &msg, capture_err)));
         }
     };
-    // 判断：按结构体字段类型校验。
-    let ty = crate::types::type_of_value(&template);
+    // 判断：模板值给出带默认值字段的真实类型；再补上模板里没有的「只声明」字段
+    // （`键:?` / `键:@名称` / `键:?@{}` / `键:?@[]` 与内联嵌套结构），出现时按声明校验。
+    let mut ty = crate::types::type_of_value(&template);
+    if let (Some(declared), crate::types::Type::Record(fields)) =
+        (ctx.dic.json_fields.get(&name), &mut ty)
+    {
+        for (field, field_ty) in declared {
+            if !fields.iter().any(|(n, _)| n == field) {
+                fields.push((field.clone(), field_ty.clone()));
+            }
+        }
+    }
     if let Err(e) = crate::types::check_value(&value, &ty) {
         let enc = crate::types::encode_error(&format!("结构体「{}」校验失败：{}", name, e));
         return Ok(Value::Str(handle_func_error(ctx, "创建JSON", &enc, capture_err)));
@@ -3880,11 +3892,13 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
     }
     // 单行 JSON 字面量（`变量:{ … }` / `变量:[ … ]`）：按 JSON 框语义求值，
     // 裸 %名% 保留原类型、带引号的 "%名%"（含 "…%名%…" 内嵌）只注入字符串；类实例等非 JSON 值原样保留。
+    // `@` 前缀（`变量:@{…}` / `变量:@[…]`）是显式字面量，与 `变量+:@…` 一致：剥掉 `@` 后按同一套规则求值。
     let trimmed = value.trim();
-    let json_literal = (trimmed.starts_with('{') && trimmed.ends_with('}'))
-        || (trimmed.starts_with('[') && trimmed.ends_with(']'));
+    let literal = trimmed.strip_prefix('@').map(str::trim).unwrap_or(trimmed);
+    let json_literal = (literal.starts_with('{') && literal.ends_with('}'))
+        || (literal.starts_with('[') && literal.ends_with(']'));
     if json_literal {
-        if let Some(v) = new_json_value(ctx, trimmed) {
+        if let Some(v) = new_json_value(ctx, literal) {
             put_var_typed(ctx, decl, prefix, v, ty);
             return;
         }
@@ -4103,13 +4117,23 @@ fn load_var(ctx: &ExecCtx, name: &str) -> Option<Value> {
 /// 只有 `+:` 走这里，`+::` 强制文本，不剥 `@`。
 fn json_literal_or_text(text: &str) -> Value {
     if let Some(body) = text.strip_prefix('@') {
-        if body.starts_with('{') || body.starts_with('[') {
-            if let Some(v) = is_json_result(body) {
-                return v;
-            }
-        }
+        // `@` 是显式字面量：`@{…}` / `@[…]` 按结构，`1` / `true` 这类标量也按 JSON 值；
+        // 解析不出（`ok` / 变量里的普通文本）就去掉 `@` 存文本。
+        return json_value_or_text(body);
     }
     is_json_result(text).unwrap_or_else(|| Value::Str(text.to_string()))
+}
+
+/// 整段文本按 JSON 解析成任意值（对象 / 数组 / 数字 / 布尔 / null / 字符串），解析不出返回文本。
+fn json_value_or_text(text: &str) -> Value {
+    let t = text.trim();
+    if t.is_empty() {
+        return Value::Str(text.to_string());
+    }
+    match serde_json::from_str::<serde_json::Value>(t) {
+        Ok(v) => crate::util::json_to_value(&v),
+        Err(_) => Value::Str(text.to_string()),
+    }
 }
 
 fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl: Decl) -> bool {
@@ -4986,8 +5010,21 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         if let Some(idx) = text.find(':') {
             if idx > 1 {
                 if let Some(class_data) = ctx.val.scope.self_class() {
-                    let v = runs_any(ctx, &text[idx + 1..]);
                     let member = &text[1..idx];
+                    // 右值与普通赋值走同一套语义：先把 `.成员:右值` 当成 `临时变量:右值`
+                    // 解释一遍（`@名` 复制、单行 JSON / `@{}`、`[算式]`、值链都一样），
+                    // 再把结果整体写进成员。`::` 与普通赋值一样按原样文本存。
+                    let (op, rhs) = match text[idx + 1..].strip_prefix(':') {
+                        Some(raw) => ("::", raw),
+                        None => (":", &text[idx + 1..]),
+                    };
+                    let synthesized = format!("{MEMBER_TEMP}{op}{rhs}");
+                    run_leaf(ctx, line, &synthesized, None);
+                    if ctx.stop() {
+                        return String::new();
+                    }
+                    let v = ctx.val.get(MEMBER_TEMP).unwrap_or(Value::Null);
+                    ctx.val.scope.remove_key(MEMBER_TEMP);
                     class_data.local_value.set(member, v);
                     return String::new();
                 }

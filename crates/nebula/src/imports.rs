@@ -21,8 +21,9 @@ pub const MAX_IMPORT_FILE_SIZE: u64 = 64 << 20;
 pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 pub const PRIVATE_DIR_NAME: &str = "private";
-/// 词库缓存格式版本；缓存字段结构变化后递增（26 → 27 包目录合并，27 → 28 移除成员类型）。
-pub const DIC_CACHE_VERSION: i64 = 28;
+/// 词库缓存格式版本；缓存字段结构变化后递增（26 → 27 包目录合并，27 → 28 移除成员类型，
+/// 28 → 29 `json_fields` 改为保存完整字段类型文本）。
+pub const DIC_CACHE_VERSION: i64 = 29;
 
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -689,7 +690,7 @@ fn file_name_is_main(path: &str) -> bool {
 }
 
 /// 目录是否按「词库包」整体编译：含 main.n，且是库根（有 nebula.ini）或库内子包目录（无 nebula.ini）。
-/// 库根与子包都按 Go 包语义合并同目录全部顶层 .n；`_` / `.` 开头的文件是独立执行入口，不参与合并。
+/// 库根与子包都按包语义合并同目录全部顶层 .n；`_` / `.` 开头的文件是独立执行入口，不参与合并。
 pub fn is_package_dir(dir: &str) -> bool {
     if !lib_dir_here(dir) {
         return false;
@@ -701,7 +702,7 @@ pub fn is_package_dir(dir: &str) -> bool {
     !parent.is_empty() && app_file_exists(&path_join(&parent, "nebula.ini"))
 }
 
-/// 包目录下参与合并的顶层 .n：跳过 `.` / `_` 开头的文件（对齐 Go 工具链约定），main.n 排最前。
+/// 包目录下参与合并的顶层 .n：跳过 `.` / `_` 开头的文件，main.n 排最前。
 pub(crate) fn package_entry_files(dir: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let Ok(rd) = fs::read_dir(import_target_abs(dir)) else {
@@ -780,7 +781,7 @@ pub fn package_hash(path: &str) -> Option<String> {
     Some(hash)
 }
 
-/// 把 main.n 所在目录按词库包整体编译（Go 包语义）。
+/// 把 main.n 所在目录按词库包整体编译（包语义）。
 pub fn build_package_from_main(main_path: &str) -> Result<BuildValue> {
     let dir = import_target_abs(&entry_parent(main_path));
     build_dic_from_dir(&dir)
@@ -876,7 +877,7 @@ fn resolve_library(
     ))))
 }
 
-/// Python 式「包/子包」绝对导入的库根候选：目标含 /（如 QQ官方机器人/用户端）且不是 `@` 路径时，
+/// 「包/子包」绝对导入的库根候选：目标含 /（如 QQ官方机器人/用户端）且不是 `@` 路径时，
 /// 返回 `<prefix>/<目标>` 目录；调用方只接受含 `main.n` 的目录。
 fn subpackage_path(prefix: &str, target: &str) -> Option<String> {
     let t = to_slash(target.trim());
@@ -1197,16 +1198,7 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
     for (name, fields) in &v.json_fields {
         let fields: Vec<serde_json::Value> = fields
             .iter()
-            .map(|(field, ty)| {
-                let text = match ty {
-                    crate::types::Type::Text => true,
-                    crate::types::Type::Optional(inner) => {
-                        matches!(**inner, crate::types::Type::Text)
-                    }
-                    _ => false,
-                };
-                serde_json::json!({ "name": field, "text": text })
-            })
+            .map(|(field, ty)| serde_json::json!({ "name": field, "type": ty.display() }))
             .collect();
         json_fields_obj.insert(name.clone(), serde_json::Value::Array(fields));
     }
@@ -1381,11 +1373,11 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
                     a.iter()
                         .filter_map(|f| {
                             let field = f.get("name")?.as_str()?.to_string();
-                            let ty = if f.get("text").and_then(|x| x.as_bool()).unwrap_or(false) {
-                                crate::types::Type::Text
-                            } else {
-                                crate::types::Type::Any
-                            };
+                            let ty = f
+                                .get("type")
+                                .and_then(|x| x.as_str())
+                                .and_then(|t| crate::types::parse_type(t).ok())
+                                .unwrap_or(crate::types::Type::Any);
                             Some((field, ty))
                         })
                         .collect()
@@ -2274,7 +2266,7 @@ impl ImportStack {
                 instance_name: String::new(),
             });
         }
-        // 词库包（库根或库内子包）按 Go 包语义并入同目录全部顶层 .n；
+        // 词库包（库根或库内子包）按包语义并入同目录全部顶层 .n；
         // 只有入口是 main.n 时才整包合并：显式引入库根某个散装 .n 时只合并那一个文件。
         // `_` / `.` 开头的是独立执行入口（路由 / 面板 / 会话），不参与合并。
         {
@@ -2507,15 +2499,15 @@ pub(crate) fn merge_deco_vars(dst: &mut Vec<(String, Vec<String>)>, src: &[(Stri
     }
 }
 
-/// 把「启动文件夹」里的全部 .n 合并成单个启动包（Go 包式合并）。
+/// 把「启动文件夹」里的全部 .n 合并成单个启动包（目录包合并）。
 ///
 /// 与 `$引入` 目录库不同：这里不是只认 `main.n` 单入口，而是把目录下每一份 `.n`
 /// 都视为同一启动词库的一部分自动并入——函数 / 类 / 枚举跨文件共享同一命名空间，
-/// 无需逐个 `$引入`（正如 Go 里一个目录 = 一个包，目录下所有文件编译合并、作用域共享）。
+/// 无需逐个 `$引入`（一个目录 = 一个包，目录下所有文件编译合并、作用域共享）。
 ///
 /// 合并语义刻意与「库引入」相反：
 /// - **不**打 owner、**不**改 `[f]初始化` 名：所有文件的 `[f]初始化` 都并入主词库根作用域，
-///   按文件名排序逐个执行（等价于 Go 里多个 `init()` 依次执行），变量跨文件可见。
+///   按文件名排序逐个执行，变量跨文件可见。
 /// - 头部中间件按主词库唯一入口处理：`main.n` 的头部照常作为中间件执行；兄弟文件的头部
 ///   并进同一列表但不额外改名（启动文件夹通常不用头部，如需多头部再单独扩展）。
 pub fn build_dic_from_dir(dir: &Path) -> Result<BuildValue> {
@@ -2527,8 +2519,8 @@ pub fn build_dic_from_dir(dir: &Path) -> Result<BuildValue> {
         )));
     }
 
-    // Go 包是扁平的：一个目录一份包，只收集顶层 .n，不递归子目录。
-    // `.` / `_` 开头的文件按 Go 工具链约定跳过（用于放数据 / 独立入口，避免被并进包）。
+    // 包是扁平的：一个目录一份包，只收集顶层 .n，不递归子目录。
+    // `.` / `_` 开头的文件按约定跳过（用于放数据 / 独立入口，避免被并进包）。
     let mut files: Vec<PathBuf> = Vec::new();
     let rd = fs::read_dir(dir)
         .map_err(|e| EngineError::new(format!("读取启动文件夹失败 {}：{}", dir.display(), e)))?;
@@ -2835,7 +2827,8 @@ mod tests {
         assert!(decl.variant("失败").is_some());
     }
 
-    /// JSON 结构体字段元数据必须经过编译缓存往返保留，否则缓存命中后 `@结构体名 参数...` 无法填可选字段。
+    /// JSON 结构体字段元数据必须经过编译缓存往返保留（含内联嵌套结构），否则缓存命中后
+    /// `@结构体名 参数...` 无法填可选字段、`$创建JSON` 也无法校验嵌套结构。
     #[test]
     fn marshal_preserves_json_fields() {
         let mut v = BuildValue::new();
@@ -2844,16 +2837,30 @@ mod tests {
             vec![
                 ("名".to_string(), crate::types::Type::Text),
                 ("年龄".to_string(), crate::types::Type::Any),
+                (
+                    "私聊".to_string(),
+                    crate::types::Type::Optional(Box::new(crate::types::Type::Record(vec![
+                        ("QQ".to_string(), crate::types::Type::Optional(Box::new(crate::types::Type::Any))),
+                    ]))),
+                ),
             ],
         );
 
         let bytes = marshal_build_value(&v).unwrap();
         let back = unmarshal_build_value(&bytes).unwrap();
         let fields = back.json_fields.get("用户").expect("字段元数据丢失");
-        assert_eq!(fields.len(), 2);
+        assert_eq!(fields.len(), 3);
         assert_eq!(fields[0].0, "名");
         assert!(matches!(fields[0].1, crate::types::Type::Text));
         assert_eq!(fields[1].0, "年龄");
         assert!(matches!(fields[1].1, crate::types::Type::Any));
+        let crate::types::Type::Optional(inner) = &fields[2].1 else {
+            panic!("可选结构字段类型丢失：{:?}", fields[2].1);
+        };
+        let crate::types::Type::Record(sub) = &**inner else {
+            panic!("嵌套结构字段类型丢失：{inner:?}");
+        };
+        assert_eq!(sub.len(), 1);
+        assert_eq!(sub[0].0, "QQ");
     }
 }

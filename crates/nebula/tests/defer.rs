@@ -1,4 +1,4 @@
-//! `结束执行`：Go 风格 defer，函数 / 词条边界结束时按 LIFO 执行，报错退出也执行。
+//! `结束执行`：延迟执行，函数 / 词条边界结束时按 LIFO 执行，报错退出也执行。
 use nebula::{dic_run, NebulaDic};
 
 fn run_src(src: &str) -> String {

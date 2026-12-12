@@ -115,7 +115,7 @@ impl Args {
             .collect()
     }
 
-    /// 从第 i 个开始的字符串列表。
+    /// 从第 i 个开始的字符串列表（非字符串按文本形态转换）。
     pub fn string_after_list(&self, i: usize) -> Vec<String> {
         if i >= self.list.len() {
             return Vec::new();
@@ -124,7 +124,7 @@ impl Args {
             .iter()
             .map(|v| match v {
                 Value::Str(s) => s.clone(),
-                _ => String::new(),
+                other => crate::util::any_to_string(other),
             })
             .collect()
     }

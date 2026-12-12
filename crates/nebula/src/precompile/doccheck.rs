@@ -560,6 +560,10 @@ fn dollar_names(line: &str) -> Vec<String> {
                 continue;
             }
         }
+        // `@$名称 参数…$` 的 `$...$` 是装饰器标记，不是函数调用。
+        if line[..open].trim_end().ends_with('@') {
+            continue;
+        }
         // `变量:new $类名 参数...$` 的 `$...$` 是构造段，不是函数调用。
         if crate::syntax::is_new_ctor_open(line, open) {
             continue;

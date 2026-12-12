@@ -674,13 +674,13 @@ fn open_archive(zip_path: &str) -> Result<ZipArchive<File>> {
     ZipArchive::new(file).map_err(|e| err(format!("解析 zip 失败：{}", e)))
 }
 
-/// 写入一条文本条目（同 Python writestr；同名条目覆盖）。
+/// 写入一条文本条目（同名条目覆盖）。
 fn write_entry(zip_path: &str, entry: &str, text: &str) -> Result<()> {
     let entry = safe_entry(entry)?;
     write_entries(zip_path, &[], &[(entry, text.to_string())])
 }
 
-/// 读取条目文本（同 Python read）。
+/// 读取条目文本。
 fn read_entry(zip_path: &str, entry: &str) -> Result<String> {
     const MAX_READ_BYTES: u64 = 64 * 1024 * 1024;
     let entry = safe_entry(entry)?;
@@ -810,14 +810,14 @@ pub(crate) fn extract_entry_capped(
     Ok(copied)
 }
 
-/// 解压单个条目（同 Python extract）。
+/// 解压单个条目。
 fn extract_entry(zip_path: &str, entry: &str, dest: &str) -> Result<()> {
     let limits = limits();
     extract_entry_capped(zip_path, entry, dest, &limits).map_err(|e| err(e))?;
     Ok(())
 }
 
-/// 条目名列表（同 Python namelist）。
+/// 条目名列表。
 fn list_names(zip_path: &str) -> Result<String> {
     let mut archive = open_archive(zip_path)?;
     let mut names: Vec<String> = Vec::new();
@@ -831,7 +831,7 @@ fn list_names(zip_path: &str) -> Result<String> {
     Ok(serde_json::to_string(&names).unwrap_or_else(|_| "[]".to_string()))
 }
 
-/// 条目信息（同 Python infolist / getinfo）：给定条目返回单个对象，否则返回数组。
+/// 条目信息：给定条目返回单个对象，否则返回数组。
 fn info_zip(zip_path: &str, entry: &str) -> Result<String> {
     let entry = entry.trim().trim_matches('/');
     let mut archive = open_archive(zip_path)?;
@@ -862,7 +862,7 @@ fn info_zip(zip_path: &str, entry: &str) -> Result<String> {
     Ok(serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string()))
 }
 
-/// 逐条读取校验（同 Python testzip）：正常返回空串，否则返回首个异常条目名。
+/// 逐条读取校验：正常返回空串，否则返回首个异常条目名。
 fn test_zip(zip_path: &str) -> Result<String> {
     let mut archive = open_archive(zip_path)?;
     for i in 0..archive.len() {

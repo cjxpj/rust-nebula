@@ -25,7 +25,8 @@ use crate::precompile::checks::{
     check_loop_count_required, check_match_blocks, check_member_after_struct_block,
     check_nested_calls, check_nested_if_merge, check_redundant_alias_assign,
     check_redundant_assign_output, check_redundant_empty_decl, check_regex_char_class,
-    check_removed_func_default, check_same_value_assigns, check_struct_copy_append,
+    check_removed_func_default, check_same_value_assigns, check_struct_block_field_merge,
+    check_struct_copy_append,
     check_tail_empty_return, check_too_many_args, check_trigger_anchor, check_true_compare,
     check_unclosed_dollar, check_undefined_funcs, check_undefined_vars, check_unknown_struct_ref,
     check_unused_vars, collect_known_funcs, collect_local_arity, collect_var_scope,
@@ -1262,13 +1263,30 @@ pub(crate) fn build_dic_opts(
                     } else {
                         None
                     };
-                    // `键:@结构体` / `键:?` 只声明字段、不产生值：构建常量正文时剔除。
-                    let (kept_texts, kept_nums): (Vec<String>, Vec<i64>) = dic_texts
-                        .iter()
-                        .cloned()
-                        .zip(dic_text_line_nums.iter().copied())
-                        .filter(|(l, _)| !json_struct_type_decl(l) && !json_optional_field_decl(l))
-                        .collect();
+                    // `键:@结构体` / `键:?` / `键:?@{}` 与内联结构声明块只声明字段、不产生值：构建常量正文时剔除。
+                    let mut kept_texts: Vec<String> = Vec::new();
+                    let mut kept_nums: Vec<i64> = Vec::new();
+                    let mut shape_depth = 0usize;
+                    for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
+                        let field = l.trim();
+                        if shape_depth > 0 {
+                            if crate::syntax::inline_json_shape_header(field) {
+                                shape_depth += 1;
+                            } else if field == "}" {
+                                shape_depth -= 1;
+                            }
+                            continue;
+                        }
+                        if crate::syntax::inline_json_shape_header(field) {
+                            shape_depth = 1;
+                            continue;
+                        }
+                        if json_struct_type_decl(field) || json_optional_field_decl(field) {
+                            continue;
+                        }
+                        kept_texts.push(l.clone());
+                        kept_nums.push(*n);
+                    }
                     dic_texts = kept_texts;
                     dic_text_line_nums = kept_nums;
                     match bad {
@@ -1638,6 +1656,8 @@ pub(crate) fn build_dic_opts(
     check_member_after_struct_block(&raw_lines, dic_path, &mut warnings);
     // 结构体复制后逐字段赋值再整体追加：可合并成追加对象块 `列+:@名{ … }`。
     check_struct_copy_append(&raw_lines, dic_path, &json_fields, &mut warnings);
+    // 建对象后连续写字段：可一次并进结构块，省掉逐次 JSON 读写。
+    check_struct_block_field_merge(&raw_lines, dic_path, &json_fields, &mut warnings);
     // 外层判断体只套一条嵌套判断：两个条件可合并成一条 `&&` 条件。
     check_nested_if_merge(&raw_lines, dic_path, &mut warnings);
     // 方括号里只有一个变量：文本行不求值、赋值求值，两套行为；只当循环上界时整行可删。

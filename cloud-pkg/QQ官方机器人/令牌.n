@@ -27,9 +27,10 @@ $引入 数据结构$
     如果:%密%==
         密:$读配置 %配置文件% %节%.密钥$
     如果尾
-    体:@令牌请求{}
-    体.appId::%号%
-    体.clientSecret::%密%
+    体:@QQ令牌请求{
+        appId::%号%
+        clientSecret::%密%
+    }
     头:{"Content-Type":"application/json"}
         果:$访问POST https://bots.qq.com/app/getAppAccessToken %体% %头%$
         令:%果.access_token%

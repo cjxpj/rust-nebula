@@ -107,6 +107,11 @@ enum Frame {
 
 impl Frame {
     fn detect(code: &str) -> Self {
+        let code = code
+            .strip_prefix("返回 ")
+            .or_else(|| code.strip_prefix("return "))
+            .unwrap_or(code)
+            .trim_start();
         if matches!(code, "@{" | "@[") || code.ends_with(":@{") || code.ends_with(":@[") {
             return Frame::AtBlock;
         }

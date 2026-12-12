@@ -40,6 +40,23 @@ fn spread_feeds_rest_param() {
     assert_eq!(out, "x=一=A 组=(X, Y)|", "got {out:?}");
 }
 
+/// 展开数组时保留元素原始类型：结构化元素（数组 / 对象）不被转成字符串。
+#[test]
+fn spread_keeps_structured_values() {
+    let out = run(
+        "\n[f]main\n集:[{\"a\":1},{\"b\":2}]\nx:$取 ...%集%$\nx=%x%\n\n[函数]取 甲 乙\n一:$类型检查 %甲% 对象$\n二:$类型检查 %乙% 对象$\n%一%-%二%|\n",
+    );
+    assert_eq!(out, "x=true-true|", "got {out:?}");
+    let nums = run(
+        "\n[f]main\n集:[1,2]\nx:$取 ...%集%$\nx=%x%\n\n[函数]取 甲 乙\n%甲%-%乙%|\n",
+    );
+    assert_eq!(nums, "x=1-2|", "got {nums:?}");
+    let method = run(
+        "\n[函数:演示]收 甲 乙\n%甲%-%乙%|\n\n[f]main\np:new $演示$\n集:[1,2]\nx:$p.收 ...%集%$\nx=%x%\n",
+    );
+    assert_eq!(method, "x=1-2|", "got {method:?}");
+}
+
 /// 参数组可按数组读取：`JSON长度` / `JSON解析` 下标取值，并能再次被 `...` 展开。
 #[test]
 fn rest_tuple_reads_like_array() {
