@@ -613,6 +613,7 @@ fn strip_json_line_comment(t: &str) -> &str {
 /// * `键:默认值`：不声明类型，按默认值推断。
 /// * `键=@{ … }` / `键=?@{ … }`：内联结构声明块（只声明类型，不产生值）。
 /// * 默认值可写成多行块：`键=@结构体:@结构体{ … }` / `键:@结构体{ … }`。
+/// * `键:@结构体` / `键:@结构体{}`：默认值复制该结构体常量，字段类型按结构体推断。
 fn parse_json_struct_body(
     lines: &[String],
     start: usize,
@@ -766,9 +767,23 @@ fn parse_json_struct_body(
             continue;
         }
         if value_trim.starts_with('@') {
+            // `键:@结构体名`：默认值复制该结构体常量（写 `@结构体名{}` 等价）。
+            let name = value_trim
+                .strip_prefix('@')
+                .map(|rest| rest.trim().strip_suffix("{}").unwrap_or(rest.trim()).trim())
+                .unwrap_or("");
+            if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                // 后声明的结构体在类型收敛首轮还是 `任意`，交由第二轮解析更新。
+                let ty = structs.get(name).map(|x| x.1.clone()).unwrap_or(Type::Any);
+                out.lines.push((local, true, format!("{}:@{}", key, name)));
+                insert_struct_field(&mut out.fields, &json_field_path(key), ty);
+                i += 1;
+                continue;
+            }
             out.errors.push((
                 local,
-                "旧写法 `键:@结构体` 已移除：类型声明写 `键=@结构体`".to_string(),
+                "无法解析的默认值：`@` 后请写结构体名（`键:@结构体名`），只声明类型写 `键=@结构体名`"
+                    .to_string(),
             ));
             i += 1;
             continue;
@@ -816,6 +831,8 @@ pub(crate) fn collect_json_structs(lines: &[String]) -> JsonStructs {
     use crate::types::Type;
     let mut types: HashMap<String, (usize, Type)> = HashMap::new();
     let mut bodies: HashMap<String, JsonStructParse> = HashMap::new();
+    // 先登记全部结构体名：正文里的字段类型 / 默认值可以引用后面声明的结构体。
+    let mut defs: Vec<(String, usize, usize, usize)> = Vec::new();
     let mut i = 0usize;
     let mut in_comment = false;
     while i < lines.len() {
@@ -854,14 +871,28 @@ pub(crate) fn collect_json_structs(lines: &[String]) -> JsonStructs {
             i += 1;
             continue;
         }
-        let def_line = i;
         let body_start = i + 1;
         let end = json_body_end(lines, body_start);
-        let (parsed, _) = parse_json_struct_body(lines, body_start, end, &types, false);
         let name = name.trim().to_string();
-        types.insert(name.clone(), (def_line, Type::Record(parsed.fields.clone())));
-        bodies.insert(name, parsed);
+        types.insert(name.clone(), (i, Type::Any));
+        defs.push((name, i, body_start, end));
         i = end;
+    }
+    // 字段类型可能依赖后声明的结构体：反复解析到类型不再变化。
+    for _ in 0..=defs.len() {
+        let mut changed = false;
+        for (name, def_line, body_start, end) in defs.iter() {
+            let (parsed, _) = parse_json_struct_body(lines, *body_start, *end, &types, false);
+            let ty = Type::Record(parsed.fields.clone());
+            if types.get(name).map(|x| &x.1) != Some(&ty) {
+                changed = true;
+                types.insert(name.clone(), (*def_line, ty));
+            }
+            bodies.insert(name.clone(), parsed);
+        }
+        if !changed {
+            break;
+        }
     }
     JsonStructs { types, bodies }
 }

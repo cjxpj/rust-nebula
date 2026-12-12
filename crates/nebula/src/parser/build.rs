@@ -331,7 +331,12 @@ pub(crate) fn build_dic_opts(
     let mut json_const = false;
     let mut json_public = false;
     let mut json_fields: HashMap<String, Vec<(String, crate::types::Type)>> = HashMap::new();
+    // 本词库可见的全部结构体名（含引入库私有结构体）：只用于阻止函数内隐式赋值覆盖常量。
+    let mut json_names: HashSet<String> = HashSet::new();
     let mut public_json: HashMap<String, Vec<(bool, String)>> = HashMap::new();
+    // `[JSON]` 常量正文先收集，循环结束后按结构体依赖顺序写入头部：
+    // 默认值 `键:@结构体` 要求被复制的结构体已经存在。
+    let mut pending_json_consts: Vec<(String, Vec<(String, i64)>)> = Vec::new();
 
     let mut pending_comment: Vec<String> = Vec::new();
     let mut pending_decorators: Vec<crate::model::DecoratorCall> = Vec::new();
@@ -783,6 +788,9 @@ pub(crate) fn build_dic_opts(
                                 json_fields.entry(k.clone()).or_insert_with(|| v.clone());
                             }
                         }
+                        // 结构体名集合不区分公开 / 私有：被引入库的函数在本词库执行时，
+                        // 运行期要靠它识别哪些名字是模板常量、不能被函数裸名覆盖。
+                        json_names.extend(li.value.json_names.iter().cloned());
                         if var_name == "_" {
                             // 丢弃实例：只并入库生命周期与广播函数，不把公开函数放进全局名字表。
                             for (k, v) in li.value.dic_funcs.iter() {
@@ -824,34 +832,39 @@ pub(crate) fn build_dic_opts(
                             if li.value.is_lib {
                                 let mut names: Vec<&String> = li.value.public_json.keys().collect();
                                 names.sort();
+                                // 常量默认值可能复制同库其他公开结构体，注入时同样按依赖排序。
+                                let mut injected: Vec<(String, Vec<(String, i64)>)> = Vec::new();
                                 for name in names {
                                     let body = &li.value.public_json[name];
                                     let exists = runheadtext
                                         .iter()
-                                        .any(|l| l.trim() == format!("{}:{{}}", name));
+                                        .any(|l| l.trim() == format!("{}:{{}}", name))
+                                        || pending_json_consts.iter().any(|(n, _)| n == name)
+                                        || injected.iter().any(|(n, _)| n == name);
                                     if exists {
                                         continue;
                                     }
-                                    if body.is_empty() {
-                                        runheadtext.push(format!("{}:{{}}", name));
-                                        runhead_line_nums.push((dic_i + 1) as i64);
-                                    } else {
-                                        runheadtext.push(format!("{}:{{}}", name));
-                                        runhead_line_nums.push((dic_i + 1) as i64);
-                                        for (prefix, l) in body {
-                                            let field = l.trim();
-                                            if field.is_empty() || field.starts_with("//") {
-                                                continue;
-                                            }
-                                            if *prefix {
-                                                runheadtext.push(format!("{}.{}", name, field));
-                                            } else {
-                                                runheadtext.push(l.clone());
-                                            }
-                                            runhead_line_nums.push((dic_i + 1) as i64);
+                                    let mut const_lines =
+                                        vec![(format!("{}:{{}}", name), (dic_i + 1) as i64)];
+                                    for (prefix, l) in body {
+                                        let field = l.trim();
+                                        if field.is_empty() || field.starts_with("//") {
+                                            continue;
                                         }
+                                        let text = if *prefix {
+                                            format!("{}.{}", name, field)
+                                        } else {
+                                            l.clone()
+                                        };
+                                        const_lines.push((text, (dic_i + 1) as i64));
                                     }
+                                    injected.push((name.clone(), const_lines));
                                 }
+                                emit_json_consts(
+                                    &mut runheadtext,
+                                    &mut runhead_line_nums,
+                                    &injected,
+                                );
                             }
                             if let Some(alias) = bind_name {
                                 class_text.insert(
@@ -1316,6 +1329,7 @@ pub(crate) fn build_dic_opts(
                     if !line_errors.is_empty() || has_bad {
                         // 正文有错：不生成常量，只保留上面的诊断。
                     } else {
+                        json_names.insert(struct_name.clone());
                         // 记录字段顺序与类型，供 `变量:@结构体名 参数...` 按位置填值。
                         if let Some((_, crate::types::Type::Record(fields))) =
                             struct_types.get(&struct_name)
@@ -1338,8 +1352,8 @@ pub(crate) fn build_dic_opts(
                             }
                         }
                         // 正文只剩类型 / 可缺省声明时，常量就是空对象。
-                        runheadtext.push(format!("{}:{{}}", dic_trigger));
-                        runhead_line_nums.push(dic_trigger_line);
+                        let mut const_lines: Vec<(String, i64)> = Vec::new();
+                        const_lines.push((format!("{}:{{}}", dic_trigger), dic_trigger_line));
                         if let Some(p) = parsed {
                             for (local, prefix, line) in p.lines.iter() {
                                 let line_no = dic_text_line_nums
@@ -1347,13 +1361,16 @@ pub(crate) fn build_dic_opts(
                                     .copied()
                                     .unwrap_or(dic_trigger_line);
                                 if *prefix {
-                                    runheadtext.push(format!("{}.{}", dic_trigger, line));
+                                    const_lines.push((
+                                        format!("{}.{}", dic_trigger, line),
+                                        line_no,
+                                    ));
                                 } else {
-                                    runheadtext.push(line.clone());
+                                    const_lines.push((line.clone(), line_no));
                                 }
-                                runhead_line_nums.push(line_no);
                             }
                         }
+                        pending_json_consts.push((struct_name.clone(), const_lines));
                     }
                 }
                 if !json_const {
@@ -1392,16 +1409,10 @@ pub(crate) fn build_dic_opts(
                         auto_import: false,
                         decorators: std::mem::take(&mut pending_decorators),
                         tags: Vec::new(),
-                        compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
-                        compiled_lines: Arc::new(std::sync::Mutex::new(
-                            crate::model::CompiledBody::None,
-                        )),
-                        compiled_debug: Arc::new(std::sync::Mutex::new(
-                            crate::model::CompiledBody::None,
-                        )),
-                        compiled_lines_debug: Arc::new(std::sync::Mutex::new(
-                            crate::model::CompiledBody::None,
-                        )),
+                        compiled: Arc::new(crate::model::CompiledBody::none()),
+                        compiled_lines: Arc::new(crate::model::CompiledBody::none()),
+                        compiled_debug: Arc::new(crate::model::CompiledBody::none()),
+                        compiled_lines_debug: Arc::new(crate::model::CompiledBody::none()),
                         var_needs: std::sync::OnceLock::new(),
                         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                         jit: Arc::new(Default::default()),
@@ -1521,6 +1532,12 @@ pub(crate) fn build_dic_opts(
         pending_registrations.clear();
     }
 
+    emit_json_consts(
+        &mut runheadtext,
+        &mut runhead_line_nums,
+        &pending_json_consts,
+    );
+
     if !runheadtext.is_empty() {
         let (text, line_nums) = normalize_indent_body(
             &runheadtext,
@@ -1545,10 +1562,10 @@ pub(crate) fn build_dic_opts(
             auto_import: false,
             decorators: Vec::new(),
             tags: Vec::new(),
-            compiled: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
-            compiled_lines: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
-            compiled_debug: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
-            compiled_lines_debug: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
+            compiled: Arc::new(crate::model::CompiledBody::none()),
+            compiled_lines: Arc::new(crate::model::CompiledBody::none()),
+            compiled_debug: Arc::new(crate::model::CompiledBody::none()),
+            compiled_lines_debug: Arc::new(crate::model::CompiledBody::none()),
             var_needs: std::sync::OnceLock::new(),
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             jit: Arc::new(Default::default()),
@@ -1788,6 +1805,7 @@ pub(crate) fn build_dic_opts(
         interface_impls,
         enums,
         json_fields,
+        json_names,
         public_json,
         is_lib: false,
         has_classes: std::sync::atomic::AtomicBool::new(has_classes),
@@ -1809,11 +1827,11 @@ pub(crate) fn build_dic_opts(
         sandbox_funcs: HashSet::new(),
         sandbox_allow: HashSet::new(),
         in_header: std::sync::atomic::AtomicBool::new(false),
-        func_index: std::sync::Mutex::new(None),
-        trigger_index: std::sync::Mutex::new(None),
-        class_values: std::sync::Mutex::new(None),
-        callable_names: std::sync::Mutex::new(None),
-        fold_env: std::sync::Mutex::new(None),
+        func_index: std::sync::OnceLock::new(),
+        trigger_index: std::sync::OnceLock::new(),
+        class_values: std::sync::OnceLock::new(),
+        callable_names: std::sync::OnceLock::new(),
+        fold_env: std::sync::OnceLock::new(),
         method_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
         jit_budget: crate::jit::JitBudget::default(),
@@ -1965,4 +1983,82 @@ pub(crate) fn apply_registrations(
             }
         }
     }
+}
+
+/// 按默认值里的 `@名称` / `%名称%` 依赖给 `[JSON]` 常量排序后写入头部：
+/// 被复制的结构体必须先存在，否则赋值只会存成字面量 `@名称`。
+fn emit_json_consts(
+    runheadtext: &mut Vec<String>,
+    runhead_line_nums: &mut Vec<i64>,
+    pending: &[(String, Vec<(String, i64)>)],
+) {
+    let index: HashMap<&str, usize> = pending
+        .iter()
+        .enumerate()
+        .map(|(i, (name, _))| (name.as_str(), i))
+        .collect();
+    let mut deps: Vec<Vec<usize>> = vec![Vec::new(); pending.len()];
+    for (i, (_, lines)) in pending.iter().enumerate() {
+        for (text, _) in lines {
+            for name in json_const_refs(text) {
+                if let Some(&j) = index.get(name.as_str()) {
+                    if j != i && !deps[i].contains(&j) {
+                        deps[i].push(j);
+                    }
+                }
+            }
+        }
+    }
+    let mut order = Vec::with_capacity(pending.len());
+    let mut state = vec![0u8; pending.len()];
+    for i in 0..pending.len() {
+        json_const_visit(i, &deps, &mut state, &mut order);
+    }
+    for i in order {
+        for (text, line_no) in &pending[i].1 {
+            runheadtext.push(text.clone());
+            runhead_line_nums.push(*line_no);
+        }
+    }
+}
+
+/// 深度优先：先输出被依赖的结构体；成环时按出现顺序收尾。
+fn json_const_visit(i: usize, deps: &[Vec<usize>], state: &mut [u8], order: &mut Vec<usize>) {
+    if state[i] != 0 {
+        return;
+    }
+    state[i] = 1;
+    for &d in &deps[i] {
+        if state[d] == 0 {
+            json_const_visit(d, deps, state, order);
+        }
+    }
+    state[i] = 2;
+    order.push(i);
+}
+
+/// 一行常量正文里引用的 `@名称` 与 `%名称%`。
+fn json_const_refs(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let sigil = chars[i];
+        if sigil == '@' || sigil == '%' {
+            let mut j = i + 1;
+            let mut name = String::new();
+            while j < chars.len() && (chars[j].is_alphanumeric() || chars[j] == '_') {
+                name.push(chars[j]);
+                j += 1;
+            }
+            let closed = sigil == '@' || (j < chars.len() && chars[j] == '%');
+            if !name.is_empty() && closed {
+                out.push(name);
+                i = if sigil == '%' { j + 1 } else { j };
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
 }

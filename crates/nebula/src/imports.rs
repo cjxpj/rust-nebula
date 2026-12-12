@@ -23,8 +23,8 @@ pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 pub const PRIVATE_DIR_NAME: &str = "private";
 /// 词库缓存格式版本；缓存字段结构变化后递增（26 → 27 包目录合并，27 → 28 移除成员类型，
 /// 28 → 29 `json_fields` 改为保存完整字段类型文本，29 → 30 结构体字段元数据按库隔离，
-/// 30 → 31 构建告警新增同名函数重复定义）。
-pub const DIC_CACHE_VERSION: i64 = 31;
+/// 30 → 31 构建告警新增同名函数重复定义，31 → 32 编译产物新增结构体名集合 `json_names`）。
+pub const DIC_CACHE_VERSION: i64 = 32;
 
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -1129,12 +1129,11 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .map(|a| a.iter().filter_map(|x| x.as_i64()).collect())
             .unwrap_or_default()
     };
-    let code_body = match j.get("code").and_then(|c| c.as_str()) {
-        Some(code) => crate::model::CompiledBody::Lazy(code.to_string()),
-        None => crate::model::CompiledBody::None,
+    let compiled_lines = match j.get("code").and_then(|c| c.as_str()) {
+        Some(code) => std::sync::Arc::new(crate::model::CompiledBody::lazy(code.to_string())),
+        None => std::sync::Arc::new(crate::model::CompiledBody::none()),
     };
-    let compiled = Arc::new(Mutex::new(crate::model::CompiledBody::None));
-    let compiled_lines = Arc::new(Mutex::new(code_body));
+    let compiled = std::sync::Arc::new(crate::model::CompiledBody::none());
     let type_params = strs("type_params");
     BuildDic {
         trigger: j
@@ -1182,8 +1181,8 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
         tags: strs("tags"),
         compiled,
         compiled_lines,
-        compiled_debug: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
-        compiled_lines_debug: Arc::new(std::sync::Mutex::new(crate::model::CompiledBody::None)),
+        compiled_debug: Arc::new(crate::model::CompiledBody::none()),
+        compiled_lines_debug: Arc::new(crate::model::CompiledBody::none()),
         var_needs: std::sync::OnceLock::new(),
         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
         jit: Arc::new(Default::default()),
@@ -1280,6 +1279,8 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
     for (k, val) in &v.resources {
         res_obj.insert(k.clone(), crate::util::value_to_json(val));
     }
+    let mut json_names: Vec<String> = v.json_names.iter().cloned().collect();
+    json_names.sort();
     let once: Vec<String> = v.once_resources.iter().cloned().collect();
     let deco_vars: Vec<serde_json::Value> = v
         .deco_vars
@@ -1309,6 +1310,7 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
         "interface_impls": interface_impls,
         "enums": serde_json::Value::Object(enum_obj),
         "json_fields": serde_json::Value::Object(json_fields_obj),
+        "json_names": json_names,
         "bot_imports": v.bot_imports,
         "warnings": warnings,
         "resources": serde_json::Value::Object(res_obj),
@@ -1459,6 +1461,12 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
                 .unwrap_or_default();
             v.json_fields.insert(name.clone(), defs);
         }
+    }
+    if let Some(a) = j.get("json_names").and_then(|x| x.as_array()) {
+        v.json_names = a
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+            .collect();
     }
     merge_injected_classes(&mut v.class);
     v.refresh_has_classes();
@@ -2520,9 +2528,9 @@ pub fn import_into_build(bv: &mut BuildValue, dic_path: &str, target: &str) -> R
         value.json_fields.retain(|k, _| public.contains_key(k));
     }
     merge_import_value(bv, value, "");
-    *bv.func_index.lock().unwrap() = None;
-    *bv.callable_names.lock().unwrap() = None;
-    *bv.fold_env.lock().unwrap() = None;
+    bv.func_index = std::sync::OnceLock::new();
+    bv.callable_names = std::sync::OnceLock::new();
+    bv.fold_env = std::sync::OnceLock::new();
     Ok(())
 }
 
@@ -2554,6 +2562,8 @@ fn merge_import_value_opts(
             .entry(name.clone())
             .or_insert_with(|| fields.clone());
     }
+    // 结构体名集合含私有结构体：只用于阻止函数内隐式赋值覆盖模板常量。
+    pkg.json_names.extend(z.json_names.iter().cloned());
     // [公开JSON] 常量正文随引入合并，完整库导入时由引入方并入头部供 `@名称` 复制。
     for (name, body) in z.public_json.iter() {
         pkg.public_json
@@ -2619,7 +2629,7 @@ fn merge_import_value_opts(
     // 装饰器收集的函数指针列表随引入合并：引入方在自己的 `[f]初始化` 之后还原成函数值。
     merge_deco_vars(&mut pkg.deco_vars, &z.deco_vars);
     pkg.refresh_has_classes();
-    *pkg.class_values.lock().unwrap() = None;
+    pkg.class_values = std::sync::OnceLock::new();
 }
 
 /// 合并装饰器收集的函数指针列表：同名变量按出现顺序去重追加。

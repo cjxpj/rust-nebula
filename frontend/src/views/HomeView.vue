@@ -182,7 +182,7 @@
                 </button>
                 <div v-show="dbgSections.vars" class="vsc-dbg-body">
                   <div v-if="!dbgVarRows.length" class="vsc-dbg-empty">
-                    {{ ideDebug.session === 'paused' ? '暂停现场无变量' : '断点命中后显示变量' }}
+                    {{ ideDebug.session === 'paused' ? '暂停现场无变量' : '运行 / 断点命中后显示变量' }}
                   </div>
                   <template v-for="row in dbgVarRows" :key="row.id">
                     <div v-if="row.scope" class="vsc-dbg-row clickable" @click="toggleDbgNode(row.id)">

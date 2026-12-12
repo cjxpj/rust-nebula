@@ -1405,8 +1405,8 @@ pub fn inject_func(
         name.to_string(),
         crate::model::InjectableFunc::new(l, unlimited, f).into_nas(),
     );
-    *bv.callable_names.lock().unwrap() = None;
-    *bv.fold_env.lock().unwrap() = None;
+    bv.callable_names = std::sync::OnceLock::new();
+    bv.fold_env = std::sync::OnceLock::new();
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     bv.func_gen.fetch_add(1, Ordering::Relaxed);
     Ok(())

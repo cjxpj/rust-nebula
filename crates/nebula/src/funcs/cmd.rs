@@ -176,6 +176,24 @@ fn start_terminal(
     }
     st.stdin = ch.stdin.take();
     st.child = Some(ch);
+    // 后台进程要活过终端对象：只有带词库 / 函数值监听时才有线程持有状态，
+    // 单纯 `异步执行` 没有任何线程持有，函数返回回收对象会立刻把刚拉起的子进程杀掉
+    // （面板下载队列的 np 就是这样死在「正在启动」，直到看门狗 600 秒超时）。
+    // 这里让看护线程持有状态，直到子进程退出；`断开` 仍能正常结束它。
+    let keepalive = state.clone();
+    std::thread::spawn(move || {
+        while let Ok(mut st) = keepalive.lock() {
+            let running = match st.child.as_mut() {
+                Some(ch) => matches!(ch.try_wait(), Ok(None)),
+                None => false,
+            };
+            drop(st);
+            if !running {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    });
     Ok(readers)
 }
 

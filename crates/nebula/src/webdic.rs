@@ -437,6 +437,8 @@ fn run_block(
 ) -> (String, HashMap<String, Value>) {
     let p = Val::arc();
     p.set_call_frame(true);
+    // 页面脚本块不是函数：隐式赋值仍按「最近定义处」写页面级变量（如 `响应状态:404`）。
+    p.set_assign_parent(Some(g.clone()));
     let ctx = ExecCtx {
         dic: dic.clone(),
         val: DicVal {

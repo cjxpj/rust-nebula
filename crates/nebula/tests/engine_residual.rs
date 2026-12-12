@@ -399,6 +399,33 @@ fn function_implicit_is_local() {
     assert_eq!(dic_run(&d, "main"), "1%r%");
 }
 
+/// 函数内隐式赋值可更新词库顶层（实例根）已定义的包级变量。
+#[test]
+fn function_writes_root_package_var() {
+    init();
+    let src = "\n[f]初始化\n计数:0\n\n[函数]加\n计数+:1\n\n[f]main\n$加$\n%计数%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), "1");
+}
+
+/// `[JSON]` 结构体常量不可被裸名赋值覆盖：函数 / 顶层写入都落当前执行帧。
+#[test]
+fn implicit_assign_does_not_overwrite_json_const() {
+    init();
+    let src = "\n[JSON]甲\n名:原\n\n[函数]改\n甲:改后\n\n[函数]查看\n%甲%\n\n[函数]中间\n$查看$\n\n[f]main\n甲:改后\n$改$\n$中间$\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), r#"{"名":"原"}"#);
+}
+
+/// 函数不读调用方执行帧的局部实例：main 里复制出来改过的常量副本不会漏给别的函数。
+#[test]
+fn function_ignores_caller_frame_json_instance() {
+    init();
+    let src = "\n[JSON]甲\n名:原\n\n[函数]查看\n%甲%\n\n[f]main\n甲:@甲\n甲.名:改后\n$查看$\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(dic_run(&d, "main"), r#"{"名":"原"}"#);
+}
+
 /// 函数内 var 是函数作用域：函数返回后调用方不可见。
 #[test]
 fn function_var_is_function_scoped() {

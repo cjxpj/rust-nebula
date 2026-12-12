@@ -419,6 +419,14 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         if let Some(value) = json_path_value(v, vv, rest) {
             return value;
         }
+        // `%@a%`：不带字段路径时取 a 本身的结构，JSON 文本解析成对象 / 数组。
+        if !rest.is_empty() && !rest.contains('.') {
+            return match resolve(v, vv, rest) {
+                Some(Value::Str(s)) => crate::util::is_json_result(&s).unwrap_or(Value::Str(s)),
+                Some(other) => other,
+                None => Value::Str(String::new()),
+            };
+        }
     }
 
     if let Some(name) = val.strip_prefix('?') {

@@ -789,7 +789,31 @@ impl Val {
         self.assign_if_defined_id(id, val)
     }
 
+    /// 尝试写入本帧及块级作用域里已定义的名字（不沿外层帧链），未定义返回 false。
+    pub fn try_assign_id_within_frame(&self, id: u32, val: &Value) -> bool {
+        if self.has_scopes.load(Ordering::Relaxed) {
+            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            for s in scopes.iter().rev() {
+                if s.assign_if_defined_own_id(id, val) {
+                    return true;
+                }
+            }
+        }
+        self.assign_if_defined_own_id(id, val)
+    }
+
     fn assign_if_defined_id(&self, id: u32, val: &Value) -> bool {
+        if self.assign_if_defined_own_id(id, val) {
+            return true;
+        }
+        match self.next_assign_frame() {
+            Some(p) => p.assign_if_defined_id(id, val),
+            None => false,
+        }
+    }
+
+    /// 只写本帧已定义的名字（不查外层帧）。
+    fn assign_if_defined_own_id(&self, id: u32, val: &Value) -> bool {
         {
             let mut f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
             if f.has_locked && f.locked.contains(&id) {
@@ -807,10 +831,7 @@ impl Val {
                 return true;
             }
         }
-        match self.next_assign_frame() {
-            Some(p) => p.assign_if_defined_id(id, val),
-            None => false,
-        }
+        false
     }
 
     /// 按 ID 读自身字符串表（不向父帧递归）。
@@ -904,8 +925,32 @@ impl Val {
         self.assign_if_defined(key, val)
     }
 
-    /// 若本帧或外层帧已定义 key，则在最近的定义帧写入并返回 true。
+    /// 尝试写入本帧及块级作用域里已定义的名字（不沿外层帧链），未定义返回 false。
+    pub fn try_assign_within_frame(&self, key: &str, val: &Value) -> bool {
+        if self.has_scopes.load(Ordering::Relaxed) {
+            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            for s in scopes.iter().rev() {
+                if s.assign_if_defined_own(key, val) {
+                    return true;
+                }
+            }
+        }
+        self.assign_if_defined_own(key, val)
+    }
+
+    /// 若本帧（或外层帧）已定义 key，则在最近的定义帧写入并返回 true。
     fn assign_if_defined(&self, key: &str, val: &Value) -> bool {
+        if self.assign_if_defined_own(key, val) {
+            return true;
+        }
+        match self.next_assign_frame() {
+            Some(p) => p.assign_if_defined(key, val),
+            None => false,
+        }
+    }
+
+    /// 只写本帧已定义的名字（不查外层帧）。
+    fn assign_if_defined_own(&self, key: &str, val: &Value) -> bool {
         if self.objlock.lock().unwrap().contains(key) {
             return true;
         }
@@ -928,10 +973,7 @@ impl Val {
                 .insert(key.to_string(), val.clone());
             return true;
         }
-        match self.next_assign_frame() {
-            Some(p) => p.assign_if_defined(key, val),
-            None => false,
-        }
+        false
     }
 
     /// 局部变量写入：有块级作用域时写最内层块； 被锁定的键不覆盖；否则在本帧定义。

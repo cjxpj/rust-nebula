@@ -175,6 +175,38 @@ u.名:张三
     assert_eq!(run_src(src).trim(), "{}");
 }
 
+/// `%@a%` 不带字段路径时直接取 a 本身的结构，输出与 `%a%` 一致。
+#[test]
+fn json_struct_at_prefix_reads_whole_struct() {
+    let src = "
+[JSON]甲
+名=文本:张三
+年龄:18
+
+[f]main
+%@甲%
+---
+%甲%
+";
+    assert_eq!(run_src(src).trim(), "{\"名\":\"张三\",\"年龄\":18}---{\"名\":\"张三\",\"年龄\":18}");
+}
+
+/// `%@a%` 对 JSON 文本变量按结构取值，不输出字面量。
+#[test]
+fn json_struct_at_prefix_parses_json_text() {
+    let src = r#"
+[f]main
+c::{}
+c:$JSON设置文本 %c% x 1$
+%@c%
+---
+d:%@c%
+%d.x%
+"#;
+    assert_eq!(run_src(src).trim(), "{\"x\":\"1\"}---1");
+}
+
+
 /// `@结构体` 在函数里也能取到本库常量。
 #[test]
 fn json_struct_copy_inside_function() {
@@ -466,4 +498,146 @@ fn json_struct_type_decl_with_trailing_comment() {
 %用户.名%|%用户.年龄%
 ";
     assert_eq!(run_src(src).trim(), "张三|18");
+}
+
+/// `键:@结构体` 是默认值：复制该结构体常量，不是类型声明。
+#[test]
+fn json_struct_colon_ref_copies_struct_default() {
+    let src = "
+[JSON]地址
+城市=文本:北京
+
+[JSON]用户
+名=文本:张三
+地址:@地址
+
+[f]main
+%用户.地址.城市%
+";
+    assert_eq!(run_src(src).trim(), "北京");
+}
+
+/// 默认值引用的结构体可以后声明：常量按依赖顺序生成，不会退化成字面量 `@名称`。
+#[test]
+fn json_struct_colon_ref_forward_declared_struct() {
+    let src = "
+[JSON]a
+a:@b
+b=?
+
+[JSON]b
+a:a
+
+[f]main
+%a%
+";
+    assert_eq!(run_src(src).trim(), "{\"a\":{\"a\":\"a\"}}");
+}
+
+/// `@结构体{}` 与 `@结构体` 等价；实例块里仍可覆盖默认值。
+#[test]
+fn json_struct_colon_ref_empty_braces_and_override() {
+    let src = "
+[JSON]a
+a:@b{}
+b=?
+
+[JSON]b
+a:a
+
+[f]main
+空:@a
+%空%
+改:@a{
+    a:改
+}
+%改%
+";
+    assert_eq!(run_src(src).trim(), "{\"a\":{\"a\":\"a\"}}{\"a\":\"改\"}");
+}
+
+/// 前向引用的结构体类型：`键=@结构体` 可引用后声明的结构体，仍只声明类型。
+#[test]
+fn json_struct_forward_type_reference() {
+    let src = "
+[JSON]用户
+地址=@地址
+
+[JSON]地址
+城市=文本:北京
+
+[f]main
+%用户%
+";
+    assert_eq!(run_src(src).trim(), "{}");
+}
+
+/// 类型 + 默认值结构块也可以引用后声明的结构体：不应误报未知结构体 / 多余的 `}`。
+#[test]
+fn json_struct_typed_default_block_forward_struct() {
+    let src = "
+[JSON]a
+a=@b:@b{
+    a:ok
+}
+b=?
+
+[JSON]b
+a:a
+
+[函数]main
+@a
+";
+    assert_eq!(run_src(src).trim(), "{\"a\":{\"a\":\"ok\"}}");
+}
+
+/// `@结构体[]` 字段可直接 `字段+:@结构体{}` 追加：字段不存在时新建数组。
+#[test]
+fn json_struct_array_field_member_append() {
+    let src = "
+[JSON]a
+a=@b[]
+b=?
+
+[JSON]b
+a:a
+
+[函数]main
+a:@a
+a.a+:@b{}
+%a%
+";
+    assert_eq!(run_src(src).trim(), "{\"a\":[{\"a\":\"a\"}]}");
+}
+
+/// 成员追加支持多行结构块覆盖、纯文本 `+::` 与嵌套数组块。
+#[test]
+fn json_struct_array_field_member_append_forms() {
+    let src = "
+[JSON]a
+a=@b[]
+
+[JSON]b
+a:a
+
+[函数]main
+a:@a
+a.a+:@b{
+    a:一
+}
+a.a+:@b{
+    a:二
+}
+a.a+:@[]
+a.a+:@[
+1
+2
+]
+a.a+::文本
+%a%
+";
+    assert_eq!(
+        run_src(src).trim(),
+        "{\"a\":[{\"a\":\"一\"},{\"a\":\"二\"},[],[1,2],\"文本\"]}"
+    );
 }

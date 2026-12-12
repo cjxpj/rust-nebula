@@ -63,6 +63,46 @@ fn panel_menu_has_no_library_items() {
             "菜单项 {id} 缺 source:panel 标记（疑似扩展库注入）：{v}"
         );
     }
+    // 分组按编号唯一：重新初始化 / 重复登记不应在左侧多出第二个同名分组。
+    let groups = v["groups"].as_array().cloned().unwrap_or_default();
+    let mut ids = std::collections::HashSet::new();
+    for group in &groups {
+        let id = group["id"].as_str().unwrap_or("");
+        assert!(ids.insert(id.to_string()), "菜单分组 {id} 重复：{v}");
+    }
+
+    let _ = std::fs::remove_dir_all(&app);
+}
+
+/// `加菜单组` 同编号重复调用只保留一份（库重新初始化不会多出「设置」）。
+#[test]
+fn add_menu_group_is_idempotent() {
+    let _guard = SERIAL.lock().unwrap();
+    nebula::init();
+    let (assets, app) = prepare("group-idempotent");
+
+    let d = panel_dic(&assets);
+    nebula::runner::dic_run(&d, "main");
+    for _ in 0..2 {
+        nebula::runner::call_func(
+            &d,
+            "加菜单组",
+            &[
+                "设置".to_string(),
+                "设置".to_string(),
+                "Setting".to_string(),
+                "95".to_string(),
+            ],
+        );
+    }
+    let out = nebula::runner::call_func(&d, "导航菜单", &[]);
+    let v: serde_json::Value =
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("导航菜单 返回的不是合法 JSON（{e}）：{out}"));
+    let count = v["groups"]
+        .as_array()
+        .map(|a| a.iter().filter(|g| g["id"].as_str() == Some("设置")).count())
+        .unwrap_or(0);
+    assert_eq!(count, 1, "同名菜单分组应只有一份：{v}");
 
     let _ = std::fs::remove_dir_all(&app);
 }

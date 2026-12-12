@@ -239,6 +239,34 @@ pub fn json_member_write_path(text: &str) -> Option<(&str, Vec<&str>, usize, boo
     Some((base, path, value_at, str_))
 }
 
+/// JSON 点路径成员追加 `变量.字段+:值` / `变量.字段+::值`：
+/// 返回变量名、字段路径、值起始下标与是否按字符串存。
+///
+/// `+:` 把值追加进字段数组（字段不存在时新建数组），`+::` 强制按文本追加。
+pub fn json_member_append_path(text: &str) -> Option<(&str, Vec<&str>, usize, bool)> {
+    let inc = text.find("+:")?;
+    let lhs = text[..inc].trim();
+    let dot = lhs.find('.')?;
+    let base = lhs[..dot].trim();
+    if base.is_empty() {
+        return None;
+    }
+    let mut path = Vec::new();
+    for seg in lhs[dot + 1..].split('.') {
+        let seg = seg.trim();
+        if seg.is_empty() || !seg.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        path.push(seg);
+    }
+    if path.is_empty() {
+        return None;
+    }
+    let str_ = text[inc..].starts_with("+::");
+    let value_at = if str_ { inc + 3 } else { inc + 2 };
+    Some((base, path, value_at, str_))
+}
+
 /// 赋值行词法：变量名:值 / +:值 / +::值 / -:值 / *:值 / /:值 / ::值，以及声明式 let / var / const 前缀。
 pub fn lex_assign(text: &str) -> Option<Assign> {
     if text.is_empty() {
@@ -1559,16 +1587,27 @@ pub fn struct_block_header(t: &str) -> Option<StructHead<'_>> {
 ///
 /// `+:` 只做数组追加，块内建好的对象在闭合处写成 `变量+:%临时%`，
 /// 所以这里把 `变量` 交给 frames 的 `append`，剩下的 `@…{` 仍按普通结构块头解析。
+/// 追加目标也可以是成员路径（`对象.字段+:@名{`），闭合处同样按成员追加。
 /// 只认多行块头（行尾 `{`）：单行 `变量+:@{"k":v}` 由运行时追加分支处理，
 /// `+::`（强制文本）不参与——`split_once("+:")` 后剩下的是 `:@…`，不以 `@` 开头。
 fn inc_struct_target(t: &str) -> Option<(&str, &str)> {
     let (target, rest) = t.split_once("+:")?;
     let target = target.trim();
-    if !plain_ident(target) {
+    if !plain_ident_path(target) {
         return None;
     }
     let rest = rest.trim_start();
     (rest.starts_with('@') && rest.ends_with('{')).then_some((target, rest))
+}
+
+/// `对象.字段+:@[` 的成员追加数组块头：返回追加目标路径（单段变量走 `变量+:@[` 原有分支）。
+fn inc_array_member_target(t: &str) -> Option<&str> {
+    let (target, rest) = t.split_once("+:")?;
+    let target = target.trim();
+    if !target.contains('.') || !plain_ident_path(target) {
+        return None;
+    }
+    (rest.trim_start() == "@[").then_some(target)
 }
 
 /// 成员块头：`.成员:@名{` / `.成员:@{` / `.成员:@[` / `.成员:{`，返回（成员名, `:` 后面的块头）。
@@ -1998,6 +2037,14 @@ pub fn expand_end_blocks_full(
                 continue;
             }
         }
+        // `对象.字段+:@[`：建临时数组收集，闭合时把整个数组追加进成员数组。
+        if let Some(target) = inc_array_member_target(t) {
+            array_seq += 1;
+            let var = format!("_数组{array_seq}");
+            out.push(format!("{}{}:[]", "    ".repeat(level), var));
+            arrays.push((var, frames.len(), Some(ArrayClose::Append(target.to_string()))));
+            continue;
+        }
         // `变量+:@[`：建临时数组收集，闭合时 `变量+:%临时%` 追加进外层数组。
         if let Some(a) = lex_assign(t) {
             if a.op == AssignOp::Inc && a.value == "@[" && !a.key.is_empty() {
@@ -2247,6 +2294,7 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
             || struct_block_header(return_prefix(t).1).is_some()
             || member_block_head(return_prefix(t).1).is_some()
             || inc_struct_target(return_prefix(t).1).is_some()
+            || inc_array_member_target(return_prefix(t).1).is_some()
             || t == "}"
             || t == "@["
             || return_prefix(t).1 == "@["

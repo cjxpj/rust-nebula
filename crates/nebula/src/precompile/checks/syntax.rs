@@ -1202,6 +1202,9 @@ pub(crate) fn line_reads_key(t: &str, key: &str) -> bool {
     if crate::syntax::json_member_write_path(t).is_some_and(|(base, ..)| base == key) {
         return true;
     }
+    if crate::syntax::json_member_append_path(t).is_some_and(|(base, ..)| base == key) {
+        return true;
+    }
     match crate::syntax::lex_assign(t) {
         Some(a) => {
             a.key.trim() == key
@@ -1253,6 +1256,9 @@ pub(crate) fn key_used_in(
             continue;
         }
         if crate::syntax::json_member_write_path(t).is_some_and(|(base, ..)| base == key) {
+            return true;
+        }
+        if crate::syntax::json_member_append_path(t).is_some_and(|(base, ..)| base == key) {
             return true;
         }
         let Some(a) = crate::syntax::lex_assign(t) else {

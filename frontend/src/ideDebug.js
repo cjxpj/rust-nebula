@@ -238,6 +238,12 @@ export async function runPlain(path, content) {
   )
   ideDebug.output = (data && data.output) || ''
   ideDebug.segments = Array.isArray(data && data.segments) ? data.segments : []
+  // 普通运行也带变量快照（局部 / 参数 / 全局）：接到左侧「变量」列表，
+  // 只有赋值、没有输出行的词库跑完也能看到结果。
+  ideDebug.scopes = Array.isArray(data && data.vars) ? data.vars : []
+  ideDebug.frames = []
+  ideDebug.frameId = 0
+  ideDebug.line = 0
   const list = []
   if (data && data.compileError) list.push({ line: 0, text: data.compileError, level: 'error' })
   else if (data && data.error) list.push({ line: 0, text: data.error, level: 'error' })

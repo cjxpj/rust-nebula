@@ -948,6 +948,9 @@ pub(crate) fn line_writes_var(t: &str, name: &str) -> bool {
     if crate::syntax::json_member_write_path(t).is_some_and(|(base, ..)| base == name) {
         return true;
     }
+    if crate::syntax::json_member_append_path(t).is_some_and(|(base, ..)| base == name) {
+        return true;
+    }
     for call in [
         "$JSON设置 %",
         "$JSON设置文本 %",

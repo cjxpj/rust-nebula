@@ -16,11 +16,34 @@ pub const LIB_INIT_MIDDLEWARE_SUFFIX: &str = "::中间件";
 
 pub const SELF: &str = "自己";
 
-#[derive(Debug)]
-pub enum CompiledBody {
-    None,
-    Lazy(String),
-    Ready(Arc<Vec<crate::compile::Instr>>),
+/// 词条字节码槽。
+///
+/// `ready` 是热路径的无锁快读槽：函数 / 词条每次调用只做一次原子读，不再加锁；
+/// `lazy` 只保存磁盘缓存带来的待解码载荷，首次调用时取出并解码一次。
+#[derive(Debug, Default)]
+pub struct CompiledBody {
+    ready: std::sync::OnceLock<Arc<Vec<crate::compile::Instr>>>,
+    lazy: Mutex<Option<String>>,
+}
+
+impl CompiledBody {
+    /// 尚未编译的空槽。
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// 由磁盘缓存的编码字节码创建：到首次调用时才解码。
+    pub fn lazy(code: String) -> Self {
+        Self {
+            ready: std::sync::OnceLock::new(),
+            lazy: Mutex::new(Some(code)),
+        }
+    }
+
+    /// 已就绪的字节码（无锁读）。
+    fn ready(&self) -> Option<Arc<Vec<crate::compile::Instr>>> {
+        self.ready.get().cloned()
+    }
 }
 
 /// 一条装饰器调用：`@$名称 参数...$` 绑定的目标词条。
@@ -55,11 +78,11 @@ pub struct BuildDic {
     pub decorators: Vec<DecoratorCall>,
     /// 装饰器求值通过后保留的标签（`装饰器名` 或 `装饰器名 参数`），供 `$装饰函数$` 查询。
     pub tags: Vec<String>,
-    pub compiled: Arc<Mutex<CompiledBody>>,
-    pub compiled_lines: Arc<Mutex<CompiledBody>>,
+    pub compiled: Arc<CompiledBody>,
+    pub compiled_lines: Arc<CompiledBody>,
     /// 调试器挂载时的字节码槽（禁用函数折叠）：函数断点与单步进入函数体都依赖它。
-    pub compiled_debug: Arc<Mutex<CompiledBody>>,
-    pub compiled_lines_debug: Arc<Mutex<CompiledBody>>,
+    pub compiled_debug: Arc<CompiledBody>,
+    pub compiled_lines_debug: Arc<CompiledBody>,
     pub(crate) var_needs: std::sync::OnceLock<VarNeeds>,
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub(crate) jit: Arc<crate::jit::JitState>,
@@ -134,10 +157,10 @@ impl BuildDic {
             auto_import: false,
             decorators: Vec::new(),
             tags: Vec::new(),
-            compiled: Arc::new(Mutex::new(CompiledBody::None)),
-            compiled_lines: Arc::new(Mutex::new(CompiledBody::None)),
-            compiled_debug: Arc::new(Mutex::new(CompiledBody::None)),
-            compiled_lines_debug: Arc::new(Mutex::new(CompiledBody::None)),
+            compiled: Arc::new(CompiledBody::none()),
+            compiled_lines: Arc::new(CompiledBody::none()),
+            compiled_debug: Arc::new(CompiledBody::none()),
+            compiled_lines_debug: Arc::new(CompiledBody::none()),
             var_needs: std::sync::OnceLock::new(),
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             jit: Arc::new(Default::default()),
@@ -182,32 +205,31 @@ impl BuildDic {
     }
 
     pub(crate) fn cached_instrs(
-        slot: &Arc<Mutex<CompiledBody>>,
+        slot: &Arc<CompiledBody>,
         env: Arc<crate::lower::FoldEnv>,
         text: &[String],
         line_nums: &[i64],
     ) -> Arc<Vec<crate::compile::Instr>> {
-        let mut cache = slot.lock().unwrap();
-        let state = std::mem::replace(&mut *cache, CompiledBody::None);
-        match state {
-            CompiledBody::Ready(v) => {
-                *cache = CompiledBody::Ready(v.clone());
+        // 热路径：已就绪的字节码只做原子读，不再经过互斥锁。
+        if let Some(v) = slot.ready() {
+            return v;
+        }
+        let mut lazy = slot.lazy.lock().unwrap();
+        if let Some(v) = slot.ready() {
+            return v;
+        }
+        if let Some(json) = lazy.take() {
+            if let Some(mut v) = crate::compile::decode_instrs(&json) {
+                for i in &mut v {
+                    i.restore_lower();
+                }
+                let v = Arc::new(v);
+                let _ = slot.ready.set(v.clone());
                 return v;
             }
-            CompiledBody::Lazy(json) => {
-                if let Some(mut v) = crate::compile::decode_instrs(&json) {
-                    for i in &mut v {
-                        i.restore_lower();
-                    }
-                    let v = Arc::new(v);
-                    *cache = CompiledBody::Ready(v.clone());
-                    return v;
-                }
-            }
-            CompiledBody::None => {}
         }
         let v = Self::compile_instrs(text, line_nums, env);
-        *cache = CompiledBody::Ready(v.clone());
+        let _ = slot.ready.set(v.clone());
         v
     }
 
@@ -293,7 +315,7 @@ pub enum FuncBody {
     Text {
         content: Vec<String>,
         line_nums: Vec<i64>,
-        compiled: Arc<Mutex<CompiledBody>>,
+        compiled: Arc<CompiledBody>,
     },
 }
 
@@ -466,6 +488,9 @@ pub struct BuildValue {
     /// `[JSON]` / `[公开JSON]` 结构体的顶层字段（声明顺序）及类型，
     /// 供 `变量:@结构体名 参数...` 按位置填值。
     pub json_fields: HashMap<String, Vec<(String, crate::types::Type)>>,
+    /// 本编译产物可见的全部 `[JSON]` / `[公开JSON]` 名称（含引入库的私有结构体）：
+    /// 只用于阻止函数内隐式赋值覆盖结构体常量，不参与 `@名称` 解析。
+    pub json_names: HashSet<String>,
     /// `[公开JSON]` 结构体常量正文（名称 → （是否加 `名称.` 前缀, 行））：引入完整库时
     /// 并入引入方头部，使其他库也能用 `@名称` 复制这些常量。
     pub public_json: HashMap<String, Vec<(bool, String)>>,
@@ -489,11 +514,11 @@ pub struct BuildValue {
     pub sandbox_allow: HashSet<String>,
     pub in_header: AtomicBool,
 
-    pub(crate) func_index: Mutex<Option<Arc<HashMap<String, Vec<Arc<BuildDic>>>>>>,
-    pub(crate) trigger_index: Mutex<Option<Arc<TriggerIndex>>>,
-    pub(crate) class_values: Mutex<Option<Arc<HashMap<String, Arc<Val>>>>>,
-    pub(crate) callable_names: Mutex<Option<Arc<HashSet<String>>>>,
-    pub(crate) fold_env: Mutex<Option<Arc<crate::lower::FoldEnv>>>,
+    pub(crate) func_index: std::sync::OnceLock<Arc<HashMap<String, Vec<Arc<BuildDic>>>>>,
+    pub(crate) trigger_index: std::sync::OnceLock<Arc<TriggerIndex>>,
+    pub(crate) class_values: std::sync::OnceLock<Arc<HashMap<String, Arc<Val>>>>,
+    pub(crate) callable_names: std::sync::OnceLock<Arc<HashSet<String>>>,
+    pub(crate) fold_env: std::sync::OnceLock<Arc<crate::lower::FoldEnv>>,
     pub(crate) method_cache: Mutex<HashMap<String, HashMap<String, Option<Arc<BuildDic>>>>>,
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub(crate) jit_budget: crate::jit::JitBudget,
@@ -528,6 +553,7 @@ impl BuildValue {
             interface_impls: Vec::new(),
             enums: HashMap::new(),
             json_fields: HashMap::new(),
+            json_names: HashSet::new(),
             public_json: HashMap::new(),
             is_lib: false,
             has_classes: AtomicBool::new(false),
@@ -544,11 +570,11 @@ impl BuildValue {
             sandbox_funcs: HashSet::new(),
             sandbox_allow: HashSet::new(),
             in_header: AtomicBool::new(false),
-            func_index: Mutex::new(None),
-            trigger_index: Mutex::new(None),
-            class_values: Mutex::new(None),
-            callable_names: Mutex::new(None),
-            fold_env: Mutex::new(None),
+            func_index: std::sync::OnceLock::new(),
+            trigger_index: std::sync::OnceLock::new(),
+            class_values: std::sync::OnceLock::new(),
+            callable_names: std::sync::OnceLock::new(),
+            fold_env: std::sync::OnceLock::new(),
             method_cache: Mutex::new(HashMap::new()),
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             jit_budget: crate::jit::JitBudget::default(),
@@ -566,9 +592,9 @@ impl BuildValue {
             .entry("函数".to_string())
             .or_default()
             .extend(others.iter().cloned());
-        *self.func_index.lock().unwrap() = None;
-        *self.callable_names.lock().unwrap() = None;
-        *self.fold_env.lock().unwrap() = None;
+        self.func_index = std::sync::OnceLock::new();
+        self.callable_names = std::sync::OnceLock::new();
+        self.fold_env = std::sync::OnceLock::new();
         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
         self.func_gen.fetch_add(1, Ordering::Relaxed);
     }
@@ -590,6 +616,7 @@ impl BuildValue {
             interface_impls: self.interface_impls.clone(),
             enums: self.enums.clone(),
             json_fields: self.json_fields.clone(),
+            json_names: self.json_names.clone(),
             public_json: self.public_json.clone(),
             is_lib: self.is_lib,
             has_classes: AtomicBool::new(self.has_classes.load(Ordering::Relaxed)),
@@ -606,11 +633,11 @@ impl BuildValue {
             sandbox_funcs: self.sandbox_funcs.clone(),
             sandbox_allow: self.sandbox_allow.clone(),
             in_header: AtomicBool::new(self.in_header.load(Ordering::Relaxed)),
-            func_index: Mutex::new(None),
-            trigger_index: Mutex::new(None),
-            class_values: Mutex::new(None),
-            callable_names: Mutex::new(None),
-            fold_env: Mutex::new(None),
+            func_index: std::sync::OnceLock::new(),
+            trigger_index: std::sync::OnceLock::new(),
+            class_values: std::sync::OnceLock::new(),
+            callable_names: std::sync::OnceLock::new(),
+            fold_env: std::sync::OnceLock::new(),
             method_cache: Mutex::new(HashMap::new()),
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             jit_budget: Default::default(),
@@ -625,78 +652,70 @@ impl BuildValue {
         self.jit_budget.used()
     }
 
-    /// 函数名 -> 词条索引（惰性缓存）。
+    /// 函数名 -> 词条索引（惰性缓存，命中后无锁）。
     pub fn get_func_index(&self) -> Arc<HashMap<String, Vec<Arc<BuildDic>>>> {
-        let mut cache = self.func_index.lock().unwrap();
-        if let Some(idx) = cache.as_ref() {
-            return idx.clone();
-        }
-        let idx = Arc::new(build_func_index(&self.dic_funcs));
-        *cache = Some(idx.clone());
-        idx
+        self.func_index
+            .get_or_init(|| Arc::new(build_func_index(&self.dic_funcs)))
+            .clone()
     }
 
     /// 可被 $名 参数$ 调用的名字集合（本地函数 + 注入原生函数），惰性缓存。
     pub fn callable_names(&self) -> Arc<HashSet<String>> {
-        let mut cache = self.callable_names.lock().unwrap();
-        if let Some(v) = cache.as_ref() {
-            return v.clone();
-        }
-        let mut set = HashSet::new();
-        for cat in ["函数", "公开函数"] {
-            let Some(list) = self.dic_funcs.get(cat) else {
-                continue;
-            };
-            for item in list {
-                if is_reserved_trigger(&item.trigger) {
-                    continue;
+        self.callable_names
+            .get_or_init(|| {
+                let mut set = HashSet::new();
+                for cat in ["函数", "公开函数"] {
+                    let Some(list) = self.dic_funcs.get(cat) else {
+                        continue;
+                    };
+                    for item in list {
+                        if is_reserved_trigger(&item.trigger) {
+                            continue;
+                        }
+                        set.insert(item.trigger.clone());
+                    }
                 }
-                set.insert(item.trigger.clone());
-            }
-        }
-        for name in self.my_func.keys() {
-            set.insert(name.clone());
-        }
-        let v = Arc::new(set);
-        *cache = Some(v.clone());
-        v
+                for name in self.my_func.keys() {
+                    set.insert(name.clone());
+                }
+                Arc::new(set)
+            })
+            .clone()
     }
 
     /// 编译期「可安全折叠」环境（可调用函数名 + 类对象方法名），惰性缓存。
     pub fn fold_env(&self) -> Arc<crate::lower::FoldEnv> {
-        let mut cache = self.fold_env.lock().unwrap();
-        if let Some(v) = cache.as_ref() {
-            return v.clone();
-        }
-        let mut class_methods: HashMap<String, HashSet<String>> = HashMap::new();
-        for cname in self.class.keys() {
-            let mut set = HashSet::new();
-            for cn in class_chain(&self.class, cname) {
-                let Some(c) = self.class.get(&cn) else {
-                    continue;
-                };
-                for cat in ["函数", "公开函数"] {
-                    if let Some(list) = c.dic_funcs.get(cat) {
-                        for e in list {
-                            if !is_reserved_trigger(&e.trigger) {
-                                set.insert(e.trigger.clone());
+        self.fold_env
+            .get_or_init(|| {
+                let mut class_methods: HashMap<String, HashSet<String>> = HashMap::new();
+                for cname in self.class.keys() {
+                    let mut set = HashSet::new();
+                    for cn in class_chain(&self.class, cname) {
+                        let Some(c) = self.class.get(&cn) else {
+                            continue;
+                        };
+                        for cat in ["函数", "公开函数"] {
+                            if let Some(list) = c.dic_funcs.get(cat) {
+                                for e in list {
+                                    if !is_reserved_trigger(&e.trigger) {
+                                        set.insert(e.trigger.clone());
+                                    }
+                                }
                             }
                         }
+                        for k in c.fn_map.keys() {
+                            set.insert(k.clone());
+                        }
                     }
+                    class_methods.insert(cname.clone(), set);
                 }
-                for k in c.fn_map.keys() {
-                    set.insert(k.clone());
-                }
-            }
-            class_methods.insert(cname.clone(), set);
-        }
-        let v = Arc::new(crate::lower::FoldEnv {
-            funcs: (*self.callable_names()).clone(),
-            class_methods,
-            no_func_fold: false,
-        });
-        *cache = Some(v.clone());
-        v
+                Arc::new(crate::lower::FoldEnv {
+                    funcs: (*self.callable_names()).clone(),
+                    class_methods,
+                    no_func_fold: false,
+                })
+            })
+            .clone()
     }
 
     /// 解析类脚本方法（函数/公开函数，沿继承链），带 类名 -> 方法名 缓存。
@@ -792,15 +811,11 @@ impl BuildValue {
         out
     }
 
-    /// 触发词匹配索引（惰性缓存）。
+    /// 触发词匹配索引（惰性缓存，命中后无锁）。
     pub fn get_trigger_index(&self) -> Arc<TriggerIndex> {
-        let mut cache = self.trigger_index.lock().unwrap();
-        if let Some(idx) = cache.as_ref() {
-            return idx.clone();
-        }
-        let idx = Arc::new(build_trigger_index(&self.dic));
-        *cache = Some(idx.clone());
-        idx
+        self.trigger_index
+            .get_or_init(|| Arc::new(build_trigger_index(&self.dic)))
+            .clone()
     }
 
     /// 是否存在类（无类时运行期跳过 class 表写入）。
@@ -814,19 +829,17 @@ impl BuildValue {
             .store(!self.class.is_empty(), Ordering::Relaxed);
     }
 
-    /// 类名 -> 类变量表（惰性缓存）。
+    /// 类名 -> 类变量表（惰性缓存，命中后无锁）。
     pub fn class_values(&self) -> Arc<HashMap<String, Arc<Val>>> {
-        let mut cache = self.class_values.lock().unwrap();
-        if let Some(v) = cache.as_ref() {
-            return v.clone();
-        }
-        let mut m = HashMap::new();
-        for (name, c) in self.class.iter() {
-            m.insert(name.clone(), c.local_value.clone());
-        }
-        let v = Arc::new(m);
-        *cache = Some(v.clone());
-        v
+        self.class_values
+            .get_or_init(|| {
+                let mut m = HashMap::new();
+                for (name, c) in self.class.iter() {
+                    m.insert(name.clone(), c.local_value.clone());
+                }
+                Arc::new(m)
+            })
+            .clone()
     }
 
     /// 解析类标识（类名字符串或类实例）为类数据。

@@ -2281,15 +2281,9 @@ fn funcs_impl(
                 if let Some(m) = &module {
                     funcv.set_parent(Some(m.clone()));
                 } else {
-                    let root = ctx.val.root();
-                    let base = if ctx.val.scope.is_call_frame()
-                        || ctx.val.scope.innermost_scope().is_some()
-                    {
-                        root
-                    } else {
-                        ctx.val.scope.clone()
-                    };
-                    funcv.set_parent(Some(base));
+                    // 函数不继承调用方执行帧的局部变量：只能读自己的帧与包级（实例根）；
+                    // 需要读调用方变量时用 `继承`（`_给出_`）显式带过去。
+                    funcv.set_parent(Some(ctx.val.root()));
                 }
                 let _inherited = if let Some(give) = caller_give(&ctx.val.scope) {
                     for v in give.split(',') {
@@ -3341,7 +3335,7 @@ fn run_class_method(
     }
 }
 
-/// 连接库类方法 / 构造函数的作用域链：方法帧 → 调用方作用域 → … → 库模块。
+/// 连接库类方法 / 构造函数的作用域链：方法帧 → 包级作用域（库模块 / 实例根）。
 fn wire_lib_method_frame(ctx: &ExecCtx, funcv: &Arc<Val>, module_name: Option<&str>) {
     let mut assign_target = ctx.val.root();
     if let Some(owner) = module_name {
@@ -3360,9 +3354,9 @@ fn wire_lib_method_frame(ctx: &ExecCtx, funcv: &Arc<Val>, module_name: Option<&s
     if assign_target.is_module() {
         funcv.set_parent(Some(assign_target.clone()));
     } else {
-        funcv.set_parent(Some(ctx.val.scope.clone()));
+        // 非库类方法同样不继承调用方执行帧的局部变量。
+        funcv.set_parent(Some(assign_target));
     }
-    funcv.set_assign_parent(Some(assign_target));
 }
 
 /// 带错误上报的 [算术] 求值。
@@ -3590,23 +3584,58 @@ fn decl_frame(ctx: &ExecCtx) -> Arc<Val> {
     }
 }
 
-/// 隐式赋值（按静态槽）：最近定义处优先；未定义时按作用域新建。
+/// 隐式赋值（按静态槽）：函数帧内优先本帧 / 块级作用域，可更新包级变量（库模块 / 实例根，
+/// 结构体常量除外）；非函数帧按最近定义处，未定义落模块根。
 pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
     let name = crate::value::name_of_id(id);
     if name.as_deref() == Some("_") {
         return;
     }
     let p = &ctx.val.scope;
-    if p.try_assign_id(id, &val) {
-        return;
-    }
     if p.is_call_frame() {
+        // 页面脚本块等挂了赋值外层帧的执行帧：仍按「最近定义处」写页面级变量。
+        if p.assign_parent().is_some() {
+            if p.try_assign_id(id, &val) {
+                return;
+            }
+        } else if p.try_assign_id_within_frame(id, &val) {
+            return;
+        } else if !name
+            .as_deref()
+            .map(|n| ctx.dic.json_names.contains(n))
+            .unwrap_or(false)
+        {
+            // 函数只能更新包级变量（库模块；普通词库为实例根），不写调用方局部帧；
+            // `[JSON]` 模板常量不可被裸名覆盖，落本帧。
+            let pkg = p
+                .nearest_module()
+                .unwrap_or_else(|| ctx.val.root());
+            if pkg.try_assign_id_within_frame(id, &val) {
+                return;
+            }
+        }
         if crate::strict::enabled() {
             p.set_id(id, val);
         } else {
             p.set_base_id(id, val);
         }
-    } else if crate::strict::enabled() && ctx.owner.is_none() {
+        return;
+    }
+    // 词库顶层 / 词条正文里的裸名写入同样不能覆盖结构体模板常量
+    // （头部生成常量那一轮除外），否则会落到当前执行帧成为局部值。
+    if !ctx.dic.in_header.load(std::sync::atomic::Ordering::Relaxed)
+        && name
+            .as_deref()
+            .map(|n| ctx.dic.json_fields.contains_key(n))
+            .unwrap_or(false)
+    {
+        p.set_base_id(id, val);
+        return;
+    }
+    if p.try_assign_id(id, &val) {
+        return;
+    }
+    if crate::strict::enabled() && ctx.owner.is_none() {
         // 普通词条（非库初始化）在严格模式下也写当前块 / 当前帧，不落模块根。
         p.set_id(id, val);
     } else {
@@ -3622,16 +3651,43 @@ pub(crate) fn put_var_slot_str(ctx: &ExecCtx, key: &str, val: Value) {
         return;
     }
     let p = &ctx.val.scope;
-    if p.try_assign(key, &val) {
-        return;
-    }
     if p.is_call_frame() {
+        // 页面脚本块等挂了赋值外层帧的执行帧：仍按「最近定义处」写页面级变量。
+        if p.assign_parent().is_some() {
+            if p.try_assign(key, &val) {
+                return;
+            }
+        } else if p.try_assign_within_frame(key, &val) {
+            return;
+        } else if !ctx.dic.json_names.contains(key) {
+            // 函数只能更新包级变量（库模块；普通词库为实例根），不写调用方局部帧；
+            // `[JSON]` 模板常量不可被裸名覆盖，落本帧。
+            let pkg = p
+                .nearest_module()
+                .unwrap_or_else(|| ctx.val.root());
+            if pkg.try_assign_within_frame(key, &val) {
+                return;
+            }
+        }
         if crate::strict::enabled() {
             p.set_local(key, val);
         } else {
             p.set_base_local(key, val);
         }
-    } else if crate::strict::enabled() && ctx.owner.is_none() {
+        return;
+    }
+    // 词库顶层 / 词条正文里的裸名写入同样不能覆盖结构体模板常量
+    // （头部生成常量那一轮除外），否则会落到当前执行帧成为局部值。
+    if !ctx.dic.in_header.load(std::sync::atomic::Ordering::Relaxed)
+        && ctx.dic.json_fields.contains_key(key)
+    {
+        p.set_base_local(key, val);
+        return;
+    }
+    if p.try_assign(key, &val) {
+        return;
+    }
+    if crate::strict::enabled() && ctx.owner.is_none() {
         // 普通词条（非库初始化）在严格模式下也写当前块 / 当前帧，不落模块根。
         p.set_local(key, val);
     } else {
@@ -3641,7 +3697,7 @@ pub(crate) fn put_var_slot_str(ctx: &ExecCtx, key: &str, val: Value) {
     }
 }
 
-/// 按声明种类把值写入对应作用域： - 隐式声明（[Decl::None]，a:值）：最近定义处优先；未定义时函数帧写本帧， 词库顶层写实例根帧（库初始化期间根即模块作用域，见 [put_var_slot]）； - [Decl::Var] →…
+/// 按声明种类把值写入对应作用域： - 隐式声明（[Decl::None]，a:值）：函数帧内优先本帧 / 块级作用域， 可更新包级变量（库模块 / 实例根，结构体常量除外）；词库顶层按最近定义处、未定义落模块根（见 [put_var_slot]）； - [Decl::Var] →…
 fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
     if key.trim() == "_" {
         return;
@@ -4307,18 +4363,7 @@ pub fn json_set_value_any(data: Value, keys: &[String], dvalue: &Value, str_: bo
     if keys.is_empty() {
         return data;
     }
-    let leaf = || -> Value {
-        if str_ {
-            return Value::Str(crate::util::any_to_string(dvalue));
-        }
-        match dvalue {
-            Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s) {
-                Ok(j) => crate::util::json_to_value(&j),
-                Err(_) => Value::Str(s.clone()),
-            },
-            other => other.clone(),
-        }
-    };
+    let leaf = || json_leaf_value(dvalue, str_);
     match &data {
         Value::Map(m) => {
             let mut mm = (**m).clone();
@@ -4369,6 +4414,104 @@ pub fn json_set_value_any(data: Value, keys: &[String], dvalue: &Value, str_: bo
             data.clone()
         }
         _ => data.clone(),
+    }
+}
+
+/// 写入 / 追加用的叶子值：`str_` 强制文本，字符串按 JSON 解析（解析不出退回文本）。
+fn json_leaf_value(dvalue: &Value, str_: bool) -> Value {
+    if str_ {
+        return Value::Str(crate::util::any_to_string(dvalue));
+    }
+    match dvalue {
+        Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s) {
+            Ok(j) => crate::util::json_to_value(&j),
+            Err(_) => Value::Str(s.clone()),
+        },
+        other => other.clone(),
+    }
+}
+
+/// 同 [json_set_value_any]，但把值追加进路径末端：字段不存在时新建单元素数组，
+/// 已有数组 push、对象按数字键追加、文本按文本拼接。
+pub fn json_append_value_any(data: Value, keys: &[String], dvalue: &Value, str_: bool) -> Value {
+    if keys.is_empty() {
+        return data;
+    }
+    let leaf = json_leaf_value(dvalue, str_);
+    match &data {
+        Value::Map(m) => {
+            let mut mm = (**m).clone();
+            let key = &keys[0];
+            if keys.len() == 1 {
+                let cur = mm.get(key).cloned().unwrap_or(Value::Null);
+                mm.insert(key.clone(), json_append_into(cur, leaf));
+            } else {
+                let child = mm.get(key).cloned().unwrap_or(Value::Null);
+                let child = if child.is_null() {
+                    if keys[1].parse::<i64>().is_ok() {
+                        Value::list(Vec::new())
+                    } else {
+                        Value::map_empty()
+                    }
+                } else {
+                    child
+                };
+                mm.insert(
+                    key.clone(),
+                    json_append_value_any(child, &keys[1..], dvalue, str_),
+                );
+            }
+            Value::map(mm)
+        }
+        Value::List(l) => {
+            if let Ok(idx) = keys[0].parse::<usize>() {
+                let mut list = (**l).clone();
+                while idx >= list.len() {
+                    list.push(Value::Null);
+                }
+                if keys.len() == 1 {
+                    let cur = std::mem::replace(&mut list[idx], Value::Null);
+                    list[idx] = json_append_into(cur, leaf);
+                } else {
+                    let child = list[idx].clone();
+                    let child = if child.is_null() {
+                        if keys[1].parse::<i64>().is_ok() {
+                            Value::list(Vec::new())
+                        } else {
+                            Value::map_empty()
+                        }
+                    } else {
+                        child
+                    };
+                    list[idx] = json_append_value_any(child, &keys[1..], dvalue, str_);
+                }
+                return Value::list(list);
+            }
+            data.clone()
+        }
+        _ => data.clone(),
+    }
+}
+
+/// 追加到已有值：数组 push、对象按数字键插入、文本拼接；空值新建单元素数组。
+fn json_append_into(cur: Value, add: Value) -> Value {
+    match cur {
+        Value::Null => Value::list(vec![add]),
+        Value::List(l) => {
+            let mut list = (*l).clone();
+            list.push(add);
+            Value::list(list)
+        }
+        Value::Map(m) => {
+            let mut mm = (*m).clone();
+            mm.insert(mm.len().to_string(), add);
+            Value::map(mm)
+        }
+        other => Value::Str(format!(
+            "{}{}",
+            any_to_string(&other),
+            any_to_string(&add)
+        )),
     }
 }
 
@@ -5160,6 +5303,40 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         }
     }
 
+    // JSON 成员追加：`变量.字段+:值` 把值追加进字段数组（字段不存在时新建数组），
+    // `变量.字段+::值` 按纯文本追加；`@名` / `@%变量%` 右值按结构副本追加。
+    if let Some((base, path, value_at, str_)) = crate::syntax::json_member_append_path(text) {
+        let base_val = ctx.val.get(base);
+        if matches!(&base_val, Some(Value::Tuple(_))) {
+            fail_arith(ctx, "参数组（元组）不可修改".to_string());
+            return String::new();
+        }
+        let json_text = match &base_val {
+            Some(Value::Str(s)) => Some(s.clone()),
+            Some(Value::List(_)) | Some(Value::Map(_)) => {
+                base_val.as_ref().map(crate::util::any_to_string)
+            }
+            _ => None,
+        };
+        if let Some(txt) = json_text {
+            if let Some(j) = is_json_result(&txt) {
+                let raw = &text[value_at..];
+                let add = if str_ {
+                    Value::Str(any_to_string(&runs_any(ctx, raw)))
+                } else {
+                    match struct_ref_value(ctx, raw) {
+                        Some(v) => v,
+                        None => json_literal_or_text(&any_to_string(&runs_any(ctx, raw))),
+                    }
+                };
+                let keys: Vec<String> = path.into_iter().map(String::from).collect();
+                let j2 = json_append_value_any(j, &keys, &add, str_);
+                put_var(ctx, Decl::None, base, Value::Str(any_to_string(&j2)));
+                return String::new();
+            }
+        }
+    }
+
     if vt == 6 {
         // 声明式类型标注（`let 名=类型:值`）；`let 名=类型:` 只声明、不校验空值。
         let typed = assign.as_ref().and_then(|a| a.ty.as_deref());
@@ -5747,7 +5924,7 @@ fn make_func_box(
         body: crate::model::FuncBody::Text {
             content: lines.to_vec(),
             line_nums: line_nums.to_vec(),
-            compiled: Arc::new(Mutex::new(crate::model::CompiledBody::None)),
+            compiled: Arc::new(crate::model::CompiledBody::none()),
         },
         params: header.params,
         ret_type,

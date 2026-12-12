@@ -404,7 +404,7 @@ fn exec_dic_func(
                 bv.class.entry(name.clone()).or_insert_with(|| cls.clone());
             }
             bv.refresh_has_classes();
-            *bv.class_values.lock().unwrap() = None;
+            bv.class_values = std::sync::OnceLock::new();
         }
         for k in ["函数", "公开函数"] {
             if let Some(v) = d.dic.dic_funcs.get(k) {
@@ -421,7 +421,7 @@ fn exec_dic_func(
                 }
             }
         }
-        *bv.func_index.lock().unwrap() = None;
+        bv.func_index = std::sync::OnceLock::new();
     }
     let seed_p = Val::arc();
     if let Some(seed) = seed {
@@ -791,14 +791,14 @@ fn run_child(
         for (k, v) in injected_funcs {
             bv.my_func.insert(k.clone(), v.clone());
         }
-        *bv.callable_names.lock().unwrap() = None;
+        bv.callable_names = std::sync::OnceLock::new();
         if !d.dic.class.is_empty() {
             // 子词库自己的类优先：父类只补缺，不能覆盖同名类（库别名类常与业务类重名）。
             for (name, cls) in d.dic.class.iter() {
                 bv.class.entry(name.clone()).or_insert_with(|| cls.clone());
             }
             bv.refresh_has_classes();
-            *bv.class_values.lock().unwrap() = None;
+            bv.class_values = std::sync::OnceLock::new();
         }
         let mut funcs_merged = false;
         for k in ["函数", "公开函数"] {
@@ -830,7 +830,7 @@ fn run_child(
             }
         }
         if funcs_merged {
-            *bv.func_index.lock().unwrap() = None;
+            bv.func_index = std::sync::OnceLock::new();
         }
     }
 
