@@ -537,6 +537,22 @@ mod tests {
     use super::*;
     use indexmap::IndexMap;
 
+    #[test]
+    fn probe_tmp_scope() {
+        let text = "\n[JSON]a\na=@b[]\nb=?\n\n[JSON]b\na:a\n\n[函数]初始化\nc:yes\n\n[函数]main\na:@a\na.a+:@b{}\n%c%\\r\nc:no\n%c%\\r\n$b$\\r\n%a%\n\n[函数]b\n%a%\\r\na:bbb\n%c%";
+        let run = crate::runner::dic_run_snapshot_timeout(text, "main", 0);
+        let mut p_keys: Vec<String> = run.p.keys().cloned().collect();
+        p_keys.sort();
+        let mut g_keys: Vec<String> = run.globals.keys().cloned().collect();
+        g_keys.sort();
+        println!("OUTPUT={:?}", run.output);
+        println!("P={:?}", p_keys);
+        println!("G={:?}", g_keys);
+        for s in scopes_from_maps(&run.p, &run.globals) {
+            println!("SCOPE {} {:?}", s.name, s.vars.iter().map(|v| v.name.clone()).collect::<Vec<_>>());
+        }
+    }
+
     fn map_var(items: Vec<(&str, Value)>) -> Value {
         let mut map = IndexMap::new();
         for (key, value) in items {
