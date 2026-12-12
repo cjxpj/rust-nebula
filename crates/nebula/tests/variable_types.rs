@@ -100,8 +100,8 @@ fn typed_decl_struct_array_accepts_both_orders() {
 /// 结构体数组元素类型不符时抛可捕获的类型错误，变量不写入。
 #[test]
 fn typed_decl_struct_array_rejects_bad_item() {
-    let src = "\n[JSON]a\na=文本\n\n[f]main\ntry=错:\n    a=@a[]:[{\"a\":1}]\n结束\n信息=%错.信息%\n存在=$存在变量 a$\n";
+    let src = "\n[JSON]a\na=文本\n\n[f]main\ntry=错:\n    列=@a[]:[{\"a\":1}]\n结束\n信息=%错.信息%\n存在=$存在变量 列$\n";
     let out = run_src(src);
-    assert!(out.contains("变量「a」"), "output was {out:?}");
+    assert!(out.contains("变量「列」"), "output was {out:?}");
     assert!(out.contains("存在=false"), "output was {out:?}");
 }

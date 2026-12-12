@@ -1552,7 +1552,7 @@ fn infer_value_type(
         }
         match head {
             "创建JSON" => return Some("对象".to_string()),
-            "创建列表" => return Some("列表".to_string()),
+            "创建列表" => return Some("文本".to_string()),
             "创建函数" => return Some("函数".to_string()),
             "创建任务" | "创建定时任务" => return Some("任务".to_string()),
             "创建错误" => return Some("错误".to_string()),

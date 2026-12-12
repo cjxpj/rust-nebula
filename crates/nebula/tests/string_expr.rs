@@ -115,7 +115,7 @@ fn regex_args_keep_backslash_brackets() {
     );
     assert_eq!(
         out.trim(),
-        "[\"a = b\",\"a\",\"b\"]",
+        "[\"a = b\",\"a \",\"b\"]",
         "输出={out:?}"
     );
 

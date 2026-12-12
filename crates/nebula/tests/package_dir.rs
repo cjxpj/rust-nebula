@@ -78,6 +78,33 @@ fn subpackage_merges_sibling_dics() {
 }
 
 #[test]
+fn package_merges_class_methods_across_files() {
+    let _g = serial();
+    let base = temp_dir("class");
+    setup(&base);
+    let lib = base.join("pkg").join("类库");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("nebula.ini"), "名称 = 类库\n版本 = 1.0.0\n").unwrap();
+    std::fs::write(
+        lib.join("main.n"),
+        "\n[函数:甲]new\n.值:主\n\n[函数:甲]读取\n%自己.值%\n",
+    )
+    .unwrap();
+    // 同目录兄弟文件的类方法应并入同一个类。
+    std::fs::write(lib.join("扩展.n"), "\n[函数:甲]扩展\n兄弟\n").unwrap();
+
+    let d = NebulaDic::from_text(
+        "t.n",
+        "*:$引入 类库$\n\n[f]main\n对:new $甲$\n$对.读取$|$对.扩展$\n",
+    );
+    assert_eq!(
+        dic_run(&d, "main"),
+        "主|兄弟",
+        "同目录文件的同名类方法应合并"
+    );
+}
+
+#[test]
 fn library_root_merges_siblings_and_skips_entry_files() {
     let _g = serial();
     let base = temp_dir("lib");

@@ -1,4 +1,4 @@
-//! 共享状态原语：互斥锁、原子整数、共享字典、令牌桶限流器。
+//! 共享状态原语：互斥锁、原子整数、共享字典、可变列表、令牌桶限流器。
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
@@ -387,6 +387,85 @@ pub fn lookup_dict(text: &str) -> Option<Arc<DictHandle>> {
     dicts().lookup(parse_id(text, "字典#")?)
 }
 
+// ---------------------------------------------------------------- 列表
+
+/// 单个列表创建时允许预分配的最大容量。
+pub const MAX_LIST_CAPACITY: usize = 1_000_000;
+
+/// 一个可在并发单元 / 任务之间共享的顺序容器。
+///
+/// 创建时按容量预分配，追加是 O(1) 摊还；元素按 `Value` 原样保存，
+/// `列表完成` 时才整体序列化成 JSON，避免 `+:` 每次追加都重新解析 / 序列化。
+pub struct ListHandle {
+    id: u64,
+    items: Mutex<Vec<Value>>,
+}
+
+impl ListHandle {
+    /// 对外的文本句柄。
+    pub fn display(&self) -> String {
+        format!("列表#{}", self.id)
+    }
+
+    /// 追加一批元素，返回追加后的长度。
+    pub fn extend(&self, values: Vec<Value>) -> usize {
+        let mut items = lock(&self.items);
+        items.extend(values);
+        items.len()
+    }
+
+    /// 读一个元素，支持负索引（-1 为最后一个）；越界报错。
+    pub fn get(&self, index: i64) -> Result<Value, String> {
+        let items = lock(&self.items);
+        let len = items.len() as i64;
+        let idx = if index < 0 { len + index } else { index };
+        if idx < 0 || idx >= len {
+            return Err(format!("列表取：索引越界：{index}（长度 {len}）"));
+        }
+        Ok(items[idx as usize].clone())
+    }
+
+    /// 元素个数。
+    pub fn len(&self) -> usize {
+        lock(&self.items).len()
+    }
+
+    /// 元素快照，按追加顺序。
+    pub fn snapshot(&self) -> Vec<Value> {
+        lock(&self.items).clone()
+    }
+}
+
+static LIST_SEQ: AtomicU64 = AtomicU64::new(1);
+static LISTS: OnceLock<Registry<ListHandle>> = OnceLock::new();
+
+fn lists() -> &'static Registry<ListHandle> {
+    LISTS.get_or_init(|| Registry::new("列表"))
+}
+
+/// 新建一个空列表，按容量预分配。
+pub fn create_list(capacity: usize) -> Result<Arc<ListHandle>, String> {
+    if capacity > MAX_LIST_CAPACITY {
+        return Err(format!("容量需要 0 到 {MAX_LIST_CAPACITY} 之间的整数"));
+    }
+    let bytes = capacity
+        .checked_mul(std::mem::size_of::<Value>())
+        .ok_or_else(|| "单次分配超限：列表容量过大".to_string())?;
+    crate::limits::check(bytes, "列表容量")?;
+    let id = LIST_SEQ.fetch_add(1, Ordering::SeqCst);
+    let handle = Arc::new(ListHandle {
+        id,
+        items: Mutex::new(Vec::with_capacity(capacity)),
+    });
+    lists().register(id, &handle)?;
+    Ok(handle)
+}
+
+/// 按文本句柄找列表。
+pub fn lookup_list(text: &str) -> Option<Arc<ListHandle>> {
+    lists().lookup(parse_id(text, "列表#")?)
+}
+
 // ---------------------------------------------------------------- 限流器
 
 /// 令牌桶内部状态。
@@ -656,5 +735,43 @@ mod tests {
         let limiter = create_limiter(1.0, 1.0).unwrap();
         assert!(lookup_limiter(&limiter.display()).is_some());
         assert!(lookup_dict(&limiter.display()).is_none());
+    }
+
+    #[test]
+    fn list_roundtrip_and_negative_index() {
+        let list = create_list(4).unwrap();
+        assert_eq!(list.len(), 0);
+        assert_eq!(list.extend(vec![Value::Int(1), Value::Str("二".into())]), 2);
+        assert!(matches!(list.get(0), Ok(Value::Int(1))));
+        assert!(matches!(list.get(-1), Ok(Value::Str(text)) if text == "二"));
+        assert_eq!(list.get(2).unwrap_err(), "列表取：索引越界：2（长度 2）");
+        assert_eq!(list.get(-3).unwrap_err(), "列表取：索引越界：-3（长度 2）");
+        assert_eq!(list.snapshot().len(), 2);
+    }
+
+    #[test]
+    fn list_capacity_is_bounded() {
+        assert!(create_list(MAX_LIST_CAPACITY + 1).is_err());
+        let list = create_list(0).unwrap();
+        assert!(lookup_list(&list.display()).is_some());
+        assert!(lookup_dict(&list.display()).is_none());
+    }
+
+    #[test]
+    fn list_appends_are_shared_between_threads() {
+        let list = create_list(0).unwrap();
+        let mut workers = Vec::new();
+        for _ in 0..4 {
+            let list = Arc::clone(&list);
+            workers.push(std::thread::spawn(move || {
+                for _ in 0..250 {
+                    list.extend(vec![Value::Int(1)]);
+                }
+            }));
+        }
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        assert_eq!(list.len(), 1000);
     }
 }

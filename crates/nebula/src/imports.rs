@@ -2358,6 +2358,10 @@ impl ImportStack {
                 }
             }
         }
+        let package_merge = files_to_load
+            .first()
+            .map(|f| file_name_is_main(f) && is_package_dir(&entry_parent(f)))
+            .unwrap_or(false);
         if files_to_load.len() > MAX_IMPORT_FILE_COUNT {
             self.add_warning(
                 crate::diagnostic::code::IMPORT_WARNING,
@@ -2419,7 +2423,11 @@ impl ImportStack {
             if let Some(name) = &lib_name {
                 mark_owner(&mut z, name);
             }
-            merge_import_value(&mut pkg, z, f_header_name);
+            if package_merge {
+                merge_package_value(&mut pkg, z, f_header_name);
+            } else {
+                merge_import_value(&mut pkg, z, f_header_name);
+            }
         }
 
         if let Some(name) = lib_name {
@@ -2520,6 +2528,20 @@ pub fn import_into_build(bv: &mut BuildValue, dic_path: &str, target: &str) -> R
 
 /// 将一次被引入文件的编译结果合并进「包」。
 fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) {
+    merge_import_value_opts(pkg, z, f_header_name, false);
+}
+
+/// 同目录词库包合并：同名类的方法按文件顺序累加（包内文件共享命名空间）。
+fn merge_package_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) {
+    merge_import_value_opts(pkg, z, f_header_name, true);
+}
+
+fn merge_import_value_opts(
+    pkg: &mut BuildValue,
+    z: BuildValue,
+    f_header_name: &str,
+    merge_classes: bool,
+) {
     // 枚举声明是模块级事实，随引入一起合并，供 $枚举$ 校验变体与载荷。
     for (name, decl) in z.enums.iter() {
         pkg.enums
@@ -2553,6 +2575,36 @@ fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) 
     for (name, class) in z.class.iter() {
         if !class.fn_map.is_empty() && class.dic_funcs.is_empty() {
             continue;
+        }
+        if merge_classes {
+            if let Some(existing) = pkg.class.get(name) {
+                let mut funcs = (*existing.dic_funcs).clone();
+                for (k, list) in class.dic_funcs.iter() {
+                    let entry = funcs.entry(k.clone()).or_default();
+                    for item in list {
+                        // 同一方法（同名触发词）只保留先出现的定义，避免重复引入的类被追加多份。
+                        if !entry.iter().any(|e| e.trigger == item.trigger) {
+                            entry.push(item.clone());
+                        }
+                    }
+                }
+                let mut fn_map = (*existing.fn_map).clone();
+                for (k, f) in class.fn_map.iter() {
+                    fn_map.entry(k.clone()).or_insert_with(|| f.clone());
+                }
+                pkg.class.insert(
+                    name.clone(),
+                    Arc::new(DicClass {
+                        local_value: existing.local_value.clone(),
+                        dic_funcs: Arc::new(funcs),
+                        fn_map: Arc::new(fn_map),
+                    }),
+                );
+                for (k, f) in class.fn_map.iter() {
+                    pkg.my_func.entry(k.clone()).or_insert_with(|| f.clone());
+                }
+                continue;
+            }
         }
         pkg.class
             .entry(name.clone())
@@ -2646,7 +2698,7 @@ pub fn build_dic_from_dir(dir: &Path) -> Result<BuildValue> {
         }
         stack.deps.insert(file_path, dic_hash_bytes(&content));
         file_warnings.extend(z.warnings.iter().cloned());
-        merge_import_value(&mut pkg, z, "");
+        merge_package_value(&mut pkg, z, "");
     }
 
     // 诊断与指纹随包带回（对齐 build_dic_opts 的组装：告警在前、错误在后）。

@@ -1010,7 +1010,7 @@ function inferVarValue(expr, known, returns) {
     const head = e.slice(1, -1).trim().split(/\s+/)[0] || ''
     if (head === 'new') return '面对象'
     if (head === '创建JSON') return '对象'
-    if (head === '创建列表') return '列表'
+    if (head === '创建列表') return '文本'
     if (head === '创建函数') return '函数'
     if (head === '创建任务' || head === '创建定时任务') return '任务'
     if (head === '创建错误') return '错误'

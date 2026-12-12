@@ -1,11 +1,11 @@
-//! 共享状态原语的内置函数：锁、原子整数、字典、令牌桶限流器。
+//! 共享状态原语的内置函数：锁、原子整数、字典、可变列表、令牌桶限流器。
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::Result;
 use crate::inputs::DicInputs;
-use crate::shared_state::{self, AtomicHandle, DictHandle, LimiterHandle, LockHandle};
+use crate::shared_state::{self, AtomicHandle, DictHandle, LimiterHandle, ListHandle, LockHandle};
 use crate::util::any_to_string;
 use crate::value::Value;
 
@@ -46,6 +46,17 @@ fn limiter_handle(d: &DicInputs, index: usize) -> Result<Arc<LimiterHandle>> {
     shared_state::lookup_limiter(&text).ok_or_else(|| {
         err(format!(
             "需要限流器句柄（形如 限流器#1），实际为：{}",
+            shown(&text)
+        ))
+    })
+}
+
+/// 取出第 index 个参数对应的列表句柄。
+fn list_handle(d: &DicInputs, index: usize) -> Result<Arc<ListHandle>> {
+    let text = d.inputs.string(index);
+    shared_state::lookup_list(&text).ok_or_else(|| {
+        err(format!(
+            "需要列表句柄（形如 列表#1），实际为：{}",
             shown(&text)
         ))
     })
@@ -293,6 +304,61 @@ fn dict_add(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Int(dict.add(&key, delta).map_err(|e| err(e))?))
 }
 
+/// 创建列表 [容量]：返回 `列表#N`，容量只影响预分配、不限制长度。
+fn create_list(d: &mut DicInputs) -> Result<Value> {
+    let capacity = int_arg(d, 1, 0)?;
+    if capacity < 0 || capacity as u128 > shared_state::MAX_LIST_CAPACITY as u128 {
+        return Err(err(format!(
+            "容量需要 0 到 {} 之间的整数",
+            shared_state::MAX_LIST_CAPACITY
+        )));
+    }
+    let handle = shared_state::create_list(capacity as usize).map_err(|e| err(e))?;
+    Ok(Value::Str(handle.display()))
+}
+
+/// 列表追加 列表 值...：返回追加后的长度。
+fn list_extend(d: &mut DicInputs) -> Result<Value> {
+    let handle = list_handle(d, 1)?;
+    if d.inputs.len() < 2 {
+        return Err(err("列表追加：缺少要追加的值"));
+    }
+    let values = (2..=d.inputs.len())
+        .map(|i| append_value(d.inputs.get_cloned(i)))
+        .collect();
+    Ok(Value::Int(handle.extend(values) as i64))
+}
+
+/// 列表取 列表 索引：支持负索引（-1 为最后一个）。
+fn list_get(d: &mut DicInputs) -> Result<Value> {
+    let handle = list_handle(d, 1)?;
+    let index = required_int(d, 2)?;
+    handle.get(index).map_err(|e| err(e))
+}
+
+/// 列表长度 列表：返回元素个数。
+fn list_len(d: &mut DicInputs) -> Result<Value> {
+    let handle = list_handle(d, 1)?;
+    Ok(Value::Int(handle.len() as i64))
+}
+
+/// 列表完成 列表：返回 JSON 数组快照，句柄可以继续追加。
+fn list_finish(d: &mut DicInputs) -> Result<Value> {
+    let handle = list_handle(d, 1)?;
+    Ok(Value::Str(any_to_string(&Value::list(handle.snapshot()))))
+}
+
+/// 追加值：能按 JSON 解析的文本存结构，其余保持文本。
+fn append_value(value: Value) -> Value {
+    match value {
+        Value::Str(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(json) => crate::util::json_to_value(&json),
+            Err(_) => Value::Str(text),
+        },
+        other => other,
+    }
+}
+
 /// 创建限流器 速率 [容量]：返回 `限流器#N`，容量缺省取速率（至少 1）。
 fn create_limiter(d: &mut DicInputs) -> Result<Value> {
     let rate = float_arg(d, 1)?;
@@ -355,6 +421,11 @@ pub fn register() {
     super::reg("字典清空", 1, false, dict_clear);
     super::reg("字典全部", 1, false, dict_all);
     super::reg("字典原子加", 3, false, dict_add);
+    super::reg("创建列表", 1, false, create_list);
+    super::reg("列表追加", 2, true, list_extend);
+    super::reg("列表取", 2, false, list_get);
+    super::reg("列表长度", 1, false, list_len);
+    super::reg("列表完成", 1, false, list_finish);
 
     super::reg("创建限流器", 2, false, create_limiter);
     super::reg("限流", 2, false, limiter_take);

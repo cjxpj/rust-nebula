@@ -441,8 +441,9 @@ i:0
     体.content::%正文%
 如果尾
 如果:%引用ID%!=
-    引:@QQ引用{}
-    引.message_id::%引用ID%
+    引:@QQ引用{
+        message_id::%引用ID%
+    }
     体.message_reference:%引%
 如果尾
 中:$上下文取 消息ID::%自己.节%$

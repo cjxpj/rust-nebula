@@ -451,6 +451,34 @@ fn diagnostics_ignore_warnings_from_imported_libraries() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 词库包里的 `main.n`（同目录还有其它 .n / nebula.ini）按包语义编译，警告带的是 OS
+/// 绝对路径；URI 解出来是 `/` 分隔的路径，路径比较不能按字符串做，否则整个文件一条诊断都没有。
+#[test]
+fn diagnostics_keep_package_main_warnings() {
+    let root = std::env::temp_dir().join(format!("nebula-lsp-pkg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("nebula.ini"), "名称 = 包\n").unwrap();
+    let main = root.join("main.n");
+    let main_text = "\n[f]main\n%甲%\n";
+    std::fs::write(&main, main_text).unwrap();
+    std::fs::write(root.join("同包.n"), "\n[函数]辅助\n%乙%\n").unwrap();
+
+    let mut server = nebula::lsp::Server::new();
+    initialize(&mut server, &root);
+    let note = open_at(&mut server, &file_url(&main), main_text);
+    let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
+    assert!(
+        diagnostics.iter().any(|d| {
+            d["code"] == json!("NEB0015")
+                && d["message"].as_str().unwrap_or("").contains("%甲%")
+        }),
+        "包内 main.n 自己的诊断不能被路径写法差异丢掉：{diagnostics:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 从启动词库开始索引，并写入 `.nebula/index.json` 缓存。
 #[test]
 fn index_builds_from_start_and_writes_cache() {
