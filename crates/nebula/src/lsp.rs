@@ -248,7 +248,10 @@ impl Server {
         let mut out = Vec::new();
         for w in warnings {
             // 引入库的诊断指向被引入文件，行列号与当前文档无关，不能发布或套修复。
-            if !w.file.is_empty() && w.file != path {
+            // 按路径比较而不是字符串：词库包（`main.n` 与同目录其它 .n 并包编译）的警告
+            // 带的是 OS 绝对路径（反斜杠、真实大小写），URI 解出来的是 `/` 分隔的路径，
+            // 直接比字符串会把本文件的所有诊断当成「别的文件」全丢掉。
+            if !w.file.is_empty() && !same_file(Path::new(&w.file), Path::new(&path)) {
                 continue;
             }
             let line_no = (w.line.max(1) - 1) as usize;
