@@ -349,12 +349,19 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         if name.is_empty() {
             return Value::Str(String::new());
         }
+        // 与 `$函数$` 同一套可见性：只取当前词条所属库自己的词条，
+        // 引入库的私有函数拿不到指针（`[公开函数]` 也按同库取，跨库请直接 `$名$` 调用）。
+        let owner = CURRENT_OWNER.with(|c| c.borrow().clone());
         return FUNC_INDEX.with(|idx| {
             idx.borrow()
                 .as_ref()
                 .and_then(|idx| idx.get(name))
-                .and_then(|list| list.first())
-                .map(|entry| Value::Func(crate::model::FuncBox::from_entry(entry)))
+                .and_then(|list| {
+                    list.iter()
+                        .find(|e| e.owner.as_deref() == owner.as_deref())
+                        .cloned()
+                })
+                .map(|entry| Value::Func(crate::model::FuncBox::from_entry(&entry)))
                 .unwrap_or_else(|| Value::Str(String::new()))
         });
     }

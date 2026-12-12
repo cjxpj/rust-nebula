@@ -228,9 +228,10 @@ impl Server {
             return Vec::new();
         }
         let path = uri_to_path(uri);
-        // 库根按被检测文件定位：从文件目录向上找最近的 `pkg/`，把程序目录设为它的父目录。
-        // 否则 `$引入 兄弟库` 会按 LSP 进程自身目录找库，对工作区里的库文件误报「库不存在」。
-        if let Some(dir) = program_dir_for(&path) {
+        // 库根按被检测文件定位：从文件目录向上找最近的库根目录（pkg / cloud-pkg），
+        // 把程序目录设为它的父目录。否则 `$引入 兄弟库` 会按 LSP 进程自身目录找库，
+        // 对工作区里的库文件误报「库不存在」。
+        if let Some(dir) = crate::layout::program_dir_for_path(Path::new(&path)) {
             crate::layout::set_program_dir(&dir.to_string_lossy());
         }
         let warnings = match crate::runner::check_dic(&path, text) {
@@ -1066,7 +1067,7 @@ fn keywords() -> Vec<(&'static str, &'static str, i32, &'static str)> {
             "JSON",
             "JSON 结构体",
             14,
-            "JSON 结构体（定义模块级常量；`键:?` 可缺省，`变量:@名称` 复制出可赋值实例）",
+            "JSON 结构体（定义模块级常量；`键=?` 可缺省，`变量:@名称` 复制出可赋值实例）",
         ),
         (
             "公开JSON",
@@ -1193,29 +1194,6 @@ fn workspace_root(params: &Value) -> Option<PathBuf> {
         .and_then(|folder| folder.get("uri"))
         .and_then(Value::as_str)
         .map(|uri| PathBuf::from(uri_to_path(uri)))
-}
-
-/// 诊断用的程序目录：从文件目录向上找最近的库根（`pkg/` / `cloud-pkg/`），返回它的父目录；找不到返回 None。
-fn program_dir_for(path: &str) -> Option<PathBuf> {
-    let mut cur = Path::new(path).parent();
-    let mut depth = 0;
-    while let Some(dir) = cur {
-        if dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| crate::layout::LIBRARY_DIR_NAMES.contains(&n))
-        {
-            return dir
-                .parent()
-                .map(|p| crate::imports::normalize_abs(p));
-        }
-        cur = dir.parent();
-        depth += 1;
-        if depth > 24 {
-            break;
-        }
-    }
-    None
 }
 
 fn push_unique_dir(out: &mut Vec<PathBuf>, dir: PathBuf) {
@@ -1432,7 +1410,7 @@ fn infer_variables(text: &str) -> VarTypes {
         if is_reserved_var(&a.key) {
             continue;
         }
-        // `[JSON]` 结构体字段 `键:=?` / `键:=值`：不是变量。
+        // `[JSON]` 正文的字段声明不是变量赋值。
         if a.value.trim_start().starts_with('=') {
             continue;
         }
@@ -1702,7 +1680,7 @@ fn percent_root(inner: &str) -> &str {
     name.split('.').next().unwrap_or(name).trim()
 }
 
-/// 赋值目标：`名:值` / `let 类型=名:值` 里的 `名`。
+/// 赋值目标：`名:值` / `let 名=类型:值` 里的 `名`。
 fn is_assign_target(chars: &[char], start: usize, end: usize, token: &str) -> bool {
     if is_reserved_var(token) {
         return false;
@@ -2148,13 +2126,5 @@ mod tests {
         assert_eq!(hits.len(), 2, "目标缓存不是同一个词，不能算引用：{hits:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-    #[test]
-    fn program_dir_for_recognizes_both_library_roots() {
-        let builtin = program_dir_for("/app/pkg/测试库/main.n").unwrap();
-        assert_eq!(builtin.file_name().and_then(|n| n.to_str()), Some("app"));
-        let cloud = program_dir_for("/repo/cloud-pkg/Ngrok/main.n").unwrap();
-        assert_eq!(cloud.file_name().and_then(|n| n.to_str()), Some("repo"));
-        assert!(program_dir_for("/repo/notes/main.n").is_none());
-    }
 }
+                                                                                                                                                                                                                               

@@ -15,7 +15,8 @@ use crate::model::{BuildDic, ClassInstance, ExecCtx, FuncBox, SingleValue, SysSt
 use crate::syntax::{AssignOp, Decl};
 use crate::template::val_text;
 use crate::util::{
-    any_to_string, escape_control_chars, is_json_result, unescape_text, val_text_test,
+    any_to_string, escape_control_chars, is_json_result, unescape_brackets, unescape_text,
+    val_text_test,
 };
 use crate::value::{DicVal, ErrorValue, Val, Value};
 use crate::vm::{self, Runtime};
@@ -417,7 +418,7 @@ fn has_spread_args(args: &Args) -> bool {
         .any(|v| matches!(v, Value::Str(s) if is_spread_arg(s)))
 }
 
-/// 展开 `...%数组%`：数组元素逐个作为独立实参并保留原始类型；非数组按单个实参处理。
+/// 展开 `...%值%`：数组元素逐个作为独立实参并保留原始类型，字符串按字符拆分，其它按单个实参处理。
 fn expand_spread_args(ctx: &ExecCtx, args: &Args) -> Args {
     let mut out = Vec::with_capacity(args.list.len());
     if let Some(first) = args.list.first() {
@@ -439,6 +440,10 @@ fn expand_spread_args(ctx: &ExecCtx, args: &Args) -> Args {
                     Value::List(items) | Value::Tuple(items) => {
                         // 展开后保留元素原始类型：结构化值（数组 / 对象 / 类等）不转成字符串。
                         out.extend(items.iter().cloned());
+                    }
+                    // 字符串按字符拆分：`$函数 ...%文本%$` 等价于每个字符一个实参。
+                    Value::Str(text) => {
+                        out.extend(text.chars().map(|c| Value::Str(c.to_string())));
                     }
                     other => out.push(Value::Str(any_to_string(&other))),
                 }
@@ -1169,13 +1174,20 @@ fn eval_arg_text(ctx: &ExecCtx, text: &str) -> Value {
     if let Some(raw) = raw_arg_text(text) {
         return Value::Str(raw);
     }
-    // 纯 `%变量%` 实参：保留 List / Map / Func 等结构化值，避免文本化后再解析导致
+    // 纯 `%变量%` 实参：保留 List / Map / Func / 类实例等结构化值，避免文本化后再解析导致
     // 含空格 / 引号 / 方括号的值被切碎或整行退化。标量仍保持原有文本语义。
     if text.starts_with('%') && text.ends_with('%') && text.len() > 2 {
         let name = &text[1..text.len() - 1];
         if crate::value::is_plain_render_name(name) {
             if let Some(
-                v @ (Value::List(_) | Value::Tuple(_) | Value::Map(_) | Value::Func(_) | Value::Bytes(_)),
+                v @ (Value::List(_)
+                | Value::Tuple(_)
+                | Value::Map(_)
+                | Value::Func(_)
+                | Value::Bytes(_)
+                | Value::Class(_)
+                | Value::Ptr(_)
+                | Value::Task(_)),
             ) = ctx.val.get(name)
             {
                 return v.clone();
@@ -1309,7 +1321,9 @@ fn eval_bracket_expr(ctx: &ExecCtx, inner: &str) -> String {
     let expr = format!("[{}]", inner);
     let v = any_to_string(&count_text(ctx, &expr));
     if v == expr {
-        inner.to_string()
+        // 求值器原样返回说明不是合法表达式（`[^=]` / `[1+]` 这类正则字符类会被误判成算术）：
+        // 保留原方括号，不能只留里面的内容。
+        expr
     } else {
         v
     }
@@ -1323,6 +1337,18 @@ fn expand_brackets(ctx: &ExecCtx, text: &str) -> String {
     let mut out = String::new();
     let mut i = 0usize;
     while i < text.len() {
+        // `\[` / `\]` 是字面方括号的转义：原样保留、不参与求值，
+        // 由输出文本 / 赋值文本阶段还原成 `[` / `]`（`$...$` 实参里的反斜杠保持不动，正则安全）。
+        if text.as_bytes()[i] == b'\\' {
+            if let Some(&next) = text.as_bytes().get(i + 1) {
+                if next == b'[' || next == b']' {
+                    out.push('\\');
+                    out.push(next as char);
+                    i += 2;
+                    continue;
+                }
+            }
+        }
         if text.as_bytes()[i] == b'$' && !is_escaped_at(text, i) {
             if let Some(close) = find_call_close(text, i) {
                 out.push_str(&text[i..=close]);
@@ -2018,7 +2044,7 @@ fn funcs_impl(
     if ctx.stop() {
         return Ok(Value::Str(String::new()));
     }
-    // `$函数 ...%数组%$`：数组元素逐个展开成实参；展开后槽位对不上，按无槽重跑一次。
+    // `$函数 ...%数组%$` / `...%文本%$`：数组元素或字符逐个展开成实参；展开后槽位对不上，按无槽重跑一次。
     if allow_spread && has_spread_args(args) {
         let expanded = expand_spread_args(ctx, args);
         return funcs_impl(ctx, &expanded, &[], false);
@@ -2710,7 +2736,7 @@ fn create_json_struct(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<V
         }
     };
     // 判断：模板值给出带默认值字段的真实类型；再补上模板里没有的「只声明」字段
-    // （`键:?` / `键:@名称` / `键:?@{}` / `键:?@[]` 与内联嵌套结构），出现时按声明校验。
+    // （`键=?` / `键=@名称` / `键=?@{}` / `键=?@[]` 与内联嵌套结构），出现时按声明校验。
     let mut ty = crate::types::type_of_value(&template);
     if let (Some(declared), crate::types::Type::Record(fields)) =
         (ctx.dic.json_fields.get(&name), &mut ty)
@@ -3183,8 +3209,12 @@ fn run_static_method(
             capture_err,
         ));
     }
-    let entry =
-        crate::model::class_find_static_method(&ctx.dic.class, class_name, &method_args[0])?;
+    let entry = crate::model::class_find_static_method(
+        &ctx.dic.class,
+        class_name,
+        &method_args[0],
+        ctx.owner.as_deref(),
+    )?;
     invoke_class_entry(ctx, &cd, &entry, method_args, capture_err)
 }
 
@@ -3646,7 +3676,18 @@ fn put_var_typed(ctx: &ExecCtx, decl: Decl, key: &str, val: Value, ty: Option<&s
         put_var(ctx, decl, key, val);
         return true;
     };
-    let parsed = match crate::types::parse_type(raw) {
+    let parsed = if raw.contains('@') {
+        let structs: HashMap<String, crate::types::Type> = ctx
+            .dic
+            .json_fields
+            .iter()
+            .map(|(name, fields)| (name.clone(), crate::types::Type::Record(fields.clone())))
+            .collect();
+        crate::types::parse_type_with_structs(raw, &structs)
+    } else {
+        crate::types::parse_type(raw)
+    };
+    let parsed = match parsed {
         Ok(t) => t,
         Err(e) => {
             handle_func_error(
@@ -3789,7 +3830,7 @@ pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
     run_val_set_typed(ctx, prefix, value, decl, None);
 }
 
-/// 带类型标注的赋值（`let 类型=名:值`）；`ty` 为 None 时与 [run_val_set] 等价。
+/// 带类型标注的赋值（`let 名=类型:值`）；`ty` 为 None 时与 [run_val_set] 等价。
 pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, ty: Option<&str>) {
     // 任务体 / `#:` 链式语句：`结束执行 <语句>` 按 defer 登记，不当作赋值表达式。
     if let Some(body) = value.trim().strip_prefix("结束执行 ") {
@@ -3905,7 +3946,7 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
     }
     let (rt, stop) = runs_val_typed(ctx, &value, prefix, decl, ty);
     if !stop && !ctx.stop() {
-        put_var_typed(ctx, decl, prefix, Value::Str(rt), ty);
+        put_var_typed(ctx, decl, prefix, Value::Str(unescape_brackets(&rt)), ty);
     }
 }
 
@@ -4999,7 +5040,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     }
 
     if text.starts_with("https://") || text.starts_with("http://") {
-        let res = any_to_string(&runs(ctx, text));
+        let res = unescape_brackets(&any_to_string(&runs(ctx, text)));
         if ctx.stop() {
             return String::new();
         }
@@ -5120,7 +5161,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     }
 
     if vt == 6 {
-        // 声明式类型标注（`let 类型=名:值`）；`let 类型=名:` 只声明、不校验空值。
+        // 声明式类型标注（`let 名=类型:值`）；`let 名=类型:` 只声明、不校验空值。
         let typed = assign.as_ref().and_then(|a| a.ty.as_deref());
         // 多值赋值：右值整段 `$...$` 按 JSON 数组解构（a,b,c:$函数$）；
         // 其余右值（a,b,c:0）为同值多赋，右值只求值一次后写入每个变量。
@@ -5148,7 +5189,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             }
         }
         if vp.is_empty() {
-            let res = any_to_string(&runs(ctx, text));
+            let res = unescape_brackets(&any_to_string(&runs(ctx, text)));
             if ctx.stop() {
                 return String::new();
             }
@@ -5204,7 +5245,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         return text.to_string();
     }
     let text = unescape_text(text);
-    let res = any_to_string(&runs(ctx, &text));
+    let res = unescape_brackets(&any_to_string(&runs(ctx, &text)));
     if ctx.stop() {
         return String::new();
     }

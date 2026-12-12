@@ -29,7 +29,7 @@ fn struct_ref_diagnostics() {
     fs::create_dir_all(lib.join("数据结构")).unwrap();
     fs::write(lib.join("main.n"), "[f]main\nok\n").unwrap();
     // 同库兄弟子包里声明的结构体：主文件里 `@共用` 必须算已知。
-    fs::write(lib.join("数据结构").join("main.n"), "\n[JSON]共用\n值:?\n").unwrap();
+    fs::write(lib.join("数据结构").join("main.n"), "\n[JSON]共用\n值=?\n").unwrap();
     nebula::layout::set_program_dir(&tmp.to_string_lossy());
 
     // 声明在同库 数据结构 里 → 不报；本库没有 → 报。

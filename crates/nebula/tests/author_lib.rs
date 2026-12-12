@@ -181,3 +181,37 @@ fn repo_start_n_resolves_all_authors_libraries() {
     );
     let _ = fs::remove_dir_all(&app);
 }
+
+/// cloud-pkg 源码树与运行时 pkg/ 同构：子包里的文件用 `$引入 状态$` 按库根解析，
+/// 不应因为源码目录名不同就报「库不存在」。
+#[test]
+fn cloud_pkg_subpackage_imports_library_root() {
+    let _g = serial();
+    init();
+    let base = temp_dir("cloudroot");
+    let app = base.join("data");
+    let lib = base.join("cloud-pkg").join("演示库");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(lib.join("接口")).unwrap();
+    fs::write(lib.join("main.n"), "\n[公开函数]身份\ncloud\n").unwrap();
+    fs::write(lib.join("状态.n"), "\n[公开函数]状态值\nok\n").unwrap();
+    let sub = lib.join("接口").join("main.n");
+    fs::write(
+        &sub,
+        "\n$引入 状态$\n\n[公开函数]子\n$状态值$\n",
+    )
+    .unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    let text = fs::read_to_string(&sub).unwrap();
+    let warnings = nebula::runner::check_dic(&sub.to_string_lossy(), &text).expect("应能编译");
+    let errors: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.level == "error")
+        .map(|w| (w.code.clone(), w.text.clone()))
+        .collect();
+    assert!(errors.is_empty(), "cloud-pkg 子包不应报引入错误：{errors:?}");
+
+    let _ = fs::remove_dir_all(&base);
+}

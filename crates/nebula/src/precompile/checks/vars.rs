@@ -490,7 +490,7 @@ pub(crate) fn check_unused_vars(
             in_json = matches!(category.as_str(), "JSON" | "公开JSON");
             return;
         }
-        // `[JSON]` 正文的 `键:值` / `键:?` / `键:@结构体` 是结构体字段声明，不是变量赋值：
+        // `[JSON]` 正文的 `键=类型:默认值` / `键:默认值` 是结构体字段声明，不是变量赋值：
         // 字段只作为 JSON 键存在，不会以 `%键%` 读取，不参与只赋不读判断。
         if in_json {
             return;
@@ -755,6 +755,10 @@ pub(crate) fn same_value_assign_part(t: &str, indent: i64) -> Option<SameValueAs
     }
     let a = crate::syntax::lex_assign(t)?;
     if a.op != crate::syntax::AssignOp::Value {
+        return None;
+    }
+    // 带类型标注的赋值合并后会丢掉 `=类型`，不提示。
+    if a.ty.is_some() {
         return None;
     }
     let key = a.key.trim();
@@ -1068,15 +1072,15 @@ mod tests {
         assert!(hits[0].text.contains("未用"), "{}", hits[0].text);
     }
 
-    /// `[JSON]` 正文的字段（含 `键:?` 可缺省声明、`键:@结构体` 类型声明）是结构体字段，
+    /// `[JSON]` 正文的字段（含 `键=?` 可缺省声明、`键=@结构体` 类型声明）是结构体字段，
     /// 不是变量赋值：不会报只赋不读。
     #[test]
     fn unused_var_skips_json_struct_fields() {
         let src = r#"[JSON]上下文
-来源:?
-robot:?
+来源=?
+robot=?
 名称:甲
-子:@上下文
+子=@上下文
 
 [函数]入口
 未用:1
@@ -1177,7 +1181,7 @@ robot:?
             "云湖机器人/入口/面板.n",
             "QQ官方机器人/令牌.n",
             "QQ官方机器人/协议/main.n",
-            "QQ官方机器人/用户端/main.n",
+            "QQ官方机器人/接口/main.n",
             "Secluded机器人/协议/main.n",
         ] {
             let path = root.join(rel);

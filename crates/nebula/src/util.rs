@@ -373,6 +373,27 @@ pub fn unescape_text(s: &str) -> String {
     out
 }
 
+/// 还原方括号字面转义：`\[` → `[`、`\]` → `]`。
+pub fn unescape_brackets(s: &str) -> String {
+    if !s.contains('\\') {
+        return s.to_string();
+    }
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && matches!(bytes.get(i + 1), Some(b'[') | Some(b']')) {
+            out.push(bytes[i + 1] as char);
+            i += 2;
+            continue;
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 /// 判断字符是否为汉字（CJK 统一表意文字）。
 pub fn is_han(c: char) -> bool {
     matches!(c as u32,

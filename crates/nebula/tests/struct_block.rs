@@ -18,9 +18,9 @@ fn run_src(src: &str) -> String {
 fn struct_block_overrides_fields() {
     let src = "
 [JSON]配置
-名::默认
+名=文本:默认
 开:false
-备注::
+备注=文本:
 
 [f]main
 假:false
@@ -43,7 +43,7 @@ fn struct_block_overrides_fields() {
 fn struct_block_keeps_array_field() {
     let src = "
 [JSON]配置
-名::默认
+名=文本:默认
 列表:[]
 
 [f]main
@@ -62,7 +62,7 @@ fn struct_block_keeps_array_field() {
 fn struct_block_anonymous_prints_instance() {
     let src = "
 [JSON]配置
-名::默认
+名=文本:默认
 数量:1
 
 [f]main
@@ -117,12 +117,12 @@ c:ok
 fn struct_block_nested_named_struct_field() {
     let src = "
 [JSON]错误
-status::error
-error:?
+status=文本:error
+error=?
 
 [JSON]响应
-id:?
-data:?
+id=?
+data=?
 
 [f]main
 @响应{
@@ -188,8 +188,8 @@ c:d
 fn struct_block_struct_with_nested_object() {
     let src = "
 [JSON]配置
-名::默认
-内::
+名=文本:默认
+内=文本:
 
 [f]main
 回:@配置{
@@ -523,7 +523,7 @@ a+::@{\"x\":1}
 fn inc_named_struct_block_appends_copy() {
     let src = "
 [JSON]工具
-名::默认
+名=文本:默认
 
 [f]main
 a:[]
@@ -566,7 +566,7 @@ o:@{
 fn field_array_of_named_struct_in_struct_block() {
     let src = "
 [JSON]用户
-名::张三
+名=文本:张三
 
 [f]main
 o:@{

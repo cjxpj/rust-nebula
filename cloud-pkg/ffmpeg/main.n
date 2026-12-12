@@ -8,18 +8,18 @@
 
 // 进程执行结果：command 固定，按执行情况补 status / error / code / ok / 输出 / 大小。
 [JSON]执行结果
-command:?
-status:?
-error:?
-code:?
-ok:?
-输出:?
-大小:?
+command=?
+status=?
+error=?
+code=?
+ok=?
+输出=?
+大小=?
 
 // 状态结果：status 默认 ok，失败时补 error；成功后可继续补字段。
 [JSON]状态结果
 status:ok
-error:?
+error=?
 
 [f]初始化
 ff程序:ffmpeg
@@ -1307,10 +1307,10 @@ $创建文件夹 %目%$
 循环:i=64
     如果:%值%>2
         段+::atempo=2
-        值:[%值%/2]
+        值/:2
     否则如果:%值%<0.5
         段+::atempo=0.5
-        值:[%值%*2]
+        值*:2
     否则
         >终止循环
     如果尾

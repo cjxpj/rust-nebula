@@ -107,7 +107,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         code: "T3-014",
         title: "@{} 块里把字段写成等号形式",
-        help: "`@{}` 块只认 `键:值` / `键::值`；写成 `键=值` 不算字段，会被带变量名前缀原样输出。改为 `键:值`（按 JSON）或 `键::值`（文本）。`[JSON]` 结构体的同类写法由编译期 NEB0000 报 error。",
+        help: "`@{}` 块只认 `键:值` / `键::值`；写成 `键=值` 不算字段，会被带变量名前缀原样输出。改为 `键:值`（按 JSON）或 `键::值`（文本）。`[JSON]` 正文是字段声明，另写 `键=类型:默认值` / `键:默认值`。",
         severity: Severity::Warning,
     },
     Rule {
@@ -495,6 +495,10 @@ fn check_secret(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
     let value = rest.trim_start();
     let value = value.strip_prefix(':').unwrap_or(value).trim_start();
     if value.is_empty() || is_safe_value(value) {
+        return;
+    }
+    // JSON 结构体字段的类型声明（`键=文本:` / `键=文本:?`）只有类型、没有字面量值。
+    if value.ends_with(':') || value.ends_with(":?") {
         return;
     }
     let sep = text.len() - rest.len();
@@ -1135,6 +1139,12 @@ mod tests {
     #[test]
     fn raw_text_dynamic_secrets_are_not_flagged() {
         let text = "体.token::%值%\n体.secret::%密%\n";
+        assert!(!codes(text).contains(&"T3-004"));
+    }
+
+    #[test]
+    fn struct_field_type_declarations_are_not_secrets() {
+        let text = "[公开JSON]信封体\n令牌=文本:\n密钥=文本:?\nsecret=文本:\n";
         assert!(!codes(text).contains(&"T3-004"));
     }
 

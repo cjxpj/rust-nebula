@@ -1,240 +1,240 @@
 
 // 令牌请求：获取 AppAccessToken 的请求体。
 [JSON]QQ令牌请求
-appId:?
-clientSecret:?
+appId=?
+clientSecret=?
 
 // 鉴权请求头：只带 Authorization 的开放平台接口请求头。
 [JSON]QQ鉴权头
-Authorization:?
+Authorization=?
 
 // 链接项：面板配置里的链接条目。
 [JSON]QQ链接项
-url:?
+url=?
 
 // 引用：消息引用。
 [JSON]QQ引用
-message_id:?
+message_id=?
 
 // 文本消息：发送与上下文里的基础消息体。
 [JSON]QQ文本消息
-content:?
-msg_seq:?
-msg_id:?
-event_id:?
-msg_type:?
+content=?
+msg_seq=?
+msg_id=?
+event_id=?
+msg_type=?
 
 // 沙箱记录项：面板 / 协议沙箱捕获的一条消息。
 [JSON]QQ沙箱记录项
-type:?
-content:?
-msg_id:?
+type=?
+content=?
+msg_id=?
 
 // 文件上传体：`/files` 上传的请求体。
 [JSON]QQ文件上传
-file_data:?
-file_type:?
-srv_send_msg:?
+file_data=?
+file_type=?
+srv_send_msg=?
 
 // 账号元信息：面板 / 搜索展示用的账号摘要。
 [JSON]QQ账号元
-name:?
-appid:?
-path:?
-remark:?
+name=?
+appid=?
+path=?
+remark=?
 
 // 按钮项：键盘里的一颗按钮。
 [JSON]QQ按钮项
-id:?
-render_data:?
-action:?
+id=?
+render_data=?
+action=?
 
 // 按钮弹窗：二次确认内容。
 [JSON]QQ按钮窗
-content:?
-confirm_text:?
-cancel_text:?
+content=?
+confirm_text=?
+cancel_text=?
 
 // 流式消息体：分片发送文本 / 图片。
 [JSON]QQ流式消息
-input_mode:?
-input_state:?
-index:?
-content_type:?
-content_raw:?
-msg_id:?
-stream_msg_id:?
+input_mode=?
+input_state=?
+index=?
+content_type=?
+content_raw=?
+msg_id=?
+stream_msg_id=?
 
 // 成员禁言项：批量禁言 / 解禁的一条。
 [JSON]QQ成员禁言
-op:?
-member_openid:?
-mute_expire_at:?
+op=?
+member_openid=?
+mute_expire_at=?
 
 // 入群审批体：处理入群申请。
 [JSON]QQ入群审批
-op:?
-join_request_id:?
-reject_reason:?
-add_to_member_blacklist:?
+op=?
+join_request_id=?
+reject_reason=?
+add_to_member_blacklist=?
 
 // 面板状态项：QQ 实例状态行。
 [JSON]QQ面板状态项
-section:?
-open:?
-ws:?
-path:?
-appid:?
-dic:?
-running:?
-connected:?
-last_event_ms:?
-events:?
-last_error:?
-last_error_ms:?
+section=?
+open=?
+ws=?
+path=?
+appid=?
+dic=?
+running=?
+connected=?
+last_event_ms=?
+events=?
+last_error=?
+last_error_ms=?
 
 // 面板响应：面板事件的统一回执，按需带错误 / 消息 / 实例列表。
 [JSON]QQ面板响应
-status::ok
-error:?
-msg_id:?
-messages:?
-instances:?
+status=文本:ok
+error=?
+msg_id=?
+messages=?
+instances=?
 
 // 表单消息：上传表单附带字段。
 [JSON]QQ表单消息
-content:?
-msg_id:?
+content=?
+msg_id=?
 
 // 媒体消息：图片 / 文件消息体。
 [JSON]QQ媒体消息
-media:?
-msg_type:?
-msg_seq:?
-content:?
-msg_id:?
-event_id:?
-message_reference:?
+media=?
+msg_type=?
+msg_seq=?
+content=?
+msg_id=?
+event_id=?
+message_reference=?
 
 // Markdown 内容：模板或纯文本。
 [JSON]QQMarkdown内容
-custom_template_id:?
-params:?
-content:?
+custom_template_id=?
+params=?
+content=?
 
 // Markdown 消息体。
 [JSON]QQMarkdown消息
-msg_type:?
-markdown:?
-keyboard:?
-msg_seq:?
-msg_id:?
-message_reference:?
-event_id:?
+msg_type=?
+markdown=?
+keyboard=?
+msg_seq=?
+msg_id=?
+message_reference=?
+event_id=?
 
 // 按钮动作。
 [JSON]QQ按钮动作
-data:?
-type:?
-permission:?
-unsupport_tips:?
-modal:?
+data=?
+type=?
+permission=?
+unsupport_tips=?
+modal=?
 
 // 按钮权限。
 [JSON]QQ按钮权限
-type:?
+type=?
 
 // 按钮渲染。
 [JSON]QQ按钮渲染
-label:?
-visited_label:?
-style:?
+label=?
+visited_label=?
+style=?
 
 // 按钮组。
 [JSON]QQ按钮组
-buttons:?
+buttons=?
 
 // 按钮行。
 [JSON]QQ按钮行
-rows:?
+rows=?
 
 // 键盘。
 [JSON]QQ键盘
-content:?
+content=?
 
 // Markdown 参数。
 [JSON]QQMarkdown参数
-key:?
-values:?
+key=?
+values=?
 
 // 成员批量操作。
 [JSON]QQ成员批量
-member_openids:?
-add_to_member_blacklist:?
+member_openids=?
+add_to_member_blacklist=?
 
 // 成员限制。
 [JSON]QQ成员限制
-members:?
+members=?
 
 // 菜单条目。
 [JSON]QQ菜单条目
-items:?
+items=?
 
 // 菜单体。
 [JSON]QQ菜单体
-menu:?
+menu=?
 
 // 面板体。
 [JSON]QQ面板体
-panel:?
+panel=?
 
 // 回调设置。
 [JSON]QQ回调设置
-回调毫秒:?
-回调触发词:?
-回调词库:?
-回调节:?
-回调场景:?
-回调目标:?
+回调毫秒=?
+回调触发词=?
+回调词库=?
+回调节=?
+回调场景=?
+回调目标=?
 
 // WS Identify 属性（留空时省略字段）。
 [JSON]QQ鉴权属性
-os:?
+os=?
 
 // WS 网关帧：op 为操作码，d 为随帧变化的数据。
 [JSON]QQ网关帧
-op:?
-d:?
+op=?
+d=?
 
 // 事件分发上下文：各事件按需补充字段。
 [JSON]QQ上下文
-来源:?
-robot:?
-Robot:?
-robot_appid:?
-机器人名:?
-主人:?
-qq附件:?
-群号:?
-QQ:?
-qq:?
-昵称:?
-成员:?
-操作者:?
-事件类型:?
-头像:?
-私聊用户:?
-频道:?
-频道私信:?
-qq当前词库:?
-qq当前节:?
-申请理由:?
-申请时间:?
-申请来源:?
-申请ID:?
-申请问题:?
-功能ID:?
+来源=?
+robot=?
+Robot=?
+robot_appid=?
+机器人名=?
+主人=?
+qq附件=?
+群号=?
+QQ=?
+qq=?
+昵称=?
+成员=?
+操作者=?
+事件类型=?
+头像=?
+私聊用户=?
+频道=?
+频道私信=?
+qq当前词库=?
+qq当前节=?
+申请理由=?
+申请时间=?
+申请来源=?
+申请ID=?
+申请问题=?
+功能ID=?
 
 // 动态表：状态 / 临时映射，键在运行期任意扩展。
 [JSON]QQ动态表
-占位:?
+占位=?

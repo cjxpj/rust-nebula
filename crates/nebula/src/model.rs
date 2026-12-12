@@ -466,9 +466,9 @@ pub struct BuildValue {
     /// `[JSON]` / `[公开JSON]` 结构体的顶层字段（声明顺序）及类型，
     /// 供 `变量:@结构体名 参数...` 按位置填值。
     pub json_fields: HashMap<String, Vec<(String, crate::types::Type)>>,
-    /// `[公开JSON]` 结构体常量正文（名称 → 键值行）：引入完整库时并入引入方头部，
-    /// 使其他库也能用 `@名称` 复制这些常量。
-    pub public_json: HashMap<String, Vec<String>>,
+    /// `[公开JSON]` 结构体常量正文（名称 → （是否加 `名称.` 前缀, 行））：引入完整库时
+    /// 并入引入方头部，使其他库也能用 `@名称` 复制这些常量。
+    pub public_json: HashMap<String, Vec<(bool, String)>>,
     /// 该编译产物是否是完整目录库（带 `nebula.ini`）：其头部不并入引入方，需单独公开结构体常量。
     pub is_lib: bool,
     pub has_classes: AtomicBool,
@@ -1003,12 +1003,14 @@ pub fn class_find_static_method(
     classes: &HashMap<String, Arc<DicClass>>,
     name: &str,
     method: &str,
+    caller_owner: Option<&str>,
 ) -> Option<Arc<BuildDic>> {
     for cn in class_chain(classes, name) {
         let Some(c) = classes.get(&cn) else { continue };
         if let Some(list) = c.dic_funcs.get("静态函数") {
             for e in list {
-                if e.trigger == method {
+                // 注册函数保持原函数可见性：`[函数]` 注册来的只在同库可调。
+                if e.trigger == method && (!e.private || e.owner.as_deref() == caller_owner) {
                     return Some(e.clone());
                 }
             }

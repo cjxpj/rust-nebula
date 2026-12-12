@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::template::{compile_segments, Seg};
-use crate::util::unescape_text;
+use crate::util::{unescape_brackets, unescape_text};
 
 #[derive(Default)]
 pub struct FoldEnv {
@@ -21,7 +21,7 @@ pub fn lower_leaf(text: &str) -> Option<Arc<LowerPlan>> {
     if !text.contains('%') || text.contains('$') || text.contains('[') {
         return None;
     }
-    let un = unescape_text(text);
+    let un = unescape_brackets(&unescape_text(text));
     let segs = compile_segments(&un)
         .into_iter()
         .map(|s| match s {

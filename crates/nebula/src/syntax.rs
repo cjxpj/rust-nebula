@@ -132,7 +132,7 @@ pub struct Assign {
     pub op: AssignOp,
     pub value: String,
     pub decl: Decl,
-    /// 声明式类型标注：`let 类型=名:值` 里的 `类型`；None 表示未标注。
+    /// 声明式类型标注：`let 名=类型:值` 里的 `类型`；None 表示未标注。
     pub ty: Option<String>,
 }
 
@@ -245,11 +245,10 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
         return None;
     }
     let (decl, body) = split_decl(text);
-    // 声明式类型标注 `let 类型=名:值`：类型在前，用 `=` 与变量名分隔。
-    let (ty, body) = match split_typed_decl(decl, body) {
-        Some((ty, rest)) => (Some(ty), rest),
-        None => (None, body),
-    };
+    // 声明式类型标注 `let 名=类型:值`：变量名在前，`=` 后是类型。
+    if let Some(a) = split_typed_decl(decl, body) {
+        return Some(a);
+    }
     let mut i = scan_key_prefix_dyn(body, decl != Decl::None);
     // 多值赋值 `a,b,c:…`：逗号后紧跟纯变量名时并入键名，其余情况保持原扫描结果。
     if body.as_bytes().get(i) == Some(&b',') {
@@ -307,20 +306,13 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
             return None;
         }
     }
-    // 类型标注只作用于声明式的普通赋值；隐式赋值 `a:..."` 保持原语义，
-    // 动态键名（`let 整数=AT%n%:值`）不做类型检查。
-    let (ty, value) =
-        if ty.is_some() && op == AssignOp::Value && crate::value::is_static_var_name(&key) {
-            (ty, value)
-        } else {
-            (None, value)
-        };
+    // 类型标注只作用于声明式的普通赋值；隐式赋值 `a:..."` 保持原语义。
     Some(Assign {
         key,
         op,
         value,
         decl,
-        ty,
+        ty: None,
     })
 }
 
@@ -416,44 +408,35 @@ pub fn parse_raw_literal_at(s: &str, start: usize) -> Option<(String, usize)> {
     None
 }
 
-/// 拆分声明式赋值的类型标注：`文本=名称:内容` → (`文本`, `名称:内容`)。
+/// 拆分声明式类型标注赋值：`文本`=`名称:内容` → 变量 `名称`、类型 `文本`、值 `内容`。
 ///
-/// 只认第一个顶层分隔符：`=` 必须出现在顶层冒号之前，且 `=` 前能解析成类型；
-/// 否则不拆分（`let 名称:内容` 仍是普通声明）。
-fn split_typed_decl<'a>(decl: Decl, body: &'a str) -> Option<(String, &'a str)> {
-    if decl == Decl::None {
+/// 只认第一个顶层 `=`：变量名在前，`=` 后是类型与值（用第一个顶层 `:` 分隔）。
+/// 省略声明关键字（`名=类型:值`）等价 `let 名=类型:值`；`=` 前不是纯变量名、
+/// 或 `=` 后解析不出类型（含 `@结构体` 引用）时返回 None，交回普通赋值解析。
+fn split_typed_decl(decl: Decl, body: &str) -> Option<Assign> {
+    let (key, rest) = crate::inputs::split_once_top_level(body, '=')?;
+    let key = key.trim();
+    if key.is_empty() || scan_key_prefix_dyn(key, true) != key.len() {
         return None;
     }
-    let mut depth = 0i32;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for (i, c) in body.char_indices() {
-        if let Some(q) = quote {
-            if escaped {
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == q {
-                quote = None;
-            }
-            continue;
-        }
-        match c {
-            '"' | '\'' => quote = Some(c),
-            '[' | '{' | '(' => depth += 1,
-            ']' | '}' | ')' => depth = (depth - 1).max(0),
-            ':' if depth == 0 => return None,
-            '=' if depth == 0 => {
-                let ty = body[..i].trim();
-                if ty.is_empty() || crate::types::parse_type(ty).is_err() {
-                    return None;
-                }
-                return Some((ty.to_string(), &body[i + c.len_utf8()..]));
-            }
-            _ => {}
-        }
+    let (ty, value) = match crate::inputs::split_once_top_level(rest, ':') {
+        Some((ty, value)) => (ty.trim(), value),
+        // 省略关键字时只认带值的 `名=类型:值`，避免把 `名=类型` 这类文本行吞成赋值。
+        None if decl == Decl::None => return None,
+        None => (rest.trim(), ""),
+    };
+    if ty.is_empty() || !crate::types::is_type_expr(ty) {
+        return None;
     }
-    None
+    // 动态键名（`let AT%n%=整数:值`）不做类型检查。
+    let ty = crate::value::is_static_var_name(key).then(|| ty.to_string());
+    Some(Assign {
+        key: key.to_string(),
+        op: AssignOp::Value,
+        value: value.to_string(),
+        decl: if decl == Decl::None { Decl::Let } else { decl },
+        ty,
+    })
 }
 
 /// 判断整行是否为一个 $函数 … $ 调用（形如 $执行词库 xxx main$）。
@@ -1526,6 +1509,11 @@ fn plain_ident(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
+/// 结构块目标：单段标识符，或 `a.b.c` 点路径（每段都是标识符）。
+fn plain_ident_path(s: &str) -> bool {
+    !s.is_empty() && s.split('.').all(|seg| plain_ident(seg.trim()))
+}
+
 /// `@%变量%`：从变量里的对象复制，与 `@结构体名` 同形。
 fn var_ref(s: &str) -> bool {
     let Some(inner) = s.strip_prefix('%').and_then(|t| t.strip_suffix('%')) else {
@@ -1547,7 +1535,7 @@ pub fn struct_block_header(t: &str) -> Option<StructHead<'_>> {
         Some(i) => (body[..i].trim(), body[i + 1..].trim()),
         None => ("", body.trim()),
     };
-    if !target.is_empty() && !plain_ident(target) {
+    if !target.is_empty() && !plain_ident_path(target) {
         return None;
     }
     if rest.is_empty() {
@@ -1631,21 +1619,21 @@ impl StructBlockKind {
     }
 }
 
-/// `[JSON]` 正文里的内联结构声明块头：`键:@{` / `键:?@{`（闭合行 `}`）。
+/// `[JSON]` 正文里的内联结构声明块头：`键=@{` / `键=?@{`（闭合行 `}`）。
 ///
-/// 块内是字段声明（`键:?` / `键:?@{}` …），只描述结构、不产生值，与运行时对象块区分开。
+/// 块内是字段声明（`键=类型` / `键=?` …），只描述结构、不产生值，与运行时对象块区分开。
 pub fn inline_json_shape_header(t: &str) -> bool {
     let t = t.trim();
     let Some(head) = t.strip_suffix('{') else {
         return false;
     };
-    let Some(colon) = head.find(':') else {
+    let Some((lhs, rhs)) = crate::inputs::split_once_top_level(head, '=') else {
         return false;
     };
-    if head[colon..].starts_with("::") {
+    if lhs.trim().is_empty() {
         return false;
     }
-    let value = head[colon + 1..].trim();
+    let value = rhs.trim();
     let value = value.strip_prefix('?').map(str::trim_start).unwrap_or(value);
     value == "@"
 }
@@ -1653,7 +1641,7 @@ pub fn inline_json_shape_header(t: &str) -> bool {
 /// 识别结构块头（多行写法），返回块类型。
 ///
 /// 与 [expand_end_blocks_full] 共用同一套规则：`@名称{` / `@{` / `变量:@名称{` /
-/// `变量:@{` / `变量+:@…{` / `键:{` / `键:?@{` / `变量:@[` / `变量+:@[` / `@[`，前面可带 `返回`。
+/// `变量:@{` / `变量+:@…{` / `键:{` / `键=@{` / `变量:@[` / `变量+:@[` / `@[`，前面可带 `返回`。
 /// 单行写法（`变量:@{"k":v}` / `变量+:@["a"]` / `变量:@{}`）不算块头。
 ///
 /// 判断顺序与展开器一致：先 `@[` 数组块，再剥 `返回` / `变量+:` 前缀看对象块。
@@ -1815,9 +1803,9 @@ pub fn expand_end_blocks_full(
                     out.push(String::new());
                 }
             } else {
-                if inline_json_shape_header(t) {
+                if crate::parser::shared::json_block_open(t) {
                     json_entry = Some(depth + 1);
-                } else if t == "}" {
+                } else if t == "}" || t == "]" {
                     json_entry = Some(depth.saturating_sub(1));
                 }
                 out.push(raw.clone());

@@ -104,6 +104,8 @@ pub mod code {
     pub const NESTED_IF_MERGE: &str = "NEB0110";
     /// 同一对象建好后连续写字段（`变量.键:值` / `$JSON设置[$]` / `.成员:` 简写）：可一次写进建对象的块。
     pub const STRUCT_BLOCK_FIELD_MERGE: &str = "NEB0111";
+    /// 同一文件里同名顶层函数被定义了多次：运行期只命中先定义的那份。
+    pub const DUPLICATE_FUNCTION: &str = "NEB0112";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -183,6 +185,7 @@ pub mod code {
         STRUCT_COPY_APPEND_BLOCK,
         NESTED_IF_MERGE,
         STRUCT_BLOCK_FIELD_MERGE,
+        DUPLICATE_FUNCTION,
     ];
 }
 
@@ -368,6 +371,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::STRUCT_COPY_APPEND_BLOCK, severity: Severity::Warning, title: "结构体可改追加块", hint: "`let 项:@名`（含空实例 `let 项:@名{}`）复制结构体后逐字段赋 `项.键:值` / `项.键::值`，最后用 `列+:%项%` 整体追加进数组：可合并成追加对象块 `列+:@名{ … }`——块内直接写 `键:值` / `键::值`（省略变量名），闭合处把复制好的实例追加进数组，少一次 JSON 读写。字段值里读了这个变量本身、变量在追加后还会被用、字段写入与追加不同缩进（可能在分支里）、结构体未声明、追加的不是纯变量引用时都不提示。" },
     CodeInfo { code: code::NESTED_IF_MERGE, severity: Severity::Warning, title: "嵌套判断可合并", hint: "外层判断 `如果:a` 的块体只有一条缩进更深的 `如果:b`、两层都没有 `否则` / `否则如果` 时，等价于 `如果:a&&b`：合并后少一层缩进和一条 `如果尾`。条件里含 `||` / `|` / 方括号 / 括号 / 三目 / `$调用$` 时不提示：合并会改变运算符优先级、方括号求值路径，或让原本不执行的条件被提前求值；外层块体还有别的语句、或内层 `如果尾` 后不是紧跟外层 `如果尾` 时也不提示。" },
     CodeInfo { code: code::STRUCT_BLOCK_FIELD_MERGE, severity: Severity::Warning, title: "字段写入可并进结构块", hint: "`变量:@名` / `变量:@名{}` 复制出实例后连续写同一个变量的字段——`变量.键:值` / `变量.键::值`，以及 `.成员:%变量%`（或 `自己.成员:%变量%`）之后对成员的 `$JSON设置` / `$JSON设置文本`——这些字段可以直接写进建对象的结构块 `变量:@名{ … }`：块内直接写 `键:值` / `键::值`（省略变量名），少一次 JSON 读写。只统计同一缩进、紧邻的连续写入；字段值里读了这个变量本身、结构块正文、少于两处字段写入、复制行带 `let` / `var` / `const` 声明前缀时都不提示；写完紧跟 `列+:%变量%` 时，结构体已声明交给「结构体可改追加块」（NEB0109），否则按追加对象块写法提示。" },
+    CodeInfo { code: code::DUPLICATE_FUNCTION, severity: Severity::Warning, title: "函数重复定义", hint: "同一个词库文件里同名顶层 `[函数]` / `[公开函数]` 只保留先定义的那份（函数表按定义顺序查找），后面的定义不会生效：删除或重命名重复的函数；多名称可写在函数头 `[f]a|b|c`。`[广播函数]` 同名会全部执行，不在检查范围。" },
 ];
 
 /// 按诊断码查静态元信息。

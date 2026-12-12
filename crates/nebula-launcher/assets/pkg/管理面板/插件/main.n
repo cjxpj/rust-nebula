@@ -4,30 +4,30 @@
 // 面板只做检测与下载，不直接写编辑器的扩展目录。
 
 [JSON]插件包
-name:?
-version:?
-size:?
-path:?
+name=?
+version=?
+size=?
+path=?
 
 [JSON]插件目标
-id:?
-title:?
-dir:?
-exists:?
-installed:?
-version:?
-command:?
+id=?
+title=?
+dir=?
+exists=?
+installed=?
+version=?
+command=?
 
 [JSON]插件信息
-name:?
-version:?
-file:?
-size:?
-targets:?
+name=?
+version=?
+file=?
+size=?
+targets=?
 
 [JSON]插件下载
-name:?
-data:?
+name=?
+data=?
 
 // 目标清单：面板页展示顺序以它为准。
 [函数]目标清单

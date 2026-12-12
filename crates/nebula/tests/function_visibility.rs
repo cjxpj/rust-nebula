@@ -118,7 +118,7 @@ fn import_warns_on_private_name_conflict() {
 fn public_json_struct_is_copyable_across_libs() {
     write_lib(
         "VisJsonPub",
-        "\n[公开JSON]默认项\nid::home\ntitle::首页\n",
+        "\n[公开JSON]默认项\nid=文本:home\ntitle=文本:首页\n",
     );
     let d = NebulaDic::from_text(
         "t.n",
@@ -133,7 +133,7 @@ fn public_json_struct_is_copyable_across_libs() {
 /// [公开JSON] 不生成同名构造函数：其他库 `$默认项$` 不命中。
 #[test]
 fn public_json_struct_has_no_ctor() {
-    write_lib("VisJsonNoCtor", "\n[公开JSON]默认项\nid::home\n");
+    write_lib("VisJsonNoCtor", "\n[公开JSON]默认项\nid=文本:home\n");
     let d = NebulaDic::from_text("t.n", "*:$引入 VisJsonNoCtor$\n\n[f]main\n$默认项$\n");
     assert_eq!(dic_run(&d, "main"), "$默认项$");
 }
@@ -141,9 +141,53 @@ fn public_json_struct_has_no_ctor() {
 /// [JSON] 结构体仅本库可用，其他库 `$私有项$` 不命中。
 #[test]
 fn json_struct_is_private_across_libs() {
-    write_lib("VisJsonPriv", "\n[JSON]私有项\nid::home\n");
+    write_lib("VisJsonPriv", "\n[JSON]私有项\nid=文本:home\n");
     let d = NebulaDic::from_text("t.n", "*:$引入 VisJsonPriv$\n\n[f]main\n$私有项$\n");
     assert_eq!(dic_run(&d, "main"), "$私有项$");
+}
+
+/// 私有 [JSON] 的字段元数据同样按库隔离：别的库引入后不合并，`@名 参数` 用不到别库字段。
+#[test]
+fn private_json_fields_stay_in_own_lib() {
+    write_lib("VisFieldsA", "\n[JSON]私有数据\n甲=文本:x\n");
+    write_lib("VisFieldsB", "*:$引入 VisFieldsA$\n\n[公开函数]调\n甲\n");
+    let path = nebula::layout::pkg_root().join("VisFieldsB").join("main.n");
+    let d = NebulaDic::from_file(&path.to_string_lossy()).expect("加载库失败");
+    assert!(
+        !d.data.json_fields.contains_key("私有数据"),
+        "别库私有结构体字段不应进入本库：{:?}",
+        d.data.json_fields.keys().collect::<Vec<_>>()
+    );
+}
+
+/// 同库子包的结构体照旧合并字段元数据（库内不是跨库）。
+#[test]
+fn subpackage_json_fields_stay_in_own_lib() {
+    write_lib("VisFieldsSub/数据结构", "\n[JSON]内部数据\n甲=文本:x\n");
+    write_lib("VisFieldsSub", "$引入 数据结构$\n\n[公开函数]调\n甲\n");
+    let path = nebula::layout::pkg_root()
+        .join("VisFieldsSub")
+        .join("main.n");
+    let d = NebulaDic::from_file(&path.to_string_lossy()).expect("加载库失败");
+    assert!(
+        d.data.json_fields.contains_key("内部数据"),
+        "同库子包结构体字段应合并：{:?}",
+        d.data.json_fields.keys().collect::<Vec<_>>()
+    );
+}
+
+/// 跨库只有 [公开JSON] 的字段元数据随正文一起合并。
+#[test]
+fn public_json_fields_merge_across_libs() {
+    write_lib("VisFieldsPub", "\n[公开JSON]公开数据\n甲=文本:x\n");
+    write_lib("VisFieldsUse", "*:$引入 VisFieldsPub$\n\n[公开函数]调\n甲\n");
+    let path = nebula::layout::pkg_root().join("VisFieldsUse").join("main.n");
+    let d = NebulaDic::from_file(&path.to_string_lossy()).expect("加载库失败");
+    assert!(
+        d.data.json_fields.contains_key("公开数据"),
+        "公开结构体字段应跨库合并：{:?}",
+        d.data.json_fields.keys().collect::<Vec<_>>()
+    );
 }
 
 /// 库内函数里的 `@结构体` 复制要能拿到本库常量（跨库调用时也一样）。
@@ -166,7 +210,7 @@ fn json_struct_copy_works_inside_imported_lib() {
 fn json_struct_copy_empty_constant_inside_lib() {
     write_lib(
         "VisEmpty",
-        "\n[JSON]数据\n值:?\n\n[函数]数据 分组\n体:@数据\n体.分组:%分组%\n%体%\n\n[公开函数]取\na:[]\n$数据 %a%$\n",
+        "\n[JSON]数据\n值=?\n\n[函数]数据 分组\n体:@数据\n体.分组:%分组%\n%体%\n\n[公开函数]取\na:[]\n$数据 %a%$\n",
     );
     write_lib("VisEmptyUse", "\n*:$引入 VisEmpty$\n\n[公开函数]调\n$取$\n");
     let d = NebulaDic::from_text(
@@ -181,7 +225,7 @@ fn json_struct_copy_empty_constant_inside_lib() {
 fn json_struct_copy_declared_after_function() {
     write_lib(
         "VisAfter",
-        "\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n\n[JSON]数据\n值:?\n",
+        "\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n\n[JSON]数据\n值=?\n",
     );
     write_lib("VisAfterUse", "\n*:$引入 VisAfter$\n\n[公开函数]取\n$包 乙$\n");
     let d = NebulaDic::from_text(
@@ -196,7 +240,7 @@ fn json_struct_copy_declared_after_function() {
 fn json_struct_copy_then_json_store() {
     write_lib(
         "VisStore",
-        "\n[JSON]数据\n值:?\n\n[公开函数]包 甲\n体:@数据\n体:$JSON设置 %体% 甲 %甲%$\n%体%\n",
+        "\n[JSON]数据\n值=?\n\n[公开函数]包 甲\n体:@数据\n体:$JSON设置 %体% 甲 %甲%$\n%体%\n",
     );
     write_lib("VisStoreUse", "\n*:$引入 VisStore$\n\n[公开函数]取\n$包 乙$\n");
     let d = NebulaDic::from_text(
@@ -204,6 +248,44 @@ fn json_struct_copy_then_json_store() {
         "*:$引入 VisStore$\n*:$引入 VisStoreUse$\n\n[f]main\n$取$\n",
     );
     assert_eq!(dic_run(&d, "main"), "{\"甲\":\"乙\"}");
+}
+
+/// `%函数@名%` 与 `$名$` 同一套可见性：引入方拿不到库的私有函数指针。
+#[test]
+fn function_pointer_respects_private_visibility() {
+    write_lib(
+        "VisPtr",
+        "\n[函数]私有工具 值\n来自私有%值%\n\n[公开函数]取\n回:%函数@私有工具%\n$回 9$\n",
+    );
+
+    // 库内：公开函数取私有函数指针并调用，正常。
+    let d = NebulaDic::from_text("t.n", "*:$引入 VisPtr$\n\n[f]main\n$取$\n");
+    assert_eq!(dic_run(&d, "main"), "来自私有9");
+
+    // 引入方：同名的私有函数指针取不到，调用保持原样。
+    let d2 = NebulaDic::from_text(
+        "t.n",
+        "*:$引入 VisPtr$\n\n[f]main\n回:%函数@私有工具%\n$回 9$\n",
+    );
+    assert_eq!(dic_run(&d2, "main"), "$回 9$");
+}
+
+/// `//@注册 类.方法` 保持原函数可见性：`[函数]` 注册来的方法不被引入方调用。
+#[test]
+fn registered_static_keeps_private_visibility() {
+    write_lib(
+        "VisStatic",
+        "\n[函数:商店]new\n.名:默认\n\n//@注册 商店.加价\n[函数]加价 值\n价格%值%\n\n[公开函数]取\n$商店.加价 5$\n",
+    );
+
+    let d = NebulaDic::from_text("t.n", "*:$引入 VisStatic$\n\n[f]main\n$取$\n");
+    assert_eq!(dic_run(&d, "main"), "价格5");
+
+    let d2 = NebulaDic::from_text(
+        "t.n",
+        "*:$引入 VisStatic$\n\n[f]main\n$商店.加价 5$\n",
+    );
+    assert_eq!(dic_run(&d2, "main"), "$商店.加价 5$");
 }
 
 /// `[公开函数]主名|额外名` 的额外名字仍是公开函数，可被引入方调用。

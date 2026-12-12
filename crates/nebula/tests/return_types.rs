@@ -138,7 +138,7 @@ fn multi_return_struct_type_requires_prior_declaration() {
 [{\"名\":\"李四\",\"年龄\":20},2]
 
 [JSON]用户
-名::张三
+名=文本:张三
 年龄:18
 ";
     let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
@@ -236,7 +236,7 @@ a:$随便$
 fn json_struct_definition_is_readable() {
     let src = "
 [JSON]用户
-名::张三
+名=文本:张三
 年龄:18
 
 [f]main
@@ -281,7 +281,7 @@ x
 fn json_struct_with_params_is_rejected() {
     let src = "
 [JSON]用户 名=默认 年龄=0
-姓名::%名%
+姓名=文本:%名%
 年龄:%年龄%
 ";
     let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
@@ -317,7 +317,7 @@ fn json_struct_raw_object_body_is_rejected() {
 fn json_struct_copy_and_assign_builds_value() {
     let src = "
 [JSON]用户
-名:?
+名=?
 年龄:0
 
 [JSON]常量
@@ -362,7 +362,7 @@ fn json_struct_const_raw_array_body_is_rejected() {
 fn json_struct_definition_key_lines() {
     let src = "
 [JSON]a
-a::b
+a=文本:b
 c:a
 
 [f]main
@@ -385,7 +385,7 @@ fn json_return_type_requires_valid_json() {
 /// `=> 结构体名`：按 `[JSON]名称` 的字段默认值推断类型并校验返回。
 #[test]
 fn named_struct_return_type_is_checked() {
-    let src = "\n[JSON]用户\n名::张三\n年龄:18\n\n[f]main\nu:$取用户$\n名=%u.名%\ntry=错:\n    $坏用户$\n结束\n类型=%错.类型%\n\n[函数]取用户 => 用户\n{\"名\":\"李四\",\"年龄\":20}\n\n[函数]坏用户 => 用户\n{\"名\":\"李四\"}\n";
+    let src = "\n[JSON]用户\n名=文本:张三\n年龄:18\n\n[f]main\nu:$取用户$\n名=%u.名%\ntry=错:\n    $坏用户$\n结束\n类型=%错.类型%\n\n[函数]取用户 => 用户\n{\"名\":\"李四\",\"年龄\":20}\n\n[函数]坏用户 => 用户\n{\"名\":\"李四\"}\n";
     let out = run_src(src);
     assert!(out.contains("名=李四"), "结构体返回应通过校验: {out:?}");
     assert!(out.contains("类型=类型"), "缺字段应报类型错误: {out:?}");
@@ -396,12 +396,12 @@ fn named_struct_return_type_is_checked() {
 fn struct_type_decl_checks_nested_fields() {
     let src = "
 [JSON]地址
-城市::北京
+城市=文本:北京
 
 [JSON]用户
-名::张三
-地址:@地址
-列表:@[]地址
+名=文本:张三
+地址=@地址
+列表=@[]地址
 
 [f]main
 u:$取用户$
@@ -430,7 +430,7 @@ fn struct_return_type_requires_prior_declaration() {
 {\"名\":\"李四\",\"年龄\":20}
 
 [JSON]用户
-名::张三
+名=文本:张三
 年龄:18
 ";
     let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");

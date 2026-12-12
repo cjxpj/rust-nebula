@@ -75,7 +75,7 @@ pub(crate) fn check_unknown_struct_ref(
 ) {
     let code = code_lines(lines);
     let mut refs: Vec<(usize, String)> = Vec::new();
-    // `[JSON]` / `[公开JSON]` 词条里的 `键:@名` 是字段类型声明（与 `键:?` 同族），
+    // `[JSON]` / `[公开JSON]` 词条里的 `键=@名` 是字段类型声明（与 `键=?` 同族），
     // 不产生值，不该当成引用去查库。
     let mut in_json = false;
     for (i, t) in &code {
@@ -668,6 +668,7 @@ pub(crate) fn check_struct_copy_append(
 /// 这些字段都能并进建对象的结构块，省掉逐次 JSON 读写。
 ///
 /// 只认同缩进、紧邻的连续写入；字段值里读到变量本身（块内还没有这个变量）时不提示。
+/// 空实例 `变量:@名{}` 后只写一处字段也算（块内那行直接顶掉原两行），裸复制 `变量:@名` 要两处以上。
 pub(crate) fn check_struct_block_field_merge(
     lines: &[String],
     dic_path: &str,
@@ -759,9 +760,15 @@ pub(crate) fn check_struct_block_field_merge(
                 next += 1;
             }
         }
-        // 少于两处字段写入时合并收益太小；字段值里读到对象本身时块内还没有它，改写会改语义。
+        // 字段值里读到对象本身时块内还没有它，改写会改语义。
         let Some(first) = first else { continue };
-        if fields.len() < 2 || reads_self {
+        if reads_self {
+            continue;
+        }
+        // 单行空实例 `变量:@名{}` 只写一处字段也值得提示：块内那行 `键:值` 直接顶掉原两行。
+        // 裸复制 `变量:@名` 只写一处时合并收益太小，保持不报。
+        let empty_instance = append.is_none() && member.is_none() && t.ends_with('}');
+        if fields.len() < 2 && !empty_instance {
             continue;
         }
         let block = format!("{var}:@{name}{{ … }}");
@@ -779,6 +786,14 @@ pub(crate) fn check_struct_block_field_merge(
                 "`{var}` 建好（第 {} 行）后先赋给 `{m}`、又写了 {aliased} 个字段：把这些字段并进建对象的块里 `{block}`（块内直接写 `键:值` / `键::值`、省略变量名），`{m}:%{var}%` 只留一次赋值",
                 idx + 1
             ),
+            (None, None) if fields.len() == 1 => {
+                let write = lines[first].trim();
+                let inner = write.split_once('.').map_or(write, |(_, rest)| rest.trim());
+                format!(
+                    "`{var}` 用空实例 `@{name}{{}}` 建好后只写了一个字段（`{}`）：直接写进结构块 `{block}`（块内写 `{inner}`、省略变量名），少一次 JSON 读写",
+                    fields[0]
+                )
+            }
             (None, None) => format!(
                 "`{var}` 建好后连续写了 {} 个字段（`{}`）：可以一次写进结构块 `{block}`，块内直接写 `键:值` / `键::值`（省略变量名），少一次 JSON 读写",
                 fields.len(),

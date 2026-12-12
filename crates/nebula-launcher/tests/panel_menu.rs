@@ -173,7 +173,7 @@ fn write_config_lib(pkg: &std::path::Path, name: &str, body: &str) {
     std::fs::create_dir_all(lib.join("入口")).unwrap();
     std::fs::write(
         lib.join("main.n"),
-        format!("\n[JSON]配置页\npage:?\ntitle:?\nicon:?\n\n[公开函数]初始化\n返回 true\n"),
+        format!("\n[JSON]配置页\npage=?\ntitle=?\nicon=?\n\n[公开函数]初始化\n返回 true\n"),
     )
     .unwrap();
     std::fs::write(

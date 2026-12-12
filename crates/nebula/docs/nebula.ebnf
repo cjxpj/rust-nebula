@@ -73,10 +73,13 @@ import          = "$引入 " target "$"                     (* 默认：只绑�
 (* 算子按最长匹配："::" 优先于 ":"。 *)
 (* 声明关键字（`let` / `var` / `const`）只出现在行首、且关键字后必须跟一个空格。 *)
 (* 实例化写成赋值：`变量:new $类名 参数...$`。 *)
-assignment      = new_assignment | [ decl_kw ] key assign_op value
+assignment      = new_assignment | typed_assignment | [ decl_kw ] key assign_op value
                 | [ decl_kw ] key { "," key } ":" value ;
                   (* 多值赋值：右值整段 `$调用$` 按 JSON 数组解构，其余右值同值多赋 *)
 new_assignment  = [ decl_kw ] key ":new $" name { " " argument } "$" ;
+typed_assignment = [ decl_kw ] key "=" type ":" value ;
+                  (* 带类型标注：`let 名=整数:1`；省略 `let` 时 `名=整数:1` 等价 `let`，
+                     类型可用 `@结构体名` / `@[]结构体名` / `@结构体名[]` 引用 `[JSON]` 结构体 *)
 decl_kw         = "let "                            (* 局部变量（等同隐式声明） *)
                 | "var "                            (* 当前函数帧变量 *)
                 | "const " ;                        (* 局部并锁定，之后同名赋值不再生效 *)
@@ -242,8 +245,9 @@ decorator_decl      = "[装饰器]" name [ param ] { body_line } ;
 register_directive  = "//@注册 " class "." name ;
 
 (* JSON 结构体：[JSON]名称 仅本库可用，[公开JSON]名称 对其他库公开。
-   正文写键值行（键:值 按类型 / 键::值 按文本）定义常量，不支持参数；实例用 `变量:@名称` 复制。
-   键:? 声明可缺省字段；键:@结构体名 / 键:@[]结构体名 只声明字段类型，不产生值；
+   正文写字段声明行：键名=类型:默认值（显式类型）/ 键名:默认值（按默认值推断类型），不支持参数；
+   键名=? / 键名=?类型 声明可缺省；键名=@结构体名 / 键名=@[]结构体名 只声明字段类型，不产生值；
+   内联结构写 键名=@{ … } / 键名=?@{ … }；实例用 `变量:@名称` 复制。
    结构体在条件 ==/!= 中按值深度相等比较（对象字段序无关）。 *)
 json_struct         = ( "[JSON]" | "[公开JSON]" ) name { body_line } ;
 

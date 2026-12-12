@@ -111,10 +111,12 @@ fn panel_serves_frontend_from_library() {
 
     let port = free_port();
     let start = app.join("start.n");
+    // 面板 `[f]初始化` 要读面板配置（`$db_读 panel …`），与生产 start.n 一样先打开全局数据库再建服务器。
+    let db = app.join("data.db").to_string_lossy().replace('\\', "/");
     std::fs::write(
         &start,
         format!(
-            "*:$引入 管理面板$\n\n[f]初始化\n服务器:$创建服务器 127.0.0.1:{port}$\n$服务器.启动$\n\n[f]main\n广播 $服务器启动 %服务器%$\n"
+            "*:$引入 管理面板$\n\n[f]初始化\n全局数据库:$打开sqlite {db}$\n$系统变量 全局数据库 %全局数据库%$\n服务器:$创建服务器 127.0.0.1:{port}$\n$服务器.启动$\n\n[f]main\n广播 $服务器启动 %服务器%$\n"
         ),
     )
     .unwrap();

@@ -546,7 +546,7 @@ fn redundant_assign_output_allows_later_reassign() {
 /// 结构块 `回:@名{ … }` 紧跟 `%回%`：省略变量名的结构块在 `}` 处直接输出，告警 NEB0092。
 #[test]
 fn redundant_assign_output_on_struct_block() {
-    let named = "\n[JSON]状态\nstatus::ok\nopen:false\n\n[f]main\n回:@状态{\nstatus::ok\n}\n%回%\n";
+    let named = "\n[JSON]状态\nstatus=文本:ok\nopen:false\n\n[f]main\n回:@状态{\nstatus::ok\n}\n%回%\n";
     let d = build(named);
     let hits: Vec<_> = d
         .data
@@ -559,7 +559,7 @@ fn redundant_assign_output_on_struct_block() {
     assert!(hits[0].text.contains("@状态"), "{}", hits[0].text);
 
     // 直接输出写法与「赋值 + %回%」输出一致。
-    let anon = "\n[JSON]状态\nstatus::ok\nopen:false\n\n[f]main\n@状态{\nstatus::ok\n}\n";
+    let anon = "\n[JSON]状态\nstatus=文本:ok\nopen:false\n\n[f]main\n@状态{\nstatus::ok\n}\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(anon), "main"),
@@ -568,7 +568,7 @@ fn redundant_assign_output_on_struct_block() {
 
     // 嵌套结构块按层级配平，仍只报一次。
     let nested =
-        "\n[JSON]状态\nstatus::ok\n\n[f]main\n回:@状态{\nstatus::ok\n子:@{\n值::1\n}\n}\n%回%\n";
+        "\n[JSON]状态\nstatus=文本:ok\n\n[f]main\n回:@状态{\nstatus::ok\n子:@{\n值::1\n}\n}\n%回%\n";
     let d2 = build(nested);
     let hits2: Vec<_> = d2
         .data
@@ -580,7 +580,7 @@ fn redundant_assign_output_on_struct_block() {
 
     // 后面还要读这个值时不报。
     let reused =
-        "\n[JSON]状态\nstatus::ok\nopen:false\n\n[f]main\n回:@状态{\nstatus::ok\n}\n%回%\n用:%回%\n";
+        "\n[JSON]状态\nstatus=文本:ok\nopen:false\n\n[f]main\n回:@状态{\nstatus::ok\n}\n%回%\n用:%回%\n";
     let d3 = build(reused);
     assert!(!d3.data.warnings.iter().any(|w| w.code == "NEB0092"));
 }
@@ -588,7 +588,7 @@ fn redundant_assign_output_on_struct_block() {
 /// 单行结构体复制 `let x:@名` 紧跟 `%x%` 与 `返回`：合并成 `返回 @名{}`，告警 NEB0092。
 #[test]
 fn redundant_assign_output_on_single_line_struct_ref() {
-    let src = "\n[JSON]拒绝访问\nstatus::error\nerror::拒绝访问\n\n[f]main\nlet _体:@拒绝访问\n%_体%\n返回\n";
+    let src = "\n[JSON]拒绝访问\nstatus=文本:error\nerror=文本:拒绝访问\n\n[f]main\nlet _体:@拒绝访问\n%_体%\n返回\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -605,19 +605,19 @@ fn redundant_assign_output_on_single_line_struct_ref() {
     );
 
     // 合并写法 `返回 @名{}` 与赋值写法返回值应一致；单行 `@名{}` 赋值同样等价 `@名`。
-    let merged = "\n[JSON]拒绝访问\nstatus::error\nerror::拒绝访问\n\n[f]main\n返回 @拒绝访问{}\n";
+    let merged = "\n[JSON]拒绝访问\nstatus=文本:error\nerror=文本:拒绝访问\n\n[f]main\n返回 @拒绝访问{}\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(merged), "main"),
         "合并前后返回值应一致"
     );
-    let braced = "\n[JSON]拒绝访问\nstatus::error\nerror::拒绝访问\n\n[f]main\nlet _体:@拒绝访问{}\n%_体%\n";
+    let braced = "\n[JSON]拒绝访问\nstatus=文本:error\nerror=文本:拒绝访问\n\n[f]main\nlet _体:@拒绝访问{}\n%_体%\n";
     assert_eq!(dic_run(&d, "main"), dic_run(&build(braced), "main"));
 
     // 后面还要读这个值、或输出行后不是 `返回` 时不报。
     for src in [
-        "\n[JSON]状态\nstatus::ok\n\n[f]main\nlet a:@状态\n%a%\n用:%a%\n",
-        "\n[JSON]状态\nstatus::ok\n\n[f]main\nlet a:@状态\n%a%\n用:1\n",
+        "\n[JSON]状态\nstatus=文本:ok\n\n[f]main\nlet a:@状态\n%a%\n用:%a%\n",
+        "\n[JSON]状态\nstatus=文本:ok\n\n[f]main\nlet a:@状态\n%a%\n用:1\n",
     ] {
         let d = build(src);
         assert!(
@@ -798,7 +798,7 @@ fn member_after_struct_block_groups_and_skips() {
 #[test]
 fn struct_block_field_merge_warns() {
     // 结构体复制后直接写字段：可改成 `体:@记录{ … }`。
-    let src = "\n[JSON]记录\n甲::无\n乙::无\n\n[f]main\n体:@记录{}\n体.甲::1\n体.乙::2\n%体.甲%|%体.乙%\n";
+    let src = "\n[JSON]记录\n甲=文本:无\n乙=文本:无\n\n[f]main\n体:@记录{}\n体.甲::1\n体.乙::2\n%体.甲%|%体.乙%\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -815,7 +815,30 @@ fn struct_block_field_merge_warns() {
         hits[0].text
     );
     let merged =
-        "\n[JSON]记录\n甲::无\n乙::无\n\n[f]main\n体:@记录{\n甲::1\n乙::2\n}\n%体.甲%|%体.乙%\n";
+        "\n[JSON]记录\n甲=文本:无\n乙=文本:无\n\n[f]main\n体:@记录{\n甲::1\n乙::2\n}\n%体.甲%|%体.乙%\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(merged), "main"),
+        "并进块前后输出应一致"
+    );
+
+    // 空实例 `体:@记录{}` 只写一个字段：块内那行直接顶掉原两行，也要提示。
+    let src = "\n[JSON]记录\n甲=文本:无\n乙=文本:无\n\n[f]main\n体:@记录{}\n体.甲::1\n%体.甲%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0111")
+        .collect();
+    assert_eq!(hits.len(), 1, "空实例写一处字段应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 8, "应指向那处字段写入：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("体:@记录{ … }") && hits[0].text.contains("甲::1"),
+        "应给出结构块写法和块内那行：{}",
+        hits[0].text
+    );
+    let merged = "\n[JSON]记录\n甲=文本:无\n乙=文本:无\n\n[f]main\n体:@记录{\n甲::1\n}\n%体.甲%\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(merged), "main"),
@@ -839,7 +862,7 @@ fn struct_block_field_merge_warns() {
     );
 
     // 结构体复制 + 成员简写：副本上的字段写入和赋给成员后的字段写入能一起并进块里。
-    let src = "\n[JSON]上下文\n来源::无\nrobot::无\nappid::无\n\n[函数:人]new 参数1 参数2\n上下文值:@上下文{}\n上下文值.来源::%参数1%\n.上下文:%上下文值%\n.上下文:$JSON设置文本 %自己.上下文% robot %参数2%$\n.上下文:$JSON设置文本 %自己.上下文% appid %参数1%$\n\n[函数:人]看\n%自己.上下文.来源%|%自己.上下文.robot%|%自己.上下文.appid%\n\n[f]main\np:new $人 甲 乙$\n$p.看$\n";
+    let src = "\n[JSON]上下文\n来源=文本:无\nrobot=文本:无\nappid=文本:无\n\n[函数:人]new 参数1 参数2\n上下文值:@上下文{}\n上下文值.来源::%参数1%\n.上下文:%上下文值%\n.上下文:$JSON设置文本 %自己.上下文% robot %参数2%$\n.上下文:$JSON设置文本 %自己.上下文% appid %参数1%$\n\n[函数:人]看\n%自己.上下文.来源%|%自己.上下文.robot%|%自己.上下文.appid%\n\n[f]main\np:new $人 甲 乙$\n$p.看$\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -853,7 +876,7 @@ fn struct_block_field_merge_warns() {
         "应给出结构块写法并点名成员：{}",
         hits[0].text
     );
-    let merged = "\n[JSON]上下文\n来源::无\nrobot::无\nappid::无\n\n[函数:人]new 参数1 参数2\n上下文值:@上下文{\n来源::%参数1%\nrobot::%参数2%\nappid::%参数1%\n}\n.上下文:%上下文值%\n\n[函数:人]看\n%自己.上下文.来源%|%自己.上下文.robot%|%自己.上下文.appid%\n\n[f]main\np:new $人 甲 乙$\n$p.看$\n";
+    let merged = "\n[JSON]上下文\n来源=文本:无\nrobot=文本:无\nappid=文本:无\n\n[函数:人]new 参数1 参数2\n上下文值:@上下文{\n来源::%参数1%\nrobot::%参数2%\nappid::%参数1%\n}\n.上下文:%上下文值%\n\n[函数:人]看\n%自己.上下文.来源%|%自己.上下文.robot%|%自己.上下文.appid%\n\n[f]main\np:new $人 甲 乙$\n$p.看$\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(merged), "main"),
@@ -865,16 +888,16 @@ fn struct_block_field_merge_warns() {
 #[test]
 fn struct_block_field_merge_skips() {
     for src in [
-        // 只有一处字段写入，合并收益太小
-        "\n[JSON]记录\n甲::无\n\n[f]main\n体:@记录{}\n体.甲::1\n%体.甲%\n",
+        // 裸复制只写一处字段，合并收益太小
+        "\n[JSON]记录\n甲=文本:无\n\n[f]main\n体:@记录\n体.甲::1\n%体.甲%\n",
         // 字段值读到对象本身：块内还没有这个变量
-        "\n[JSON]记录\n甲::无\n乙::无\n\n[f]main\n体:@记录{}\n体.甲:1\n体.乙:%体.甲%\n%体.乙%\n",
+        "\n[JSON]记录\n甲=文本:无\n乙=文本:无\n\n[f]main\n体:@记录{}\n体.甲:1\n体.乙:%体.甲%\n%体.乙%\n",
         // 字段写入在分支里，缩进不同
-        "\n[JSON]记录\n甲::无\n乙::无\n\n[f]main\n体:@记录{}\n如果:1\n    体.甲::1\n    体.乙::2\n如果尾\n",
+        "\n[JSON]记录\n甲=文本:无\n乙=文本:无\n\n[f]main\n体:@记录{}\n如果:1\n    体.甲::1\n    体.乙::2\n如果尾\n",
         // 整体追加交给 NEB0109
-        "\n[JSON]项\n名::无\n\n[f]main\n列:[]\n项:@项\n项.名::甲\n项.量:1\n列+:%项%\n",
+        "\n[JSON]项\n名=文本:无\n\n[f]main\n列:[]\n项:@项\n项.名::甲\n项.量:1\n列+:%项%\n",
         // 成员写入的实参不是 `%自己.成员%`
-        "\n[JSON]记录\n甲::无\n\n[f]main\n体:@记录{}\n体.甲::1\n.上下文:$JSON设置文本 %自己.别的% 乙 2$\n",
+        "\n[JSON]记录\n甲=文本:无\n\n[f]main\n体:@记录\n体.甲::1\n.上下文:$JSON设置文本 %自己.别的% 乙 2$\n",
         // 空声明后的字段写入运行期不是对象写入，不并进块
         "\n[f]main\n体:\n体.甲::1\n体.乙::2\n%体.甲%\n",
         // 结构块正文里的 `键:值` 不是赋值
@@ -1543,7 +1566,7 @@ fn redundant_assign_output_before_return() {
 /// 带参数的单行结构体复制 `let x:@名 参数...` 紧跟 `%x%`：建议直接写 `@名 参数...`，告警 NEB0092。
 #[test]
 fn redundant_assign_output_on_struct_ref_with_args() {
-    let src = "\n[JSON]甲\n值:?\n\n[f]main\nlet _体:@甲 \"x\"\n%_体%\n";
+    let src = "\n[JSON]甲\n值=?\n\n[f]main\nlet _体:@甲 \"x\"\n%_体%\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -1558,7 +1581,7 @@ fn redundant_assign_output_on_struct_ref_with_args() {
         hits[0].text
     );
 
-    let direct = "\n[JSON]甲\n值:?\n\n[f]main\n@甲 \"x\"\n";
+    let direct = "\n[JSON]甲\n值=?\n\n[f]main\n@甲 \"x\"\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(direct), "main"),
@@ -1566,7 +1589,7 @@ fn redundant_assign_output_on_struct_ref_with_args() {
     );
 
     // 带 `返回` 的分支同样可合并成裸行（返回不会再清掉上一条输出）。
-    let with_return = "\n[JSON]甲\n值:?\n\n[f]main\nlet _体:@甲 \"x\"\n%_体%\n返回\n";
+    let with_return = "\n[JSON]甲\n值=?\n\n[f]main\nlet _体:@甲 \"x\"\n%_体%\n返回\n";
     assert_eq!(
         dic_run(&build(with_return), "main"),
         dic_run(&build(direct), "main")
@@ -1789,7 +1812,7 @@ fn same_value_assigns_no_false_positive() {
 /// `let 项:@甲` + `项.键::值` + `列+:%项%`：可合并成追加对象块 `列+:@甲{ … }`（NEB0109）。
 #[test]
 fn struct_copy_append_block_warns() {
-    let src = "\n[JSON]插件目标\nid:?\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    let 项:@插件目标\n    项.id::%编号%\n    列+:%项%\n结束\n%列%\n";
+    let src = "\n[JSON]插件目标\nid=?\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    let 项:@插件目标\n    项.id::%编号%\n    列+:%项%\n结束\n%列%\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -1806,7 +1829,7 @@ fn struct_copy_append_block_warns() {
     );
 
     // 合并成追加块后输出应一致。
-    let merged = "\n[JSON]插件目标\nid:?\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    列+:@插件目标{\n        id::%编号%\n    }\n结束\n%列%\n";
+    let merged = "\n[JSON]插件目标\nid=?\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    列+:@插件目标{\n        id::%编号%\n    }\n结束\n%列%\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(merged), "main"),
@@ -1817,7 +1840,7 @@ fn struct_copy_append_block_warns() {
 /// 空实例 `项:@甲{}` 与裸复制等价，同样可合并成追加对象块（NEB0109）。
 #[test]
 fn struct_copy_append_block_empty_instance_warns() {
-    let src = "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲{}\n项.v::1\n列+:%项%\n%列%\n";
+    let src = "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲{}\n项.v::1\n列+:%项%\n%列%\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -1833,7 +1856,7 @@ fn struct_copy_append_block_empty_instance_warns() {
     );
 
     // 花括号里带字段的内联实例不是空复制，不报。
-    let filled = "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲{v:1}\n项.v::2\n列+:%项%\n%列%\n";
+    let filled = "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲{v:1}\n项.v::2\n列+:%项%\n%列%\n";
     let d = build(filled);
     assert!(
         !d.data.warnings.iter().any(|w| w.code == "NEB0109"),
@@ -1847,19 +1870,19 @@ fn struct_copy_append_block_empty_instance_warns() {
 fn struct_copy_append_block_skips() {
     let cases = [
         // 字段值读了这个变量本身
-        "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::%项%\n列+:%项%\n%列%\n",
+        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::%项%\n列+:%项%\n%列%\n",
         // 追加之后还读取这个变量
-        "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%项%\n",
+        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%项%\n",
         // 字段写入在分支里（缩进更深）
-        "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n如果:1\n    项.v::1\n如果尾\n列+:%项%\n%列%\n",
+        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n如果:1\n    项.v::1\n如果尾\n列+:%项%\n%列%\n",
         // 结构体未声明
         "\n[f]main\n列:[]\nlet 项:@没有这个\n项.v::1\n列+:%项%\n%列%\n",
         // 追加的不是纯变量引用
-        "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%x\n%列%\n",
+        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%x\n%列%\n",
         // 最后不是追加，而是函数调用
-        "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n$吃 %项%$\n%列%\n",
+        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n$吃 %项%$\n%列%\n",
         // 字段写到别的变量
-        "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n别.v::1\n列+:%项%\n%列%\n",
+        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n别.v::1\n列+:%项%\n%列%\n",
     ];
     for (i, src) in cases.iter().enumerate() {
         let d = build(src);
@@ -1875,7 +1898,7 @@ fn struct_copy_append_block_skips() {
 /// 同名变量在**别的词条**里被读取，不压制本词条的 NEB0109（作用域只看本词条）。
 #[test]
 fn struct_copy_append_block_ignores_other_entries() {
-    let src = "\n[JSON]甲\nv:?\n\n[f]建\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%列%\n\n[f]读\n项:别的\n%项%\n";
+    let src = "\n[JSON]甲\nv=?\n\n[f]建\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%列%\n\n[f]读\n项:别的\n%项%\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -1891,7 +1914,7 @@ fn struct_copy_append_block_ignores_other_entries() {
     );
 
     // 本词条里追加之后还读，仍然不报。
-    let same = "\n[JSON]甲\nv:?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%项%\n";
+    let same = "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%项%\n";
     let d = build(same);
     assert!(
         !d.data.warnings.iter().any(|w| w.code == "NEB0109"),
@@ -1968,4 +1991,37 @@ fn plain_text_arg_still_interpolates() {
     let src = "\n[函数]吃文本 文本\n返回 %文本%\n\n[f]main\n源:你好\n$吃文本 %源%$\n";
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "你好", "got {:?}", out);
+}
+
+/// 同一文件同名顶层函数只命中先定义的那份：重复定义告警 NEB0112。
+#[test]
+fn duplicate_function_warns() {
+    let src = "\n[f]a\n甲\n\n[f]a\n乙\n\n[f]main\n$a$\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0112")
+        .collect();
+    assert_eq!(hits.len(), 1, "应只报一处重复定义：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 5, "应指向后一份定义：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("第 2 行"),
+        "应指出先定义的行：{}",
+        hits[0].text
+    );
+    assert_eq!(dic_run(&d, "main"), "甲", "运行期只命中先定义的那份");
+}
+
+/// `[广播函数]` 同名会全部执行，不算冲突，不报 NEB0112。
+#[test]
+fn duplicate_broadcast_function_not_warned() {
+    let src = "\n[广播函数]收到\n甲\n\n[广播函数]收到\n乙\n\n[f]main\n广播 $收到$\n";
+    let d = build(src);
+    assert!(
+        !d.data.warnings.iter().any(|w| w.code == "NEB0112"),
+        "广播函数不应报重复定义：{:?}",
+        d.data.warnings
+    );
 }

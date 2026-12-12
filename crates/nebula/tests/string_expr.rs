@@ -79,3 +79,50 @@ fn unterminated_string_reports_error() {
     let out = run("\n[f]main\na:[\"abc]\n%a%\n", "main");
     assert!(out.contains("字符串未闭合"), "输出={out:?}");
 }
+
+#[test]
+fn escaped_brackets_are_literal() {
+    // 输出行：`\[` / `\]` 还原成字面方括号，且不参与算术求值。
+    let out = run("\n[f]main\n文本\\[\\]\n和\\[1+2\\]\n", "main");
+    assert_eq!(out, "文本[]和[1+2]", "输出={out:?}");
+
+    // 赋值：右值里的转义方括号存成纯文本。
+    let out = run("\n[f]main\n甲:a\\[1+2\\]\n%甲%\n", "main");
+    assert_eq!(out.trim(), "a[1+2]", "输出={out:?}");
+
+    // 未转义的方括号仍按算术求值。
+    let out = run("\n[f]main\n[1+2]\n", "main");
+    assert_eq!(out.trim(), "3", "输出={out:?}");
+
+    // 只有 `\]`（没有 `[`）的插值行同样还原。
+    let out = run("\n[f]main\n名:值\n%名%\\]\n", "main");
+    assert_eq!(out.trim(), "值]", "输出={out:?}");
+}
+
+#[test]
+fn regex_args_keep_backslash_brackets() {
+    // 实参里的 `\[` / `\]` 是正则转义，不能被还原成字符类：`\[abc\]` 只匹配字面 `[abc]`。
+    let out = run(
+        "\n[f]main\n果:$正则 \\[abc\\] [abc]$\n%果%\n",
+        "main",
+    );
+    assert_eq!(out.trim(), "[\"[abc]\"]", "输出={out:?}");
+
+    // 正则字符类 `[^=]` 也不会被当算术求值。
+    let out = run(
+        "\n[f]main\n果:$正则 \\s*([^=]*)\\s*=\\s*([^=]*) \"a = b\"$\n%果%\n",
+        "main",
+    );
+    assert_eq!(
+        out.trim(),
+        "[\"a = b\",\"a\",\"b\"]",
+        "输出={out:?}"
+    );
+
+    // `::` 存下的正则原样保留，传参后可正常匹配。
+    let out = run(
+        "\n[f]main\n模::\\[abc\\]\n果:$正则 %模% [abc]$\n%果%\n",
+        "main",
+    );
+    assert_eq!(out.trim(), "[\"[abc]\"]", "输出={out:?}");
+}

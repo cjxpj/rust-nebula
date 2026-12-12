@@ -12,9 +12,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::shared::{
-    auto_import_alias, collect_json_struct_types, is_library_path, is_websocket_session_path,
-    json_field_uses_old_syntax, json_optional_field_decl, json_struct_type_decl, parse_return_type,
-    same_library_root, text_box_open, MAX_INDENT_ISSUES,
+    auto_import_alias, collect_json_structs, is_library_path, is_websocket_session_path,
+    parse_return_type, same_library_root, text_box_open, MAX_INDENT_ISSUES,
 };
 use crate::precompile::checks::{
     check_bare_bracket_assign, check_block_before_return, check_bracket_spaces,
@@ -332,7 +331,7 @@ pub(crate) fn build_dic_opts(
     let mut json_const = false;
     let mut json_public = false;
     let mut json_fields: HashMap<String, Vec<(String, crate::types::Type)>> = HashMap::new();
-    let mut public_json: HashMap<String, Vec<String>> = HashMap::new();
+    let mut public_json: HashMap<String, Vec<(bool, String)>> = HashMap::new();
 
     let mut pending_comment: Vec<String> = Vec::new();
     let mut pending_decorators: Vec<crate::model::DecoratorCall> = Vec::new();
@@ -418,8 +417,9 @@ pub(crate) fn build_dic_opts(
 
     check_removed_func_default(lines, dic_path, &mut warnings);
 
-    let struct_types = collect_json_struct_types(lines);
-    check_func_header_params(lines, &struct_types, dic_path, &mut warnings);
+    let json_structs = collect_json_structs(lines);
+    let struct_types = &json_structs.types;
+    check_func_header_params(lines, struct_types, dic_path, &mut warnings);
 
     for dic_i in 0..lines.len() {
         let mut line = lines[dic_i].clone();
@@ -745,10 +745,6 @@ pub(crate) fn build_dic_opts(
                         }
                         // 装饰器收集的函数指针列表随引入合并。
                         crate::imports::merge_deco_vars(&mut deco_vars, &li.value.deco_vars);
-                        // JSON 结构体字段元数据随引入合并，供 `@结构体名 参数...` 按位置填值。
-                        for (k, v) in li.value.json_fields.iter() {
-                            json_fields.entry(k.clone()).or_insert_with(|| v.clone());
-                        }
                         // `*:$引入 目标$`：平铺全部公开函数（等同 from 目标 import *），不绑定模块名。
                         let star = var_name == "*";
                         // 库内文件引入本库根下的子包：库内互调依赖裸名，保持全平铺。
@@ -774,6 +770,19 @@ pub(crate) fn build_dic_opts(
                         // 没有可用绑定名（与类 / 已有模块重名）时退回全平铺，避免函数彻底不可见。
                         let flatten_all =
                             star || same_lib || (bind_name.is_none() && var_name != "_");
+                        // JSON 结构体字段元数据按库隔离：同库（含本库子包、库身份未知的引入方）
+                        // 全部合并，供 `@结构体名 参数...` 按位置填值；跨库只合并随 `[公开JSON]`
+                        // 正文一起注入引入方的公开结构体，别库的私有 `[JSON]` 不进入本库。
+                        let same_root = crate::imports::lib_root_of(dic_path)
+                            .map(|root| same_library_root(&root, &li.root))
+                            .unwrap_or(true);
+                        let inject_public = flatten_all && li.value.is_lib;
+                        for (k, v) in li.value.json_fields.iter() {
+                            if same_root || (inject_public && li.value.public_json.contains_key(k))
+                            {
+                                json_fields.entry(k.clone()).or_insert_with(|| v.clone());
+                            }
+                        }
                         if var_name == "_" {
                             // 丢弃实例：只并入库生命周期与广播函数，不把公开函数放进全局名字表。
                             for (k, v) in li.value.dic_funcs.iter() {
@@ -829,12 +838,16 @@ pub(crate) fn build_dic_opts(
                                     } else {
                                         runheadtext.push(format!("{}:{{}}", name));
                                         runhead_line_nums.push((dic_i + 1) as i64);
-                                        for l in body {
+                                        for (prefix, l) in body {
                                             let field = l.trim();
                                             if field.is_empty() || field.starts_with("//") {
                                                 continue;
                                             }
-                                            runheadtext.push(format!("{}.{}", name, field));
+                                            if *prefix {
+                                                runheadtext.push(format!("{}.{}", name, field));
+                                            } else {
+                                                runheadtext.push(l.clone());
+                                            }
                                             runhead_line_nums.push((dic_i + 1) as i64);
                                         }
                                     }
@@ -1019,7 +1032,7 @@ pub(crate) fn build_dic_opts(
                         f_type_params = type_params;
                         let (_, ret_raw) = crate::syntax::split_return_annotation(tline);
                         f_ret_type = ret_raw.as_deref().filter(|s| !s.is_empty()).and_then(|s| {
-                            parse_return_type(s, &struct_types, dic_i, &f_type_params).ok()
+                            parse_return_type(s, struct_types, dic_i, &f_type_params).ok()
                         });
                         if name.contains('|') {
                             match split_multi_names(&name) {
@@ -1244,15 +1257,10 @@ pub(crate) fn build_dic_opts(
                     } else if dic_trigger.contains("->") {
                         Some("名称不能包含 `->`".to_string())
                     } else if dic_texts.iter().all(|l| l.trim().is_empty()) {
-                        Some("正文不能为空，需写 `键:值` / `键::值`".to_string())
+                        Some("正文不能为空，需写 `键名=类型` / `键名:默认值`".to_string())
                     } else if first_is_open {
                         Some(
-                            "正文原样 JSON 框（`{`/`[`）写法已移除，请改用 `键:值` / `键::值` 行"
-                                .to_string(),
-                        )
-                    } else if dic_texts.iter().any(|l| json_field_uses_old_syntax(l)) {
-                        Some(
-                            "正文写法已统一：`键=值` 改成 `键::值`，`键:=值` 改成 `键:值`，`键:=?` 改成 `键:?`，`键:=@结构体` 改成 `键:@结构体`"
+                            "正文原样 JSON 框（`{`/`[`）写法已移除，请改用 `键名=类型:默认值` 行"
                                 .to_string(),
                         )
                     } else if !f_param_rule.trim().is_empty() {
@@ -1263,66 +1271,87 @@ pub(crate) fn build_dic_opts(
                     } else {
                         None
                     };
-                    // `键:@结构体` / `键:?` / `键:?@{}` 与内联结构声明块只声明字段、不产生值：构建常量正文时剔除。
-                    let mut kept_texts: Vec<String> = Vec::new();
-                    let mut kept_nums: Vec<i64> = Vec::new();
-                    let mut shape_depth = 0usize;
-                    for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
-                        let field = l.trim();
-                        if shape_depth > 0 {
-                            if crate::syntax::inline_json_shape_header(field) {
-                                shape_depth += 1;
-                            } else if field == "}" {
-                                shape_depth -= 1;
-                            }
-                            continue;
+                    let struct_name = dic_trigger.trim().to_string();
+                    let parsed = json_structs.bodies.get(&struct_name);
+                    // 正文逐行解析出的旧写法 / 类型错误：按各自行号报错。
+                    let mut line_errors: Vec<(i64, i64, String)> = Vec::new();
+                    if let Some(p) = parsed {
+                        for (local, msg) in p.errors.iter() {
+                            let line_no = dic_text_line_nums
+                                .get(*local)
+                                .copied()
+                                .unwrap_or(dic_trigger_line);
+                            let text = lines
+                                .get(line_no.saturating_sub(1) as usize)
+                                .map(String::as_str)
+                                .unwrap_or("");
+                            line_errors.push((
+                                line_no,
+                                crate::diagnostic::indent_column(text),
+                                msg.clone(),
+                            ));
                         }
-                        if crate::syntax::inline_json_shape_header(field) {
-                            shape_depth = 1;
-                            continue;
-                        }
-                        if json_struct_type_decl(field) || json_optional_field_decl(field) {
-                            continue;
-                        }
-                        kept_texts.push(l.clone());
-                        kept_nums.push(*n);
                     }
-                    dic_texts = kept_texts;
-                    dic_text_line_nums = kept_nums;
-                    match bad {
-                        Some(why) => warnings.push(BuildWarning::new(
+                    let has_bad = bad.is_some();
+                    if let Some(why) = bad {
+                        warnings.push(BuildWarning::new(
                             crate::diagnostic::code::GENERIC,
                             "error",
                             dic_path,
                             dic_trigger_line,
                             warn_line,
                             format!("JSON 结构体「{}」{}", dic_trigger, why),
-                        )),
-                        None => {
-                            // 记录字段顺序与类型，供 `变量:@结构体名 参数...` 按位置填值。
-                            if let Some((_, crate::types::Type::Record(fields))) =
-                                struct_types.get(&dic_trigger)
-                            {
-                                json_fields
-                                    .entry(dic_trigger.clone())
-                                    .or_insert_with(|| fields.clone());
-                            }
-                            // [公开JSON] 正文随库公开，引入完整库时并入引入方头部。
-                            if json_public {
+                        ));
+                    }
+                    for (line_no, indent, msg) in line_errors.iter() {
+                        warnings.push(BuildWarning::new(
+                            crate::diagnostic::code::GENERIC,
+                            "error",
+                            dic_path,
+                            *line_no,
+                            *indent,
+                            format!("JSON 结构体「{}」{}", dic_trigger, msg),
+                        ));
+                    }
+                    if !line_errors.is_empty() || has_bad {
+                        // 正文有错：不生成常量，只保留上面的诊断。
+                    } else {
+                        // 记录字段顺序与类型，供 `变量:@结构体名 参数...` 按位置填值。
+                        if let Some((_, crate::types::Type::Record(fields))) =
+                            struct_types.get(&struct_name)
+                        {
+                            json_fields
+                                .entry(struct_name.clone())
+                                .or_insert_with(|| fields.clone());
+                        }
+                        // [公开JSON] 正文随库公开，引入完整库时并入引入方头部。
+                        if json_public {
+                            if let Some(p) = parsed {
                                 public_json
-                                    .entry(dic_trigger.clone())
-                                    .or_insert_with(|| dic_texts.clone());
+                                    .entry(struct_name.clone())
+                                    .or_insert_with(|| {
+                                        p.lines
+                                            .iter()
+                                            .map(|(_, prefix, line)| (*prefix, line.clone()))
+                                            .collect()
+                                    });
                             }
-                            // 正文只剩类型 / 可缺省声明时，常量就是空对象。
-                            runheadtext.push(format!("{}:{{}}", dic_trigger));
-                            runhead_line_nums.push(dic_trigger_line);
-                            for (l, n) in dic_texts.iter().zip(dic_text_line_nums.iter()) {
-                                let field = l.trim();
-                                if field.is_empty() || field.starts_with("//") {
-                                    continue;
+                        }
+                        // 正文只剩类型 / 可缺省声明时，常量就是空对象。
+                        runheadtext.push(format!("{}:{{}}", dic_trigger));
+                        runhead_line_nums.push(dic_trigger_line);
+                        if let Some(p) = parsed {
+                            for (local, prefix, line) in p.lines.iter() {
+                                let line_no = dic_text_line_nums
+                                    .get(*local)
+                                    .copied()
+                                    .unwrap_or(dic_trigger_line);
+                                if *prefix {
+                                    runheadtext.push(format!("{}.{}", dic_trigger, line));
+                                } else {
+                                    runheadtext.push(line.clone());
                                 }
-                                runheadtext.push(format!("{}.{}", dic_trigger, field));
-                                runhead_line_nums.push(*n);
+                                runhead_line_nums.push(line_no);
                             }
                         }
                     }
@@ -1592,6 +1621,11 @@ pub(crate) fn build_dic_opts(
         &mut warnings,
         lines,
     );
+    // 重复定义检查放在装饰器与注册之后：被装饰器移除的词条不算定义，注册别名也参与查重。
+    warnings.extend(crate::imports::duplicate_function_warnings(
+        &chajian_text,
+        dic_path,
+    ));
 
     // 库文件依赖宿主 / 引擎注入的变量与函数（如机器人回复函数），文件级未定义检查误报率高：
     // 未定义变量 / 函数只在普通词库检查；只赋不读仍检查，但库内的隐式赋值按库模块变量处理。
@@ -1911,7 +1945,6 @@ pub(crate) fn apply_registrations(
                 }
                 let mut entry = (*src).clone();
                 entry.trigger = method.to_string();
-                entry.private = false;
                 entry.decorators.clear();
                 list.push(Arc::new(entry));
             }

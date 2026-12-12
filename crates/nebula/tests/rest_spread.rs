@@ -31,6 +31,19 @@ fn spread_expands_list_into_args() {
     assert_eq!(out, "x=1|X|Y|4|", "got {out:?}");
 }
 
+/// `$函数 ...%文本%$`：字符串按字符拆成独立实参（相当于 `b(*a)`）。
+#[test]
+fn spread_splits_string_into_chars() {
+    let out = run(
+        "\n[f]main\n文:ok\nx:$取 ...%文%$\nx=%x%\n\n[函数]取 甲 乙\n%甲%-%乙%|\n",
+    );
+    assert_eq!(out, "x=o-k|", "got {out:?}");
+    let multi = run(
+        "\n[f]main\n文:中文好\nx:$取 ...%文%$\nx=%x%\n\n[函数]取 甲 乙 丙\n%甲%-%乙%-%丙%|\n",
+    );
+    assert_eq!(multi, "x=中-文-好|", "got {multi:?}");
+}
+
 /// 展开与变长参数组合：展开后的元素同样进入 `%余%`。
 #[test]
 fn spread_feeds_rest_param() {

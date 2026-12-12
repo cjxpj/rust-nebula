@@ -2,24 +2,24 @@ $引入 配置$
 
 // 沙箱记录项：面板 / 协议沙箱捕获的一条文本输出。
 [JSON]沙箱记录项
-type::text
-content::
+type=文本:text
+content=文本:
 msg_id:0
 
 // 接口返回：沙箱下发送接口的返回。
 [JSON]接口返回
 code:0
-msg:?
+msg=?
 
 // 面板成功响应：status=ok，可按需带 messages 字段。
 [JSON]面板成功
-status::ok
-messages:?
+status=文本:ok
+messages=?
 
 // 面板错误响应：status=error，error 为错误文本。
 [JSON]面板错误
-status::error
-error:?
+status=文本:error
+error=?
 
 // 初始化：声明库模块状态（面板导航不再由库注入，配置页从库管理按需打开）。
 [f]初始化

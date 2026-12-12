@@ -286,6 +286,11 @@ fn compile_items(path: &Path, text: &str, web: bool) -> Vec<Item> {
         return Vec::new();
     }
     let path_text = path.to_string_lossy().to_string();
+    // 库根按被检查文件定位：单独 lint 库内文件（pkg / cloud-pkg）时，
+    // 程序目录要跟到它的父目录，否则 `$引入 兄弟库` 会误报「库不存在」。
+    if let Some(dir) = nebula::layout::program_dir_for_path(path) {
+        nebula::layout::set_program_dir(&dir.to_string_lossy());
+    }
     let Ok(warnings) = nebula::runner::check_dic(&path_text, text) else {
         return Vec::new();
     };

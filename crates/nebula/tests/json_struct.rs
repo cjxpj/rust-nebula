@@ -11,12 +11,12 @@ fn run_src(src: &str) -> String {
 fn json_struct_deep_equal_order_insensitive() {
     let src = "
 [JSON]甲
-名::张三
+名=文本:张三
 年龄:18
 
 [JSON]乙
 年龄:18
-名::张三
+名=文本:张三
 
 [f]main
 如果:%甲% == %乙%
@@ -33,11 +33,11 @@ fn json_struct_deep_equal_order_insensitive() {
 fn json_struct_deep_equal_differs() {
     let src = "
 [JSON]甲
-名::张三
+名=文本:张三
 年龄:18
 
 [JSON]丙
-名::李四
+名=文本:李四
 年龄:18
 
 [f]main
@@ -55,12 +55,12 @@ fn json_struct_deep_equal_differs() {
 fn json_struct_judge_deep_equal() {
     let src = "
 [JSON]甲
-名::张三
+名=文本:张三
 年龄:18
 
 [JSON]乙
 年龄:18
-名::张三
+名=文本:张三
 
 [f]main
 $判断 %甲% == %乙%$
@@ -73,12 +73,12 @@ $判断 %甲% == %乙%$
 fn json_struct_assert_deep_equal() {
     let src = "
 [JSON]甲
-名::张三
+名=文本:张三
 年龄:18
 
 [JSON]乙
 年龄:18
-名::张三
+名=文本:张三
 
 [f]main
 $断言 相等 %甲% %乙%$
@@ -92,12 +92,12 @@ $断言 相等 %甲% %乙%$
 fn json_struct_nested_reference_declares_type_only() {
     let src = "
 [JSON]地址
-城市::北京
+城市=文本:北京
 
 [JSON]用户
-名::张三
-地址:@地址
-列表:@[]地址
+名=文本:张三
+地址=@地址
+列表=@[]地址
 
 [f]main
 %用户%
@@ -112,10 +112,10 @@ fn json_struct_nested_reference_declares_type_only() {
 fn json_struct_value_reference_inlines() {
     let src = "
 [JSON]地址
-城市::北京
+城市=文本:北京
 
 [JSON]用户
-名::张三
+名=文本:张三
 地址:%地址%
 
 [f]main
@@ -133,8 +133,8 @@ fn json_struct_value_reference_inlines() {
 fn json_optional_field_and_struct_copy() {
     let src = "
 [JSON]a
-a:?
-b::默认值
+a=?
+b=文本:默认值
 
 [f]main
 a:@a
@@ -149,7 +149,7 @@ a.b:内容
 fn json_optional_field_set_later() {
     let src = "
 [JSON]用户
-名:?
+名=?
 年龄:18
 
 [f]main
@@ -165,7 +165,7 @@ u.名:张三
 fn json_struct_copy_does_not_mutate_constant() {
     let src = "
 [JSON]用户
-名:?
+名=?
 
 [f]main
 u:@用户
@@ -180,7 +180,7 @@ u.名:张三
 fn json_struct_copy_inside_function() {
     let src = "
 [JSON]用户
-名:?
+名=?
 
 [f]main
 $建 张三$
@@ -198,7 +198,7 @@ u.名:%名%
 fn json_struct_plain_text_value_unchanged() {
     let src = "
 [JSON]用户
-名::张三
+名=文本:张三
 
 [f]main
 %用户%
@@ -214,11 +214,11 @@ fn json_struct_plain_text_value_unchanged() {
 fn json_struct_equals_ref_is_plain_text() {
     let src = "
 [JSON]地址
-城市::北京
+城市=文本:北京
 
 [JSON]用户
-名::张三
-地址::地址
+名=文本:张三
+地址=文本:地址
 
 [f]main
 %用户%
@@ -234,8 +234,8 @@ fn json_struct_equals_ref_is_plain_text() {
 fn json_inline_shape_declarations_are_type_only() {
     let src = "
 [JSON]上下文
-私聊用户:?@{}
-群成员:?@[]
+私聊用户=?@{}
+群成员=?@[]
 
 [f]main
 %上下文%
@@ -248,9 +248,9 @@ fn json_inline_shape_declarations_are_type_only() {
 fn json_inline_nested_shape_declaration_is_type_only() {
     let src = "
 [JSON]上下文
-群:?@{
-    群号:?
-    成员:?@{}
+群=?@{
+    群号=?
+    成员=?@{}
 }
 
 [f]main
@@ -264,9 +264,9 @@ fn json_inline_nested_shape_declaration_is_type_only() {
 fn json_inline_shape_keeps_default_fields() {
     let src = "
 [JSON]上下文
-来源::测试
-私聊用户:?@{
-    QQ:?
+来源=文本:测试
+私聊用户=?@{
+    QQ=?
 }
 
 [f]main
@@ -280,8 +280,8 @@ fn json_inline_shape_keeps_default_fields() {
 fn json_struct_copy_with_positional_args() {
     let src = "
 [JSON]用户
-名:?
-年龄:?
+名=?
+年龄=?
 
 [f]main
 u:@用户 张三 18
@@ -295,7 +295,7 @@ u:@用户 张三 18
 fn json_struct_copy_args_keep_defaults() {
     let src = "
 [JSON]用户
-名:?
+名=?
 年龄:18
 
 [f]main
@@ -310,7 +310,7 @@ u:@用户 张三
 fn json_struct_copy_args_respect_field_types() {
     let src = "
 [JSON]配置
-名称::默认
+名称=文本:默认
 数量:1
 
 [f]main
@@ -347,7 +347,7 @@ fn imported_subpackage_struct_with_args() {
 fn json_struct_let_then_return_keeps_output() {
     let src = "
 [JSON]甲
-x:?
+x=?
 
 [函数]测
 如果:true
@@ -367,7 +367,7 @@ $测$
 fn json_struct_let_with_args() {
     let src = "
 [JSON]甲
-x:?
+x=?
 
 [f]main
 let 体:@甲 1
@@ -381,8 +381,8 @@ let 体:@甲 1
 fn json_struct_copy_args_quoted_force_text() {
     let src = "
 [JSON]用户
-名:?
-年龄:?
+名=?
+年龄=?
 
 [f]main
 u:@用户 \"18\" 18
@@ -396,11 +396,74 @@ u:@用户 \"18\" 18
 fn json_struct_copy_ignores_extra_args() {
     let src = "
 [JSON]用户
-名:?
+名=?
 
 [f]main
 u:@用户 张三 多余
 %u%
 ";
     assert_eq!(run_src(src).trim(), "{\"名\":\"张三\"}");
+}
+
+/// 类型 + 默认值结构块：`键=@结构体:@结构体{ … }` 复制结构体后覆盖块内字段。
+#[test]
+fn json_struct_typed_default_block() {
+    let src = "
+[JSON]地址
+城市=文本:北京
+
+[JSON]用户
+名=文本:张三
+地址=@地址:@地址{
+    城市:上海
+}
+
+[f]main
+%用户.地址.城市%
+";
+    assert_eq!(run_src(src).trim(), "上海");
+}
+
+/// 联合类型：`键=文本|数字:默认值` 在不写引号时按 JSON 值解析。
+#[test]
+fn json_struct_union_type_default() {
+    let src = "
+[JSON]值
+项=文本|数字:42
+
+[f]main
+%值.项%
+";
+    assert_eq!(run_src(src).trim(), "42");
+}
+
+/// `键:?` 按默认值推断：字段值就是 `?` 字符。
+#[test]
+fn json_struct_colon_question_is_default_value() {
+    let src = "
+[JSON]用户
+名:?
+
+[f]main
+%用户.名%
+";
+    assert_eq!(run_src(src).trim(), "?");
+}
+
+/// 字段行尾的 `//` 注释不影响类型声明与默认值。
+#[test]
+fn json_struct_type_decl_with_trailing_comment() {
+    let src = "
+[JSON]地址
+城市=文本:北京
+
+[JSON]用户
+名=文本:张三   // 姓名
+地址=@地址      // 只声明类型
+年龄:18         // 数字
+
+[f]main
+%用户.名%|%用户.年龄%
+";
+    assert_eq!(run_src(src).trim(), "张三|18");
 }

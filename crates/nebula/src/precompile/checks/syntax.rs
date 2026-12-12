@@ -317,6 +317,11 @@ pub(crate) fn check_regex_char_class(
         let mut from = 0usize;
         while let Some(rel) = t[from..].find('[') {
             let open = from + rel;
+            // `\[` 是字面方括号转义，不参与算术求值，不报这个陷阱。
+            if open > 0 && t.as_bytes()[open - 1] == b'\\' {
+                from = open + 1;
+                continue;
+            }
             let Some(close_rel) = t[open + 1..].find(']') else {
                 break;
             };
@@ -1314,7 +1319,7 @@ $set:{"年龄":19}
     #[test]
     fn feishu_upload_image_has_no_temp_output_var() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../cloud-pkg/飞书机器人/用户端/main.n");
+            .join("../../cloud-pkg/飞书机器人/接口/main.n");
         let text = std::fs::read_to_string(&path).unwrap();
         crate::init();
         let warnings = crate::runner::check_dic(&path.to_string_lossy(), &text).unwrap();

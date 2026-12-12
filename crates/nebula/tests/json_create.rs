@@ -13,7 +13,7 @@ fn run_src(src: &str) -> String {
 fn create_json_returns_validated_struct() {
     let src = r#"
 [JSON]用户
-名::张三
+名=文本:张三
 年龄:18
 
 [f]main
@@ -31,7 +31,7 @@ u:$创建JSON 用户 {"名":"李四","年龄":20}$
 fn create_json_reads_raw_from_variable() {
     let src = r#"
 [JSON]用户
-名::张三
+名=文本:张三
 年龄:18
 
 [f]main
@@ -48,7 +48,7 @@ u:$创建JSON 用户 %原%$
 fn create_json_missing_field_is_catchable_type_error() {
     let src = r#"
 [JSON]用户
-名::张三
+名=文本:张三
 年龄:18
 
 [f]main
@@ -66,7 +66,7 @@ try=错:
 fn create_json_type_mismatch_is_catchable() {
     let src = r#"
 [JSON]用户
-名::张三
+名=文本:张三
 年龄:18
 
 [f]main
@@ -84,7 +84,7 @@ try=错:
 fn create_json_rejects_invalid_json() {
     let src = r#"
 [JSON]用户
-名::张三
+名=文本:张三
 
 [f]main
 try=错:
@@ -115,10 +115,10 @@ try=错:
 fn create_json_validates_nested_struct() {
     let src = r#"
 [JSON]地址
-城市::北京
+城市=文本:北京
 
 [JSON]用户
-名::张三
+名=文本:张三
 地址:%地址%
 
 [f]main
@@ -134,10 +134,10 @@ u:$创建JSON 用户 {"名":"李四","地址":{"城市":"上海"}}$
 fn create_json_nested_missing_field_is_catchable() {
     let src = r#"
 [JSON]地址
-城市::北京
+城市=文本:北京
 
 [JSON]用户
-名::张三
+名=文本:张三
 地址:%地址%
 
 [f]main
@@ -155,8 +155,8 @@ try=错:
 fn create_json_allows_missing_optional_field() {
     let src = r#"
 [JSON]用户
-名::张三
-备注:?
+名=文本:张三
+备注=?
 
 [f]main
 u:$创建JSON 用户 {"名":"李四"}$
@@ -171,7 +171,7 @@ u:$创建JSON 用户 {"名":"李四"}$
 fn create_json_inline_object_shape() {
     let src = r#"
 [JSON]上下文
-私聊用户:?@{}
+私聊用户=?@{}
 
 [f]main
 u:$创建JSON 上下文 {"私聊用户":{"QQ":"1"}}$
@@ -186,7 +186,7 @@ QQ=%u.私聊用户.QQ%
 fn create_json_inline_object_shape_may_be_missing() {
     let src = r#"
 [JSON]上下文
-私聊用户:?@{}
+私聊用户=?@{}
 
 [f]main
 u:$创建JSON 上下文 {}$
@@ -200,7 +200,7 @@ u:$创建JSON 上下文 {}$
 fn create_json_inline_object_shape_rejects_non_object() {
     let src = r#"
 [JSON]上下文
-私聊用户:?@{}
+私聊用户=?@{}
 
 [f]main
 try=错:
@@ -217,7 +217,7 @@ try=错:
 fn create_json_inline_object_array_shape() {
     let src = r#"
 [JSON]上下文
-成员:?@[]
+成员=?@[]
 
 [f]main
 u:$创建JSON 上下文 {"成员":[{"QQ":"1"}]}$
@@ -228,7 +228,7 @@ QQ=%u.成员.0.QQ%
 
     let bad = r#"
 [JSON]上下文
-成员:?@[]
+成员=?@[]
 
 [f]main
 try=错:
@@ -245,9 +245,9 @@ try=错:
 fn create_json_inline_nested_shape_validates_fields() {
     let src = r#"
 [JSON]上下文
-群:?@{
-    群号:?
-    成员:?@[]
+群=?@{
+    群号=?
+    成员=?@[]
 }
 
 [f]main
@@ -259,9 +259,9 @@ u:$创建JSON 上下文 {"群":{"群号":"123","成员":[{"QQ":"1"}]}}$
 
     let bad = r#"
 [JSON]上下文
-群:?@{
-    群号:?
-    成员:?@[]
+群=?@{
+    群号=?
+    成员=?@[]
 }
 
 [f]main
@@ -279,8 +279,8 @@ try=错:
 fn create_json_inline_shape_allows_extra_keys() {
     let src = r#"
 [JSON]上下文
-私聊用户:?@{
-    QQ:?
+私聊用户=?@{
+    QQ=?
 }
 
 [f]main
@@ -296,7 +296,7 @@ u:$创建JSON 上下文 {"私聊用户":{"QQ":"1","额外":2}}$
 fn create_json_ignores_extra_fields() {
     let src = r#"
 [JSON]用户
-名::张三
+名=文本:张三
 
 [f]main
 u:$创建JSON 用户 {"名":"李四","额外":1}$

@@ -16,6 +16,7 @@
     { "include": "#block-open" },
     { "include": "#block-close" },
     { "include": "#broadcast" },
+    { "include": "#json-field-decl" },
     { "include": "#assignment-line" },
     { "include": "#decorator-use" },
     { "include": "#call" },
@@ -106,13 +107,22 @@
         { "include": "#marker" }
       ]
     },
+    "json-field-decl": {
+      "name": "meta.json-field.nebula",
+      "match": "^(\\s*)([^\\s:\\[\\]{}%\"'=]+(?:%[^%\\n]+%)?)=([?@]?[^\\s:=]*)\\s*$",
+      "captures": {
+        "2": { "name": "variable.other.assignee.nebula" },
+        "3": { "name": "storage.type.nebula" }
+      }
+    },
     "assignment-line": {
       "name": "meta.assignment.nebula",
-      "begin": "^(\\s*)((?:let|var|const)\\s+)?([^\\s:\\[\\]{}%\"']+(?:%[^%\\n]+%)?)(\\+::|\\+:|::|\\*:|-:|/:|:)",
+      "begin": "^(\\s*)((?:let|var|const)\\s+)?([^\\s:\\[\\]{}%\"'=]+(?:%[^%\\n]+%)?)(?:=([?@]?[^\\s:=]+))?(\\+::|\\+:|::|\\*:|-:|/:|:)",
       "beginCaptures": {
         "2": { "name": "storage.modifier.nebula" },
         "3": { "name": "variable.other.assignee.nebula" },
-        "4": { "name": "keyword.operator.assignment.nebula" }
+        "4": { "name": "storage.type.nebula" },
+        "5": { "name": "keyword.operator.assignment.nebula" }
       },
       "end": "$",
       "patterns": [

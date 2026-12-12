@@ -49,7 +49,7 @@ fn class_method_args_are_evaluated() {
 #[test]
 fn member_block_forms_behave_like_variable_blocks() {
     nebula::init();
-    let src = "\n[JSON]上下文\n来源::无\nrobot::无\n\n[函数:演示]new 参数1 参数2\n.上下文:@上下文{\n    来源::%参数1%\n    robot::%参数2%\n}\n.补充:@{\n    数:7\n}\n.标签:@[\n    甲\n    乙\n]\n.内联:{\n    \"k\": \"v\"\n}\n\n[函数:演示]看\n源:$JSON解析 %自己.上下文% 来源$\n器:$JSON解析 %自己.上下文% robot$\n数:$JSON解析 %自己.补充% 数$\n%源%|%器%|%数%|$JSON长度 %自己.标签%$|%自己.标签%|%自己.内联%\n\n[f]main\np:new $演示 输入 机器人$\n$p.看$\n";
+    let src = "\n[JSON]上下文\n来源=文本:无\nrobot=文本:无\n\n[函数:演示]new 参数1 参数2\n.上下文:@上下文{\n    来源::%参数1%\n    robot::%参数2%\n}\n.补充:@{\n    数:7\n}\n.标签:@[\n    甲\n    乙\n]\n.内联:{\n    \"k\": \"v\"\n}\n\n[函数:演示]看\n源:$JSON解析 %自己.上下文% 来源$\n器:$JSON解析 %自己.上下文% robot$\n数:$JSON解析 %自己.补充% 数$\n%源%|%器%|%数%|$JSON长度 %自己.标签%$|%自己.标签%|%自己.内联%\n\n[f]main\np:new $演示 输入 机器人$\n$p.看$\n";
     let d = NebulaDic::from_text("t.n", src);
     assert!(
         d.data.warnings.iter().all(|w| w.level != "error"),
@@ -69,7 +69,7 @@ fn member_block_forms_behave_like_variable_blocks() {
 #[test]
 fn member_assign_uses_plain_assign_value_semantics() {
     nebula::init();
-    let src = "\n[JSON]上下文\n来源::无\nrobot::无\n\n[函数:演示]填 参数1\n.甲:@上下文\n.乙:@[1,2,3]\n.丙:[%参数1%+1]\n.丁:$计算 2 + 3$\n.戊::固定文本\n.己:@[]\n.庚:@{\"x\":1}\n\n[函数:演示]看\n源:$JSON解析 %自己.甲% 来源$\n长:$JSON长度 %自己.乙%$\n%源%|%长%|%自己.丙%|%自己.丁%|%自己.戊%|$JSON长度 %自己.己%$|$JSON解析 %自己.庚% x$\n\n[f]main\np:new $演示$\n$p.填 41$\n$p.看$\n";
+    let src = "\n[JSON]上下文\n来源=文本:无\nrobot=文本:无\n\n[函数:演示]填 参数1\n.甲:@上下文\n.乙:@[1,2,3]\n.丙:[%参数1%+1]\n.丁:$计算 2 + 3$\n.戊::固定文本\n.己:@[]\n.庚:@{\"x\":1}\n\n[函数:演示]看\n源:$JSON解析 %自己.甲% 来源$\n长:$JSON长度 %自己.乙%$\n%源%|%长%|%自己.丙%|%自己.丁%|%自己.戊%|$JSON长度 %自己.己%$|$JSON解析 %自己.庚% x$\n\n[f]main\np:new $演示$\n$p.填 41$\n$p.看$\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
     assert!(

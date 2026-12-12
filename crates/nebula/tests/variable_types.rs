@@ -1,4 +1,3 @@
-use nebula::parser::build_dic;
 use nebula::{dic_run, NebulaDic};
 
 fn run_src(src: &str) -> String {
@@ -7,28 +6,22 @@ fn run_src(src: &str) -> String {
     dic_run(&d, "main")
 }
 
-fn warnings(src: &[&str]) -> Vec<String> {
-    let owned: Vec<String> = src.iter().map(|s| s.to_string()).collect();
-    let bv = build_dic("t.n", &owned);
-    bv.warnings.iter().map(|w| w.text.clone()).collect()
-}
-
 #[test]
 fn typed_let_stores_and_checks() {
-    let src = "\n[f]main\nlet 整数=a:1\nlet 文本=b:你好\n%a%|%b%|[%a%+1]\n";
+    let src = "\n[f]main\nlet a=整数:1\nlet b=文本:你好\n%a%|%b%|[%a%+1]\n";
     assert_eq!(run_src(src), "1|你好|2");
 }
 
 #[test]
 fn typed_var_and_const() {
-    let src = "\n[f]main\nvar 整数=a:2\nconst 整数=b:3\n%a%|%b%\n";
+    let src = "\n[f]main\nvar a=整数:2\nconst b=整数:3\n%a%|%b%\n";
     assert_eq!(run_src(src), "2|3");
 }
 
 #[test]
 fn typed_mismatch_is_catchable_and_not_written() {
     let src =
-        "\n[f]main\ntry=错:\n    let 整数=a:abc\n结束\n信息=%错.信息%\n存在=$存在变量 a$\n";
+        "\n[f]main\ntry=错:\n    let a=整数:abc\n结束\n信息=%错.信息%\n存在=$存在变量 a$\n";
     let out = run_src(src);
     assert!(
         out.contains("信息=变量「a」期望 整数，实际 文本"),
@@ -39,7 +32,7 @@ fn typed_mismatch_is_catchable_and_not_written() {
 
 #[test]
 fn typed_declaration_without_value_is_allowed() {
-    let src = "\n[f]main\nlet 整数=a:\n存在=$存在变量 a$\n$是空文本 %a%$\n";
+    let src = "\n[f]main\nlet a=整数:\n存在=$存在变量 a$\n$是空文本 %a%$\n";
     let out = run_src(src);
     assert!(out.contains("存在=true"), "output was {out:?}");
     assert!(out.contains("true"), "output was {out:?}");
@@ -47,7 +40,7 @@ fn typed_declaration_without_value_is_allowed() {
 
 #[test]
 fn typed_compound_value_accepts_json_text() {
-    let src = "\n[f]main\nlet [整数]=a:[1, 2]\n数量=$JSON长度 %a%$\n";
+    let src = "\n[f]main\nlet a=[整数]:[1, 2]\n数量=$JSON长度 %a%$\n";
     let out = run_src(src);
     assert!(out.contains("数量=2"), "output was {out:?}");
 }
@@ -76,11 +69,39 @@ fn single_line_empty_list_supports_append_and_join() {
     assert_eq!(run_src(src), "甲,乙");
 }
 
+/// 类型标注写在变量名之后：`let 名=类型:值`。
 #[test]
-fn old_typed_decl_form_reports_diagnostic() {
-    let w = warnings(&["[f]main", "let a:整数:1", "%a%"]);
-    assert!(
-        w.iter().any(|t| t.contains("类型标注应写成")),
-        "warnings were {w:?}"
-    );
+fn typed_decl_puts_type_after_name() {
+    let src = "\n[f]main\nlet a=整数:1\n%a%\n";
+    assert_eq!(run_src(src).trim(), "1");
+}
+
+/// 省略声明关键字：`名=类型:值` 等价 `let 名=类型:值`。
+#[test]
+fn typed_decl_without_keyword_is_let() {
+    let src = "\n[f]main\na=整数:1\n[%a%+1]\n";
+    assert_eq!(run_src(src), "2");
+}
+
+/// 结构体数组类型 `@结构体名[]` 可直接声明，右值按字段类型逐项校验。
+#[test]
+fn typed_decl_struct_array_from_json() {
+    let src = "\n[JSON]a\na=文本\n\n[f]main\na=@a[]:[{\"a\":\"ok\"}]\n%a%\n";
+    assert_eq!(run_src(src).trim(), "[{\"a\":\"ok\"}]");
+}
+
+/// `@[]结构体名` 与 `@结构体名[]` 两种数组写法等价。
+#[test]
+fn typed_decl_struct_array_accepts_both_orders() {
+    let src = "\n[JSON]a\na=文本\n\n[f]main\nlet 列=@[]a:[{\"a\":\"ok\"}]\n%列%\n";
+    assert_eq!(run_src(src).trim(), "[{\"a\":\"ok\"}]");
+}
+
+/// 结构体数组元素类型不符时抛可捕获的类型错误，变量不写入。
+#[test]
+fn typed_decl_struct_array_rejects_bad_item() {
+    let src = "\n[JSON]a\na=文本\n\n[f]main\ntry=错:\n    a=@a[]:[{\"a\":1}]\n结束\n信息=%错.信息%\n存在=$存在变量 a$\n";
+    let out = run_src(src);
+    assert!(out.contains("变量「a」"), "output was {out:?}");
+    assert!(out.contains("存在=false"), "output was {out:?}");
 }

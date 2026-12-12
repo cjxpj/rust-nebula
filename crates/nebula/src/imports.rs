@@ -22,8 +22,9 @@ pub const MAX_IMPORT_DEPTH: usize = 64;
 pub const MAX_IMPORT_FILE_COUNT: usize = 1024;
 pub const PRIVATE_DIR_NAME: &str = "private";
 /// 词库缓存格式版本；缓存字段结构变化后递增（26 → 27 包目录合并，27 → 28 移除成员类型，
-/// 28 → 29 `json_fields` 改为保存完整字段类型文本）。
-pub const DIC_CACHE_VERSION: i64 = 29;
+/// 28 → 29 `json_fields` 改为保存完整字段类型文本，29 → 30 结构体字段元数据按库隔离，
+/// 30 → 31 构建告警新增同名函数重复定义）。
+pub const DIC_CACHE_VERSION: i64 = 31;
 
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -298,7 +299,7 @@ fn path_has_reparse_point(root: &Path, target: &Path) -> Result<bool> {
     Ok(false)
 }
 
-/// 虚拟路径 → 绝对路径：pkg/... 走全局根 <程序目录>/pkg，其余走应用数据目录。
+/// 虚拟路径 → 绝对路径：pkg/... 走全局根 <程序目录>/pkg，cloud-pkg/... 走源码树根，其余走应用数据目录。
 pub(crate) fn import_target_abs(rel_path: &str) -> PathBuf {
     if Path::new(rel_path).is_absolute() || has_drive_prefix(rel_path) {
         return normalize_abs(Path::new(rel_path));
@@ -311,6 +312,13 @@ pub(crate) fn import_target_abs(rel_path: &str) -> PathBuf {
     }
     if let Some(rest) = trimmed.strip_prefix(&pkg_prefix) {
         return normalize_abs(&crate::layout::pkg_root().join(rest));
+    }
+    let cloud_prefix = format!("{}/", crate::layout::CLOUD_PACKAGE_DIR_NAME);
+    if trimmed == crate::layout::CLOUD_PACKAGE_DIR_NAME {
+        return normalize_abs(&crate::layout::cloud_pkg_root());
+    }
+    if let Some(rest) = trimmed.strip_prefix(&cloud_prefix) {
+        return normalize_abs(&crate::layout::cloud_pkg_root().join(rest));
     }
     normalize_abs(&crate::layout::app_dir_path().join(rel_path))
 }
@@ -345,6 +353,14 @@ pub fn app_rel_path(path: &str) -> Option<String> {
             return None;
         }
         return Some(format!("{}/{}", crate::layout::PACKAGE_DIR_NAME, rel));
+    }
+    let cloud = normalize_abs(&crate::layout::cloud_pkg_root());
+    if is_within(&cloud, &abs) {
+        let rel = to_slash(&rel_from(&cloud, &abs).to_string_lossy());
+        if rel.is_empty() || rel == "." {
+            return None;
+        }
+        return Some(format!("{}/{}", crate::layout::CLOUD_PACKAGE_DIR_NAME, rel));
     }
     None
 }
@@ -537,6 +553,7 @@ pub fn ensure_within_private(rel_path: &str, private_rel: &str) -> Result<()> {
     if !is_within(&root, &abs_target) {
         for shared in [
             normalize_abs(&crate::layout::pkg_root()),
+            normalize_abs(&crate::layout::cloud_pkg_root()),
             normalize_abs(&abs_base.join(Path::new(crate::layout::LIB_DIR_NAME))),
         ] {
             if is_within(&shared, &abs_target) {
@@ -787,17 +804,25 @@ pub fn build_package_from_main(main_path: &str) -> Result<BuildValue> {
     build_dic_from_dir(&dir)
 }
 
-/// 当前词库文件所属库根（虚拟路径，如 `pkg/管理面板`）；文件不在含 main.n 的库里时返回 None。
+/// 当前词库文件所属库根（虚拟路径，如 `pkg/管理面板` / `cloud-pkg/管理面板`）；
+/// 文件不在含 main.n 的库里时返回 None。
 /// 库内引用先看当前文件目录，未命中再回到库根，因此子包不必写「库名/子包」。
 pub(crate) fn lib_root_of(dic_path: &str) -> Option<String> {
-    let owner = lib_owner_from_path(dic_path)?;
     let abs = normalize_abs(&import_target_abs(dic_path));
-    if !is_within(&normalize_abs(&crate::layout::pkg_root()), &abs) {
-        return None;
-    }
-    let cand = path_join(crate::layout::PACKAGE_DIR_NAME, &owner);
-    if lib_dir_here(&cand) {
-        return Some(cand);
+    for (root, dir_name) in [
+        (crate::layout::pkg_root(), crate::layout::PACKAGE_DIR_NAME),
+        (
+            crate::layout::cloud_pkg_root(),
+            crate::layout::CLOUD_PACKAGE_DIR_NAME,
+        ),
+    ] {
+        let Some(owner) = owner_from_root(&root, &abs) else {
+            continue;
+        };
+        let cand = path_join(dir_name, &owner);
+        if lib_dir_here(&cand) {
+            return Some(cand);
+        }
     }
     None
 }
@@ -871,13 +896,18 @@ fn resolve_library(
             ))),
         });
     }
+    // 可选库源码树：静态检查期 `cloud-pkg/<库名>` 与运行时 `pkg/<库名>` 等价。
+    let cloud_base = path_join(crate::layout::CLOUD_PACKAGE_DIR_NAME, &name);
+    if let Some(entry) = dir_entry_file(&cloud_base) {
+        return Some(Ok((name, entry, true)));
+    }
     Some(Err(EngineError::new(format!(
         "库不存在（库必须是含 main.n 的目录；只写「库名」）：{}",
         target
     ))))
 }
 
-/// 「包/子包」绝对导入的库根候选：目标含 /（如 QQ官方机器人/用户端）且不是 `@` 路径时，
+/// 「包/子包」绝对导入的库根候选：目标含 /（如 QQ官方机器人/接口）且不是 `@` 路径时，
 /// 返回 `<prefix>/<目标>` 目录；调用方只接受含 `main.n` 的目录。
 fn subpackage_path(prefix: &str, target: &str) -> Option<String> {
     let t = to_slash(target.trim());
@@ -1010,6 +1040,50 @@ pub fn lib_private_conflict_warnings(
                         owner, n, n
                     ),
                 ));
+            }
+        }
+    }
+    ws
+}
+
+/// 同文件重复定义告警：本文件里同名顶层 `[函数]` / `[公开函数]` 被定义了多次。
+///
+/// 运行期按注册顺序查函数表，只有先定义的那份会命中，后面的定义是死代码；
+/// 同一份源码被多条引入链带入时（行号相同）只算一次定义，不报。
+pub fn duplicate_function_warnings(
+    dic_funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
+    file: &str,
+) -> Vec<BuildWarning> {
+    let mut defs: Vec<&BuildDic> = Vec::new();
+    for cat in ["函数", "公开函数"] {
+        let Some(list) = dic_funcs.get(cat) else {
+            continue;
+        };
+        for e in list {
+            if e.source_path.as_ref() == file {
+                defs.push(e);
+            }
+        }
+    }
+    defs.sort_by_key(|e| e.trigger_line);
+    let mut first: HashMap<&str, i64> = HashMap::new();
+    let mut ws = Vec::new();
+    for e in defs {
+        match first.get(e.trigger.as_str()) {
+            Some(&line) if line != e.trigger_line => ws.push(BuildWarning::new(
+                crate::diagnostic::code::DUPLICATE_FUNCTION,
+                "warning",
+                file,
+                e.trigger_line,
+                1,
+                format!(
+                    "函数 {} 重复定义：第 {} 行已定义过同名函数，运行期只命中先定义的那份，这里的定义不会生效",
+                    e.trigger, line
+                ),
+            )),
+            Some(_) => {}
+            None => {
+                first.insert(e.trigger.as_str(), e.trigger_line);
             }
         }
     }
@@ -2227,28 +2301,32 @@ impl ImportStack {
                     });
                 }
             }
-        } else if let Some(sub) = subpackage_path(crate::layout::PACKAGE_DIR_NAME, target) {
-            match dir_entry_file(&sub) {
-                Some(entry) => {
-                    lib_root = entry_parent(&entry);
-                    self.check_lib_adapter(&entry);
-                    files_to_load.push(entry);
-                }
-                None => {
-                    self.add_error(
-                        crate::diagnostic::code::IMPORT_ERROR,
-                        0,
-                        &format!("目录引入缺少入口词库（main.n）：{}", target),
-                    );
-                    return Ok(LoadedImport {
-                        is_dir: false,
-                        is_file: false,
-                        root: String::new(),
-                        value: pkg,
-                        instance_name: String::new(),
-                    });
-                }
-            }
+        } else if let Some(entry) = [
+            crate::layout::PACKAGE_DIR_NAME,
+            crate::layout::CLOUD_PACKAGE_DIR_NAME,
+        ]
+        .into_iter()
+        .filter_map(|prefix| subpackage_path(prefix, target))
+        .find_map(|sub| dir_entry_file(&sub))
+        {
+            lib_root = entry_parent(&entry);
+            self.check_lib_adapter(&entry);
+            files_to_load.push(entry);
+        } else if subpackage_path(crate::layout::PACKAGE_DIR_NAME, target).is_some()
+            || subpackage_path(crate::layout::CLOUD_PACKAGE_DIR_NAME, target).is_some()
+        {
+            self.add_error(
+                crate::diagnostic::code::IMPORT_ERROR,
+                0,
+                &format!("目录引入缺少入口词库（main.n）：{}", target),
+            );
+            return Ok(LoadedImport {
+                is_dir: false,
+                is_file: false,
+                root: String::new(),
+                value: pkg,
+                instance_name: String::new(),
+            });
         } else {
             self.add_error(
                 crate::diagnostic::code::IMPORT_ERROR,
@@ -2424,7 +2502,16 @@ pub fn import_into_build(bv: &mut BuildValue, dic_path: &str, target: &str) -> R
     if let Some(e) = stack.errors.first() {
         return Err(EngineError::new(format!("引入失败：{}", e.text)));
     }
-    merge_import_value(bv, loaded.value, "");
+    let same_root = lib_root_of(dic_path)
+        .map(|root| crate::parser::shared::same_library_root(&root, &loaded.root))
+        .unwrap_or(true);
+    let mut value = loaded.value;
+    // 结构体按库隔离：跨库运行期引入只保留 `[公开JSON]` 的字段元数据。
+    if !same_root {
+        let public = value.public_json.clone();
+        value.json_fields.retain(|k, _| public.contains_key(k));
+    }
+    merge_import_value(bv, value, "");
     *bv.func_index.lock().unwrap() = None;
     *bv.callable_names.lock().unwrap() = None;
     *bv.fold_env.lock().unwrap() = None;

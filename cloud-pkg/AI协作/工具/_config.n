@@ -1,25 +1,25 @@
 
 // 工具定义：OpenAI function 工具的外层结构。
 [JSON]工具定义
-type::function
-function:?
+type=文本:function
+function=?
 
 // 工具函数：工具定义的 function 字段。
 [JSON]工具函数
-name:?
-description:?
-parameters:?
+name=?
+description=?
+parameters=?
 
 // 工具参数：function.parameters 的骨架。
 [JSON]工具参数
-type::object
-properties:?
-required:?
+type=文本:object
+properties=?
+required=?
 
 // 工具参数项：properties 下单个参数（默认字符串类型）。
 [JSON]工具参数项
-type::string
-description:?
+type=文本:string
+description=?
 
 // 工具定义清单：返回 OpenAI function 数组。
 [f]main

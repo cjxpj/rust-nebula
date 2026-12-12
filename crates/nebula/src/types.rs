@@ -81,7 +81,7 @@ fn base_type(name: &str) -> Option<Type> {
         "任意" | "any" | "Any" => Type::Any,
         "文本" | "字符串" | "text" | "string" | "Text" | "String" => Type::Text,
         "整数" | "int" | "integer" | "Int" => Type::Int,
-        "浮点" | "小数" | "float" | "number" | "Float" => Type::Float,
+        "浮点" | "小数" | "数字" | "数值" | "float" | "number" | "Float" => Type::Float,
         "十进制" | "定点" | "decimal" | "Decimal" => Type::Decimal,
         "布尔" | "bool" | "boolean" | "Bool" => Type::Bool,
         "字节" | "byte" | "bytes" | "Bytes" => Type::Bytes,
@@ -184,6 +184,102 @@ pub fn parse_type_in(raw: &str, vars: &[String]) -> Result<Type, String> {
         return Ok(Type::Var(s.to_string()));
     }
     Err(format!("未知类型：{}", s))
+}
+
+/// 读类型表达式里的标识符（字母 / 数字 / 下划线，汉字算字母）：返回（名称, 字节长度）。
+fn read_type_ident(s: &str) -> (&str, usize) {
+    let mut end = 0usize;
+    for c in s.chars() {
+        if c.is_alphanumeric() || c == '_' {
+            end += c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    (&s[..end], end)
+}
+
+/// 把类型表达式里的结构体引用展开成可解析的结构类型文本。
+///
+/// 支持 `@名称`、`@[]名称`、`@名称[]`（数组），`@{}`（空对象）、`@[]`（对象数组）。
+/// `resolve` 返回结构体类型；校验模式可返回空结构占位。
+fn expand_struct_refs(raw: &str, resolve: &dyn Fn(&str) -> Option<Type>) -> Result<String, String> {
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0usize;
+    while i < raw.len() {
+        let c = raw[i..].chars().next().unwrap();
+        if c != '@' {
+            out.push(c);
+            i += c.len_utf8();
+            continue;
+        }
+        let rest = &raw[i + 1..];
+        if let Some(after) = rest.strip_prefix("[]") {
+            let (name, used) = read_type_ident(after);
+            if name.is_empty() {
+                out.push_str("[{}]");
+                i += 3;
+                continue;
+            }
+            let ty = resolve(name).ok_or_else(|| format!("未知的结构体「{}」", name))?;
+            out.push('[');
+            out.push_str(&ty.display());
+            out.push(']');
+            i += 1 + 2 + used;
+            continue;
+        }
+        if rest.starts_with("{}") {
+            out.push_str("{}");
+            i += 3;
+            continue;
+        }
+        let (name, used) = read_type_ident(rest);
+        if name.is_empty() {
+            // 不是结构体引用（例如文本里的 `@`）：原样保留，交给类型解析报错。
+            out.push('@');
+            i += 1;
+            continue;
+        }
+        let ty = resolve(name).ok_or_else(|| format!("未知的结构体「{}」", name))?;
+        let mut next = i + 1 + used;
+        if raw[next..].starts_with("[]") {
+            out.push('[');
+            out.push_str(&ty.display());
+            out.push(']');
+            next += 2;
+        } else {
+            out.push_str(&ty.display());
+        }
+        i = next;
+    }
+    Ok(out)
+}
+
+/// 类型表达式是否可能合法：允许 `@结构体` 引用，但不知道结构体定义时按空结构占位。
+///
+/// 用于词法阶段判断 `名=类型:值` 是否是带类型标注的赋值；结构体是否存在留到运行期解析。
+pub fn is_type_expr(raw: &str) -> bool {
+    if parse_type(raw).is_ok() {
+        return true;
+    }
+    if !raw.contains('@') {
+        return false;
+    }
+    expand_struct_refs(raw, &|_| Some(Type::Record(Vec::new())))
+        .map(|s| parse_type(&s).is_ok())
+        .unwrap_or(false)
+}
+
+/// 解析带结构体引用的类型表达式：`@名称` / `@[]名称` / `@名称[]` 用 `structs` 里的结构体类型替换。
+pub fn parse_type_with_structs(
+    raw: &str,
+    structs: &HashMap<String, Type>,
+) -> Result<Type, String> {
+    if let Ok(t) = parse_type(raw) {
+        return Ok(t);
+    }
+    let expanded = expand_struct_refs(raw, &|name| structs.get(name).cloned())?;
+    parse_type(&expanded)
 }
 
 /// 变量名是否可作为类型变量（标识符，且不是内置类型名）。

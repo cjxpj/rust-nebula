@@ -24,7 +24,7 @@ fn json_resolve_key_and_default() {
 /// 对象 / 列表接收者按路径解析，嵌套路径逐级下降。
 #[test]
 fn json_resolve_nested_path() {
-    let src = "\n[JSON]容器\n内层:?\n\n[f]main\nm:$创建JSON 容器 {\"内层\":{\"x\":1}}$\nv:$m.解析 内层.x$\n%v%\n";
+    let src = "\n[JSON]容器\n内层=?\n\n[f]main\nm:$创建JSON 容器 {\"内层\":{\"x\":1}}$\nv:$m.解析 内层.x$\n%v%\n";
     let out = run(src);
     assert!(out.contains('1'), "嵌套路径应取到 1: {out}");
 }
@@ -32,7 +32,7 @@ fn json_resolve_nested_path() {
 /// `$列表.数量$` / `$对象.键列表$` 直接作用在真实结构上。
 #[test]
 fn list_count_and_map_keys() {
-    let src = "\n[JSON]容器\n列表:?\n标签::默认\n\n[f]main\nm:$创建JSON 容器 {\"列表\":[7,8,9],\"标签\":\"x\"}$\nl:$JSON解析 %m% 列表$\n$l.数量$\n$m.键列表$\n";
+    let src = "\n[JSON]容器\n列表=?\n标签=文本:默认\n\n[f]main\nm:$创建JSON 容器 {\"列表\":[7,8,9],\"标签\":\"x\"}$\nl:$JSON解析 %m% 列表$\n$l.数量$\n$m.键列表$\n";
     let out = run(src);
     assert!(out.starts_with('3'), "列表数量应为 3: {out}");
     let keys: serde_json::Value = serde_json::from_str(out.trim_start_matches('3'))
@@ -88,7 +88,7 @@ fn direct_registry_name_is_rejected() {
 /// 自定义类型方法：本库可见，接收者经 `本值` 注入且保留原值类型。
 #[test]
 fn custom_type_method_uses_receiver_value() {
-    let src = "\n[JSON]容器\n列表:?\n\n[类型函数:文本]加点 参数1\n%本值%-%参数1%\n\n[类型函数:列表]首项\n$数组取 %本值% 0$\n\n[f]main\na:abc\n$ a.加点 尾 $\nm:$创建JSON 容器 {\"列表\":[7,8,9]}$\nl:$JSON解析 %m% 列表$\n数量::$l.数量$\n首::$l.首项$\n";
+    let src = "\n[JSON]容器\n列表=?\n\n[类型函数:文本]加点 参数1\n%本值%-%参数1%\n\n[类型函数:列表]首项\n$数组取 %本值% 0$\n\n[f]main\na:abc\n$ a.加点 尾 $\nm:$创建JSON 容器 {\"列表\":[7,8,9]}$\nl:$JSON解析 %m% 列表$\n数量::$l.数量$\n首::$l.首项$\n";
     let out = run(src);
     assert!(out.contains("abc-尾"), "自定义文本方法: {out}");
     assert!(out.contains("数量=3"), "列表数量: {out}");

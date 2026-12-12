@@ -25,11 +25,9 @@ $引入 协议$
 如果:%开%==
     开:false
 如果尾
-如果:%开%==true
-    如果:%令%==
-        {"status":"error","error":"启用 Ngrok 时密钥不能为空"}
-        返回
-    如果尾
+如果:%开%==true&&%令%==
+    {"status":"error","error":"启用 Ngrok 时密钥不能为空"}
+    返回
 如果尾
 $写配置 private/system/config/Ngrok.yaml 启用 %开%$
 $写配置 private/system/config/Ngrok.yaml 密钥 %令%$

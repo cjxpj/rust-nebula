@@ -148,6 +148,34 @@ pub fn pkg_root() -> PathBuf {
     program_dir_path().join(PACKAGE_DIR_NAME)
 }
 
+/// 可选库源码根 <程序所在目录>/cloud-pkg：只在源码树 / 静态检查期存在，运行时没有该目录。
+pub fn cloud_pkg_root() -> PathBuf {
+    program_dir_path().join(CLOUD_PACKAGE_DIR_NAME)
+}
+
+/// 静态检查用程序目录：从文件目录向上找最近的库根目录（`pkg/` / `cloud-pkg/`），返回它的父目录。
+pub fn program_dir_for_path(path: &Path) -> Option<PathBuf> {
+    let mut cur = path.parent();
+    let mut depth = 0;
+    while let Some(dir) = cur {
+        if dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| LIBRARY_DIR_NAMES.contains(&n))
+        {
+            return dir
+                .parent()
+                .map(|p| crate::imports::normalize_abs(p));
+        }
+        cur = dir.parent();
+        depth += 1;
+        if depth > 24 {
+            break;
+        }
+    }
+    None
+}
+
 /// 平铺库名 → 程序目录 pkg 下的库目录。
 pub fn lib_dir(name: &str) -> PathBuf {
     let mut p = pkg_root();
@@ -366,5 +394,14 @@ mod tests {
         assert!(!is_library_path("E:/repo/cloud-pkg/main.n"));
         assert!(!is_library_path("E:/repo/notes/main.n"));
         assert!(LIBRARY_DIR_NAMES.contains(&CLOUD_PACKAGE_DIR_NAME));
+    }
+
+    #[test]
+    fn program_dir_for_recognizes_both_library_roots() {
+        let builtin = program_dir_for_path(Path::new("/app/pkg/测试库/main.n")).unwrap();
+        assert_eq!(builtin.file_name().and_then(|n| n.to_str()), Some("app"));
+        let cloud = program_dir_for_path(Path::new("/repo/cloud-pkg/Ngrok/main.n")).unwrap();
+        assert_eq!(cloud.file_name().and_then(|n| n.to_str()), Some("repo"));
+        assert!(program_dir_for_path(Path::new("/repo/notes/main.n")).is_none());
     }
 }

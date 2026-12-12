@@ -59,7 +59,7 @@ fn check_unclosed_textbox(lines: &[Line<'_>], out: &mut Vec<Finding>) {
 
 /// `@{}` / `@[]` 块只认 `键:值` / `键::值`；写成 `键=值` 不算字段，会被带变量名前缀原样输出。
 ///
-/// `[JSON]结构体` 的 `键=值` 由编译期 `NEB0000` 直接报 error，这里不重复报。
+/// `[JSON]结构体` 的字段声明由编译期直接报 error，这里不重复报。
 fn check_frame_fields(lines: &[Line<'_>], out: &mut Vec<Finding>) {
     let mut frame = Frame::None;
     let mut depth = 0i32;
@@ -444,9 +444,9 @@ mod tests {
     }
 
     #[test]
-    fn json_struct_equals_field_is_left_to_compiler() {
-        // `[JSON]` 结构体的 `键=值` 由编译期 NEB0000 报 error，lint 不重复报。
-        let text = "[JSON]用户\n名=张三\n年龄:18\n\n[函数]取\n返回\n";
+    fn json_struct_typed_field_is_left_to_compiler() {
+        // `[JSON]` 结构体的字段声明由编译期报 error，lint 不重复报。
+        let text = "[JSON]用户\n名=文本:张三\n年龄:18\n\n[函数]取\n返回\n";
         assert_eq!(hits(text, "T3-014"), 0);
     }
 
