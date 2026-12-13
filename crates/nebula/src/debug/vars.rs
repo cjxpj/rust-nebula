@@ -161,10 +161,14 @@ pub fn set_variable(
     // （assign 会沿链写最近的定义处）。
     let frame = &ctx.val.scope;
     let target = match scope {
-        "lib" => frame.nearest_module().unwrap_or_else(|| ctx.val.root()),
+        "func" => frame.clone(),
         "file" => file_scope_of(frame).unwrap_or_else(|| ctx.val.root()),
-        "global" => ctx.val.root(),
-        _ => frame.clone(),
+        "lib" => frame.nearest_module().unwrap_or_else(|| ctx.val.root()),
+        other => {
+            return Err(format!(
+                "未知作用域「{other}」：只支持 func / file / lib"
+            ))
+        }
     };
     target.assign(name, value.clone());
     let this = frame.self_class();
