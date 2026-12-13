@@ -90,6 +90,18 @@ fn missing_accessor_reports_readonly_or_writeonly() {
     );
 }
 
+/// 外部实例写普通字段（无写块）要给出明确错误，不能静默丢弃。
+#[test]
+fn external_plain_field_write_reports_error() {
+    let src = "\n[函数:甲]new\n甲.生命:10\n\n[f]main\na:new $甲$\na.生命:99\n读=%a.生命%\n";
+    let out = run_src(src);
+    assert!(
+        out.contains("字段不可写（无写块）：生命"),
+        "外部写普通字段应报错: {out}"
+    );
+    assert!(out.contains("读=10"), "字段不应被写入: {out}");
+}
+
 /// 父.方法(...)：显式调用父类实现（即使子类覆盖了同名方法）。
 #[test]
 fn parent_method_calls_parent_implementation() {

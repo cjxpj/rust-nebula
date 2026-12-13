@@ -87,6 +87,7 @@ notes=文本:
 [JSON]库项
 name=?
 title=?
+author=?
 version=?
 desc=?
 builtin:false
@@ -108,6 +109,7 @@ libs=?
 [JSON]网络库项
 name=?
 title=?
+author=?
 version=?
 desc=?
 source=?

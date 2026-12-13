@@ -5413,8 +5413,8 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                             inst.local_value.leave_accessor();
                             return String::new();
                         }
-                        // 外部实例的普通字段仍只支持写块。
-                        return String::new();
+                        // 外部实例的普通字段仍只支持写块，缺写块时明确报错而不是静默丢弃。
+                        return format!("字段不可写（无写块）：{}", member);
                     }
                 }
             }

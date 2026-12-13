@@ -93,7 +93,7 @@
               </div>
               <div class="lib-heading">
                 <h3 class="lib-name">{{ lib.title || lib.name }}</h3>
-                <code class="lib-dir">{{ lib.name }}</code>
+                <span v-if="lib.author" class="lib-author">{{ lib.author }}</span>
               </div>
               <div class="lib-tags">
                 <ElTag v-if="lib.local" size="small" type="success" effect="plain">已安装</ElTag>
@@ -149,7 +149,8 @@
 
             <div class="lib-card-meta">
               <span v-if="lib.version" class="meta-item">v{{ lib.version }}</span>
-              <span class="meta-item">{{ lib.local ? fmtSize(lib.size) : '云端 · 未下载' }}</span>
+              <code class="meta-item lib-dir">{{ lib.name }}</code>
+              <span v-if="lib.local" class="meta-item">{{ fmtSize(lib.size) }}</span>
               <span v-if="lib.count" class="meta-item">{{ lib.count }} 个文件</span>
               <span v-if="lib.updated" class="meta-item" :title="`更新时间：${fmtTime(lib.updated)}`">
                 {{ fmtTime(lib.updated) }}
@@ -493,6 +494,7 @@ const mergedLibs = computed(() => {
       hit.source = cloud.source
       if (!hit.desc) hit.desc = cloud.desc
       if (!hit.icon) hit.icon = cloud.icon
+      if (!hit.author) hit.author = cloud.author
       if (!hit.version) hit.version = cloud.version
       if (!hit.docs) hit.docs = !!cloud.docs
       continue
@@ -500,6 +502,7 @@ const mergedLibs = computed(() => {
     extra.push({
       name: cloud.name,
       title: cloud.title,
+      author: cloud.author,
       version: cloud.version,
       desc: cloud.desc,
       icon: cloud.icon || '',
@@ -1342,6 +1345,14 @@ onUnmounted(() => {
 .detail-heading code {
   overflow: hidden;
   font-family: 'Menlo', 'Monaco', 'Consolas', 'Courier New', monospace;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-author {
+  overflow: hidden;
   font-size: 12px;
   color: var(--el-text-color-secondary);
   text-overflow: ellipsis;
