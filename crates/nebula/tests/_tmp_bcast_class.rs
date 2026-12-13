@@ -26,7 +26,7 @@ fn broadcast_passes_class_instance() {
     std::fs::write(lib.join("nebula.ini"), "名称 = 探针库\n版本 = 1.0.0\n").unwrap();
     std::fs::write(
         lib.join("main.n"),
-        "\n[函数:演示]new\n.名:服务\n\n[广播函数]服务器启动 服务器\n$写文件 %库目录%/got.txt 名=%服务器.名%;类=%服务器%$\n",
+        "\n[函数:演示]new\n演示.名:服务\n\n[广播函数]服务器启动 服务器\n$写文件 %库目录%/got.txt 名=%服务器.名%;类=%服务器%$\n",
     )
     .unwrap();
     let start = app.join("start.n");

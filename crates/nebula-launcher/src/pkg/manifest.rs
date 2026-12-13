@@ -11,6 +11,8 @@ pub struct Manifest {
     pub author: String,
     pub version: String,
     pub desc: String,
+    /// 库内图标图片的相对路径（如 `资源/图标.svg`），供面板卡片展示。
+    pub icon: String,
     /// 安装 / 更新地址（如 `github.com/cjxpj/rust-nebula/管理面板`）。
     /// 留空表示只跟本地库：不写模块锁，也不去远程更新。
     pub address: String,
@@ -19,7 +21,8 @@ pub struct Manifest {
 }
 
 fn parse_ini(text: &str) -> HashMap<String, String> {
-    let mut m = HashMap::new();
+    let mut m: HashMap<String, String> = HashMap::new();
+    let mut last: Option<String> = None;
     for raw in text.lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -27,6 +30,18 @@ fn parse_ini(text: &str) -> HashMap<String, String> {
         }
         if line.starts_with('[') && line.ends_with(']') {
             continue;
+        }
+        // 缩进行是上一个字段的续行（描述写成多行时用）。
+        if raw.starts_with([' ', '\t']) {
+            if let Some(key) = &last {
+                if let Some(value) = m.get_mut(key) {
+                    if !value.is_empty() {
+                        value.push('\n');
+                    }
+                    value.push_str(line);
+                    continue;
+                }
+            }
         }
         let Some((k, v)) = line.split_once('=') else {
             continue;
@@ -36,6 +51,7 @@ fn parse_ini(text: &str) -> HashMap<String, String> {
             continue;
         }
         m.insert(k.to_string(), v.trim().to_string());
+        last = Some(k.to_string());
     }
     m
 }
@@ -86,6 +102,7 @@ pub fn parse_manifest(text: &str, fallback_name: &str) -> Manifest {
         author: pick("作者"),
         version: pick("版本"),
         desc: pick("描述"),
+        icon: pick("图标"),
         address: pick("地址"),
         dependencies: parse_dependencies(text),
     }
@@ -144,12 +161,14 @@ mod tests {
     #[test]
     fn parses_manifest_fields() {
         let m = parse_manifest(
-            "名称 = 演示库\n作者 = alice\n版本 = 1.2.3\n描述 = 说明\n地址 = github.com/acme/demo/演示库\n依赖 = bob/工具@1.0.0\n依赖 = github.com/acme/demo/libs/面板@^1.2.3\n",
+            "名称 = 演示库\n作者 = alice\n版本 = 1.2.3\n图标 = 资源/图标.svg\n描述 = 第一行\n     第二行\n地址 = github.com/acme/demo/演示库\n依赖 = bob/工具@1.0.0\n依赖 = github.com/acme/demo/libs/面板@^1.2.3\n",
             "fallback",
         );
         assert_eq!(m.name, "演示库");
         assert_eq!(m.author, "alice");
         assert_eq!(m.version, "1.2.3");
+        assert_eq!(m.icon, "资源/图标.svg");
+        assert_eq!(m.desc, "第一行\n第二行");
         assert_eq!(m.address, "github.com/acme/demo/演示库");
         assert_eq!(
             m.dependencies,

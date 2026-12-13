@@ -68,7 +68,7 @@ fn lowering_golden_suite() {
         "E=3",
     );
     assert_out(
-        "\n[函数:玩家]new\n.名字:%参数1%\n\n[函数:玩家]回声 参数1\nX=%参数1%\n\n[f]main\na:new $玩家 张三$\n$a.回声 [1+2]$\n",
+        "\n[函数:玩家]new\n玩家.名字:%参数1%\n\n[函数:玩家]回声 参数1\nX=%参数1%\n\n[f]main\na:new $玩家 张三$\n$a.回声 [1+2]$\n",
         "X=3",
     );
     assert_out("\n[f]main\nA\n$跳行 [5+1]$\nB\nC\n", "AC");

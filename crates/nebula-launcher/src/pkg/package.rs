@@ -30,6 +30,7 @@ impl Package {
             "version": self.manifest.version,
             "address": self.manifest.address,
             "desc": self.manifest.desc,
+            "icon": self.manifest.icon,
             "dir": self.dir.to_string_lossy(),
             "entry": self.entry.to_string_lossy(),
             "count": self.files,

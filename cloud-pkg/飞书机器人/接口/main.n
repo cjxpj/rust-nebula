@@ -1,15 +1,15 @@
 
 // 构造：从配置载入账号（缺项为空串）
 [函数:飞书]new
-.APPID:$读配置 %配置文件% APPID$
+飞书.APPID:$读配置 %配置文件% APPID$
 
 // 覆盖账号（多账号 / 临时切换）
 [函数:飞书]设置账号 APPID
-.APPID:%APPID%
+飞书.APPID:%APPID%
 
 // 私有：取 tenant_access_token（纯词库：读配置 + 开放平台 + 库模块变量缓存；有效期余 0 秒即重取）
 [函数:飞书]取令牌
-号:%自己.APPID%
+号:%飞书.APPID%
 如果:%号%==
     号:$读配置 %配置文件% APPID$
 如果尾
@@ -46,21 +46,21 @@
     体.receive_id::%收%
 如果尾
 体.content::%内%
-$自己.发送 POST %径% %体% $
+$飞书.发送 POST %径% %体% $
 
 [函数:飞书]群单发 会话 文本
-$自己.文本投递 %会话% %文本% /im/v1/messages?receive_id_type=chat_id$
+$飞书.文本投递 %会话% %文本% /im/v1/messages?receive_id_type=chat_id$
 
 [函数:飞书]私聊 用户 文本
-$自己.文本投递 %用户% %文本% /im/v1/messages?receive_id_type=open_id$
+$飞书.文本投递 %用户% %文本% /im/v1/messages?receive_id_type=open_id$
 
 [函数:飞书]回复 消息ID 文本
 空:
-$自己.文本投递 %空% %文本% /im/v1/messages/%消息ID%/reply$
+$飞书.文本投递 %空% %文本% /im/v1/messages/%消息ID%/reply$
 
 // 撤回：DELETE 需用 `$创建访问$`，其响应经 `$a.内容$` 取回。
 [函数:飞书]撤回 消息ID
-令:$自己.取令牌$
+令:$飞书.取令牌$
 址:https://open.feishu.cn/open-apis/im/v1/messages/%消息ID%
 头:{"Authorization":"Bearer %令%","Content-Type":"application/json"}
 a:$创建访问 %址%$
@@ -72,7 +72,7 @@ $a.内容$
 [函数:飞书]表情回复 消息ID 表情类型
 内:$JSON设置 {} emoji_type %表情类型%$
 体:$JSON设置 {} reaction_type %内%$
-$自己.发送 POST /im/v1/messages/%消息ID%/reactions %体% reaction_id$
+$飞书.发送 POST /im/v1/messages/%消息ID%/reactions %体% reaction_id$
 
 // 图片投递：<接收者> <image_key> <路径>
 [函数:飞书]图片投递 接收者 图片键 路径
@@ -80,17 +80,17 @@ $自己.发送 POST /im/v1/messages/%消息ID%/reactions %体% reaction_id$
 体:$JSON设置 {} receive_id %接收者%$
 体.msg_type:image
 体.content::%内%
-$自己.发送 POST %路径% %体% message_id$
+$飞书.发送 POST %路径% %体% message_id$
 
 [函数:飞书]发送图片 会话 图片键
-$自己.图片投递 %会话% %图片键% /im/v1/messages?receive_id_type=chat_id$
+$飞书.图片投递 %会话% %图片键% /im/v1/messages?receive_id_type=chat_id$
 
 [函数:飞书]私聊图片 用户 图片键
-$自己.图片投递 %用户% %图片键% /im/v1/messages?receive_id_type=open_id$
+$飞书.图片投递 %用户% %图片键% /im/v1/messages?receive_id_type=open_id$
 
 // 上传图片：multipart 上传（字段 `image` + `image_type=message`），返回 image_key。
 [函数:飞书]上传图片 路径
-令:$自己.取令牌$
+令:$飞书.取令牌$
 头:@鉴权头{
     Authorization::Bearer %令%
 }
@@ -100,17 +100,17 @@ $自己.图片投递 %用户% %图片键% /im/v1/messages?receive_id_type=open_i
 
 // 图片：按消息 ID + 文件键下载**原始字节**。
 [函数:飞书]图片 消息ID 文件键
-令:$自己.取令牌$
+令:$飞书.取令牌$
 头:@鉴权头{
     Authorization::Bearer %令%
 }
 $访问 https://open.feishu.cn/open-apis/im/v1/messages/%消息ID%/resources/%文件键%?type=image %头%$
 
 [函数:飞书]获取群信息 会话
-$自己.发送 GET /im/v1/chats/%会话% $
+$飞书.发送 GET /im/v1/chats/%会话% $
 
 [函数:飞书]获取群成员列表 会话
-$自己.发送 GET /im/v1/chats/%会话%/members?member_id_type=open_id&page_size=100 $
+$飞书.发送 GET /im/v1/chats/%会话%/members?member_id_type=open_id&page_size=100 $
 
 // 面板沙箱记录：<消息体> → 追加 `{"type","content","msg_id"}` 到模块变量 `沙箱记录` （面板经库接口 `feishu_sandbox_run` 读取）。文本消息还原为正文字，其它（图片/表情等）落原始体。
 [函数:飞书]沙箱记 体
@@ -134,11 +134,11 @@ $自己.发送 GET /im/v1/chats/%会话%/members?member_id_type=open_id&page_siz
 [函数:飞书]发送 方法 路径 体 取字段
 沙:%沙箱%
 如果:%沙%==1&&%方法%!=GET
-    忽:$自己.沙箱记 %体%$
+    忽:$飞书.沙箱记 %体%$
     {"code":0,"msg":"sandbox","data":{}}
     返回
 如果尾
-令:$自己.取令牌$
+令:$飞书.取令牌$
 址:https://open.feishu.cn/open-apis%路径%
 头:{"Authorization":"Bearer %令%","Content-Type":"application/json"}
 果:

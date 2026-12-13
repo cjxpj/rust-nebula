@@ -1729,6 +1729,12 @@ pub fn struct_block_open(line: &str) -> Option<StructBlockKind> {
             return Some(StructBlockKind::Array);
         }
     }
+    // `类名.成员:@[`：点路径目标（类成员 / JSON 字段）同样开数组块。
+    if let Some(lhs) = head.strip_suffix(":@[").map(str::trim) {
+        if lhs.contains('.') && plain_ident_path(lhs) {
+            return Some(StructBlockKind::Array);
+        }
+    }
     let head = match inc_struct_target(head) {
         Some((_, rest)) => rest,
         None => head,
@@ -2069,10 +2075,16 @@ pub fn expand_end_blocks_full(
         let array_key = if head_text == "@[" {
             Some(None)
         } else {
-            lex_assign(head_text).and_then(|a| {
-                (a.op == AssignOp::Value && a.value == "@[" && !a.key.is_empty())
-                    .then_some(Some(a.key))
-            })
+            lex_assign(head_text)
+                .and_then(|a| {
+                    (a.op == AssignOp::Value && a.value == "@[" && !a.key.is_empty())
+                        .then_some(Some(a.key))
+                })
+                .or_else(|| {
+                    // `类名.成员:@[`：点路径目标（类成员 / JSON 字段）也要能开数组块。
+                    let lhs = head_text.strip_suffix(":@[")?.trim();
+                    (lhs.contains('.') && plain_ident_path(lhs)).then(|| Some(lhs.to_string()))
+                })
         };
         if let Some(key) = array_key {
             let (var, close) = match key {
@@ -2308,6 +2320,11 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
             || t == "}"
             || t == "@["
             || return_prefix(t).1 == "@["
+            || return_prefix(t)
+                .1
+                .strip_suffix(":@[")
+                .map(str::trim)
+                .is_some_and(|lhs| lhs.contains('.') && plain_ident_path(lhs))
             || lex_assign(t).is_some_and(|a| {
                 (a.op == AssignOp::Value || a.op == AssignOp::Inc) && a.value == "@["
             })

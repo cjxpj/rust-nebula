@@ -82,7 +82,14 @@
           >
             <div class="lib-card-top">
               <div class="lib-avatar" :class="`tone-${toneOf(lib.name)}`">
-                {{ iconChar(lib) }}
+                <img
+                  v-if="lib.icon"
+                  :src="lib.icon"
+                  class="lib-avatar-img"
+                  :alt="lib.title || lib.name"
+                  @error="lib.icon = ''"
+                />
+                <template v-else>{{ iconChar(lib) }}</template>
               </div>
               <div class="lib-heading">
                 <h3 class="lib-name">{{ lib.title || lib.name }}</h3>
@@ -270,7 +277,14 @@
       <div v-if="detailLib" class="detail-body">
         <div class="detail-head">
           <div class="detail-avatar" :class="`tone-${toneOf(detailLib.name)}`">
-            {{ iconChar(detailLib) }}
+            <img
+              v-if="detailLib.icon"
+              :src="detailLib.icon"
+              class="lib-avatar-img"
+              :alt="detailLib.title || detailLib.name"
+              @error="detailLib.icon = ''"
+            />
+            <template v-else>{{ iconChar(detailLib) }}</template>
           </div>
           <div class="detail-heading">
             <h2>{{ detailLib.title || detailLib.name }}</h2>
@@ -478,6 +492,7 @@ const mergedLibs = computed(() => {
       hit.cloud = true
       hit.source = cloud.source
       if (!hit.desc) hit.desc = cloud.desc
+      if (!hit.icon) hit.icon = cloud.icon
       if (!hit.version) hit.version = cloud.version
       if (!hit.docs) hit.docs = !!cloud.docs
       continue
@@ -487,6 +502,7 @@ const mergedLibs = computed(() => {
       title: cloud.title,
       version: cloud.version,
       desc: cloud.desc,
+      icon: cloud.icon || '',
       source: cloud.source,
       builtin: false,
       local: false,
@@ -1275,6 +1291,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   width: 42px;
   height: 42px;
+  overflow: hidden;
   border-radius: 10px;
   background: color-mix(in srgb, currentColor 14%, transparent);
   font-size: 19px;
@@ -1348,9 +1365,16 @@ onUnmounted(() => {
   font-size: 13px;
   line-height: 1.6;
   color: var(--el-text-color-regular);
+  white-space: pre-line;
   word-break: break-all;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
+}
+
+.lib-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .lib-desc.collapsible {

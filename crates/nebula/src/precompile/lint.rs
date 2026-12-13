@@ -1234,7 +1234,7 @@ mod tests {
 
     #[test]
     fn http_delete_is_not_sql() {
-        let text = "忽:$!自己.请求 DELETE /v2/groups/%群%/messages/%消% %空%$\n";
+        let text = "忽:$!对象.请求 DELETE /v2/groups/%群%/messages/%消% %空%$\n";
         assert!(!codes(text).contains(&"T3-002"));
     }
 

@@ -330,7 +330,7 @@ fn named_arguments_bind_by_declared_name() {
 /// 具名实参同样作用于类方法与构造器。
 #[test]
 fn named_arguments_on_class_method_and_constructor() {
-    let src = "\n[函数:人]new 名字=无名 年龄=18\n.名字:%名字%\n.年龄:%年龄%\n\n[函数:人]介绍 称呼=同学\n%称呼%:%自己.名字%\n\n[f]main\np:new $人 年龄=20$\n$p.介绍 称呼=老师$\n%p.名字%|%p.年龄%\n";
+    let src = "\n[函数:人]new 名字=无名 年龄=18\n人.名字:%名字%\n人.年龄:%年龄%\n\n[函数:人]介绍 称呼=同学\n%称呼%:%人.名字%\n\n[f]main\np:new $人 年龄=20$\n$p.介绍 称呼=老师$\n%p.名字%|%p.年龄%\n";
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "老师:无名无名|20", "got {:?}", out);
 }
@@ -862,7 +862,7 @@ fn struct_block_field_merge_warns() {
     );
 
     // 结构体复制 + 成员简写：副本上的字段写入和赋给成员后的字段写入能一起并进块里。
-    let src = "\n[JSON]上下文\n来源=文本:无\nrobot=文本:无\nappid=文本:无\n\n[函数:人]new 参数1 参数2\n上下文值:@上下文{}\n上下文值.来源::%参数1%\n.上下文:%上下文值%\n.上下文:$JSON设置文本 %自己.上下文% robot %参数2%$\n.上下文:$JSON设置文本 %自己.上下文% appid %参数1%$\n\n[函数:人]看\n%自己.上下文.来源%|%自己.上下文.robot%|%自己.上下文.appid%\n\n[f]main\np:new $人 甲 乙$\n$p.看$\n";
+    let src = "\n[JSON]上下文\n来源=文本:无\nrobot=文本:无\nappid=文本:无\n\n[函数:人]new 参数1 参数2\n上下文值:@上下文{}\n上下文值.来源::%参数1%\n人.上下文:%上下文值%\n人.上下文:$JSON设置文本 %人.上下文% robot %参数2%$\n人.上下文:$JSON设置文本 %人.上下文% appid %参数1%$\n\n[函数:人]看\n%人.上下文.来源%|%人.上下文.robot%|%人.上下文.appid%\n\n[f]main\np:new $人 甲 乙$\n$p.看$\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -876,7 +876,7 @@ fn struct_block_field_merge_warns() {
         "应给出结构块写法并点名成员：{}",
         hits[0].text
     );
-    let merged = "\n[JSON]上下文\n来源=文本:无\nrobot=文本:无\nappid=文本:无\n\n[函数:人]new 参数1 参数2\n上下文值:@上下文{\n来源::%参数1%\nrobot::%参数2%\nappid::%参数1%\n}\n.上下文:%上下文值%\n\n[函数:人]看\n%自己.上下文.来源%|%自己.上下文.robot%|%自己.上下文.appid%\n\n[f]main\np:new $人 甲 乙$\n$p.看$\n";
+    let merged = "\n[JSON]上下文\n来源=文本:无\nrobot=文本:无\nappid=文本:无\n\n[函数:人]new 参数1 参数2\n上下文值:@上下文{\n来源::%参数1%\nrobot::%参数2%\nappid::%参数1%\n}\n人.上下文:%上下文值%\n\n[函数:人]看\n%人.上下文.来源%|%人.上下文.robot%|%人.上下文.appid%\n\n[f]main\np:new $人 甲 乙$\n$p.看$\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(merged), "main"),
@@ -896,8 +896,8 @@ fn struct_block_field_merge_skips() {
         "\n[JSON]记录\n甲=文本:无\n乙=文本:无\n\n[f]main\n体:@记录{}\n如果:1\n    体.甲::1\n    体.乙::2\n如果尾\n",
         // 整体追加交给 NEB0109
         "\n[JSON]项\n名=文本:无\n\n[f]main\n列:[]\n项:@项\n项.名::甲\n项.量:1\n列+:%项%\n",
-        // 成员写入的实参不是 `%自己.成员%`
-        "\n[JSON]记录\n甲=文本:无\n\n[f]main\n体:@记录\n体.甲::1\n.上下文:$JSON设置文本 %自己.别的% 乙 2$\n",
+        // 成员写入的实参不是 `%类名.成员%`
+        "\n[JSON]记录\n甲=文本:无\n\n[f]main\n体:@记录\n体.甲::1\n上下文.上下文:%体%\n上下文.上下文:$JSON设置文本 %上下文.别的% 乙 2$\n",
         // 空声明后的字段写入运行期不是对象写入，不并进块
         "\n[f]main\n体:\n体.甲::1\n体.乙::2\n%体.甲%\n",
         // 结构块正文里的 `键:值` 不是赋值

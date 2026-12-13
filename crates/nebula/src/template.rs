@@ -536,30 +536,31 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
             let mut cv: Option<Arc<Val>> = None;
             let mut inst: Option<Arc<crate::model::ClassInstance>> = None;
             let is_field = class_name == "字段";
+            let self_inst = self_instance(v, class_name);
             if is_field {
                 // 字段：直接访问底层存储，绕过属性访问器（防递归）。
                 if let Some(c) = v.self_class() {
                     cv = Some(c.local_value.clone());
                 }
+            } else if let Some(ci) = self_inst.clone() {
+                // 类名（实例所属类 / 任一祖先类）指向当前实例。
+                cv = Some(ci.local_value.clone());
+                inst = Some(ci);
             } else if class_name == crate::model::SELF {
-                if let Some(c) = v.self_class() {
-                    cv = Some(c.local_value.clone());
-                    inst = Some(c);
-                } else {
-                    match resolve(v, vv, "Class").unwrap_or(Value::Null) {
-                        Value::Str(c) if !c.is_empty() => {
-                            cv = class_map.as_ref().and_then(|m| m.get(&c).cloned());
-                        }
-                        Value::Class(c) => {
-                            cv = Some(c.local_value.clone());
-                            inst = Some(c);
-                        }
-                        _ => {}
+                match resolve(v, vv, "Class").unwrap_or(Value::Null) {
+                    Value::Str(c) if !c.is_empty() => {
+                        cv = class_map.as_ref().and_then(|m| m.get(&c).cloned());
                     }
+                    Value::Class(c) => {
+                        cv = Some(c.local_value.clone());
+                        inst = Some(c);
+                    }
+                    _ => {}
                 }
             } else if let Some(m) = &class_map {
                 cv = m.get(class_name).cloned();
             }
+            let self_member = !is_field && self_inst.is_some();
             if cv.is_none() {
                 if let Some(value) = resolve(v, vv, class_name) {
                     match value {
@@ -602,6 +603,14 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
                 }
                 if let Some(value) = resolve(&cv, None, key) {
                     return value;
+                }
+                // 类名指向自己时，实例没有的键回退到类定义上的静态 / 默认值。
+                if self_member {
+                    if let Some(def) = class_map.as_ref().and_then(|m| m.get(class_name)) {
+                        if let Some(value) = resolve(def, None, key) {
+                            return value;
+                        }
+                    }
                 }
                 // 类成员变量函数：`%对象.名%` 命中 `[变量:类]名`，按实例执行正文。
                 if !is_field {
@@ -656,6 +665,18 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
     Value::Str(format!("%{}%", val))
 }
 
+/// 当前实例：内部保留名 `_自身_`，或类名（实例所属类 / 任一祖先类）指向自己。
+fn self_instance(v: &Val, base: &str) -> Option<Arc<crate::model::ClassInstance>> {
+    let inst = v.self_class()?;
+    if base == crate::model::SELF {
+        return Some(inst);
+    }
+    let matched = current_dic()
+        .map(|d| crate::model::instance_named(&d.class, &inst, base))
+        .unwrap_or(false);
+    matched.then_some(inst)
+}
+
 /// 变量.键.键 的 JSON 路径取值（文本视图）；分隔符统一为 `.`。
 fn json_path_value(v: &Val, vv: Option<&Val>, path: &str) -> Option<Value> {
     let mut parts = path.split('.');
@@ -664,10 +685,15 @@ fn json_path_value(v: &Val, vv: Option<&Val>, path: &str) -> Option<Value> {
     if keys.is_empty() {
         return None;
     }
-    let value = resolve(v, vv, base)?;
+    let value = match self_instance(v, base) {
+        Some(ci) => Value::Class(ci),
+        None => resolve(v, vv, base)?,
+    };
     let mut cur = match &value {
         Value::Str(s) => crate::util::is_json_result(s)?,
-        Value::Map(_) | Value::List(_) | Value::Tuple(_) | Value::Error(_) => value.clone(),
+        Value::Map(_) | Value::List(_) | Value::Tuple(_) | Value::Error(_) | Value::Class(_) => {
+            value.clone()
+        }
         _ => return None,
     };
     for key in keys {
@@ -685,13 +711,9 @@ fn json_path_value(v: &Val, vv: Option<&Val>, path: &str) -> Option<Value> {
 
 /// 可选链取值：缺失返回 None（调用方转成 Null），保留最终值的类型。
 fn optional_path_value(v: &Val, vv: Option<&Val>, base: &str, path: &str) -> Option<Value> {
-    let mut cur = if base == crate::model::SELF {
-        match v.self_class() {
-            Some(c) => Value::Class(c),
-            None => resolve(v, vv, base)?,
-        }
-    } else {
-        resolve(v, vv, base)?
+    let mut cur = match self_instance(v, base) {
+        Some(c) => Value::Class(c),
+        None => resolve(v, vv, base)?,
     };
     let normalized = path.replace("?.", ".");
     for key in normalized.split('.') {
@@ -719,6 +741,8 @@ fn nav_json(v: &Value, key: &str) -> Option<Value> {
             let idx: usize = key.parse().ok()?;
             l.get(idx).cloned()
         }
+        Value::Class(c) => resolve(&c.local_value, None, key),
+        Value::Str(s) => crate::util::is_json_result(s).and_then(|v| nav_json(&v, key)),
         Value::Error(e) => e.field(key),
         _ => None,
     }

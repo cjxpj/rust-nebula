@@ -29,10 +29,10 @@ fn satisfied_interface_passes() {
 存入 => 整数
 
 [函数:玩家]new 参数1
-.名:%参数1%
+玩家.名:%参数1%
 
 [函数:玩家]打印
-%自己.名%
+%玩家.名%
 
 [函数:玩家]序列化 用户 => 文本
 %用户.名%
@@ -179,7 +179,7 @@ fn interface_cannot_be_instantiated() {
 fn class_without_interface_is_unchanged() {
     let src = "
 [函数:玩家]new 参数1
-.名:%参数1%
+玩家.名:%参数1%
 
 [f]main
 u:new $玩家 张三$

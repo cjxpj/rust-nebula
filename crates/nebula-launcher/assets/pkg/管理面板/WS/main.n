@@ -347,6 +347,8 @@ sk0:$JSON解析 %请求数据% 参数0$
         $存词库 %请求数据%$
     如果是:dic_format
         $格式化源码 %请求数据%$
+    如果是:dic_check
+        $检查词库 %请求数据%$
     如果是:get_dic_funcs
         $函数清单$
     如果是:file_lock_set

@@ -20,6 +20,7 @@ import {
 import { apiPost, onPush, wsSend } from '@/api.js'
 import { ensureLoaded, setState, setTabDragData, getTabDragPath, TAB_DRAG_TYPE } from '@/views/devToolsTabs.js'
 import { useMobile } from '@/composables/useMobile.js'
+import { panelPrefs, loadPanelPrefs } from '@/panelPrefs.js'
 import MarkdownIt from 'markdown-it'
 
 const { isMobile } = useMobile()
@@ -108,12 +109,9 @@ function onDicItemClick(item) {
   }
 }
 
-// 将词库路径规范为与后端 $引入 编译链一致的规范形式（private/xxx.n）
-function normalizeDicPath(p) {
-  let s = String(p || '').replace(/\\/g, '/')
-  if (!s.startsWith('private/')) s = 'private/' + s
-  if (!/\.(n|wn)$/.test(s)) s += '.n'
-  return s
+// 词库路径比较用键：统一斜杠并忽略大小写，避免绝对路径 / 相对路径写法不一致误丢诊断
+function dicPathKey(p) {
+  return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase()
 }
 
 const editorEl = ref(null)
@@ -135,8 +133,10 @@ function resetDiagnostics() {
 // 只保留当前文件的诊断，避免引入词库的告警串到当前文件；被「无视」的同类警告不再高亮
 function applyDiagnostics(issues, runtimeErrorLine) {
   const path = dicForm.value.path.trim()
-  const curPath = normalizeDicPath(path)
-  const list = (Array.isArray(issues) ? issues : []).filter((w) => !w || !w.file || w.file === curPath)
+  const curPath = dicPathKey(path)
+  const list = (Array.isArray(issues) ? issues : []).filter(
+    (w) => !w || !w.file || dicPathKey(w.file) === curPath
+  )
   activeDiagnostics.value = list
   activeRuntimeErrorLine.value = runtimeErrorLine
   diagnosticsCount.value = list.length + (runtimeErrorLine ? 1 : 0)
@@ -386,6 +386,7 @@ function createEditor() {
     }
     schedulePushHistory()
     scheduleAutoSave()
+    scheduleLiveCheck()
   })
   editor.onDidChangeCursorPosition(() => schedulePersistViewState())
   editor.onDidScrollChange(() => schedulePersistViewState())
@@ -595,7 +596,6 @@ const contentLoading = ref(false)
 const saving = ref(false)
 const saveRun = ref(false)
 const autoSave = ref(false)
-const autoFormat = ref(true)
 const running = ref(false)
 const configVisible = ref(false)
 
@@ -738,6 +738,30 @@ async function handleReset() {
 const AUTO_SAVE_DEBOUNCE = 1000
 let autoSaveTimer = null
 
+const LIVE_CHECK_DEBOUNCE = 700
+let liveCheckTimer = null
+let liveCheckSeq = 0
+
+// 编辑停顿后做一次编译检查（不运行词库），实时刷新警告 / 错误行高亮
+function scheduleLiveCheck() {
+  clearTimeout(liveCheckTimer)
+  const path = dicForm.value.path.trim()
+  if (!path || path.toLowerCase().endsWith('.wn') || contentLoading.value) return
+  liveCheckTimer = setTimeout(() => runLiveCheck(path), LIVE_CHECK_DEBOUNCE)
+}
+
+async function runLiveCheck(path) {
+  if (path !== dicForm.value.path.trim() || contentLoading.value) return
+  const seq = ++liveCheckSeq
+  try {
+    const data = await apiPost({ type: 'dic_check', data: { path, content: dicContent.value } })
+    if (seq !== liveCheckSeq || path !== dicForm.value.path.trim()) return
+    applyDiagnostics(data && data.warnings, null)
+  } catch (e) {
+    // 实时检查失败时保留已有标注，下次输入会重试
+  }
+}
+
 // 编辑停顿后自动写入词库文件（不触发运行、不弹提示）
 function scheduleAutoSave() {
   clearTimeout(autoSaveTimer)
@@ -791,7 +815,7 @@ async function doAutoSave(path) {
   try {
     const data = await apiPost({
       type: 'dic_save_content',
-      data: { path, content: dicContent.value },
+      data: { path, content: dicContent.value, format: panelPrefs.formatOnSave },
     })
     contentDirty.value = false
     clearContentCache(path)
@@ -820,7 +844,7 @@ async function saveContent() {
   try {
     const data = await apiPost({
       type: 'dic_save_content',
-      data: { path: dicForm.value.path.trim(), content: dicContent.value },
+      data: { path: dicForm.value.path.trim(), content: dicContent.value, format: panelPrefs.formatOnSave },
     })
     contentDirty.value = false
     clearContentCache(dicForm.value.path.trim())
@@ -939,7 +963,6 @@ function configsEqual(a, b) {
     Number(a.historyMax || 0) === Number(b.historyMax || 0) &&
     !!a.saveRun === !!b.saveRun &&
     !!a.autoSave === !!b.autoSave &&
-    !!a.autoFormat === !!b.autoFormat &&
     JSON.stringify(a.g || []) === JSON.stringify(b.g || [])
   )
 }
@@ -956,7 +979,6 @@ function applyConfig(saved) {
   }
   if (saved.saveRun !== undefined) saveRun.value = saved.saveRun
   if (saved.autoSave !== undefined) autoSave.value = saved.autoSave
-  if (saved.autoFormat !== undefined) autoFormat.value = saved.autoFormat
   if (saved.timeout !== undefined) dicForm.value.timeout = saved.timeout
   if (saved.historyMax && saved.historyMax > 0) {
     dicForm.value.historyMax = saved.historyMax
@@ -997,7 +1019,6 @@ function buildConfig() {
     g: [...dicForm.value.g],
     saveRun: saveRun.value,
     autoSave: autoSave.value,
-    autoFormat: autoFormat.value,
     timeout: dicForm.value.timeout,
     historyMax: dicForm.value.historyMax,
   }
@@ -1026,7 +1047,6 @@ watch(
     () => dicForm.value.g,
     saveRun,
     autoSave,
-    autoFormat,
     // timeout 也参与脏检测，否则只改超时时不会触发保存
     () => dicForm.value.timeout,
     // 历史记录数量同样参与脏检测
@@ -1569,7 +1589,11 @@ async function runDic(skipSave = false) {
     if (!skipSave) {
       const saved = await apiPost({
         type: 'dic_save_content',
-        data: { path: dicForm.value.path.trim(), content: dicContent.value },
+        data: {
+          path: dicForm.value.path.trim(),
+          content: dicContent.value,
+          format: panelPrefs.formatOnSave,
+        },
       })
       contentDirty.value = false
       clearContentCache(dicForm.value.path.trim())
@@ -2523,8 +2547,8 @@ function handleAIFileChangedPush(msg) {
   loadDicDir(dicBrowseDir.value)
   const hasPushedWarnings = Array.isArray(d.warnings)
   const pushed = hasPushedWarnings ? d.warnings : []
-  const curPath = normalizeDicPath(path)
-  const list = pushed.filter((w) => w && (!w.file || w.file === curPath))
+  const curPath = dicPathKey(path)
+  const list = pushed.filter((w) => w && (!w.file || dicPathKey(w.file) === curPath))
   const errCount = list.filter((w) => w.level === 'error').length
   const warnCount = list.length - errCount
   const tab = openTabs.value.find((t) => t.path === path)
@@ -4560,6 +4584,7 @@ function clearAIRunResult() {
 
 onMounted(async () => {
   loadConfig()
+  loadPanelPrefs()
   loadDicFuncs()
   createEditor()
   offDeleteConfirmPush = onPush(handleDeleteConfirmPush)
@@ -4589,6 +4614,7 @@ onBeforeUnmount(() => {
   aiTaskDragCleanup()
   clearTimeout(historyTimer)
   clearTimeout(autoSaveTimer)
+  clearTimeout(liveCheckTimer)
   flushViewState()
   flushPendingHistory()
   if (offDeleteConfirmPush) {
@@ -5420,13 +5446,8 @@ onBeforeUnmount(() => {
               active-text="实时保存"
               inactive-text="实时保存"
             />
-            <ElSwitch
-              v-model="autoFormat"
-              inline-prompt
-              active-text="自动格式化"
-              inactive-text="自动格式化"
-            />
           </div>
+          <span class="timeout-hint">保存时是否自动格式化词库，在「设置 → 面板配置 → 保存自动格式化」里配置</span>
         </ElFormItem>
 
         <ElFormItem label="触发文本">

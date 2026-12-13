@@ -51,6 +51,8 @@ const props = defineProps({
   modelValue: { type: String, default: '' },
   language: { type: String, default: 'plaintext' },
   save: { type: Function, default: null },
+  // 返回格式化后的文本（null / 空表示无需改动），同时挂到右键菜单与 Shift+Alt+F
+  format: { type: Function, default: null },
   // 传了文件路径就使用共享 model：同一文件在主编辑组和拆分窗格里打开时，
   // 两边指向同一个 ITextModel，输入 / 撤销 / 保存后状态天然同步
   modelPath: { type: String, default: '' },
@@ -61,6 +63,8 @@ const isDarkMode = inject('isDarkMode', ref(true))
 const container = ref(null)
 let editor = null
 let saveAction = null
+let formatAction = null
+let formatting = false
 let suppress = false
 let tempModel = null
 // 每个文件的光标 / 滚动位置：切换 model 后恢复，不然切标签就跳回顶部
@@ -128,7 +132,39 @@ onMounted(() => {
       run: () => props.save(),
     })
   }
+  if (props.format) {
+    formatAction = editor.addAction({
+      id: 'monacoEditor.format',
+      label: '格式化词库',
+      keybindings: [monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF],
+      contextMenuGroupId: '1_modification',
+      contextMenuOrder: 10,
+      run: () => formatNow(),
+    })
+  }
 })
+
+// 调用父组件格式化，并用一次编辑操作替换全文（保留撤销栈与光标逻辑）
+async function formatNow() {
+  if (!props.format || formatting) return
+  const model = editor?.getModel()
+  if (!model) return
+  const current = model.getValue()
+  if (!current.trim()) return
+  formatting = true
+  try {
+    const next = await props.format(current)
+    // 等待期间用户继续输入时放弃回填，避免覆盖新改动
+    if (typeof next !== 'string' || next === current || model.getValue() !== current) return
+    editor.pushUndoStop()
+    editor.executeEdits('monacoEditor.format', [
+      { range: model.getFullModelRange(), text: next },
+    ])
+    editor.pushUndoStop()
+  } finally {
+    formatting = false
+  }
+}
 
 // 切换文件：换到那个文件的共享 model（同文件在其他组里可能已经有内容）
 watch(
@@ -173,6 +209,8 @@ watch(isDarkMode, () => {
 onBeforeUnmount(() => {
   saveAction?.dispose()
   saveAction = null
+  formatAction?.dispose()
+  formatAction = null
   if (props.modelPath) releaseModel(props.modelPath)
   tempModel?.dispose()
   tempModel = null
@@ -180,8 +218,8 @@ onBeforeUnmount(() => {
   editor = null
 })
 
-// 外部（断点渲染 / 调试高亮）需要拿到编辑器实例
-defineExpose({ getEditor: () => editor, getModel: () => editor?.getModel() || null })
+// 外部（断点渲染 / 调试高亮 / 工具栏格式化）需要拿到编辑器实例或触发格式化
+defineExpose({ getEditor: () => editor, getModel: () => editor?.getModel() || null, formatNow })
 </script>
 
 <template>

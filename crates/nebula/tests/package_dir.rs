@@ -87,7 +87,7 @@ fn package_merges_class_methods_across_files() {
     std::fs::write(lib.join("nebula.ini"), "名称 = 类库\n版本 = 1.0.0\n").unwrap();
     std::fs::write(
         lib.join("main.n"),
-        "\n[函数:甲]new\n.值:主\n\n[函数:甲]读取\n%自己.值%\n",
+        "\n[函数:甲]new\n甲.值:主\n\n[函数:甲]读取\n%甲.值%\n",
     )
     .unwrap();
     // 同目录兄弟文件的类方法应并入同一个类。

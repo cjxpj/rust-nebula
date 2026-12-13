@@ -993,7 +993,10 @@ fn build_window_class(state: Arc<Mutex<HtmlState>>, node: Option<usize>) -> Arc<
                 name.to_string(),
                 PropAccessor {
                     read: None,
-                    write: Some(vec![format!("$自己.{name} %值%$")]),
+                    write: Some(vec![format!(
+                        "${}.{name} %值%$",
+                        crate::model::SELF
+                    )]),
                     write_lines: vec![0],
                 },
             );

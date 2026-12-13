@@ -162,6 +162,10 @@ pub(crate) fn collect_var_scope(lines: &[String]) -> VarScope {
         }
         if t.starts_with('[') {
             let (category, class, param, rest) = parse_trigger_prefix(t);
+            // 类名在类内指向当前实例（`%类名.成员%`），按已知名字处理。
+            if !class.is_empty() {
+                s.declare(&class);
+            }
             if matches!(category.as_str(), "JSON" | "公开JSON") {
                 s.declare(&rest);
             }
@@ -206,8 +210,7 @@ pub(crate) fn is_system_var(name: &str) -> bool {
     }
     if matches!(
         name,
-        "自己"
-            | "本值"
+        "本值"
             | "触发"
             | "触发词"
             | "报错"
@@ -1043,7 +1046,10 @@ mod tests {
 
     [函数]测试 甲 乙
     let 局部:%参数1%
-    结果:%a%%b%%局部%%参数2%%自己.成员%%_魔术_%
+    结果:%a%%b%%局部%%参数2%%对象.成员%%_魔术_%
+
+    [函数:对象]取
+    %对象.成员%
     "#;
         let w = build(src);
         let hits: Vec<&BuildWarning> = w

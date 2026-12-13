@@ -6,7 +6,8 @@ import { uploadFileTo } from '@/fileUpload.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { isDbFile, isDbSidecar, isDbOpenable, dbMainPath } from '@/utils/dbFile.js'
 import { monaco } from '@/monacoNebula.js'
-import { peekModelText } from '@/editorModels.js'
+import { peekModelText, peekModel } from '@/editorModels.js'
+import { panelPrefs, loadPanelPrefs } from '@/panelPrefs.js'
 import RunOutputPanel from '@/components/RunOutputPanel.vue'
 import {
   ideDebug,
@@ -958,6 +959,8 @@ const editExternalChanged = ref(false)
 // 手机端已打开的文件标签：切换标签时把内容缓存回各自条目，避免丢改动
 const editTabs = ref([])
 const editTabsVisible = ref(false)
+// 手机端编辑器实例：格式化与诊断标注都作用在它自己的 model 上
+const mobileMonaco = ref(null)
 
 // 根据扩展名推断 Monaco 高亮语言
 function detectLanguage(path) {
@@ -1251,18 +1254,17 @@ async function reloadEditFromDisk() {
 // 手机端编辑页右上角「更多」菜单
 async function onEditCommand(cmd) {
   if (cmd === 'save') await saveEdit()
+  else if (cmd === 'format') mobileMonaco.value?.formatNow()
 }
 
 async function saveEdit() {
   if (editLoading.value || editBinary.value) return false
   editSaving.value = true
+  const saved = editContent.value
   try {
-    if (isDicFile(editPath.value)) {
-      await apiPost({ type: 'dic_save_content', data: { path: editPath.value, content: editContent.value } })
-    } else {
-      await apiPost({ type: 'file_write', data: { path: editPath.value, content: editContent.value } })
-    }
-    editLoadedContent.value = editContent.value
+    const written = await writePathContent(editPath.value, saved)
+    if (written !== saved && !applyModelText(editPath.value, written)) editContent.value = written
+    editLoadedContent.value = written
     editExternalChanged.value = false
     ElMessage.success('文件已保存')
     refreshBoth()
@@ -1273,6 +1275,43 @@ async function saveEdit() {
     return false
   } finally {
     editSaving.value = false
+  }
+}
+
+// 写盘：词库按面板设置决定是否保存时格式化，返回真正落盘的内容
+async function writePathContent(path, content) {
+  if (!isDicFile(path)) {
+    await apiPost({ type: 'file_write', data: { path, content } })
+    return content
+  }
+  const data = await apiPost({
+    type: 'dic_save_content',
+    data: { path, content, format: panelPrefs.formatOnSave },
+  })
+  return data && typeof data.content === 'string' ? data.content : content
+}
+
+// 用一次编辑操作替换共享 model 的全文（保留撤销栈），返回是否已同步
+function applyModelText(path, text) {
+  const model = peekModel(path)
+  if (!model || model.getValue() === text) return false
+  model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null)
+  return true
+}
+
+// 格式化当前词库：返回新文本；无需改动或失败返回 null
+async function formatDic(path, content) {
+  if (!isDicFile(path) || !content.trim()) return null
+  try {
+    const data = await apiPost({ type: 'dic_format', data: { path, content } })
+    if (!data || !data.changed) {
+      ElMessage.info('当前词库已是最佳缩进')
+      return null
+    }
+    return data.content
+  } catch (e) {
+    ElMessage.error('格式化失败: ' + (e.message || '未知错误'))
+    return null
   }
 }
 
@@ -1371,16 +1410,17 @@ async function runDicContent(path, content) {
   if (!path || !isDicFile(path) || runLoading.value) return false
   runLoading.value = true
   try {
-    await apiPost({ type: 'dic_save_content', data: { path, content } })
+    const written = await writePathContent(path, content)
+    if (written !== content) applyModelText(path, written)
     // 有断点时走 DAP 会话（等同 VSCode F5），否则普通运行
     if (!path.toLowerCase().endsWith('.wn') && hasBreakpoints(path)) {
-      await startDebug({ path, content, stopOnEntry: false })
+      await startDebug({ path, content: written, stopOnEntry: false })
     } else {
-      await runPlain(path, content)
+      await runPlain(path, written)
     }
     renderBreakpoints()
     refreshBoth()
-    return true
+    return written
   } catch (e) {
     console.error('运行词库失败:', e)
     const text = e.message || '运行失败'
@@ -1397,9 +1437,10 @@ async function runDicContent(path, content) {
 async function runCurrentFile() {
   if (!isDicFile(editPath.value)) return
   const content = editContent.value
-  const ok = await runDicContent(editPath.value, content)
-  if (ok) {
-    editLoadedContent.value = content
+  const written = await runDicContent(editPath.value, content)
+  if (written !== false) {
+    if (written !== content && !applyModelText(editPath.value, written)) editContent.value = written
+    editLoadedContent.value = written
     editExternalChanged.value = false
   }
 }
@@ -1413,9 +1454,10 @@ async function runDesktopTab(tab) {
     return
   }
   const content = tab.content
-  const ok = await runDicContent(tab.path, content)
-  if (ok) {
-    tab.loadedContent = content
+  const written = await runDicContent(tab.path, content)
+  if (written !== false) {
+    tab.loadedContent = written
+    tab.content = written
     tab.externalChanged = false
   }
 }
@@ -1531,6 +1573,111 @@ function isTabOpen(path) {
 function activateTab(path) {
   activeTabPath.value = path
 }
+
+// ================= 实时预编译检查 =================
+const DIC_CHECK_DEBOUNCE = 700
+const DIC_CHECK_MAX_BYTES = 512 * 1024
+let dicCheckTimer = 0
+let dicCheckSeq = 0
+
+// 当前可见编辑器的文件路径（单文件模式 / 手机端 / 桌面端标签）
+function currentEditPath() {
+  if (singleMode.value) return props.filePath || ''
+  if (isMobile.value) return editPath.value
+  return activeTabPath.value
+}
+
+// 只对 .n 词库做编译检查；.wn 是网页词库，不走词库编译
+function isCheckableDic(path) {
+  return !!path && isDicFile(path) && !path.toLowerCase().endsWith('.wn')
+}
+
+function contentOfPath(path) {
+  const live = peekModelText(path)
+  if (live != null) return live
+  if (path === editPath.value && editVisible.value) return editContent.value
+  const tab = desktopTabs.value.find((t) => t.path === path)
+  return tab ? tab.content : null
+}
+
+// 诊断标注挂到文件对应的 model：桌面端是共享 model，手机端是编辑器自己的 model
+function dicModel(path) {
+  if (!path) return null
+  const shared = peekModel(path)
+  if (shared) return shared
+  return path === editPath.value ? mobileMonaco.value?.getModel() || null : null
+}
+
+function applyDicMarkers(warnings) {
+  const model = dicModel(currentEditPath())
+  if (!model) return
+  const maxLine = model.getLineCount()
+  const markers = []
+  for (const w of Array.isArray(warnings) ? warnings : []) {
+    const line = Number(w?.line) || 0
+    if (line < 1 || line > maxLine) continue
+    markers.push({
+      severity:
+        w.level === 'error' ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
+      message: w.code ? `[${w.code}] ${w.text || ''}` : w.text || '',
+      source: 'nebula',
+      startLineNumber: line,
+      startColumn: Math.max(1, Number(w.column) || 1),
+      endLineNumber: line,
+      endColumn: model.getLineMaxColumn(line),
+    })
+  }
+  monaco.editor.setModelMarkers(model, 'nebula', markers)
+}
+
+// 编辑停顿后再检查，避免每次按键都编译整个词库包
+function scheduleDicCheck(delay = DIC_CHECK_DEBOUNCE) {
+  clearTimeout(dicCheckTimer)
+  dicCheckTimer = setTimeout(runDicCheck, delay)
+}
+
+async function runDicCheck() {
+  const path = currentEditPath()
+  if (!isCheckableDic(path)) {
+    applyDicMarkers([])
+    return
+  }
+  const content = contentOfPath(path)
+  if (content == null || content.length > DIC_CHECK_MAX_BYTES) return
+  const seq = ++dicCheckSeq
+  try {
+    const data = await apiPost({ type: 'dic_check', data: { path, content } })
+    if (seq !== dicCheckSeq || path !== currentEditPath()) return
+    applyDicMarkers(data?.warnings || [])
+  } catch (e) {
+    // 实时检查失败不打扰用户，下次输入会重试
+  }
+}
+
+// 编辑器右键菜单 / 手机端「更多」里的格式化入口
+function formatMobileEdit(content) {
+  return formatDic(editPath.value, content)
+}
+
+function formatActiveTab(content) {
+  const tab = activeTab.value
+  return tab ? formatDic(tab.path, content) : null
+}
+
+watch(activeTabPath, () => scheduleDicCheck(150))
+watch(editPath, () => {
+  if (editVisible.value) scheduleDicCheck(150)
+})
+watch(editContent, () => {
+  if (editVisible.value) scheduleDicCheck()
+})
+watch(
+  () => activeTab.value?.content,
+  () => {
+    if (activeTab.value && !activeTab.value.db) scheduleDicCheck()
+  },
+)
+watch(isMobile, () => scheduleDicCheck(150))
 
 // 移除标签，活动标签关闭后优先切到右侧标签
 function removeTabByPath(path) {
@@ -1674,17 +1821,15 @@ async function saveDesktopTab(tab) {
   // 直接回头读 tab.content 会把没落盘的改动当成已保存基线
   const savedContent = tab.content
   try {
-    if (isDicFile(tab.path)) {
-      await apiPost({ type: 'dic_save_content', data: { path: tab.path, content: savedContent } })
-    } else {
-      await apiPost({ type: 'file_write', data: { path: tab.path, content: savedContent } })
-    }
-    tab.loadedContent = savedContent
+    const written = await writePathContent(tab.path, savedContent)
+    if (written !== savedContent) applyModelText(tab.path, written)
+    tab.loadedContent = written
+    tab.content = written
     tab.externalChanged = false
     // 同一文件可能同时开在另一个编辑器组里，广播一次让那边的「已保存」基线跟上，
     // 否则内容虽然同步了，另一边的未保存圆点还会一直亮着
     window.dispatchEvent(
-      new CustomEvent(FILE_SAVED_EVENT, { detail: { path: tab.path, content: savedContent } }),
+      new CustomEvent(FILE_SAVED_EVENT, { detail: { path: tab.path, content: written } }),
     )
     ElMessage.success('文件已保存')
     refreshBoth()
@@ -2321,6 +2466,7 @@ watch(() => props.active, (active) => {
 })
 
 onMounted(() => {
+  loadPanelPrefs()
   offFilePush = onPush(onFilePush)
   window.addEventListener(FILE_SAVED_EVENT, onFileSavedElsewhere)
   if (singleMode.value) {
@@ -2461,6 +2607,12 @@ watch(hasMore, async (vals) => {
                   <ElDropdownItem command="save" :disabled="editBinary || editLoading">
                     保存文件
                   </ElDropdownItem>
+                  <ElDropdownItem
+                    command="format"
+                    :disabled="editBinary || editLoading || !isDicFile(editPath)"
+                  >
+                    格式化词库
+                  </ElDropdownItem>
                 </ElDropdownMenu>
               </template>
             </ElDropdown>
@@ -2599,7 +2751,13 @@ watch(hasMore, async (vals) => {
           <ElButton link type="primary" size="small" @click="reloadEditFromDisk">重新加载</ElButton>
         </ElAlert>
         <div v-if="!editBinary" class="fm-edit-monaco">
-          <MonacoEditor v-model="editContent" :language="editLanguage" :save="saveEdit" />
+          <MonacoEditor
+            ref="mobileMonaco"
+            v-model="editContent"
+            :language="editLanguage"
+            :save="saveEdit"
+            :format="formatMobileEdit"
+          />
         </div>
       </template>
     </div>
@@ -2704,6 +2862,7 @@ watch(hasMore, async (vals) => {
                     :language="detectLanguage(activeTab.path)"
                     :model-path="activeTab.path"
                     :save="() => saveDesktopTab(activeTab)"
+                    :format="formatActiveTab"
                     @ready="onEditorReady"
                   />
                 </div>

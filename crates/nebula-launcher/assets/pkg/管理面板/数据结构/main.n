@@ -57,6 +57,7 @@ cors=?
 has_quick_token=?
 doc_public=?
 doc_path=?
+format_on_save=?
 
 [JSON]面板设置
 open=?
@@ -64,6 +65,7 @@ path=?
 cors=?
 doc_public=?
 doc_path=?
+format_on_save=?
 
 [JSON]快捷码
 token=?
@@ -97,6 +99,7 @@ warn=?
 updated:0
 address=?
 autoUpdate:false
+icon=?
 
 [JSON]库列表
 root=?
@@ -112,6 +115,7 @@ installed:false
 docs:false
 adapt=?
 warn=?
+icon=?
 
 [JSON]安装任务
 id=?
@@ -201,10 +205,18 @@ error=文本:词库文件不存在
 [JSON]存词库结果
 status=文本:ok
 content=?
+warnings=[]
 
 [JSON]格式化结果
 content=?
 changed=?
+
+[JSON]检查结果
+path=?
+warnings=[]
+count:0
+errors:0
+error=文本:
 
 [JSON]函数清单体
 cmds=?

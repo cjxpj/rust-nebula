@@ -1303,13 +1303,13 @@ fn infer_variables(text: &str) -> VarTypes {
             continue;
         }
         if !head.class.is_empty() {
-            // 类型函数里 `本值` 是正在构造的实例；实例方法里 `自己` 是当前对象。
+            // 类型函数里 `本值` 是正在构造的实例；实例方法里类名指向当前对象。
             if matches!(head.category.as_str(), "类型函数" | "公开类型函数") {
                 names.insert("本值".to_string());
                 merge_declared(&mut declared, "本值", &head.class);
-            } else if matches!(head.category.as_str(), "函数" | "公开函数") {
-                names.insert("自己".to_string());
-                merge_declared(&mut declared, "自己", "面对象");
+            } else {
+                names.insert(head.class.clone());
+                merge_declared(&mut declared, &head.class, "面对象");
             }
         }
         let spec = crate::inputs::parse_param_spec(&head.param);

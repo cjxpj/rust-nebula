@@ -14,7 +14,8 @@ pub const INIT_TRIGGER: &str = "初始化";
 pub const LIB_INIT_PREFIX: &str = "库初始化::";
 pub const LIB_INIT_MIDDLEWARE_SUFFIX: &str = "::中间件";
 
-pub const SELF: &str = "自己";
+/// 引擎内部属性写块指向当前实例的保留名；用户代码用类名访问自己。
+pub const SELF: &str = "_自身_";
 
 /// 词条字节码槽。
 ///
@@ -970,6 +971,24 @@ pub fn class_name_of(
         .iter()
         .find(|(_, c)| Arc::ptr_eq(&c.dic_funcs, &class_data.dic_funcs))
         .map(|(n, _)| n.clone())
+}
+
+/// 实例能否用 `name` 指向自己：实例所属类名，或继承链上任一祖先类名。
+pub fn instance_named(
+    classes: &HashMap<String, Arc<DicClass>>,
+    inst: &Arc<ClassInstance>,
+    name: &str,
+) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    if inst.local_value.class_name().as_deref() == Some(name) {
+        return true;
+    }
+    match class_name_of(classes, inst) {
+        Some(cn) => class_chain(classes, &cn).iter().any(|c| c == name),
+        None => false,
+    }
 }
 
 /// 沿继承链查找方法（自身优先）。

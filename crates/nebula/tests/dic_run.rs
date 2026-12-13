@@ -242,11 +242,11 @@ fn json_append_class_instance_expands_fields() {
     nebula::init();
     let src = r#"
 [函数:伐木块]new
-.名称:原木
-.维度:0
-.x:3
-.y:64
-.z:-7
+伐木块.名称:原木
+伐木块.维度:0
+伐木块.x:3
+伐木块.y:64
+伐木块.z:-7
 
 [f]main
 p:new $伐木块$

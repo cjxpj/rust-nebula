@@ -2130,19 +2130,38 @@ fn funcs_impl(
 
     if name.len() > 2 && !name.starts_with('.') && !name.starts_with('%') {
         if let Some((var_name, member)) = split_member_call(name) {
-            let target = if var_name == crate::model::SELF {
+            // 当前实例：内部保留名 `_自身_`，或类名（实例所属类 / 任一祖先类）。
+            let named_inst = match ctx.val.get(var_name) {
+                Some(Value::Class(class_data)) => Some(class_data),
+                _ => None,
+            };
+            let is_self_name = var_name == crate::model::SELF
+                || ctx
+                    .val
+                    .scope
+                    .self_class()
+                    .map(|i| crate::model::instance_named(&ctx.dic.class, &i, var_name))
+                    .unwrap_or(false);
+            let self_inst = if is_self_name {
                 ctx.val.scope.self_class().or_else(|| {
-                    ctx.dic
-                        .resolve_class_data(&ctx.val.get("Class").unwrap_or(Value::Null))
+                    if var_name == crate::model::SELF {
+                        ctx.dic
+                            .resolve_class_data(&ctx.val.get("Class").unwrap_or(Value::Null))
+                    } else {
+                        None
+                    }
                 })
             } else {
-                match ctx.val.get(var_name) {
-                    Some(Value::Class(class_data)) => Some(class_data),
-                    _ => None,
-                }
+                None
+            };
+            let self_target = self_inst.is_some();
+            let target = if is_self_name {
+                self_inst.or(named_inst)
+            } else {
+                named_inst
             };
             // 任务对象方法（`$任务.执行$` 等）与类实例方法同层派发。
-            let task_target = if var_name == crate::model::SELF {
+            let task_target = if is_self_name {
                 None
             } else {
                 match ctx.val.get(var_name) {
@@ -2180,6 +2199,12 @@ fn funcs_impl(
                 if let Some(res) = run_class_method(ctx, &class_data, &method_args, capture_err) {
                     return Ok(res);
                 }
+                // 类名指向自己但实例没有该方法时，退回类名限定注册函数。
+                if self_target {
+                    if let Some(res) = run_static_method(ctx, var_name, &method_args, capture_err) {
+                        return Ok(res);
+                    }
+                }
                 return Ok(Value::Str(handle_func_error(
                     ctx,
                     &name,
@@ -2188,7 +2213,7 @@ fn funcs_impl(
                 )));
             }
             // 类名.注册函数：实例不持有类级可调用名，只有类名限定形态可调用。
-            if var_name != crate::model::SELF {
+            if !is_self_name {
                 if let Some(res) = run_static_method(ctx, var_name, &method_args, capture_err) {
                     return Ok(res);
                 }
@@ -5127,6 +5152,69 @@ impl<'a> Interp<'a> {
     }
 }
 
+/// JSON 点路径的基座：类实例（`类名` 指向自己 / `实例` 变量）时，第一段键是实例字段，
+/// 返回字段底层值、剩余键与写回目标；普通变量原样返回。
+fn json_member_base(
+    ctx: &ExecCtx,
+    base: &str,
+    keys: Vec<String>,
+) -> Option<(
+    Value,
+    Vec<String>,
+    Option<(Arc<crate::model::ClassInstance>, String)>,
+)> {
+    let (val, owner) = match ctx.val.get(base) {
+        Some(Value::Class(ci)) => {
+            let first = keys.first()?.clone();
+            let cur = ci.local_value.get_raw(&first).unwrap_or(Value::Null);
+            (cur, Some((ci, first)))
+        }
+        Some(v) => (v, None),
+        None => {
+            let inst = ctx.val.scope.self_class()?;
+            if base != crate::model::SELF
+                && !crate::model::instance_named(&ctx.dic.class, &inst, base)
+            {
+                return None;
+            }
+            let first = keys.first()?.clone();
+            let cur = inst.local_value.get_raw(&first).unwrap_or(Value::Null);
+            (cur, Some((inst, first)))
+        }
+    };
+    let rest = if owner.is_some() {
+        keys[1..].to_vec()
+    } else {
+        keys
+    };
+    Some((val, rest, owner))
+}
+
+/// 成员赋值右值：按普通赋值语义求值（`@` 复制 / `[算式]` / `::` 纯文本等）。
+/// `seed` 为复合赋值的起点值。返回 None 表示求值中已触发停止，调用方直接收尾。
+fn eval_member_assign(
+    ctx: &ExecCtx,
+    line: i64,
+    op: &str,
+    rhs: &str,
+    seed: Option<Value>,
+) -> Option<Value> {
+    if let Some(s) = seed {
+        ctx.val.scope.set(MEMBER_TEMP, s);
+    }
+    let synthesized = format!("{MEMBER_TEMP}{op}{rhs}");
+    run_leaf(ctx, line, &synthesized, None);
+    let v = ctx.val.get(MEMBER_TEMP).unwrap_or(Value::Null);
+    ctx.val.scope.remove_key(MEMBER_TEMP);
+    if let Some(module) = ctx.val.scope.nearest_module() {
+        module.remove_key(MEMBER_TEMP);
+    }
+    if ctx.stop() {
+        return None;
+    }
+    Some(v)
+}
+
 /// 执行一条叶子语句，返回该行产生的输出文本。
 pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>) -> String {
     if text.contains('%') || text.contains('$') || text.starts_with('.') {
@@ -5200,91 +5288,103 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         return res;
     }
 
-    if text.len() > 2 && text.starts_with('.') {
-        if let Some(idx) = text.find(':') {
-            if idx > 1 {
-                if let Some(class_data) = ctx.val.scope.self_class() {
-                    let member = &text[1..idx];
-                    // 右值与普通赋值走同一套语义：先把 `.成员:右值` 当成 `临时变量:右值`
-                    // 解释一遍（`@名` 复制、单行 JSON / `@{}`、`[算式]`、值链都一样），
-                    // 再把结果整体写进成员。`::` 与普通赋值一样按原样文本存。
-                    let (op, rhs) = match text[idx + 1..].strip_prefix(':') {
-                        Some(raw) => ("::", raw),
-                        None => (":", &text[idx + 1..]),
-                    };
-                    let synthesized = format!("{MEMBER_TEMP}{op}{rhs}");
-                    run_leaf(ctx, line, &synthesized, None);
-                    if ctx.stop() {
-                        return String::new();
-                    }
-                    let v = ctx.val.get(MEMBER_TEMP).unwrap_or(Value::Null);
-                    ctx.val.scope.remove_key(MEMBER_TEMP);
-                    class_data.local_value.set(member, v);
-                    return String::new();
-                }
+    // `.变量:值`：显式写库作用域变量（最近模块，普通词库为实例根）；类内同样写库作用域，
+    // 写自己的成员用类名：`类名.成员:值`（见下方成员赋值）。
+    if let Some(a) = crate::syntax::lex_dot_assign(text) {
+        let module = ctx
+            .val
+            .scope
+            .nearest_module()
+            .unwrap_or_else(|| ctx.val.root());
+        // 复合赋值以库作用域里的当前值为起点。
+        if matches!(
+            a.op,
+            AssignOp::Dec
+                | AssignOp::Inc
+                | AssignOp::IncRawText
+                | AssignOp::Mul
+                | AssignOp::Div
+        ) {
+            if let Some(cur) = module.get(&a.key) {
+                ctx.val.scope.set(MEMBER_TEMP, cur);
             }
         }
-    }
-
-    // `.变量:值`：显式写库作用域变量（最近模块，普通词库为实例根）。
-    // 类内 `.成员:值` 已在上面的成员分支处理，不会走到这里。
-    if let Some(a) = crate::syntax::lex_dot_assign(text) {
-        if ctx.val.scope.self_class().is_none() {
-            let module = ctx
-                .val
-                .scope
-                .nearest_module()
-                .unwrap_or_else(|| ctx.val.root());
-            // 复合赋值以库作用域里的当前值为起点。
-            if matches!(
-                a.op,
-                AssignOp::Dec
-                    | AssignOp::Inc
-                    | AssignOp::IncRawText
-                    | AssignOp::Mul
-                    | AssignOp::Div
-            ) {
-                if let Some(cur) = module.get(&a.key) {
-                    ctx.val.scope.set(MEMBER_TEMP, cur);
-                }
-            }
-            let synthesized = match a.op {
-                AssignOp::New => format!("{MEMBER_TEMP}:new {}", a.value),
-                op => format!("{MEMBER_TEMP}{}{}", op.text(), a.value),
-            };
-            run_leaf(ctx, line, &synthesized, None);
-            if ctx.stop() {
-                return String::new();
-            }
-            let v = ctx.val.get(MEMBER_TEMP).unwrap_or(Value::Null);
-            ctx.val.scope.remove_key(MEMBER_TEMP);
-            module.remove_key(MEMBER_TEMP);
-            module.set_raw(&a.key, v);
+        let synthesized = match a.op {
+            AssignOp::New => format!("{MEMBER_TEMP}:new {}", a.value),
+            op => format!("{MEMBER_TEMP}{}{}", op.text(), a.value),
+        };
+        run_leaf(ctx, line, &synthesized, None);
+        if ctx.stop() {
             return String::new();
         }
+        let v = ctx.val.get(MEMBER_TEMP).unwrap_or(Value::Null);
+        ctx.val.scope.remove_key(MEMBER_TEMP);
+        module.remove_key(MEMBER_TEMP);
+        module.set_raw(&a.key, v);
+        return String::new();
     }
 
-    // 外部属性赋值：对象.名:值 触发写块；字段.名:值 在类内直写底层存储（不触发写块，防递归）。
+    // 成员赋值：`字段.名:值` 在类内直写底层存储（不触发写块，防递归）；
+    // `类名.名:值` 在类内写当前实例；`对象.名:值` 写该实例（有写块时触发写块）。
     if let Some(idx) = text.find(':') {
         if idx > 1 && !text.starts_with('.') {
-            let lhs = text[..idx].trim();
+            let mut lhs = text[..idx].trim();
+            // 复合赋值：`对象.成员+:值` / `-:` / `*:` / `/:`（成员数组块追加也用它）。
+            let comb = match lhs.chars().last() {
+                Some(c @ ('+' | '-' | '*' | '/')) => {
+                    lhs = lhs[..lhs.len() - 1].trim_end();
+                    Some(c)
+                }
+                _ => None,
+            };
             if let Some(dot) = lhs.find('.') {
                 let base = &lhs[..dot];
                 let member = &lhs[dot + 1..];
                 let plain =
                     |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_');
                 if plain(base) && plain(member) {
-                    let target = if base == "字段" {
-                        ctx.val.scope.self_class()
+                    let raw = text[idx..].starts_with("::");
+                    let rhs = if raw {
+                        &text[idx + 2..]
                     } else {
-                        match ctx.val.get(base) {
-                            Some(Value::Class(c)) => Some(c),
-                            _ => None,
-                        }
+                        &text[idx + 1..]
+                    };
+                    let op = match (comb, raw) {
+                        (Some('+'), true) => "+::",
+                        (Some('+'), false) => "+:",
+                        (Some('-'), _) => "-:",
+                        (Some('*'), _) => "*:",
+                        (Some('/'), _) => "/:",
+                        (None, true) => "::",
+                        _ => ":",
+                    };
+                    let self_inst = ctx.val.scope.self_class();
+                    let is_field = base == "字段";
+                    let named = match ctx.val.get(base) {
+                        Some(Value::Class(c)) => Some(c),
+                        _ => None,
+                    };
+                    let is_self = base == crate::model::SELF
+                        || (!is_field
+                            && self_inst
+                                .as_ref()
+                                .map(|i| crate::model::instance_named(&ctx.dic.class, i, base))
+                                .unwrap_or(false));
+                    let target = if is_field || is_self {
+                        self_inst.clone()
+                    } else {
+                        named
                     };
                     if let Some(inst) = target {
-                        if base == "字段" {
-                            let v = runs_any(ctx, &text[idx + 1..]);
+                        // 复合赋值以成员当前值为起点。
+                        let seed = || {
+                            comb.map(|_| inst.local_value.get_raw(member).unwrap_or(Value::Null))
+                        };
+                        // 类内写自己的字段是直写（与 `字段.` 相同，不触发写块）；外部实例写才触发写块。
+                        if is_field || is_self {
+                            let Some(v) = eval_member_assign(ctx, line, op, rhs, seed()) else {
+                                return String::new();
+                            };
                             inst.local_value.set_field(member, v);
                             return String::new();
                         }
@@ -5292,7 +5392,9 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                             let Some(lines) = acc.write else {
                                 return format!("属性不可写（只读）：{}", member);
                             };
-                            let v = runs_any(ctx, &text[idx + 1..]);
+                            let Some(v) = eval_member_assign(ctx, line, op, rhs, seed()) else {
+                                return String::new();
+                            };
                             if inst.local_value.in_accessor() {
                                 inst.local_value.set_field(member, v);
                                 return String::new();
@@ -5311,6 +5413,8 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                             inst.local_value.leave_accessor();
                             return String::new();
                         }
+                        // 外部实例的普通字段仍只支持写块。
+                        return String::new();
                     }
                 }
             }
@@ -5319,34 +5423,40 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
 
     // JSON 成员赋值：`变量.字段:值` 按点路径写 JSON（等价 `$JSON设置 %变量% 字段 值$`）；
     // `变量.字段::值` 按字符串写（等价 `$JSON设置文本`）。
+    // 基座是类实例（`类名` 指向自己 / `实例` 变量）时，第一段键落到实例字段。
     if let Some((base, path, value_at, str_)) = crate::syntax::json_member_write_path(text) {
-        let base_val = ctx.val.get(base);
-        if matches!(&base_val, Some(Value::Tuple(_))) {
-            fail_arith(ctx, "参数组（元组）不可修改".to_string());
-            return String::new();
-        }
-        let json_text = match &base_val {
-            Some(Value::Str(s)) => Some(s.clone()),
-            Some(Value::List(_)) | Some(Value::Map(_)) => {
-                base_val.as_ref().map(crate::util::any_to_string)
-            }
-            _ => None,
-        };
-        if let Some(txt) = json_text {
-            if let Some(j) = is_json_result(&txt) {
-                let raw = &text[value_at..];
-                let keys: Vec<String> = path.into_iter().map(String::from).collect();
-                // 结构块 `键:@名{ … }` 展开成 `变量.键:@名`：这里复制结构写入字段，
-                // 不能按普通文本存（否则字段会变成字面量 "@名"）。
-                let j2 = match struct_ref_value(ctx, raw) {
-                    Some(v) => json_set_value_any(j, &keys, &v, str_),
-                    None => {
-                        let v = any_to_string(&runs_any(ctx, raw));
-                        json_set_value(j, &keys, &v, str_)
-                    }
-                };
-                put_var(ctx, Decl::None, base, Value::Str(any_to_string(&j2)));
+        let keys: Vec<String> = path.iter().map(|s| s.to_string()).collect();
+        if let Some((base_val, keys, owner)) = json_member_base(ctx, base, keys) {
+            if matches!(&base_val, Value::Tuple(_)) {
+                fail_arith(ctx, "参数组（元组）不可修改".to_string());
                 return String::new();
+            }
+            let json_text = match &base_val {
+                Value::Str(s) => Some(s.clone()),
+                Value::List(_) | Value::Map(_) => Some(crate::util::any_to_string(&base_val)),
+                _ => None,
+            };
+            if let Some(txt) = json_text {
+                if let Some(j) = is_json_result(&txt) {
+                    let raw = &text[value_at..];
+                    // 结构块 `键:@名{ … }` 展开成 `变量.键:@名`：这里复制结构写入字段，
+                    // 不能按普通文本存（否则字段会变成字面量 "@名"）。
+                    let j2 = match struct_ref_value(ctx, raw) {
+                        Some(v) => json_set_value_any(j, &keys, &v, str_),
+                        None => {
+                            let v = any_to_string(&runs_any(ctx, raw));
+                            json_set_value(j, &keys, &v, str_)
+                        }
+                    };
+                    match owner {
+                        Some((inst, member)) => {
+                            inst.local_value
+                                .set_field(&member, Value::Str(any_to_string(&j2)))
+                        }
+                        None => put_var(ctx, Decl::None, base, Value::Str(any_to_string(&j2))),
+                    }
+                    return String::new();
+                }
             }
         }
     }
@@ -5354,33 +5464,38 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     // JSON 成员追加：`变量.字段+:值` 把值追加进字段数组（字段不存在时新建数组），
     // `变量.字段+::值` 按纯文本追加；`@名` / `@%变量%` 右值按结构副本追加。
     if let Some((base, path, value_at, str_)) = crate::syntax::json_member_append_path(text) {
-        let base_val = ctx.val.get(base);
-        if matches!(&base_val, Some(Value::Tuple(_))) {
-            fail_arith(ctx, "参数组（元组）不可修改".to_string());
-            return String::new();
-        }
-        let json_text = match &base_val {
-            Some(Value::Str(s)) => Some(s.clone()),
-            Some(Value::List(_)) | Some(Value::Map(_)) => {
-                base_val.as_ref().map(crate::util::any_to_string)
-            }
-            _ => None,
-        };
-        if let Some(txt) = json_text {
-            if let Some(j) = is_json_result(&txt) {
-                let raw = &text[value_at..];
-                let add = if str_ {
-                    Value::Str(any_to_string(&runs_any(ctx, raw)))
-                } else {
-                    match struct_ref_value(ctx, raw) {
-                        Some(v) => v,
-                        None => json_literal_or_text(&any_to_string(&runs_any(ctx, raw))),
-                    }
-                };
-                let keys: Vec<String> = path.into_iter().map(String::from).collect();
-                let j2 = json_append_value_any(j, &keys, &add, str_);
-                put_var(ctx, Decl::None, base, Value::Str(any_to_string(&j2)));
+        let keys: Vec<String> = path.iter().map(|s| s.to_string()).collect();
+        if let Some((base_val, keys, owner)) = json_member_base(ctx, base, keys) {
+            if matches!(&base_val, Value::Tuple(_)) {
+                fail_arith(ctx, "参数组（元组）不可修改".to_string());
                 return String::new();
+            }
+            let json_text = match &base_val {
+                Value::Str(s) => Some(s.clone()),
+                Value::List(_) | Value::Map(_) => Some(crate::util::any_to_string(&base_val)),
+                _ => None,
+            };
+            if let Some(txt) = json_text {
+                if let Some(j) = is_json_result(&txt) {
+                    let raw = &text[value_at..];
+                    let add = if str_ {
+                        Value::Str(any_to_string(&runs_any(ctx, raw)))
+                    } else {
+                        match struct_ref_value(ctx, raw) {
+                            Some(v) => v,
+                            None => json_literal_or_text(&any_to_string(&runs_any(ctx, raw))),
+                        }
+                    };
+                    let j2 = json_append_value_any(j, &keys, &add, str_);
+                    match owner {
+                        Some((inst, member)) => {
+                            inst.local_value
+                                .set_field(&member, Value::Str(any_to_string(&j2)))
+                        }
+                        None => put_var(ctx, Decl::None, base, Value::Str(any_to_string(&j2))),
+                    }
+                    return String::new();
+                }
             }
         }
     }

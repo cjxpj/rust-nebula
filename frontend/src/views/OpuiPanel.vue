@@ -3,6 +3,7 @@ import { ref, computed, onMounted, inject, watch } from 'vue'
 import { Refresh, Link, Upload, CircleClose, Connection, Sunny, Moon } from '@element-plus/icons-vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
+import { setFormatOnSave } from '@/panelPrefs.js'
 
 const { isMobile } = useMobile()
 const logout = inject('logout', () => {})
@@ -13,6 +14,7 @@ const opuiForm = ref({
   cors: false,
   doc_public: false,
   doc_path: '/docs',
+  format_on_save: false,
 })
 
 const loading = ref(false)
@@ -34,6 +36,7 @@ async function loadConfig() {
     opuiForm.value.cors = Boolean(opuiData.cors)
     opuiForm.value.doc_public = opuiData.doc_public === true
     opuiForm.value.doc_path = opuiData.doc_path || '/docs'
+    opuiForm.value.format_on_save = opuiData.format_on_save === true
     hasQuickToken.value = Boolean(opuiData.has_quick_token)
     hasPassword.value = Boolean(opuiData.has_password)
   } catch (e) {
@@ -58,8 +61,10 @@ async function saveOpui() {
         cors: opuiForm.value.cors,
         doc_public: opuiForm.value.doc_public,
         doc_path: opuiForm.value.doc_path,
+        format_on_save: opuiForm.value.format_on_save,
       },
     })
+    setFormatOnSave(opuiForm.value.format_on_save)
     ElMessage.success('OPUI 配置已保存')
   } catch (e) {
     console.error('保存 OPUI 配置失败:', e)
@@ -158,6 +163,7 @@ async function savePassword() {
           cors: opuiForm.value.cors,
           doc_public: opuiForm.value.doc_public,
           doc_path: opuiForm.value.doc_path,
+          format_on_save: opuiForm.value.format_on_save,
           password: pwd,
           auth_password: auth,
         },
@@ -477,6 +483,19 @@ onMounted(() => {
           />
           <div class="form-hint">
             公开文档页的访问路径，默认 /docs；保存后立即生效，不能以 /nebula 开头
+          </div>
+        </ElFormItem>
+
+        <ElFormItem label="保存自动格式化">
+          <ElSwitch
+            v-model="opuiForm.format_on_save"
+            :disabled="loadFailed"
+            inline-prompt
+            active-text="开启"
+            inactive-text="关闭"
+          />
+          <div class="form-hint">
+            开启后在文件管理器保存 .n / .wn 词库会自动重排缩进；关闭时可在编辑器右键菜单或 Shift+Alt+F 手动格式化
           </div>
         </ElFormItem>
 

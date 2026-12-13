@@ -128,10 +128,10 @@ fn exec_dic_file_prefers_child_class_over_parent() {
     let child = write_child(
         &dir,
         "doc-qa.n",
-        "\n[f]main\n助手:new $文档问答 子$\n结果:$助手.处理$\n%结果%\n\n[函数:文档问答]new 问题\n.问题:$去除左右 %参数1%$\n\n[函数:文档问答]处理\n子类%自己.问题%\n",
+        "\n[f]main\n助手:new $文档问答 子$\n结果:$助手.处理$\n%结果%\n\n[函数:文档问答]new 问题\n文档问答.问题:$去除左右 %参数1%$\n\n[函数:文档问答]处理\n子类%文档问答.问题%\n",
     );
     let src = format!(
-        "\n[f]main\n$执行词库文件 {} main 独立$\n\n[函数:文档问答]new 问题\n.问题:%参数1%\n",
+        "\n[f]main\n$执行词库文件 {} main 独立$\n\n[函数:文档问答]new 问题\n文档问答.问题:%参数1%\n",
         child
     );
     let d = NebulaDic::from_text("caller.n", &src);

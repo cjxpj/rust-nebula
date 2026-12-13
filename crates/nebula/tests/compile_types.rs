@@ -59,7 +59,7 @@ fn extra_record_field_is_warned() {
 #[test]
 fn constructor_typed_arg_mismatch_is_warned() {
     let warns = warnings(
-        "\n[f]main\n_:new $用户 很多$\n\n[函数:用户]new 年龄:整数\n.名:%年龄%\n",
+        "\n[f]main\n_:new $用户 很多$\n\n[函数:用户]new 年龄:整数\n用户.名:%年龄%\n",
     );
     assert!(has(&warns, "NEB0051", "new 用户"), "warnings: {warns:?}");
 }

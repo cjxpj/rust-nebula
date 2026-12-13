@@ -307,6 +307,7 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(opui["path"], json!("/nebula"));
     assert_eq!(opui["open"], json!(true));
     assert_eq!(opui["doc_public"], json!(false), "公开文档应默认关闭");
+    assert_eq!(opui["format_on_save"], json!(false), "保存自动格式化应默认关闭");
     assert!(opui["version"].as_str().unwrap_or("").len() > 0);
 
     // 未配置口令时本机校验通过，并记住本连接的认证状态。
@@ -503,6 +504,33 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(opui["cors"], json!(true));
     assert_eq!(opui["doc_public"], json!(false), "未传 doc_public 时应回到默认关闭");
     assert_eq!(opui["doc_path"], json!("/docs"), "未传 doc_path 时应保持默认路径");
+    assert_eq!(
+        opui["format_on_save"],
+        json!(false),
+        "未传 format_on_save 时应保持默认关闭"
+    );
+
+    // 保存自动格式化开关：写入后读回；改密码等不传该字段的调用保留原值
+    assert_eq!(
+        c.call(
+            "save_opui",
+            json!({ "open": false, "path": "/x", "cors": true, "format_on_save": true })
+        )["status"],
+        json!("ok")
+    );
+    assert_eq!(c.call("get_opui", json!({}))["format_on_save"], json!(true));
+    assert_eq!(
+        c.call(
+            "save_opui",
+            json!({ "open": false, "path": "/x", "cors": true })
+        )["status"],
+        json!("ok")
+    );
+    assert_eq!(
+        c.call("get_opui", json!({}))["format_on_save"],
+        json!(true),
+        "未传 format_on_save 时不应重置开关"
+    );
 
     // 关闭公开文档后，未登录的文档接口恢复鉴权
     assert_eq!(
@@ -816,7 +844,7 @@ fn dic_ws_panel_basic_protocol() {
         "分块合并结果不对"
     );
 
-    // 词库编辑：读 → 存（自动格式化）→ 格式化 → 命令清单
+    // 词库编辑：读 → 存（默认不格式化）→ 显式格式化 → 实时检查 → 命令清单
     let raw = "如果:1==1\n          你好\n如果尾\n";
     assert_eq!(
         c.call("dic_save_content", json!({ "path": "private/edit.n", "content": raw, "format": false }))["status"],
@@ -826,16 +854,30 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(got["content"], json!(raw));
     assert_eq!(got["warnings"], json!([]));
 
-    // 存的时候自动格式化：缩进被重排，响应里带回新内容
+    // 不传 format：按原文写盘，不再默认格式化
     let saved = c.call(
         "dic_save_content",
         json!({ "path": "private/edit.n", "content": raw }),
     );
     assert_eq!(saved["status"], json!("ok"));
+    assert_eq!(saved["content"], json!(raw), "默认保存不应自动格式化：{saved}");
+
+    // 显式 format=true：缩进被重排，响应里带回新内容
+    let saved = c.call(
+        "dic_save_content",
+        json!({ "path": "private/edit.n", "content": raw, "format": true }),
+    );
+    assert_eq!(saved["status"], json!("ok"));
     assert!(
         saved["content"].as_str().unwrap_or("").contains("    你好"),
-        "自动格式化没生效：{saved}"
+        "显式格式化没生效：{saved}"
     );
+
+    // 实时预编译检查：只返回当前文件的诊断，路径与计数可直接给编辑器用
+    let chk = c.call("dic_check", json!({ "path": "private/edit.n", "content": raw }));
+    assert_eq!(chk["path"], json!("private/edit.n"));
+    assert!(chk["warnings"].is_array(), "检查结果应带 warnings 数组：{chk}");
+    assert!(chk["errors"].is_number(), "检查结果应带 errors 计数：{chk}");
 
     let fmt = c.call("dic_format", json!({ "path": "private/edit.n", "content": raw }));
     assert_eq!(fmt["changed"], json!(true));

@@ -373,6 +373,73 @@ pub fn register() {
             .to_string(),
         ))
     });
+
+    // 预编译检查：编译期静态诊断（NEB 诊断），只保留当前文件的告警，供面板编辑器实时标注。
+    // 参数：路径 内联源码（可空） strict（true 时把可证明的问题提升为 error）；内联模式不读磁盘。
+    reg("预编译检查", 3, false, |d| {
+        let path = d.inputs.string(1).trim().to_string();
+        let inline = d.inputs.string(2);
+        let strict = d.inputs.bool(3);
+        let (text, display) = if !inline.is_empty() {
+            let rel = if path.is_empty() {
+                "private/ai_check.n".to_string()
+            } else {
+                path.clone()
+            };
+            (inline, rel)
+        } else {
+            let full = resolve_rel(&path).map_err(EngineError::new)?;
+            let body = std::fs::read_to_string(&full)
+                .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?;
+            (body, path)
+        };
+        let checked = if strict {
+            crate::runner::check_dic_strict(&display, &text)
+        } else {
+            crate::runner::check_dic(&display, &text)
+        };
+        let (rows, error) = match checked {
+            Ok(ws) => {
+                let ws = current_file_warnings(ws, &display);
+                (warnings_json(&ws), String::new())
+            }
+            Err(e) => (Json::Array(Vec::new()), e.to_string()),
+        };
+        let count = rows.as_array().map(|a| a.len()).unwrap_or(0);
+        let errors = rows
+            .as_array()
+            .map(|a| a.iter().filter(|r| r["level"] == "error").count())
+            .unwrap_or(0);
+        Ok(Value::Str(
+            json!({
+                "path": display,
+                "warnings": rows,
+                "count": count,
+                "errors": errors,
+                "error": error,
+            })
+            .to_string(),
+        ))
+    });
+}
+
+/// 只保留当前文件的编译诊断：词库包会连带编译引入的文件，那些行列号与当前文档无关。
+fn current_file_warnings(
+    ws: Vec<crate::model::BuildWarning>,
+    path: &str,
+) -> Vec<crate::model::BuildWarning> {
+    let cur = crate::imports::app_rel_path(path).unwrap_or_else(|| path.to_string());
+    ws.into_iter()
+        .filter(|w| {
+            if w.file.trim().is_empty() {
+                return true;
+            }
+            match crate::imports::app_rel_path(&w.file) {
+                Some(file) => file == cur,
+                None => w.file == path || w.file == cur,
+            }
+        })
+        .collect()
 }
 
 /// 纯文本词库：本文件没有带正文的词条、也没有函数 / 词条头定义（例如整份文件只写一行 `ok`）。

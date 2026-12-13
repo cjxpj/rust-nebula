@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn class_variable_function_runs_on_member_read() {
-        let src = "\n[函数:玩家]new\n.基础:10\n\n[变量:玩家]生命\n[%字段.基础%+1]\n\n[f]main\np:new $玩家$\n%p.生命%\n";
+        let src = "\n[函数:玩家]new\n玩家.基础:10\n\n[变量:玩家]生命\n[%字段.基础%+1]\n\n[f]main\np:new $玩家$\n%p.生命%\n";
         assert_eq!(run(src), "11");
     }
 }

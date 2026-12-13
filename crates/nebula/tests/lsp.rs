@@ -228,7 +228,7 @@ fn hover_predicts_variable_types() {
 #[test]
 fn hover_predicts_container_and_self_types() {
     let mut server = nebula::lsp::Server::new();
-    let text = "\n[f]main\n选:{}\n列表:[]\n助手:new $类 1$\n保留:[]\n保留:%未知%\n块:{\n\"a\": 1\n}\n块列:[\n1\n]\n\n[函数:类]方法\n自:%自己%\n";
+    let text = "\n[f]main\n选:{}\n列表:[]\n助手:new $类 1$\n保留:[]\n保留:%未知%\n块:{\n\"a\": 1\n}\n块列:[\n1\n]\n\n[函数:类]方法\n自:%类%\n";
     open(&mut server, text);
 
     let cases = [
@@ -239,7 +239,7 @@ fn hover_predicts_container_and_self_types() {
         (7, 0, "对象"),
         (10, 0, "列表"),
         (15, 0, "面对象"),
-        (15, 4, "面对象"),
+        (15, 3, "面对象"),
     ];
     for (line, ch, want) in cases {
         let res = request(&mut server, "textDocument/hover", position(line, ch));

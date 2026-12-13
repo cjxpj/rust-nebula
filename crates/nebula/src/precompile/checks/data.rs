@@ -664,7 +664,7 @@ pub(crate) fn check_struct_copy_append(
 }
 
 /// 同一对象建好后连续写字段：`变量:@名` / `变量:@名{}` 复制出实例后紧接 `变量.键:值` / `变量.键::值`，
-/// 以及 `.成员:%变量%`（`自己.成员:%变量%`）之后对成员的 `$JSON设置[$] %自己.成员% 键 值$`——
+/// 以及 `类名.成员:%变量%` 之后对成员的 `$JSON设置[$] %类名.成员% 键 值$`——
 /// 这些字段都能并进建对象的结构块，省掉逐次 JSON 读写。
 ///
 /// 只认同缩进、紧邻的连续写入；字段值里读到变量本身（块内还没有这个变量）时不提示。
@@ -732,8 +732,8 @@ pub(crate) fn check_struct_block_field_merge(
                 }
             }
         }
-        // 桥接：`成员:%变量%` 之后写成员字段，落在同一个对象上，一样能并进块里。
-        let mut member: Option<String> = None;
+        // 桥接：`类名.成员:%变量%` 之后写成员字段，落在同一个对象上，一样能并进块里。
+        let mut member: Option<(String, String)> = None;
         if append.is_none() {
             if let Some(&n) = code.get(next) {
                 if crate::lint::indent_width(&lines[n]) == indent {
@@ -745,12 +745,12 @@ pub(crate) fn check_struct_block_field_merge(
             }
         }
         let mut aliased = 0usize;
-        if let Some(m) = member.as_deref() {
+        if let Some((base, m)) = member.as_ref() {
             while let Some(&n) = code.get(next) {
                 if crate::lint::indent_width(&lines[n]) != indent {
                     break;
                 }
-                let Some((key, value)) = member_json_write(lines[n].trim(), m) else {
+                let Some((key, value)) = member_json_write(lines[n].trim(), base, m) else {
                     break;
                 };
                 reads_self |= reads_var(&value, &var);
@@ -772,7 +772,8 @@ pub(crate) fn check_struct_block_field_merge(
             continue;
         }
         let block = format!("{var}:@{name}{{ … }}");
-        let text = match (append.as_deref(), member.as_deref()) {
+        let member_text = member.as_ref().map(|(b, m)| format!("{b}.{m}"));
+        let text = match (append.as_deref(), member_text.as_deref()) {
             (Some(target), _) => format!(
                 "`{var}` 复制后写了 {} 个字段（`{}`），再 `{target}+:%{var}%` 追加：可直接写追加对象块 `{target}+:@{name}{{ … }}`（块内直接写 `键:值` / `键::值`、省略变量名），少一次 JSON 读写",
                 fields.len(),
@@ -834,27 +835,22 @@ fn append_of(t: &str, var: &str) -> Option<String> {
     Some(key.to_string())
 }
 
-/// `成员:%变量%`（`.成员:%变量%` / `自己.成员:%变量%`）：返回成员名。
-///
-/// `.成员:` 简写不是 `lex_assign` 认的赋值行（键不能以 `.` 开头），这里按文本拆。
-fn member_alias(t: &str, var: &str) -> Option<String> {
+/// `类名.成员:%变量%`（类内把对象交给自己的成员）：返回（类名, 成员名）。
+fn member_alias(t: &str, var: &str) -> Option<(String, String)> {
     let (lhs, rhs) = t.split_once(':')?;
     if rhs.trim() != format!("%{var}%") {
         return None;
     }
-    let lhs = lhs.trim();
-    let member = lhs
-        .strip_prefix('.')
-        .or_else(|| lhs.strip_prefix("自己."))?;
-    let plain = !member.is_empty() && member.chars().all(|c| c.is_alphanumeric() || c == '_');
-    plain.then(|| member.to_string())
+    let (base, member) = lhs.trim().split_once('.')?;
+    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_');
+    (plain(base) && plain(member)).then(|| (base.to_string(), member.to_string()))
 }
 
-/// 成员对象上的固定键写入：`.成员:$JSON设置[$] %自己.成员% 键 值$`，返回（键, 值原文）。
-fn member_json_write(t: &str, member: &str) -> Option<(String, String)> {
+/// 成员对象上的固定键写入：`类名.成员:$JSON设置[$] %类名.成员% 键 值$`，返回（键, 值原文）。
+fn member_json_write(t: &str, base: &str, member: &str) -> Option<(String, String)> {
     let (lhs, rest) = t.split_once(':')?;
     let lhs = lhs.trim();
-    if lhs != format!(".{member}") && lhs != format!("自己.{member}") {
+    if lhs != format!("{base}.{member}") {
         return None;
     }
     let call = rest.trim().strip_prefix('$')?.strip_suffix('$')?;
@@ -866,7 +862,7 @@ fn member_json_write(t: &str, member: &str) -> Option<(String, String)> {
         return None;
     }
     let args: Vec<&str> = args.split_whitespace().collect();
-    if args.len() != 3 || args[0].trim() != format!("%自己.{member}%") {
+    if args.len() != 3 || args[0].trim() != format!("%{base}.{member}%") {
         return None;
     }
     let key = args[1].trim().trim_matches('"');

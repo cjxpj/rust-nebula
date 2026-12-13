@@ -275,7 +275,7 @@ fn function_pointer_respects_private_visibility() {
 fn registered_static_keeps_private_visibility() {
     write_lib(
         "VisStatic",
-        "\n[函数:商店]new\n.名:默认\n\n//@注册 商店.加价\n[函数]加价 值\n价格%值%\n\n[公开函数]取\n$商店.加价 5$\n",
+        "\n[函数:商店]new\n商店.名:默认\n\n//@注册 商店.加价\n[函数]加价 值\n价格%值%\n\n[公开函数]取\n$商店.加价 5$\n",
     );
 
     let d = NebulaDic::from_text("t.n", "*:$引入 VisStatic$\n\n[f]main\n$取$\n");
