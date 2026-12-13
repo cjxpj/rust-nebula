@@ -110,7 +110,9 @@ async function run(report) {
 
     const scopes = await client.request('scopes', { frameId });
     const scopeList = (scopes && scopes.scopes) || [];
-    report('scopes 含局部与全局', scopeList.some((s) => s.name === '局部') && scopeList.some((s) => s.name === '全局'), JSON.stringify(scopeList).slice(0, 200));
+    report('scopes 以函数名分组并含文件作用域',
+      scopeList.some((s) => s.name === 'main') && scopeList.some((s) => s.name === '文件作用域变量'),
+      JSON.stringify(scopeList).slice(0, 200));
     const ref = scopeList.length ? scopeList[0].variablesReference : 0;
 
     const variables = await client.request('variables', { variablesReference: ref });

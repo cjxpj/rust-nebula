@@ -110,6 +110,16 @@ fn capture_stack(ctx: &ExecCtx) -> Vec<crate::value::StackFrame> {
     frames
 }
 
+/// 当前线程调用栈最内层帧名（空栈返回空串）：调试器用它给函数作用域分组。
+pub(crate) fn current_frame_name() -> String {
+    CALL_STACK.with(|s| {
+        s.borrow()
+            .last()
+            .map(|frame| frame.name.clone())
+            .unwrap_or_default()
+    })
+}
+
 /// 以字节码 VM 执行一段词库正文，返回输出。
 pub fn dic_run_line(ctx: &ExecCtx, body: &[String], line_nums: &[i64]) -> String {
     let nodes = parse_body_with(body, line_nums);
@@ -5213,6 +5223,44 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                     return String::new();
                 }
             }
+        }
+    }
+
+    // `.变量:值`：显式写库作用域变量（最近模块，普通词库为实例根）。
+    // 类内 `.成员:值` 已在上面的成员分支处理，不会走到这里。
+    if let Some(a) = crate::syntax::lex_dot_assign(text) {
+        if ctx.val.scope.self_class().is_none() {
+            let module = ctx
+                .val
+                .scope
+                .nearest_module()
+                .unwrap_or_else(|| ctx.val.root());
+            // 复合赋值以库作用域里的当前值为起点。
+            if matches!(
+                a.op,
+                AssignOp::Dec
+                    | AssignOp::Inc
+                    | AssignOp::IncRawText
+                    | AssignOp::Mul
+                    | AssignOp::Div
+            ) {
+                if let Some(cur) = module.get(&a.key) {
+                    ctx.val.scope.set(MEMBER_TEMP, cur);
+                }
+            }
+            let synthesized = match a.op {
+                AssignOp::New => format!("{MEMBER_TEMP}:new {}", a.value),
+                op => format!("{MEMBER_TEMP}{}{}", op.text(), a.value),
+            };
+            run_leaf(ctx, line, &synthesized, None);
+            if ctx.stop() {
+                return String::new();
+            }
+            let v = ctx.val.get(MEMBER_TEMP).unwrap_or(Value::Null);
+            ctx.val.scope.remove_key(MEMBER_TEMP);
+            module.remove_key(MEMBER_TEMP);
+            module.set_raw(&a.key, v);
+            return String::new();
         }
     }
 

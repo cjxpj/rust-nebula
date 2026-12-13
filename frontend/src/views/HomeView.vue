@@ -132,7 +132,7 @@
             </button>
             <button
               class="vsc-run-btn vsc-run-btn--ghost"
-              title="临时词库（.n）：只存在内存，不写入本地文件"
+              title="临时词库（.n）：不写入本地文件，源码存在浏览器里，刷新不丢失"
               @click="openTempDic"
             >
               <ElIcon><Document /></ElIcon>
@@ -140,7 +140,7 @@
             </button>
             <button
               class="vsc-run-btn vsc-run-btn--ghost"
-              title="临时网页词库（.wn）：只存在内存，不写入本地文件"
+              title="临时网页词库（.wn）：不写入本地文件，源码存在浏览器里，刷新不丢失"
               @click="openTempWebDic"
             >
               <ElIcon><Monitor /></ElIcon>
@@ -178,7 +178,7 @@
                 <button class="vsc-dbg-head" @click="toggleDbgSection('vars')">
                   <ElIcon class="vsc-dbg-caret" :class="{ open: dbgSections.vars }"><ArrowRight /></ElIcon>
                   <span>变量</span>
-                  <span class="vsc-dbg-count">{{ (ideDebug.scopes || []).length }}</span>
+                  <span class="vsc-dbg-count">{{ dbgFuncName }}</span>
                 </button>
                 <div v-show="dbgSections.vars" class="vsc-dbg-body">
                   <div v-if="!dbgVarRows.length" class="vsc-dbg-empty">
@@ -733,6 +733,7 @@ import {
   createTempDic,
   ensureTempDic,
   isTempDicPage,
+  retainTempDic,
   tempDicIdByRunPath,
   tempDicRunPath,
   tempDicTitle,
@@ -1711,13 +1712,13 @@ async function openDebugDic() {
   openFile(DEBUG_DIC_PATH)
 }
 
-// 临时词库：只存在内存，标签里直接编辑 / 运行，不产生本地文件。
+// 临时词库：源码只存浏览器，不产生本地文件，标签里直接编辑 / 运行。
 // 每次点击都新建一份，之前打开的临时词库标签会保留。
 function openTempDic() {
   openPage(createTempDic())
 }
 
-// 临时网页词库：与临时词库一样只存内存，扩展名为 .wn
+// 临时网页词库：与临时词库一样只存浏览器，扩展名为 .wn
 function openTempWebDic() {
   openPage(createTempDic(undefined, 'wn'))
 }
@@ -1746,6 +1747,16 @@ const dbgBreakpointPath = computed(() => {
   return ideDebug.path || activeFilePath.value || ''
 })
 const dbgBreakpoints = computed(() => breakpointsOf(dbgBreakpointPath.value))
+
+// 「变量」标题右侧显示正在执行的函数名：函数作用域分组由后端按帧名命名，
+// 切换栈帧时 scopes 会重新拉取，这里跟着取第一组。
+const dbgFuncName = computed(() => {
+  const funcScope = (ideDebug.scopes || []).find((scope) => scope.key === 'func')
+  if (funcScope) return String(funcScope.name || '')
+  const frames = ideDebug.frames || []
+  const current = frames.find((frame) => frame.id === ideDebug.frameId) || frames[0]
+  return current ? String(current.name || '') : ''
+})
 
 const dbgVarRows = computed(() => {
   const rows = []
@@ -1987,7 +1998,7 @@ const canRunActiveFile = computed(() => {
 })
 const runHint = computed(() => {
   if (isTempDicActive.value) {
-    return '临时词库：F5 / Ctrl+Enter 运行，仅存内存，结果在下方输出面板'
+    return '临时词库：F5 / Ctrl+Enter 运行，不写本地文件，刷新不会丢，结果在下方输出面板'
   }
   return canRunActiveFile.value
     ? 'Ctrl+S 保存当前文件，F5 运行，点行号左侧下断点'
@@ -3196,8 +3207,26 @@ provide('openConfigPage', openConfigPage)
 provide('navigate', openPage)
 
 // ===== 工作区状态：跟随标签 / 拆分 / 模式变化写入 localStorage =====
+// 还开着的临时词库：顶部标签、拆分窗格、当前页与 URL 都算，关闭后不再留源码
+function liveTempDicIds() {
+  const ids = []
+  for (const t of openTabs.value) {
+    if (t.type === 'page' && isTempDicPage(t.id)) ids.push(t.id)
+  }
+  for (const p of splitPanes.value) {
+    for (const t of p.tabs) {
+      if (t.kind === 'page' && isTempDicPage(t.pageId)) ids.push(t.pageId)
+    }
+  }
+  const urlPage = getPageFromUrl()
+  if (isTempDicPage(urlPage)) ids.push(urlPage)
+  if (isTempDicPage(activePage.value)) ids.push(activePage.value)
+  return ids
+}
+
 function saveWorkspaceState() {
   try {
+    retainTempDic(liveTempDicIds())
     const activeTab = tabById(activeTabId.value)
     if (fileExplorer.tree.length) lastExpandedDirs = [...collectExpanded(fileExplorer.tree)]
     localStorage.setItem(
@@ -3208,6 +3237,10 @@ function saveWorkspaceState() {
           .filter((t) => t.type === 'file' || t.type === 'db')
           .map((t) => t.path),
         activeFile: activeTab && (activeTab.type === 'file' || activeTab.type === 'db') ? activeTab.path : '',
+        // 临时词库（.n / .wn）只存页面 id：源码在 tempDic.js 里单独落盘，刷新后原样恢复
+        tempTabs: openTabs.value
+          .filter((t) => t.type === 'page' && isTempDicPage(t.id))
+          .map((t) => t.id),
         // 窗格按标签组保存；运行输出标签不持久化（输出内容本来就是临时的）
         splitPanes: splitPanes.value
           .map((p) => ({
@@ -3269,6 +3302,13 @@ onMounted(async () => {
       })
     }
     restoredFileIds.push(id)
+  }
+  // 恢复上次开着的临时词库标签（源码已由 tempDic.js 从浏览器存储里补回）
+  const savedTempTabs = Array.isArray(savedWorkspace.tempTabs) ? savedWorkspace.tempTabs : []
+  for (const id of savedTempTabs) {
+    if (!isTempDicPage(id)) continue
+    ensureTempDic(id)
+    if (!tabById(id)) openTabs.value.push({ id, type: 'page', name: tempDicTitle(id) })
   }
   // 恢复出数据库标签时立刻取回组件（否则标签内容是空的，要等闲置预加载）
   if (openTabs.value.some((t) => t.type === 'db')) preloadDbBrowser()

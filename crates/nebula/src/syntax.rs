@@ -344,6 +344,16 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
     })
 }
 
+/// `.变量:值` 形式的库作用域赋值：剥掉前导点后按普通赋值解析（只认隐式赋值，不含成员路径）。
+pub fn lex_dot_assign(text: &str) -> Option<Assign> {
+    let body = text.strip_prefix('.')?;
+    let a = lex_assign(body)?;
+    if a.decl != Decl::None || a.ty.is_some() || !crate::value::is_static_var_name(&a.key) {
+        return None;
+    }
+    Some(a)
+}
+
 /// 识别 `new $类名 参数...$` 右值：返回整段 `$...$`（运行期按普通调用切分参数）。
 fn parse_new_assign_value(op: AssignOp, value: &str) -> Option<String> {
     if op != AssignOp::Value {

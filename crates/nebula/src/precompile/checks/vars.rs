@@ -113,6 +113,11 @@ pub(crate) fn loop_head_of(t: &str) -> Option<(&'static str, &str)> {
     None
 }
 
+/// `.变量:值` 形式的库作用域赋值键（剥掉前导点）；非该形式返回 None。
+pub(crate) fn dot_assign_key(t: &str) -> Option<String> {
+    crate::syntax::lex_dot_assign(t).map(|a| a.key)
+}
+
 pub(crate) fn collect_var_scope(lines: &[String]) -> VarScope {
     let mut s = VarScope::default();
     for_each_code_line(lines, |_, raw| {
@@ -186,6 +191,9 @@ pub(crate) fn collect_var_scope(lines: &[String]) -> VarScope {
                     s.declare_param_rule(&header.params);
                 }
             }
+        }
+        if let Some(key) = dot_assign_key(t) {
+            s.declare(&key);
         }
     });
     s
@@ -882,7 +890,7 @@ pub(crate) fn check_same_value_assigns(
     }
 }
 
-/// 模块级变量名：第一个词条前的顶层赋值，以及 `[f]初始化` 词条里的赋值。
+/// 模块级变量名：第一个词条前的顶层赋值，以及 `[f]初始化` 词条里的赋值（含 `.变量` 显式库作用域赋值）。
 pub(crate) fn module_scope_keys(lines: &[String]) -> HashSet<String> {
     let is_head = |k: usize| {
         crate::lint::indent_width(&lines[k]) == 0
@@ -893,8 +901,12 @@ pub(crate) fn module_scope_keys(lines: &[String]) -> HashSet<String> {
         .find(|&k| is_head(k))
         .unwrap_or(lines.len());
     for line in &lines[..first_head] {
-        if let Some(a) = crate::syntax::lex_assign(line.trim()) {
+        let t = line.trim();
+        if let Some(a) = crate::syntax::lex_assign(t) {
             keys.insert(a.key.trim().to_string());
+        }
+        if let Some(key) = dot_assign_key(t) {
+            keys.insert(key);
         }
     }
     let init_head = (0..lines.len()).find(|&k| {
@@ -906,8 +918,12 @@ pub(crate) fn module_scope_keys(lines: &[String]) -> HashSet<String> {
             .find(|&k| is_head(k))
             .unwrap_or(lines.len());
         for line in &lines[head + 1..end] {
-            if let Some(a) = crate::syntax::lex_assign(line.trim()) {
+            let t = line.trim();
+            if let Some(a) = crate::syntax::lex_assign(t) {
                 keys.insert(a.key.trim().to_string());
+            }
+            if let Some(key) = dot_assign_key(t) {
+                keys.insert(key);
             }
         }
     }
@@ -944,6 +960,9 @@ pub(crate) fn entry_params(head: &str) -> Vec<String> {
 pub(crate) fn line_writes_var(t: &str, name: &str) -> bool {
     if t.is_empty() {
         return false;
+    }
+    if let Some(key) = dot_assign_key(t) {
+        return key == name;
     }
     if crate::syntax::json_member_write_path(t).is_some_and(|(base, ..)| base == name) {
         return true;

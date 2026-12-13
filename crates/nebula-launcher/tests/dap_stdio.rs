@@ -453,13 +453,18 @@ fn scopes_and_variables_expose_locals_with_redaction() {
         .iter()
         .filter_map(|scope| scope["name"].as_str())
         .collect();
-    assert!(names.contains(&"局部"), "应有局部作用域：{scopes:?}");
-    assert!(names.contains(&"全局"), "应有全局作用域：{scopes:?}");
+    assert!(names.contains(&"main"), "函数作用域应以函数名分组：{scopes:?}");
+    assert!(
+        scopes
+            .iter()
+            .any(|scope| scope["presentationHint"] == "func"),
+        "应有函数作用域：{scopes:?}"
+    );
     let local_ref = scopes
         .iter()
-        .find(|scope| scope["name"] == "局部")
+        .find(|scope| scope["presentationHint"] == "func")
         .and_then(|scope| scope["variablesReference"].as_i64())
-        .expect("局部作用域引用");
+        .expect("函数作用域引用");
 
     let mut vars: Vec<Value> = Vec::new();
     for scope in scopes {
@@ -484,11 +489,9 @@ fn scopes_and_variables_expose_locals_with_redaction() {
     };
     assert_eq!(find("x")["value"], json!("41"));
     assert_eq!(find("x")["type"], json!("文本"));
-    assert_eq!(
-        find("m")["value"],
-        json!("{\"名字\":\"小明\",\"密码\":\"secret\"}")
-    );
-    assert_eq!(find("items")["value"], json!("[\"a\",\"b\",\"c\"]"));
+    // 映射 / 列表只给摘要，成员通过子引用展开（敏感字段在子层脱敏）。
+    assert_eq!(find("m")["value"], json!("映射（2 项）"));
+    assert_eq!(find("items")["value"], json!("列表（3 项）"));
 
     let (response, _) = adapter.request(
         "variables",

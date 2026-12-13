@@ -1,7 +1,7 @@
 
 // 初始化：固定本库配置文件路径。
 [f]初始化
-配置文件:private/system/config/初始化.yaml
+.配置文件:private/system/config/初始化.yaml
 
 // 本库数据根（初始化库自身数据，独立文件夹）。
 [公开函数]根

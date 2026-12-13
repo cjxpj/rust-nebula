@@ -177,7 +177,7 @@ pub struct StopEvent {
     pub depth: usize,
     /// 暂停线程的帧栈快照（浅 → 深）。
     pub frames: Vec<FrameInfo>,
-    /// 暂停帧的作用域快照（局部 / 参数 / 全局），由暂停线程抓取。
+    /// 暂停帧的作用域快照（函数 / 文件作用域 / 库作用域），由暂停线程抓取。
     pub scopes: Vec<ScopeSnapshot>,
     /// 异常暂停的附加信息；其他暂停原因为 None。
     pub exception: Option<ExceptionStop>,
@@ -206,9 +206,9 @@ pub struct VarSnapshot {
 /// 一个作用域的只读快照。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScopeSnapshot {
-    /// 面向用户的作用域名（局部 / 参数 / 全局）。
+    /// 面向用户的作用域名：当前函数名 / 文件作用域变量 / 库作用域变量。
     pub name: String,
-    /// 稳定标识：local / args / global。
+    /// 稳定标识：func / file / lib。
     pub key: String,
     /// 作用域里的变量（按名字排序，映射内部保持插入顺序）。
     pub vars: Vec<VarSnapshot>,

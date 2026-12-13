@@ -207,8 +207,13 @@ pub fn register() {
             }
         }
         let segments = crate::output_segments::parse(&output);
-        // 与 DAP「局部 / 参数 / 全局」同名的作用域快照，供面板左侧变量列表展示。
-        let var_scopes = crate::debug_vars::scopes_from_maps(&outcome.p, &outcome.globals);
+        // 与暂停现场同名的三组作用域（函数名 / 文件作用域 / 库作用域），供面板左侧变量列表展示。
+        let var_scopes = crate::debug_vars::scopes_from_maps(
+            &outcome.func,
+            &outcome.p,
+            &outcome.globals,
+            &outcome.lib,
+        );
         let mut resp = json!({
             "output": output,
             "timedOut": outcome.timed_out,
@@ -729,7 +734,7 @@ mod tests {
     }
 
     #[test]
-    fn vars_snapshot_uses_dap_scopes_and_masks_secrets() {
+    fn vars_snapshot_groups_by_func_file_and_lib_and_masks_secrets() {
         use indexmap::IndexMap;
         use std::collections::HashMap;
         use std::sync::Arc;
@@ -742,15 +747,23 @@ mod tests {
         map.insert("密码".to_string(), Value::Str("secret".to_string()));
         locals.insert("m".to_string(), Value::Map(Arc::new(map)));
 
-        let scopes = crate::debug_vars::scopes_from_maps(&locals, &HashMap::new());
-        assert_eq!(scopes.len(), 3, "应有局部/参数/全局：{scopes:?}");
-        assert_eq!(scopes[0].key, "local");
-        assert_eq!(scopes[1].key, "args");
-        assert_eq!(scopes[2].key, "global");
+        let mut file_vars: HashMap<String, Value> = HashMap::new();
+        file_vars.insert("文件变量".to_string(), Value::Int(2));
+        let mut lib_vars: HashMap<String, Value> = HashMap::new();
+        lib_vars.insert("库变量".to_string(), Value::Int(3));
+
+        let scopes = crate::debug_vars::scopes_from_maps("main", &locals, &file_vars, &lib_vars);
+        assert_eq!(scopes.len(), 3, "应有函数/文件/库作用域：{scopes:?}");
+        assert_eq!(scopes[0].name, "main");
+        assert_eq!(scopes[0].key, "func");
+        assert_eq!(scopes[1].name, "文件作用域变量");
+        assert_eq!(scopes[1].key, "file");
+        assert_eq!(scopes[2].name, "库作用域变量");
+        assert_eq!(scopes[2].key, "lib");
 
         let rendered = scopes_json(&scopes).to_string();
         assert!(
-            rendered.contains("局部") && rendered.contains("参数") && rendered.contains("全局")
+            rendered.contains("main") && rendered.contains("文件作用域变量") && rendered.contains("库作用域变量")
         );
         assert!(rendered.contains("小明"), "映射子项应可展开：{rendered}");
         assert!(rendered.contains("<已脱敏>"), "敏感字段应脱敏：{rendered}");

@@ -817,7 +817,7 @@ fn handle_evaluate(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome 
     }
 }
 
-/// 改写作用域里的变量。只支持「局部 / 参数 / 全局」的顶层变量：展开后的成员
+/// 改写作用域里的变量。只支持「函数 / 文件作用域 / 库作用域」的顶层变量：展开后的成员
 /// 没有独立作用域归属，跨线程按路径改写风险过高，明确报错比静默改错好。
 fn handle_set_variable(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome {
     let reference = params
@@ -832,7 +832,7 @@ fn handle_set_variable(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outc
             id,
             "setVariable",
             ERR_INTERNAL,
-            "这个变量不能直接改写：只能修改「局部 / 参数 / 全局」作用域里的顶层变量",
+            "这个变量不能直接改写：只能修改「函数 / 文件作用域 / 库作用域」里的顶层变量",
         ));
     };
     if lock(&shared.state).last_stop.is_none() {

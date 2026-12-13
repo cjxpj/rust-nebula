@@ -1010,11 +1010,35 @@ pub fn dic_run_script(d: &NebulaDic) -> String {
 
 pub struct SnapshotRun {
     pub output: String,
+    /// 执行帧（函数 / 顶层词条）的变量表。
     pub p: HashMap<String, Value>,
+    /// 文件作用域（词库实例根）的变量表。
     pub globals: HashMap<String, Value>,
+    /// 所属库模块（pkg/库名）的变量表；不在库里时为空。
+    pub lib: HashMap<String, Value>,
+    /// 执行的函数 / 触发词名，调试变量列表用它给函数作用域分组。
+    pub func: String,
     pub warnings: Vec<crate::model::BuildWarning>,
     pub fell_back: bool,
     pub timed_out: bool,
+}
+
+/// 词库所属库模块的变量表（不在 pkg 库里时返回空表）。
+fn lib_scope_vars(d: &NebulaDic) -> HashMap<String, Value> {
+    lib_name_of_path(&d.path)
+        .and_then(|lib| lib_module_get(&lib))
+        .map(|module| module.get_all())
+        .unwrap_or_default()
+}
+
+/// 本次执行实际跑到的函数 / 触发词名（执行帧里的「触发」由引擎写入）。
+fn snapshot_func(p: &Arc<Val>, trigger: &str) -> String {
+    let name = p.get_str("触发");
+    if name.trim().is_empty() {
+        trigger.to_string()
+    } else {
+        name
+    }
 }
 
 /// 触发词是否有可执行入口：命中正文触发词、本词库自身的主动执行入口 [f]main， 或同名全局函数（[函数]X / [公开函数]X）。
@@ -1057,10 +1081,13 @@ pub fn dic_run_snapshot_timeout(text: &str, trigger: &str, timeout_ms: u64) -> S
     if timeout_ms == 0 {
         let p = Val::arc();
         let out = dic_run_with_p(&d, trigger, p.clone());
+        let func = snapshot_func(&p, trigger);
         return SnapshotRun {
             output: out,
             p: p.get_all(),
             globals: d.val.get_all(),
+            lib: lib_scope_vars(&d),
+            func,
             warnings,
             fell_back,
             timed_out: false,
@@ -1075,13 +1102,16 @@ pub fn dic_run_snapshot_timeout(text: &str, trigger: &str, timeout_ms: u64) -> S
     std::thread::spawn(move || {
         let p = Val::arc();
         let out = dic_run_with_p_cancel(&d2, &trigger2, p.clone(), &cancel2);
-        let _ = tx.send((out, p.get_all(), d2.val.get_all()));
+        let func = snapshot_func(&p, &trigger2);
+        let _ = tx.send((out, p.get_all(), d2.val.get_all(), lib_scope_vars(&d2), func));
     });
     match rx.recv_timeout(std::time::Duration::from_millis(timeout_ms)) {
-        Ok((output, p, globals)) => SnapshotRun {
+        Ok((output, p, globals, lib, func)) => SnapshotRun {
             output,
             p,
             globals,
+            lib,
+            func,
             warnings,
             fell_back,
             timed_out: false,
@@ -1092,6 +1122,8 @@ pub fn dic_run_snapshot_timeout(text: &str, trigger: &str, timeout_ms: u64) -> S
                 output: String::new(),
                 p: HashMap::new(),
                 globals: HashMap::new(),
+                lib: HashMap::new(),
+                func: trigger.to_string(),
                 warnings,
                 fell_back,
                 timed_out: true,
@@ -1112,10 +1144,13 @@ pub fn dic_run_snapshot_timeout_dic(
     if timeout_ms == 0 {
         let p = Val::arc();
         let out = dic_run_with_p(d, trigger, p.clone());
+        let func = snapshot_func(&p, trigger);
         return SnapshotRun {
             output: out,
             p: p.get_all(),
             globals: d.val.get_all(),
+            lib: lib_scope_vars(d),
+            func,
             warnings,
             fell_back,
             timed_out: false,
@@ -1129,13 +1164,16 @@ pub fn dic_run_snapshot_timeout_dic(
     std::thread::spawn(move || {
         let p = Val::arc();
         let out = dic_run_with_p_cancel(&d2, &trigger2, p.clone(), &cancel2);
-        let _ = tx.send((out, p.get_all(), d2.val.get_all()));
+        let func = snapshot_func(&p, &trigger2);
+        let _ = tx.send((out, p.get_all(), d2.val.get_all(), lib_scope_vars(&d2), func));
     });
     match rx.recv_timeout(std::time::Duration::from_millis(timeout_ms)) {
-        Ok((output, p, globals)) => SnapshotRun {
+        Ok((output, p, globals, lib, func)) => SnapshotRun {
             output,
             p,
             globals,
+            lib,
+            func,
             warnings,
             fell_back,
             timed_out: false,
@@ -1146,6 +1184,8 @@ pub fn dic_run_snapshot_timeout_dic(
                 output: String::new(),
                 p: HashMap::new(),
                 globals: HashMap::new(),
+                lib: HashMap::new(),
+                func: trigger.to_string(),
                 warnings,
                 fell_back,
                 timed_out: true,

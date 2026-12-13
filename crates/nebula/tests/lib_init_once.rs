@@ -217,5 +217,32 @@ fn lib_init_runs_once_across_importers() {
         "库内函数用复合赋值应写回模块变量"
     );
 
+    // `.变量:值`：函数里显式写库模块变量（跳过本帧与块级作用域）。
+    let dot_lib = app.join("pkg/DotLib");
+    fs::create_dir_all(&dot_lib).unwrap();
+    fs::write(
+        dot_lib.join("main.n"),
+        "\n[函数]词库信息\n名称:Dot\n\n[f]初始化\n计数:0\n\n[公开函数]取值\n%计数%\n\n[公开函数]置值 值\n.计数:%值%\n\n[公开函数]自增\n.计数+:1\n%计数%\n",
+    )
+    .unwrap();
+    let dot_imp = NebulaDic::from_text(
+        "dot.n",
+        "*:$引入 DotLib$\n\n[f]main\n$置值 7$\n$自增$\n$取值$\n",
+    );
+    assert_eq!(
+        dic_run(&dot_imp, "main"),
+        "88",
+        "`.变量` 应显式写库模块作用域（复合赋值先读当前值）"
+    );
+    let dot_plain = NebulaDic::from_text(
+        "dot_plain.n",
+        "\n[函数]改\n.值:5\n\n[f]main\n值:1\n$改$\n%值%\n",
+    );
+    assert_eq!(
+        dic_run(&dot_plain, "main"),
+        "5",
+        "普通词库 `.变量` 应写实例根"
+    );
+
     let _ = fs::remove_dir_all(&app);
 }

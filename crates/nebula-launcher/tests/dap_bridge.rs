@@ -72,8 +72,12 @@ fn bridge_captures_live_scopes_at_breakpoint() {
         .iter()
         .filter_map(|scope| scope["name"].as_str())
         .collect();
-    assert!(names.contains(&"局部"), "缺少局部作用域：{names:?}");
-    assert!(names.contains(&"全局"), "缺少全局作用域：{names:?}");
+    assert!(names.contains(&"main"), "函数作用域应以函数名分组：{names:?}");
+    // 词库顶层变量属于文件作用域，调试器不再把它和函数内变量混成「全局」
+    assert!(
+        names.contains(&"文件作用域变量"),
+        "缺少文件作用域：{names:?}"
+    );
     // 侧栏「调用堆栈」直接吃 scopes 返回的 frames，必须带名字与行号
     let frames = scopes["frames"].as_array().cloned().unwrap_or_default();
     assert!(!frames.is_empty(), "缺少栈帧：{scopes}");

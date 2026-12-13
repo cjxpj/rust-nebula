@@ -68,7 +68,7 @@ function outputOf(client) {
     .join('');
 }
 
-/** 找包含某个变量的作用域（局部/参数/全局都可能），返回可写引用。 */
+/** 找包含某个变量的作用域（函数 / 文件 / 库作用域都可能），返回可写引用。 */
 async function scopeOf(client, name) {
   const stack = await client.request('stackTrace', { threadId: 1 });
   const frames = (stack && stack.stackFrames) || [];

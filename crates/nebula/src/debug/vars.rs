@@ -12,7 +12,7 @@ use crate::model::{ClassInstance, ExecCtx};
 use crate::settings;
 use crate::template;
 use crate::util;
-use crate::value::Value;
+use crate::value::{Val, Value};
 
 /// 暂停帧宿主：把解释器现场接到调试器的 [PauseHost] 回调上。
 pub struct CtxHost<'a>(pub &'a ExecCtx);
@@ -31,73 +31,98 @@ impl PauseHost for CtxHost<'_> {
     }
 }
 
-/// 抓取暂停帧的作用域快照：局部、参数（有才给）、全局。
+/// 调试变量列表不展示的引擎内部变量（触发信息 / 行号 / 库路径）。
+const INTERNAL_VARS: [&str; 4] = ["触发词", "触发", "行数", "库目录"];
+
+/// 抓取暂停帧的作用域快照：当前函数（函数名做分组名）、文件作用域、库作用域。
+///
+/// 函数作用域只含正在执行的函数帧（参数也在这个帧里）；顶层词条 / 触发词里
+/// 的赋值属于文件作用域，库模块里的变量属于库作用域，三者分开列出。
 pub fn scopes(ctx: &ExecCtx) -> Vec<ScopeSnapshot> {
     let frame = &ctx.val.scope;
-    let all = frame.get_all();
     let this = frame.self_class();
-
-    let mut locals: Vec<(String, Value)> = Vec::new();
-    let mut params: Vec<(String, Value)> = Vec::new();
-    for (name, value) in all {
-        if is_param_name(&name) {
-            params.push((name, value));
-        } else {
-            locals.push((name, value));
+    let mut out = vec![build_scope(
+        &func_scope_name(frame),
+        "func",
+        visible_vars(frame.get_all()),
+        this.as_ref(),
+    )];
+    if let Some(file) = file_scope_of(frame) {
+        let vars = visible_vars(file.get_all());
+        if !vars.is_empty() {
+            out.push(build_scope("文件作用域变量", "file", vars, this.as_ref()));
         }
     }
-    locals.sort_by(|a, b| a.0.cmp(&b.0));
-    params.sort_by(|a, b| a.0.cmp(&b.0));
-
-    // 词库顶层赋值会落到模块作用域而不是实例根帧，必须沿链合并才能看到。
-    let mut globals: Vec<(String, Value)> = ctx
-        .val
-        .root()
-        .get_all_chain()
-        .into_iter()
-        .filter(|(name, _)| !name.starts_with('_'))
-        .collect();
-    globals.sort_by(|a, b| a.0.cmp(&b.0));
-
-    let mut out = vec![build_scope("局部", "local", locals, this.as_ref())];
-    if !params.is_empty() {
-        out.push(build_scope("参数", "args", params, this.as_ref()));
+    if let Some(module) = frame.nearest_module() {
+        let vars = visible_vars(module.get_all());
+        if !vars.is_empty() {
+            out.push(build_scope("库作用域变量", "lib", vars, this.as_ref()));
+        }
     }
-    out.push(build_scope("全局", "global", globals, this.as_ref()));
     out
 }
 
-/// 运行结束后的变量快照：没有暂停帧时，用执行帧与实例根的变量表构造
-/// 与 DAP 同名的作用域（局部 / 参数 / 全局），供面板「调试运行」变量列表复用。
-pub fn scopes_from_maps(
-    locals: &HashMap<String, Value>,
-    globals: &HashMap<String, Value>,
-) -> Vec<ScopeSnapshot> {
-    let mut local_vars: Vec<(String, Value)> = Vec::new();
-    let mut params: Vec<(String, Value)> = Vec::new();
-    for (name, value) in locals {
-        let pair = (name.clone(), value.clone());
-        if is_param_name(name) {
-            params.push(pair);
-        } else {
-            local_vars.push(pair);
+/// 当前函数作用域的分组名：优先调用栈帧名，其次当前帧的触发词。
+fn func_scope_name(frame: &Arc<Val>) -> String {
+    let name = crate::interp::current_frame_name();
+    if !name.trim().is_empty() {
+        return name;
+    }
+    let trigger = frame.get_str("触发");
+    if !trigger.trim().is_empty() {
+        return trigger;
+    }
+    "函数".to_string()
+}
+
+/// 执行链上的文件作用域：最外层的非模块帧（当前帧本身直接挂在模块下时不单独给）。
+fn file_scope_of(start: &Arc<Val>) -> Option<Arc<Val>> {
+    let mut top: Option<Arc<Val>> = None;
+    let mut cur = Some(start.clone());
+    let mut depth = 0usize;
+    while let Some(v) = cur {
+        depth += 1;
+        if depth > 128 || v.is_module() {
+            break;
         }
+        top = Some(v.clone());
+        cur = v.parent();
     }
-    local_vars.sort_by(|a, b| a.0.cmp(&b.0));
-    params.sort_by(|a, b| a.0.cmp(&b.0));
+    top.filter(|v| !Arc::ptr_eq(v, start))
+}
 
-    let mut global_vars: Vec<(String, Value)> = globals
-        .iter()
-        .filter(|(name, _)| !name.starts_with('_'))
-        .map(|(name, value)| (name.clone(), value.clone()))
+/// 变量表过滤 + 排序：去掉内部变量与 `_` 前缀的隐藏变量。
+fn visible_vars(map: HashMap<String, Value>) -> Vec<(String, Value)> {
+    let mut vars: Vec<(String, Value)> = map
+        .into_iter()
+        .filter(|(name, _)| !name.starts_with('_') && !INTERNAL_VARS.contains(&name.as_str()))
         .collect();
-    global_vars.sort_by(|a, b| a.0.cmp(&b.0));
+    vars.sort_by(|a, b| a.0.cmp(&b.0));
+    vars
+}
 
-    let mut out = vec![build_scope("局部", "local", local_vars, None)];
-    if !params.is_empty() {
-        out.push(build_scope("参数", "args", params, None));
+/// 运行结束后的变量快照：没有暂停帧时，用执行帧 / 文件实例根 / 库模块的变量表构造
+/// 与暂停现场同名的三组作用域（函数名 / 文件作用域 / 库作用域），供面板「调试运行」复用。
+pub fn scopes_from_maps(
+    func_name: &str,
+    locals: &HashMap<String, Value>,
+    file_vars: &HashMap<String, Value>,
+    lib_vars: &HashMap<String, Value>,
+) -> Vec<ScopeSnapshot> {
+    let name = if func_name.trim().is_empty() {
+        "函数".to_string()
+    } else {
+        func_name.trim().to_string()
+    };
+    let mut out = vec![build_scope(&name, "func", visible_vars(locals.clone()), None)];
+    let file: Vec<(String, Value)> = visible_vars(file_vars.clone());
+    if !file.is_empty() {
+        out.push(build_scope("文件作用域变量", "file", file, None));
     }
-    out.push(build_scope("全局", "global", global_vars, None));
+    let lib: Vec<(String, Value)> = visible_vars(lib_vars.clone());
+    if !lib.is_empty() {
+        out.push(build_scope("库作用域变量", "lib", lib, None));
+    }
     out
 }
 
@@ -132,14 +157,17 @@ pub fn set_variable(
         ));
     }
     let value = parse_set_value(ctx, text)?;
-    // 全局作用域写实例根；局部与参数都在当前执行帧（assign 会沿链写最近的定义处）。
-    let target = if scope == "global" {
-        ctx.val.root()
-    } else {
-        ctx.val.scope.clone()
+    // 文件作用域写文件实例根，库作用域写库模块；函数作用域在当前执行帧
+    // （assign 会沿链写最近的定义处）。
+    let frame = &ctx.val.scope;
+    let target = match scope {
+        "lib" => frame.nearest_module().unwrap_or_else(|| ctx.val.root()),
+        "file" => file_scope_of(frame).unwrap_or_else(|| ctx.val.root()),
+        "global" => ctx.val.root(),
+        _ => frame.clone(),
     };
     target.assign(name, value.clone());
-    let this = ctx.val.scope.self_class();
+    let this = frame.self_class();
     Ok(snapshot(name, &value, 1, this.as_ref()))
 }
 
@@ -340,18 +368,6 @@ fn limit_note(total: usize) -> String {
     )
 }
 
-/// 参数在函数帧里的名字是 参数1、参数2…（命名参数用括号1、括号2…）。
-fn is_param_name(name: &str) -> bool {
-    let rest = match name
-        .strip_prefix("参数")
-        .or_else(|| name.strip_prefix("括号"))
-    {
-        Some(rest) => rest,
-        None => return false,
-    };
-    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
-}
-
 /// 敏感字段名：命中后只显示脱敏占位，绝不把值写入日志或 trace。
 pub fn is_sensitive(name: &str) -> bool {
     let lower = name.to_lowercase();
@@ -536,22 +552,6 @@ fn has_assignment(text: &str) -> bool {
 mod tests {
     use super::*;
     use indexmap::IndexMap;
-
-    #[test]
-    fn probe_tmp_scope() {
-        let text = "\n[JSON]a\na=@b[]\nb=?\n\n[JSON]b\na:a\n\n[函数]初始化\nc:yes\n\n[函数]main\na:@a\na.a+:@b{}\n%c%\\r\nc:no\n%c%\\r\n$b$\\r\n%a%\n\n[函数]b\n%a%\\r\na:bbb\n%c%";
-        let run = crate::runner::dic_run_snapshot_timeout(text, "main", 0);
-        let mut p_keys: Vec<String> = run.p.keys().cloned().collect();
-        p_keys.sort();
-        let mut g_keys: Vec<String> = run.globals.keys().cloned().collect();
-        g_keys.sort();
-        println!("OUTPUT={:?}", run.output);
-        println!("P={:?}", p_keys);
-        println!("G={:?}", g_keys);
-        for s in scopes_from_maps(&run.p, &run.globals) {
-            println!("SCOPE {} {:?}", s.name, s.vars.iter().map(|v| v.name.clone()).collect::<Vec<_>>());
-        }
-    }
 
     fn map_var(items: Vec<(&str, Value)>) -> Value {
         let mut map = IndexMap::new();

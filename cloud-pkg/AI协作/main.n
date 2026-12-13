@@ -117,7 +117,7 @@ builtin=?
 
 // 初始化：固定本库配置文件路径（模块级，供各子文件读取）。
 [f]初始化
-配置文件:private/system/config/AI.yaml
+.配置文件:private/system/config/AI.yaml
 
 // 服务器启动：登记 AI 面板事件（配置、会话、聊天、智能体、技能、审批、文件变更等）。
 [广播函数]服务器启动

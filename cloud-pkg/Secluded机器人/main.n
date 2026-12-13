@@ -2,38 +2,38 @@ $引入 协议$
 
 // 初始化：声明库模块状态并读取 Secluded 配置。
 [f]初始化
-连接句柄:
-连接中:false
-连接账号:
-已启动:false
-启动群列表:
-最近事件:
-配置文件:private/system/config/Secluded.yaml
-沙箱:0
-沙箱记录:[]
-序号原子:$创建原子 0$
-响应字典:$创建字典$
-派发锁:$创建锁$
-来源:
-群号:
-QQ:
-qq:
-uid:
-昵称:
-主人:
-MsgId:
-Op:
-robot:
-Robot:
-data:
-GolineMode:
-secluded当前Account:
-secluded当前MsgId:
-secluded当前Friend:
-secluded当前Temp:
-secluded当前GroupId:
-secluded当前Uin:
-secluded图片:[]
+.连接句柄:
+.连接中:false
+.连接账号:
+.已启动:false
+.启动群列表:
+.最近事件:
+.配置文件:private/system/config/Secluded.yaml
+.沙箱:0
+.沙箱记录:[]
+.序号原子:$创建原子 0$
+.响应字典:$创建字典$
+.派发锁:$创建锁$
+.来源:
+.群号:
+.QQ:
+.qq:
+.uid:
+.昵称:
+.主人:
+.MsgId:
+.Op:
+.robot:
+.Robot:
+.data:
+.GolineMode:
+.secluded当前Account:
+.secluded当前MsgId:
+.secluded当前Friend:
+.secluded当前Temp:
+.secluded当前GroupId:
+.secluded当前Uin:
+.secluded图片:[]
 
 // 服务器启动：建立 WS 并注册面板事件。
 // 首次运行：词库 dic 文件夹不存在时才创建并释放随库分发的默认词库（已存在则完全不碰）。
