@@ -21,7 +21,8 @@ http://%改%
 [公开函数]隧道启动
 空:
 时:$当前时间$
-$!追加写文件 %工作目录%/private/system/frp-debug.log %时% 隧道启动$
+记:%时% 隧道启动\r
+_:$!追加写文件 %工作目录%/private/system/frp-debug.log %记%$
 已:$临时读 BeerFrp/已启动 %空%$
 如果:%已%==true
     返回
@@ -62,7 +63,8 @@ _:$临时写 BeerFrp/主连接 %W%$
 [公开函数]隧道停止
 空:
 时:$当前时间$
-$!追加写文件 %工作目录%/private/system/frp-debug.log %时% 隧道停止$
+记:%时% 隧道停止\r
+_:$!追加写文件 %工作目录%/private/system/frp-debug.log %记%$
 主:$临时读 BeerFrp/主连接 %空%$
 如果:%主%!=
     $主.断开连接$
