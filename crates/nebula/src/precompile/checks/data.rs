@@ -668,7 +668,7 @@ pub(crate) fn check_struct_copy_append(
 /// 这些字段都能并进建对象的结构块，省掉逐次 JSON 读写。
 ///
 /// 只认同缩进、紧邻的连续写入；字段值里读到变量本身（块内还没有这个变量）时不提示。
-/// 空实例 `变量:@名{}` 后只写一处字段也算（块内那行直接顶掉原两行），裸复制 `变量:@名` 要两处以上。
+/// 空实例 `变量:@名{}` 与裸复制 `变量:@名` 后只写一处字段也算（块内那行直接顶掉原两行）。
 pub(crate) fn check_struct_block_field_merge(
     lines: &[String],
     dic_path: &str,
@@ -765,12 +765,9 @@ pub(crate) fn check_struct_block_field_merge(
         if reads_self {
             continue;
         }
-        // 单行空实例 `变量:@名{}` 只写一处字段也值得提示：块内那行 `键:值` 直接顶掉原两行。
-        // 裸复制 `变量:@名` 只写一处时合并收益太小，保持不报。
+        // 单行空实例 `变量:@名{}` 与裸复制 `变量:@名` 只写一处字段也值得提示：
+        // 块内那行 `键:值` 直接顶掉原两行，少一次 JSON 读写。
         let empty_instance = append.is_none() && member.is_none() && t.ends_with('}');
-        if fields.len() < 2 && !empty_instance {
-            continue;
-        }
         let block = format!("{var}:@{name}{{ … }}");
         let member_text = member.as_ref().map(|(b, m)| format!("{b}.{m}"));
         let text = match (append.as_deref(), member_text.as_deref()) {
@@ -790,9 +787,13 @@ pub(crate) fn check_struct_block_field_merge(
             (None, None) if fields.len() == 1 => {
                 let write = lines[first].trim();
                 let inner = write.split_once('.').map_or(write, |(_, rest)| rest.trim());
+                let lead = if empty_instance {
+                    format!("`{var}` 用空实例 `@{name}{{}}` 建好后只写了一个字段（`{}`）", fields[0])
+                } else {
+                    format!("`{var}` 复制 `@{name}` 后只写了一个字段（`{}`）", fields[0])
+                };
                 format!(
-                    "`{var}` 用空实例 `@{name}{{}}` 建好后只写了一个字段（`{}`）：直接写进结构块 `{block}`（块内写 `{inner}`、省略变量名），少一次 JSON 读写",
-                    fields[0]
+                    "{lead}：直接写进结构块 `{block}`（块内写 `{inner}`、省略变量名），少一次 JSON 读写"
                 )
             }
             (None, None) => format!(

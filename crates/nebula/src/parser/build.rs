@@ -22,11 +22,12 @@ use crate::precompile::checks::{
     check_func_header_params, check_if_condition_spaces, check_import_outside_header,
     check_interface_impls, check_json_member_shortcut, check_json_read_shortcut,
     check_loop_count_required, check_match_blocks, check_member_after_struct_block,
-    check_nested_calls, check_nested_if_merge, check_redundant_alias_assign,
+    check_nested_calls, check_nested_if_merge, check_output_before_return,
+    check_redundant_alias_assign,
     check_redundant_assign_output, check_redundant_empty_decl, check_regex_char_class,
     check_removed_func_default, check_same_value_assigns, check_struct_block_field_merge,
     check_struct_copy_append,
-    check_tail_empty_return, check_too_many_args, check_trigger_anchor, check_true_compare,
+    check_tail_block_close, check_tail_return, check_too_many_args, check_trigger_anchor, check_true_compare,
     check_unclosed_dollar, check_undefined_funcs, check_undefined_vars, check_unknown_struct_ref,
     check_unused_vars, collect_known_funcs, collect_local_arity, collect_var_scope,
     warn_text_box_json,
@@ -250,6 +251,8 @@ pub(crate) fn build_dic_opts(
     let raw_lines: Vec<String> = lines.to_vec();
     // 函数框头空格的检查要用原始行：展开阶段会把 `[函数]` 改写成内部标记并丢掉空格。
     check_func_box_header_space(&raw_lines, dic_path, &mut warnings);
+    // 文件末尾多余的闭合行（`如果尾` / `结束`）：文件末尾开着的块会自动收尾。
+    check_tail_block_close(&raw_lines, dic_path, &mut warnings);
     // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结束`），文件末尾缺失的闭合行按隐式收尾。
     let expanded_end;
     let base_lines: &[String] = if crate::syntax::has_block_syntax(lines) {
@@ -1374,7 +1377,7 @@ pub(crate) fn build_dic_opts(
                     }
                 }
                 if !json_const {
-                    check_tail_empty_return(
+                    check_tail_return(
                         &dic_texts,
                         &dic_text_line_nums,
                         dic_trigger_line,
@@ -1715,6 +1718,8 @@ pub(crate) fn build_dic_opts(
     check_bare_bracket_assign(&raw_lines, dic_path, &mut warnings);
     // 匿名块紧跟无值返回：`@{ … }` + `返回` 可合并成 `返回 @{ … }`。
     check_block_before_return(&raw_lines, dic_path, &mut warnings);
+    // 裸输出行紧跟无值返回：`$函数$` / `@名 参数...` + `返回` 可合并成 `返回 <输出>`。
+    check_output_before_return(&raw_lines, dic_path, &json_fields, &mut warnings);
     // 条件里的 `==true`：左值是函数结果 / 比较式时本来就返回布尔，`==true` 多余。
     check_true_compare(&raw_lines, dic_path, &mut warnings);
     // `如果:[a==a]`：整对 `[]` 会被剥掉再按普通条件求值，方括号不是逻辑分组。

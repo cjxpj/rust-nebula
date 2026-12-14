@@ -142,7 +142,7 @@ _:$连接.执行 %语句% %类型% %账号% %量% %量%$
 如果尾
 语句:INSERT INTO money(`type`,`account`,`balance`) VALUES(?,?,CAST(? AS INTEGER)) ON CONFLICT(`type`,`account`) DO UPDATE SET `balance`=CAST(? AS INTEGER)
 _:$连接.执行 %语句% %类型% %账号% %量% %量%$
-返回 %量%
+%量%
 
 // 经济系统查询：不给账号返回整表 {账号:余额}，给了返回 {余额,排名}。
 [公开函数]db_查询 类型 账号
@@ -204,7 +204,7 @@ _:$连接.执行 %语句% %类型% %账号% %量% %量%$
 // lint-disable-next-line T3-002 子查询为本函数内部固定 SQL
 语句:SELECT COALESCE(json_group_array(json_object('账号',a,'余额',b,'排名',r)),'[]') AS j FROM (%内% ORDER BY r LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER))
 果:$连接.查询 %语句% %类型% %条% %偏%$
-返回 %果.0.j%
+%果.0.j%
 
 // 清空经济系统：不给类型清空所有类型。
 [公开函数]db_清空经济系统 类型
@@ -218,4 +218,3 @@ _:$连接.执行 %语句% %类型% %账号% %量% %量%$
 否则
     语句:DELETE FROM money WHERE `type`=?
     _:$连接.执行 %语句% %类型%$
-如果尾

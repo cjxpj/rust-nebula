@@ -551,13 +551,13 @@ pub(crate) fn match_target_enum(expr: &str, var_enum: &HashMap<String, String>) 
     var_enum.get(root).cloned()
 }
 
-/// 函数正文最后一条有效语句是无值 `返回` / `return` 时告警。
+/// 函数正文最后一条有效语句是 `返回` / `return` 时告警。
 ///
-/// 与「多余的 `如果尾`」同属冗余收尾写法：函数走到正文末尾本来就会结束，
-/// 末尾这条不带值的 `返回`（compile.rs 里的 `Op::Halt`）只是 `return rt.output()`，
-/// 既不清空已累积的输出、也不阻断调用方，写与不写等价。
+/// 函数走到正文末尾本来就会结束，并把累积的输出作为返回值带出：
+/// 末尾不带值的 `返回` 不改变结果；带值的 `返回 值` 也可以直接写成 `值` 输出行。
 /// 块内（判断 / 循环 / try 等）的 `返回` 是提前退出，删掉会改变控制流，不能报。
-pub(crate) fn check_tail_empty_return(
+/// 块展开生成的 `返回 %_对象N%`（来自 `返回 @{ … }` 的闭合行）不是用户写的收尾返回，也要跳过。
+pub(crate) fn check_tail_return(
     texts: &[String],
     line_nums: &[i64],
     fallback_line: i64,
@@ -584,9 +584,19 @@ pub(crate) fn check_tail_empty_return(
     let Some(&i) = code_lines.last() else {
         return;
     };
-    if !matches!(texts[i].trim(), "返回" | "return") {
+    let tail = texts[i].trim();
+    let ret_val = if matches!(tail, "返回" | "return") {
+        None
+    } else if let Some(v) = tail
+        .strip_prefix("返回 ")
+        .or_else(|| tail.strip_prefix("return "))
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        Some(v)
+    } else {
         return;
-    }
+    };
     // 这一行必须位于正文顶层：回放块状态，块里的 `返回` 是提前退出。
     let mut tracker = crate::syntax::BlockTracker::new();
     for (j, raw) in texts.iter().enumerate().take(i) {
@@ -603,39 +613,84 @@ pub(crate) fn check_tail_empty_return(
         .copied()
         .filter(|n| *n > 0)
         .unwrap_or(fallback_line);
-    // 上一条语句就是空对象 / 空数组字面量：`{}` / `[]` 只是先被输出、再由这条 `返回` 带出。
-    // 它同时是正文首条语句时才给合并建议——前面若有别的输出，`返回 {}` 会提前截断、丢掉那些输出。
-    let bare_literal = if code_lines.len() == 2 {
-        let first = texts[code_lines[0]].trim();
-        matches!(first, "{}" | "[]").then_some(first)
-    } else {
-        None
-    };
-    // 正文只有这一条裸 `返回` 时，函数本身就是无用的空函数：删这一行只是把它变成
-    // 真正的空函数（NEB0088），所以提示应指向「删函数 / 写注释」，而不是「删这一行」。
-    let message = if code_lines.len() == 1 {
+    let message = if let Some(v) = ret_val {
+        // 展开阶段会把 `返回 @{ … }` 的闭合行改写成 `返回 %_对象N%`（数组 / 结构体同理），
+        // 那不是用户手写的收尾返回，跳过以免误报。
+        let generated = v
+            .strip_prefix('%')
+            .and_then(|s| s.strip_suffix('%'))
+            .is_some_and(|inner| {
+                inner.split('.').any(|seg| {
+                    seg.strip_prefix('_').is_some_and(|rest| {
+                        rest.starts_with("对象")
+                            || rest.starts_with("结构")
+                            || rest.starts_with("数组")
+                    })
+                })
+            });
+        // `返回 @名{}` 没有等价的裸输出写法，跳过这种特例。
+        let not_output = v.starts_with('@') && (v.contains('{') || v.contains('%'));
+        if generated || not_output {
+            return;
+        }
         format!(
-            "函数「{trigger}」正文只有一条不带值的 `返回`：等价于空函数，删掉这一行也还是空函数；不需要这个函数就删除整个函数，或写一行注释占位，需要返回值就补上 `返回 值`"
+            "函数「{trigger}」正文结尾的 `{tail}` 不必写返回：函数走到正文末尾时输出会自动作为返回值带出；直接写 `{v}` 作为输出行即可"
         )
-    } else if let Some(v) = bare_literal {
+    } else if code_lines.len() == 1 {
+        // 正文只有这一条裸 `返回` 时，函数本身就是无用的空函数：删这一行只是把它变成
+        // 真正的空函数（NEB0088），所以提示应指向「删函数 / 写注释」，而不是「删这一行」。
         format!(
-            "函数「{trigger}」正文只有一行 `{v}` 和一条不带值的 `{ret}`：`{v}` 先被输出、`{ret}` 再把它当返回值带出；\
-             把这一行输出直接改成 `{ret} {v}`（删掉末尾的 `{ret}`），结果一致也更明确，不依赖「输出即返回值」这条隐式规则",
-            ret = texts[i].trim()
+            "函数「{trigger}」正文只有一条不带值的 `返回`：等价于空函数，删掉这一行也还是空函数；不需要这个函数就删除整个函数，或写一行注释占位，需要返回值就直接把值写成输出行"
         )
     } else {
         format!(
-            "函数「{trigger}」正文结尾多余的 `返回`：上方的输出在走到正文末尾时就会自动作为返回值带出，末尾这条不带值的 `返回` 不会改变结果；请删除，或补上要返回的值（`返回 值`）"
+            "函数「{trigger}」正文结尾多余的 `返回`：上方的输出在走到正文末尾时就会自动作为返回值带出，末尾这条不带值的 `返回` 不会改变结果；请删除，需要返回值就直接把值写成输出行"
         )
     };
     warnings.push(BuildWarning::new(
-        crate::diagnostic::code::TAIL_EMPTY_RETURN,
+        crate::diagnostic::code::TAIL_RETURN,
         "warning",
         dic_path,
         line,
         crate::diagnostic::indent_column(&texts[i]),
         message,
     ));
+}
+
+/// 文件末尾连续的 `如果尾` / `结束` 是多余收尾：文件末尾仍开着的块按隐式收尾处理，
+/// 删掉末尾这些闭合行，块体会一直延伸到文件末尾，运行结果一致。
+/// 只检查文件末尾的连续闭合行；函数 / 词条之间仍必须闭合，否则后续词条会被并进块里（NEB0089）。
+pub(crate) fn check_tail_block_close(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, raw| {
+        if !raw.trim().is_empty() {
+            code.push(idx);
+        }
+    });
+    for &i in code.iter().rev() {
+        let t = lines[i].trim();
+        let kind = if crate::syntax::close_repeat(t, "如果尾").is_some() {
+            "如果尾"
+        } else if crate::syntax::close_repeat(t, "结束").is_some() {
+            "结束"
+        } else {
+            break;
+        };
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::TAIL_BLOCK_CLOSE,
+            "warning",
+            dic_path,
+            (i + 1) as i64,
+            crate::diagnostic::indent_column(&lines[i]),
+            format!(
+                "文件末尾多余的 `{t}`：文件末尾仍开着的块会自动收尾，末尾的 `{kind}` 可以省略；删除本行后块体会一直延伸到文件末尾，结果一致"
+            ),
+        ));
+    }
 }
 
 /// 外层判断体只套一条嵌套判断（NEB0110）：
@@ -797,6 +852,87 @@ pub(crate) fn check_block_before_return(
             format!(
                 "匿名结构块 `{head}` 后紧跟无值 `{t}`：块在 `}}` 处先输出实例、`{t}` 再把输出当返回值带出；\
                  直接写 `{t} {head}` 把实例当返回值返回，两步合一，也不依赖「输出即返回值」这条隐式规则"
+            ),
+        ));
+    }
+}
+
+/// 裸输出行紧跟无值 `返回`：`$函数$` / `@结构体名 参数...` + `返回` 可合并成 `返回 <输出>`。
+///
+/// 输出行先输出、`返回` 再把「上方输出」当返回值带出；`返回 <输出>` 走 HaltOut，
+/// 直接把输出拼进已有输出并返回，两步合一，不依赖「输出即返回值」这条隐式规则。
+/// 函数正文末尾那条 `返回` 归 NEB0090（建议整行删掉），不重复报。
+/// 同一块里上方已经有别的裸输出行时，`返回` 本来就在带出上方输出，合并最后一行省不掉这条隐式规则，不报。
+pub(crate) fn check_output_before_return(
+    lines: &[String],
+    dic_path: &str,
+    structs: &HashMap<String, Vec<(String, crate::types::Type)>>,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, raw| {
+        if !raw.trim().is_empty() {
+            code.push(idx);
+        }
+    });
+    if code.len() < 2 {
+        return;
+    }
+    for (pos, &idx) in code.iter().enumerate() {
+        let Some(&ret_idx) = code.get(pos + 1) else {
+            break;
+        };
+        let out = lines[idx].trim();
+        if !crate::syntax::is_call_line(out) && !super::syntax::struct_ref_with_args(out, structs) {
+            continue;
+        }
+        let ret = lines[ret_idx].trim();
+        if ret != "返回" && ret != "return" {
+            continue;
+        }
+        // 同一词条上方已有别的裸输出行：`返回` 本来就在把上方输出一起带出，只合并最后一行
+        // 并不能去掉「输出即返回值」这条隐式规则，不提示。
+        let mut has_prev_output = false;
+        for &prev in code[..pos].iter().rev() {
+            let raw = &lines[prev];
+            let t = raw.trim();
+            if !raw.starts_with([' ', '\t']) && crate::syntax::parse_entry_head(t).is_some() {
+                break;
+            }
+            if crate::syntax::is_call_line(t) || super::syntax::struct_ref_with_args(t, structs) {
+                has_prev_output = true;
+                break;
+            }
+        }
+        if has_prev_output {
+            continue;
+        }
+        // 函数正文末尾那条无值 `返回`：NEB0090 已经建议整行删掉，两处提示会打架。
+        let mut tracker = crate::syntax::BlockTracker::new();
+        for (j, raw) in lines.iter().enumerate().take(ret_idx) {
+            if raw.trim().is_empty() {
+                continue;
+            }
+            tracker.feed_with_next(raw, crate::syntax::next_nonblank_line(lines, j + 1));
+        }
+        let last_in_entry = match code.get(pos + 2) {
+            None => true,
+            Some(&n) => {
+                !lines[n].starts_with([' ', '\t'])
+                    && crate::syntax::parse_entry_head(lines[n].trim()).is_some()
+            }
+        };
+        if !tracker.is_open() && last_in_entry {
+            continue;
+        }
+        warnings.push(BuildWarning::new(
+            crate::diagnostic::code::OUTPUT_BEFORE_RETURN,
+            "warning",
+            dic_path,
+            (ret_idx + 1) as i64,
+            crate::diagnostic::indent_column(&lines[ret_idx]),
+            format!(
+                "裸输出 `{out}` 后紧跟无值 `{ret}`：输出行可直接写成 `{ret} {out}` 并删掉原来的 `{ret}`，两步合一，也不依赖「输出即返回值」这条隐式规则"
             ),
         ));
     }

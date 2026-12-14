@@ -410,7 +410,7 @@ fn tail_empty_return_after_output_warns() {
 }
 
 /// 正文只有一条裸 `返回` 也报 NEB0090：它等价于空函数 / 无用函数，规则不收窄。
-/// `返回 值` 与「`返回` 后还有语句」都不算结尾收尾，不报。
+/// 「`返回` 后还有语句」不算结尾收尾，不报。
 #[test]
 fn single_line_empty_return_body_still_warns() {
     let d = build("\n[f]a\n返回\n");
@@ -423,16 +423,40 @@ fn single_line_empty_return_body_still_warns() {
     assert_eq!(hits.len(), 1, "空函数式的单条 `返回` 仍应告警：{:?}", hits);
     assert!(hits[0].text.contains("空函数"), "{}", hits[0].text);
 
-    for src in [
-        "\n[f]a\n返回 A\n",
-        "\n[f]a\n返回\n不该执行\n",
-    ] {
+    for src in ["\n[f]a\n返回\n不该执行\n"] {
         let d = build(src);
         assert!(
             !d.data.warnings.iter().any(|w| w.code == "NEB0090"),
             "不应告警：{src:?}"
         );
     }
+}
+
+/// 函数正文顶层最后一行带值 `返回 值` 同样多余：直接写 `值` 输出即可，输出一致。
+#[test]
+fn tail_value_return_warns() {
+    let src = "\n[函数]子\nx:1\n返回 %x%\n\n[f]main\n$子$\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0090")
+        .collect();
+    assert_eq!(hits.len(), 1, "结尾带值返回应报且只报一次：{:?}", hits);
+    assert_eq!(hits[0].line, 4, "应指向返回行：{:?}", hits[0]);
+    assert!(hits[0].text.contains("直接写 `%x%`"), "{}", hits[0].text);
+
+    let direct = "\n[函数]子\nx:1\n%x%\n\n[f]main\n$子$\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(direct), "main"),
+        "直接输出与原返回结果应一致"
+    );
+
+    // `return` 别名同样适用。
+    let d = build("\n[函数]子\nreturn 甲\n");
+    assert!(d.data.warnings.iter().any(|w| w.code == "NEB0090"));
 }
 
 /// `return` 是 `返回` 的别名；末尾的注释 / 空行不算收尾语句。
@@ -442,9 +466,9 @@ fn tail_empty_return_alias_and_trailing_comment() {
     assert!(d.data.warnings.iter().any(|w| w.code == "NEB0090"));
 }
 
-/// 正文只有 `{}` / `[]` 加一条裸 `返回`：提示把这一行输出并进返回（`返回 {}` / `返回 []`）。
+/// 正文只有 `{}` / `[]` 加一条裸 `返回`：`返回` 仍然多余，删掉即可，输出一致。
 #[test]
-fn tail_empty_return_after_literal_suggests_merge() {
+fn tail_empty_return_after_literal_is_redundant() {
     for lit in ["{}", "[]"] {
         let src = format!("\n[函数]子\n{lit}\n返回\n\n[f]main\n$子$\n");
         let d = build(&src);
@@ -455,38 +479,27 @@ fn tail_empty_return_after_literal_suggests_merge() {
             .filter(|w| w.code == "NEB0090")
             .collect();
         assert_eq!(hits.len(), 1, "{src:?} => {hits:?}");
-        assert!(
-            hits[0].text.contains(&format!("返回 {lit}")),
-            "提示应给出合并写法：{}",
-            hits[0].text
-        );
+        assert!(hits[0].text.contains("多余"), "{}", hits[0].text);
 
-        let merged = format!("\n[函数]子\n返回 {lit}\n\n[f]main\n$子$\n");
+        let direct = format!("\n[函数]子\n{lit}\n\n[f]main\n$子$\n");
         assert_eq!(dic_run(&d, "main"), lit, "{lit} 的输出应保持");
         assert_eq!(
-            dic_run(&build(&merged), "main"),
+            dic_run(&build(&direct), "main"),
             lit,
-            "合并写法的输出应一致"
+            "删除末尾裸返回后输出应一致"
         );
     }
 }
 
-/// `{}` 不是正文首条语句时不给合并建议：`返回 {}` 会提前截断、丢掉上面的输出。
+/// 块展开自动生成的 `返回 %_对象N%`（来自 `返回 @{ … }`）不是手写收尾，不报 NEB0090。
 #[test]
-fn tail_empty_return_literal_not_first_keeps_generic_hint() {
-    let src = "\n[函数]子\n文:前\n{}\n返回\n\n[f]main\n$子$\n";
+fn tail_value_return_skips_generated_block_return() {
+    let src = "\n[函数]失败\n返回 @{\n    status:error\n}\n\n[f]main\n$失败$\n";
     let d = build(src);
-    let hits: Vec<_> = d
-        .data
-        .warnings
-        .iter()
-        .filter(|w| w.code == "NEB0090")
-        .collect();
-    assert_eq!(hits.len(), 1, "{hits:?}");
     assert!(
-        !hits[0].text.contains("返回 {}"),
-        "不该给会丢输出的合并建议：{}",
-        hits[0].text
+        !d.data.warnings.iter().any(|w| w.code == "NEB0090"),
+        "块展开生成的返回不应报 NEB0090：{:?}",
+        d.data.warnings
     );
 }
 
@@ -494,8 +507,8 @@ fn tail_empty_return_literal_not_first_keeps_generic_hint() {
 #[test]
 fn tail_empty_return_does_not_warn_on_real_returns() {
     for src in [
-        "\n[函数]子\n返回 A\n\n[f]main\n$子$\n",
         "\n[f]main\n如果:1==1\n    返回\n如果尾\n尾\n",
+        "\n[f]main\n如果:1==1\n    返回 甲\n如果尾\n尾\n",
         "\n[f]main\n循环:i=3\n    如果:%i%==2\n        返回\n    如果尾\n结束\n尾\n",
         "\n[函数]子\n返回\n不该执行\n\n[f]main\n$子$\n",
     ] {
@@ -508,6 +521,60 @@ fn tail_empty_return_does_not_warn_on_real_returns() {
             .collect();
         assert!(hits.is_empty(), "误报 NEB0090：{src:?} => {hits:?}");
     }
+}
+
+/// 文件末尾连续的 `如果尾` / `结束` 多余：文件末尾开着的块会自动收尾（NEB0114），删除后结果一致。
+#[test]
+fn tail_block_close_warns() {
+    let src = "\n[f]main\nx:1\n如果:%x%==1\n    文\n如果尾\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0114")
+        .collect();
+    assert_eq!(hits.len(), 1, "末尾 `如果尾` 应报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 6, "应指向 `如果尾` 行：{:?}", hits[0]);
+    assert!(hits[0].text.contains("如果尾"), "{}", hits[0].text);
+
+    let no_close = "\n[f]main\nx:1\n如果:%x%==1\n    文\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(no_close), "main"),
+        "省略末尾 `如果尾` 输出应一致"
+    );
+
+    let src = "\n[f]main\n循环:i=2\n    %i%\n结束\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0114")
+        .collect();
+    assert_eq!(hits.len(), 1, "末尾 `结束` 应报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 5, "应指向 `结束` 行：{:?}", hits[0]);
+    assert!(hits[0].text.contains("结束"), "{}", hits[0].text);
+
+    let no_close = "\n[f]main\n循环:i=2\n    %i%\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(no_close), "main"),
+        "省略末尾 `结束` 输出应一致"
+    );
+}
+
+/// 非文件末尾的闭合行（下一个词条头之前）仍必须写，不报 NEB0114。
+#[test]
+fn tail_block_close_skips_non_tail() {
+    let src = "\n[f]甲\n如果:1==1\n    内\n如果尾\n\n[f]乙\n乙内\n";
+    let d = build(src);
+    assert!(
+        !d.data.warnings.iter().any(|w| w.code == "NEB0114"),
+        "词条之间的闭合行不能省略，不应报 NEB0114：{:?}",
+        d.data.warnings
+    );
 }
 
 /// `a:$函数$` 紧跟 `%a%`：赋值只用于输出，告警 NEB0092；运行结果与合并写法一致。
@@ -845,6 +912,29 @@ fn struct_block_field_merge_warns() {
         "并进块前后输出应一致"
     );
 
+    // 裸复制 `体:@记录` 只写一处字段：并进块里，少一次 JSON 读写。
+    let src = "\n[JSON]记录\n甲=文本:无\n乙=文本:无\n\n[f]main\n体:@记录\n体.甲::1\n%体.甲%|%体.乙%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0111")
+        .collect();
+    assert_eq!(hits.len(), 1, "裸复制写一处字段应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 8, "应指向那处字段写入：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("体:@记录{ … }") && hits[0].text.contains("甲::1"),
+        "应给出结构块写法和块内那行：{}",
+        hits[0].text
+    );
+    let merged = "\n[JSON]记录\n甲=文本:无\n乙=文本:无\n\n[f]main\n体:@记录{\n甲::1\n}\n%体.甲%|%体.乙%\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(merged), "main"),
+        "并进块前后输出应一致"
+    );
+
     // 结构体只在运行期存在（这里没声明）：NEB0109 不报，按追加对象块提示。
     let src = "\n[f]main\n列:[]\n项:@未声明结构\n项.名::甲\n项.量:1\n列+:%项%\n";
     let d = build(src);
@@ -884,12 +974,10 @@ fn struct_block_field_merge_warns() {
     );
 }
 
-/// 只有一处字段写入、字段值读到对象本身、换缩进、整体追加、成员写入对不上目标时都不报 NEB0111。
+/// 字段值读到对象本身、换缩进、整体追加、成员写入对不上目标时都不报 NEB0111。
 #[test]
 fn struct_block_field_merge_skips() {
     for src in [
-        // 裸复制只写一处字段，合并收益太小
-        "\n[JSON]记录\n甲=文本:无\n\n[f]main\n体:@记录\n体.甲::1\n%体.甲%\n",
         // 字段值读到对象本身：块内还没有这个变量
         "\n[JSON]记录\n甲=文本:无\n乙=文本:无\n\n[f]main\n体:@记录{}\n体.甲:1\n体.乙:%体.甲%\n%体.乙%\n",
         // 字段写入在分支里，缩进不同
@@ -897,7 +985,7 @@ fn struct_block_field_merge_skips() {
         // 整体追加交给 NEB0109
         "\n[JSON]项\n名=文本:无\n\n[f]main\n列:[]\n项:@项\n项.名::甲\n项.量:1\n列+:%项%\n",
         // 成员写入的实参不是 `%类名.成员%`
-        "\n[JSON]记录\n甲=文本:无\n\n[f]main\n体:@记录\n体.甲::1\n上下文.上下文:%体%\n上下文.上下文:$JSON设置文本 %上下文.别的% 乙 2$\n",
+        "\n[JSON]记录\n甲=文本:无\n\n[f]main\n体:@记录{}\n上下文.上下文:%体%\n上下文.上下文:$JSON设置文本 %上下文.别的% 乙 2$\n",
         // 空声明后的字段写入运行期不是对象写入，不并进块
         "\n[f]main\n体:\n体.甲::1\n体.乙::2\n%体.甲%\n",
         // 结构块正文里的 `键:值` 不是赋值
@@ -911,6 +999,77 @@ fn struct_block_field_merge_skips() {
             .filter(|w| w.code == "NEB0111")
             .collect();
         assert!(hits.is_empty(), "误报 NEB0111：{src:?} => {hits:?}");
+    }
+}
+
+/// 裸输出行（带参数结构体实例 / 单独 `$函数$`）后紧跟无值 `返回`：告警 NEB0113，合并后输出一致。
+#[test]
+fn output_before_return_warns() {
+    let src = "\n[JSON]响应\nid=文本:无\ndata=文本:无\n\n[函数]处理 编号\n    如果:%编号%==7\n        @响应 \"%编号%\" 数据\n        返回\n    如果尾\n    完成\n\n[f]main\n$处理 7$\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0113")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].level, "warning");
+    assert_eq!(hits[0].line, 9, "应指向无值返回：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("返回 @响应 \"%编号%\" 数据"),
+        "应给出并入返回后的写法：{}",
+        hits[0].text
+    );
+    let merged = "\n[JSON]响应\nid=文本:无\ndata=文本:无\n\n[函数]处理 编号\n    如果:%编号%==7\n        返回 @响应 \"%编号%\" 数据\n    如果尾\n    完成\n\n[f]main\n$处理 7$\n";
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&build(merged), "main"),
+        "并入返回前后输出应一致"
+    );
+
+    // 单独一行的 `$函数$` 后紧跟无值 `返回`，同样可并入返回。
+    let src = "\n[函数]子\n    甲\n\n[函数]取\n    如果:1\n        $子$\n        返回\n    如果尾\n    乙\n\n[f]main\n$取$\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0113")
+        .collect();
+    assert_eq!(hits.len(), 1, "函数调用后紧跟返回应报一次：{:?}", d.data.warnings);
+    assert!(
+        hits[0].text.contains("返回 $子$"),
+        "应给出并入返回后的写法：{}",
+        hits[0].text
+    );
+}
+
+/// 函数正文末尾的无值返回归 NEB0090、带值返回、`%变量%` 裸输出与匿名结构块都不报 NEB0113。
+#[test]
+fn output_before_return_skips() {
+    for src in [
+        // 函数正文末尾：归 NEB0090（建议整行删掉）
+        "\n[函数]子\n    甲\n\n[函数]取\n    $子$\n    返回\n\n[f]main\n$取$\n",
+        // 带值返回本来就不合并
+        "\n[函数]取\n    如果:1\n        $子$\n        返回 甲\n    如果尾\n    乙\n",
+        // `%变量%` 裸输出：合并场景交给 NEB0092
+        "\n[函数]取\n    甲:1\n    如果:1\n        %甲%\n        返回\n    如果尾\n    乙\n",
+        // 匿名结构块：归 NEB0097
+        "\n[函数]取\n    如果:1\n        @{\n            甲:1\n        }\n        返回\n    如果尾\n    乙\n",
+        // 同一词条上方已有别的裸输出行：`返回` 本来就在带出上方输出，不提示合并最后一行
+        "\n[函数]甲\n    甲\n\n[函数]乙\n    乙\n\n[函数]取\n    如果:1\n        $甲$\n        $乙$\n        返回\n    如果尾\n    丙\n",
+        // 外层上方已有裸输出行同样不提示
+        "\n[函数]甲\n    甲\n\n[函数]乙\n    乙\n\n[函数]取\n    $甲$\n    如果:1\n        $乙$\n        返回\n    如果尾\n    丙\n",
+    ] {
+        let d = build(src);
+        let hits: Vec<_> = d
+            .data
+            .warnings
+            .iter()
+            .filter(|w| w.code == "NEB0113")
+            .collect();
+        assert!(hits.is_empty(), "误报 NEB0113：{src:?} => {hits:?}");
     }
 }
 
