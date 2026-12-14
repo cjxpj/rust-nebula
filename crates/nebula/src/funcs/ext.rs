@@ -2005,6 +2005,20 @@ mod tests {
     }
 
     #[test]
+    fn markdown_to_html_link_destination_space() {
+        // CommonMark 的裸链接目标不接受空格，`[查看](#a b)` 会被当成纯文本；
+        // 文档里指向「形状 / 信息 / 变形」这类标题的锚点必须写成 %20。
+        let plain = run("\n[f]main\n$MD转HTML [查看](#a b)$\n");
+        assert!(!plain.contains("<a "), "got {:?}", plain);
+        let encoded = run("\n[f]main\n$MD转HTML [查看](#a%20b)$\n");
+        assert!(
+            encoded.contains("<a href=\"#a%20b\">查看</a>"),
+            "got {:?}",
+            encoded
+        );
+    }
+
+    #[test]
     fn html_encode_matches_native_golden() {
         let esc = |s: &str| run(&format!("\n[f]main\nh:{}\n$HTML编码 %h%$\n", s));
         assert_eq!(esc("a&b<c>d\"e'f"), "a&amp;b&lt;c&gt;d&#34;e&#39;f");

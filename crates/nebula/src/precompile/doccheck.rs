@@ -86,6 +86,42 @@ pub struct ExtraFunc {
     pub docs: Vec<DocRef>,
 }
 
+/// 文档内链接的问题类型。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkIssueKind {
+    /// 链接目标里带空格：CommonMark 不认裸目标，`$MD转HTML$` 会把它渲染成纯文本。
+    Space,
+    /// 同文件锚点找不到对应标题，点了不跳转。
+    Anchor,
+}
+
+impl LinkIssueKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LinkIssueKind::Space => "space",
+            LinkIssueKind::Anchor => "anchor",
+        }
+    }
+
+    /// 报告里跟在位置后面的解释。
+    pub fn reason(self) -> &'static str {
+        match self {
+            LinkIssueKind::Space => "目标含空格，会被渲染成纯文本（空格改 %20）",
+            LinkIssueKind::Anchor => "锚点找不到同文件标题",
+        }
+    }
+}
+
+/// 一条文档链接问题。函数表里的 `[查看](#小节)` 就靠它守住。
+#[derive(Clone, Debug)]
+pub struct LinkIssue {
+    pub file: PathBuf,
+    pub line: usize,
+    /// 链接目标原文（不含 `](` 与 `)`）。
+    pub target: String,
+    pub kind: LinkIssueKind,
+}
+
 /// 一次文档检查的完整结果。
 #[derive(Clone, Debug, Default)]
 pub struct Report {
@@ -105,6 +141,8 @@ pub struct Report {
     pub extra: Vec<ExtraFunc>,
     /// 白名单里的文档多余项（库函数 / 运行时 / 平台 / 占位）。
     pub allowlisted: Vec<ExtraFunc>,
+    /// 文档内链接问题（目标含空格、锚点找不到标题），计入漂移。
+    pub links: Vec<LinkIssue>,
 }
 
 impl Report {
@@ -115,7 +153,7 @@ impl Report {
 
     /// 是否存在需要处理的漂移。
     pub fn has_drift(&self) -> bool {
-        !self.missing.is_empty() || !self.extra.is_empty()
+        !self.missing.is_empty() || !self.extra.is_empty() || !self.links.is_empty()
     }
 
     /// 文本报告。
@@ -139,6 +177,18 @@ impl Report {
                 out.push_str(&format!("\n文档多余（{}）：\n", self.extra.len()));
                 for e in &self.extra {
                     out.push_str(&format!("  {}{}\n", e.name, refs_text(&e.docs)));
+                }
+            }
+            if !self.links.is_empty() {
+                out.push_str(&format!("\n文档链接（{}）：\n", self.links.len()));
+                for l in &self.links {
+                    out.push_str(&format!(
+                        "  {}:{} {}  ← {}\n",
+                        l.file.display(),
+                        l.line,
+                        l.target,
+                        l.kind.reason()
+                    ));
                 }
             }
             out.push_str("\n结果：发现漂移\n");
@@ -200,6 +250,12 @@ impl Report {
             "internal": self.internal.iter().map(missing_json).collect::<Vec<_>>(),
             "extra": self.extra.iter().map(extra_json).collect::<Vec<_>>(),
             "allowlisted": self.allowlisted.iter().map(extra_json).collect::<Vec<_>>(),
+            "links": self.links.iter().map(|l| serde_json::json!({
+                "file": l.file.display().to_string(),
+                "line": l.line,
+                "target": l.target,
+                "kind": l.kind.as_str(),
+            })).collect::<Vec<_>>(),
         })
     }
 
@@ -271,8 +327,9 @@ pub fn scan(paths: &[PathBuf]) -> Result<Report, String> {
 
     let files = collect_doc_files(paths)?;
     let mut index: BTreeMap<String, Vec<DocRef>> = BTreeMap::new();
+    let mut links: Vec<LinkIssue> = Vec::new();
     for file in &files {
-        parse_file(file, &mut index)?;
+        parse_file(file, &mut index, &mut links)?;
     }
 
     let lib_funcs = bundled_lib_functions();
@@ -340,6 +397,7 @@ pub fn scan(paths: &[PathBuf]) -> Result<Report, String> {
         internal,
         extra,
         allowlisted,
+        links,
     })
 }
 
@@ -412,11 +470,16 @@ fn is_markdown(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// 解析一个 Markdown 文件，收集 `$...$` 中的函数名。
-fn parse_file(path: &Path, index: &mut BTreeMap<String, Vec<DocRef>>) -> Result<(), String> {
+/// 解析一个 Markdown 文件，收集 `$...$` 中的函数名，并检查站内链接。
+fn parse_file(
+    path: &Path,
+    index: &mut BTreeMap<String, Vec<DocRef>>,
+    links: &mut Vec<LinkIssue>,
+) -> Result<(), String> {
     let text =
         std::fs::read_to_string(path).map_err(|e| format!("{}：读取失败：{e}", path.display()))?;
     let lines: Vec<&str> = text.lines().collect();
+    check_links(path, &lines, links);
     let mut title = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -479,6 +542,137 @@ fn parse_file(path: &Path, index: &mut BTreeMap<String, Vec<DocRef>>) -> Result<
         }
     }
     Ok(())
+}
+
+/// 检查站内链接：函数表里的 `[查看](#小节)` 写错时 `$MD转HTML$` 会把它渲染成纯文本，
+/// 点不动也不报错，只能靠这里查出来。
+///
+/// 两类问题，口径对齐面板查看器（`DocViewer.vue` 的 `scrollToAnchor`）：
+/// 目标带空格（CommonMark 裸目标不接受空格，得写成 `%20`）、同文件锚点找不到标题
+/// （按「去空白 + 小写」比对）。跨文档链接不查：`扩展库/<库>/…` 是面板的虚拟路径。
+fn check_links(path: &Path, lines: &[&str], out: &mut Vec<LinkIssue>) {
+    let mut headings: BTreeSet<String> = BTreeSet::new();
+    let mut anchors: Vec<(usize, String)> = Vec::new();
+    let mut in_fence = false;
+    for (i, raw) in lines.iter().enumerate() {
+        let trimmed = raw.trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if let Some(heading) = heading_text(trimmed) {
+            headings.insert(normalize_anchor(&heading));
+        }
+        for dest in inline_link_dests(raw) {
+            let (target, tail) = split_link_dest(&dest);
+            if !tail.is_empty() && !is_link_title(&tail) {
+                out.push(LinkIssue {
+                    file: path.to_path_buf(),
+                    line: i + 1,
+                    target: dest.trim().to_string(),
+                    kind: LinkIssueKind::Space,
+                });
+                continue;
+            }
+            if let Some(hash) = target.strip_prefix('#') {
+                if !hash.is_empty() {
+                    anchors.push((i + 1, percent_decode(hash)));
+                }
+            }
+        }
+    }
+    for (line, anchor) in anchors {
+        if !headings.contains(&normalize_anchor(&anchor)) {
+            out.push(LinkIssue {
+                file: path.to_path_buf(),
+                line,
+                target: format!("#{anchor}"),
+                kind: LinkIssueKind::Anchor,
+            });
+        }
+    }
+}
+
+/// 一行里的全部链接目标；行内代码（`` `[查看](#a b)` `` 这类示例）不算。
+fn inline_link_dests(line: &str) -> Vec<String> {
+    let mut masked = String::with_capacity(line.len());
+    let mut in_code = false;
+    for ch in line.chars() {
+        if ch == '`' {
+            in_code = !in_code;
+            masked.push(' ');
+        } else if in_code {
+            masked.push(' ');
+        } else {
+            masked.push(ch);
+        }
+    }
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(rel) = masked[from..].find("](") {
+        let start = from + rel + 2;
+        let Some(len) = masked[start..].find(')') else {
+            break;
+        };
+        out.push(masked[start..start + len].trim().to_string());
+        from = start + len + 1;
+    }
+    out
+}
+
+/// 拆出链接目标与后面的可选标题：`#a%20b "标题"` → (`#a%20b`, `"标题"`)。
+/// `<#a b>` 这种尖括号写法本身合法，按整体目标返回。
+fn split_link_dest(dest: &str) -> (String, String) {
+    let dest = dest.trim();
+    if let Some(rest) = dest.strip_prefix('<') {
+        if let Some(end) = rest.find('>') {
+            return (rest[..end].to_string(), rest[end + 1..].trim().to_string());
+        }
+    }
+    match dest.find(char::is_whitespace) {
+        Some(pos) => (dest[..pos].to_string(), dest[pos..].trim().to_string()),
+        None => (dest.to_string(), String::new()),
+    }
+}
+
+/// 链接标题（`"…"` / `'…'` / `(…)`）是合法写法，不算目标里的空格。
+fn is_link_title(tail: &str) -> bool {
+    let t = tail.trim();
+    t.len() >= 2
+        && ((t.starts_with('"') && t.ends_with('"'))
+            || (t.starts_with('\'') && t.ends_with('\''))
+            || (t.starts_with('(') && t.ends_with(')')))
+}
+
+/// 锚点比对口径：去空白、去反引号与强调符号、转小写（与查看器的 `textContent` 对齐）。
+fn normalize_anchor(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '`' | '*' | '_'))
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+/// 解 `%20` 这类转义；不是合法转义就原样保留。
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
+            if let Some(v) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Nebula 代码块语言标签：词库 `n` 与网页词库 `wn`。
@@ -728,3 +922,50 @@ const PLATFORM: &[&str] = &[
 
 /// 文档占位符 / 语法示例，不是真正的函数名。
 const PLACEHOLDER: &[&str] = &["argon2id", "函数", "函数名", "别名", "加"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn issues(lines: &[&str]) -> Vec<LinkIssue> {
+        let mut out = Vec::new();
+        check_links(Path::new("t.md"), lines, &mut out);
+        out
+    }
+
+    #[test]
+    fn link_dest_with_space_is_flagged() {
+        let out = issues(&[
+            "# 数组计算",
+            "## 形状 / 信息 / 变形",
+            "| `$数组形状$` | 数组 | [查看](#形状 / 信息 / 变形) |",
+        ]);
+        assert_eq!(out.len(), 1, "got {out:?}");
+        assert_eq!(out[0].kind, LinkIssueKind::Space);
+        assert_eq!(out[0].line, 3);
+    }
+
+    #[test]
+    fn encoded_link_dest_points_at_heading() {
+        let out = issues(&[
+            "## 形状 / 信息 / 变形",
+            "## `$打印$` 的库名前缀",
+            "| [查看](#形状%20/%20信息%20/%20变形) | [查看](#$打印$%20的库名前缀) |",
+        ]);
+        assert!(out.is_empty(), "got {out:?}");
+    }
+
+    #[test]
+    fn dead_anchor_is_flagged() {
+        let out = issues(&["# 计算", "## 运算符号", "[查看](#$计算$)"]);
+        assert_eq!(out.len(), 1, "got {out:?}");
+        assert_eq!(out[0].kind, LinkIssueKind::Anchor);
+        assert_eq!(out[0].target, "#$计算$");
+    }
+
+    #[test]
+    fn link_title_and_inline_code_are_ignored() {
+        assert!(issues(&["## 用法", "[查看](#用法 \"标题\")"]).is_empty());
+        assert!(issues(&["## 用法", "写法是 `[查看](#没有 这个标题)`"]).is_empty());
+    }
+}

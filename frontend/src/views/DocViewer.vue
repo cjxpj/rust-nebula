@@ -651,8 +651,16 @@ const displayHtml = computed(() => {
   const kw = searchText.value.trim()
   const colored = highlightCodeBlocks(docHtml.value)
   const html = kw ? highlightText(colored, kw) : colored
-  return decorateExamples(html)
+  return wrapTables(decorateExamples(html))
 })
+
+// 表格外包一层横向滚动容器。函数表 5 列，窄窗格里浏览器会把「返回类型」
+// 这类短列压成一字一行，包起来后整表可以左右滚动，而不是一直往窄里挤。
+function wrapTables(html) {
+  if (!html.includes('<table')) return html
+  const open = (all, attrs) => `<div class="doc-table-scroll"><table${attrs || ''}>`
+  return html.replace(/<table(\s[^>]*)?>/gi, open).replace(/<\/table>/gi, '</table></div>')
+}
 
 // 把示例代码放进临时测试词库（仅内存，不落盘）。
 function decorateExamples(html) {
@@ -1461,8 +1469,18 @@ onBeforeUnmount(() => {
   margin: 0;
   border-radius: 0;
 }
+.doc-content :deep(.doc-table-scroll) { max-width: 100%; overflow-x: auto; margin: 8px 0; }
 .doc-content :deep(table) { border-collapse: collapse; margin: 8px 0; }
-.doc-content :deep(th), .doc-content :deep(td) { border: 1px solid #ddd; padding: 6px 12px; text-align: left; }
+.doc-content :deep(.doc-table-scroll table) { margin: 0; }
+/* 中文默认可以在任意两字之间断行，窄窗格里「返回类型」会被压成一字一行；
+   keep-all 只在逗号、括号这些标点处断，实在放不下再用 break-word 兜底。 */
+.doc-content :deep(th), .doc-content :deep(td) {
+  border: 1px solid #ddd;
+  padding: 6px 12px;
+  text-align: left;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
 .doc-content :deep(th) { background: #f5f5f5; }
 
 .doc-tree {

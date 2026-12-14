@@ -180,7 +180,11 @@ debug=?
 [JSON]Discord配置
 open=?
 dic=?
+mode=?
 token=?
+appid=?
+publickey=?
+path=?
 intents=?
 gateway=?
 api=?

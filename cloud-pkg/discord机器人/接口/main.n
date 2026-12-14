@@ -201,3 +201,114 @@ $Discord.请求 GET %径% 0$
 如果尾
 径:/guilds/%会%/members/%人%
 忽:$Discord.请求 PATCH %径% %体%$
+
+// ---------------------------------------------------------------------------
+// interactions（HTTP 回调模式）
+//
+// 交互令牌（interaction token）只在 deferred 之后 15 分钟内有效；
+// 「原消息」指这次交互回执本身，改它不会产生新消息。
+// ---------------------------------------------------------------------------
+
+// 改「原消息」：<交互令牌> <新文本>。
+[函数:Discord]改原消息 令 文
+沙:%沙箱%
+如果:%沙%==1
+    $Discord.沙箱记文本 %文%$
+    返回
+如果尾
+机:$应用ID$
+如果:%机%==
+    $错误日志 未配置 APPID，无法改原消息$
+    返回
+如果尾
+径:/webhooks/%机%/%令%/messages/@original
+体:@消息体{
+    content::%文%
+}
+回:$Discord.请求 PATCH %径% %体%$
+$调试日志 改原消息 %回%$
+%回%
+
+// 删「原消息」：<交互令牌>。
+[函数:Discord]删原消息 令
+机:$应用ID$
+如果:%机%==
+    $错误日志 未配置 APPID，无法删原消息$
+    返回
+如果尾
+径:/webhooks/%机%/%令%/messages/@original
+忽:$Discord.写 DELETE %径%$
+
+// 追加一条新消息（followup）：<交互令牌> <文本>，defer 之后想再补一条时用。
+[函数:Discord]追加 令 文
+沙:%沙箱%
+如果:%沙%==1
+    $Discord.沙箱记文本 %文%$
+    返回
+如果尾
+机:$应用ID$
+如果:%机%==
+    $错误日志 未配置 APPID，无法追加消息$
+    返回
+如果尾
+径:/webhooks/%机%/%令%
+体:@消息体{
+    content::%文%
+}
+回:$Discord.请求 POST %径% %体%$
+$调试日志 追加消息 %回%$
+%回%
+
+// 注册斜杠命令：<服务器ID|空> <命令数组 JSON>；空表示全局命令（约 1 小时生效，服务器命令即时）。
+[函数:Discord]注册命令 会 列
+机:$应用ID$
+如果:%机%==
+    $错误日志 未配置 APPID，无法注册命令$
+    返回
+如果尾
+径:/applications/%机%/commands
+如果:%会%!=
+    径:/applications/%机%/guilds/%会%/commands
+如果尾
+回:$Discord.请求 PUT %径% %列%$
+$调试日志 注册命令 %回%$
+%回%
+
+// 取已注册命令：<服务器ID|空>。
+[函数:Discord]取命令 会
+机:$应用ID$
+径:/applications/%机%/commands
+如果:%会%!=
+    径:/applications/%机%/guilds/%会%/commands
+如果尾
+$Discord.请求 GET %径% 0$
+
+// 删命令：<服务器ID|空> <命令ID>。
+[函数:Discord]删命令 会 号
+机:$应用ID$
+径:/applications/%机%/commands/%号%
+如果:%会%!=
+    径:/applications/%机%/guilds/%会%/commands/%号%
+如果尾
+忽:$Discord.写 DELETE %径%$
+
+// 应用信息：GET /applications/@me（含 bot 用户名、权限位）。
+[函数:Discord]应用信息
+$Discord.请求 GET /applications/@me 0$
+
+
+// 发带组件（按钮 / 下拉）的消息：<频道ID> <文本> <组件数组 JSON>。
+// 组件数组形如 [{"type":1,"components":[{"type":2,"style":1,"label":"点我","custom_id":"ping"}]}]，
+// 用户点了按钮会以 type 3 交互打到 HTTP 回调，`%交互自定义ID%` 就是 custom_id。
+[函数:Discord]发送组件 道 文 组
+沙:%沙箱%
+如果:%沙%==1
+    $Discord.沙箱记文本 %文%$
+    返回
+如果尾
+包:$JSON设置 {} content %文%$
+包.components:%组%$
+径:/channels/%道%/messages
+回:$Discord.请求 POST %径% %包%$
+$调试日志 发送组件 %回%$
+%回%

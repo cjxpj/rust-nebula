@@ -300,6 +300,14 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(resp["data"]["status"], json!("error"));
     assert_eq!(resp["data"]["error"], json!("请求不是合法的 JSON"));
 
+    // data 缺失/非对象：入口直接说清楚，不再让各接口报「参数为空」
+    let (_bad_id, bad) = c.request("ping", Json::Null);
+    assert_eq!(bad["status"], json!("error"), "data 缺失应直接报错：{bad}");
+    assert!(
+        bad["error"].as_str().unwrap_or("").contains("data 缺失"),
+        "data 缺失时错误信息不够明确：{bad}"
+    );
+
     // 基础接口
     assert_eq!(c.call("ping", json!({}))["pong"], json!(true));
     let opui = c.call("get_opui", json!({}));
