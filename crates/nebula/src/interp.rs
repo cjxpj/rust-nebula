@@ -5233,8 +5233,14 @@ fn try_runtime_import(ctx: &ExecCtx, text: &str) -> bool {
     if target.is_empty() {
         return true;
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if let Err(e) = crate::startup::import_library_runtime(target) {
         handle_func_error(ctx, "引入", &e.message, false);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = target;
+        handle_func_error(ctx, "引入", "运行期引入不支持当前平台", false);
     }
     true
 }
