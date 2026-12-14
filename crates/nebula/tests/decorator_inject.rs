@@ -26,32 +26,12 @@ fn run(src: &str) -> String {
     dic_run(&d, "main")
 }
 
-/// 装饰器标签保留在词条上，`$装饰函数$` 能按装饰名列出函数。
-#[test]
-fn decorator_tags_are_queryable() {
-    let _guard = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let out = run(
-        "\n[装饰器]机器人函数\n\n@$机器人函数$\n[公开函数]发送 参数1\n%参数1%\n\n@$机器人函数 用户端$\n[函数]撤回 参数1\n%参数1%\n\n[函数]内部\nx\n\n[f]main\n$装饰函数 机器人函数$\n",
-    );
-    let mut names: Vec<String> = serde_json::from_str(out.trim()).expect("应返回 JSON 数组");
-    names.sort();
-    assert_eq!(names, vec!["发送".to_string(), "撤回".to_string()]);
-}
-
-/// 装饰器返回 false 的词条不注册，也不进标签清单。
-#[test]
-fn rejected_decorated_function_has_no_tag() {
-    let _guard = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let out = run("\n[装饰器]下线\nfalse\n\n@$下线$\n[函数]报废\nx\n\n[f]main\n$装饰函数 下线$\n");
-    assert_eq!(out.trim(), "[]");
-}
-
-/// 装饰器共享 `[f]初始化` 变量：`f+:%函数指针%` 收集指针，运行期按名还原成函数值列表。
+/// `[装饰器:f]` 设置局部指针变量，正文 `.f+:%f%` 追加进列表，运行期按变量名还原成函数值。
 #[test]
 fn decorator_collects_function_pointers() {
     let _guard = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let out = run(
-        "\n[f]初始化\nf:[]\n\n[装饰器]机器人函数\nf+:%函数指针%\n\n@$机器人函数$\n[公开函数]打招呼 参数1\n你好 %参数1%\n\n@$机器人函数$\n[公开函数]谁\n我是机器人\n\n[公开函数]没标记\n不该出现\n\n[f]main\n$JSON长度 %f%$\n",
+        "\n[f]初始化\nf:[]\n\n[装饰器:f]机器人函数\n.f+:%f%\n\n@$机器人函数$\n[公开函数]打招呼 参数1\n你好 %参数1%\n\n@$机器人函数$\n[公开函数]谁\n我是机器人\n\n[公开函数]没标记\n不该出现\n\n[f]main\n$JSON长度 %f%$\n",
     );
     assert_eq!(out.trim(), "2", "只收集带装饰器的函数：{out:?}");
 }
@@ -72,7 +52,7 @@ fn inject_collected_pointers_into_isolated_executor() {
     std::fs::write(
         &main,
         format!(
-            "[f]初始化\nf:[]\n\n[装饰器]机器人函数\nf+:%函数指针%\n\n@$机器人函数$\n[公开函数]打招呼 参数1\n你好 %参数1%\n\n@$机器人函数$\n[公开函数]谁\n我是机器人\n\n[公开函数]没标记\n不该被注入\n\n[f]main\n执:$创建执行 独立$\n$执.设置变量 昵称 测试者$\n数:$执.注入函数 %f%$\n面:$执.执行文件 {user_path} 测试$\n$面.结果$\n"
+            "[f]初始化\nf:[]\n\n[装饰器:f]机器人函数\n.f+:%f%\n\n@$机器人函数$\n[公开函数]打招呼 参数1\n你好 %参数1%\n\n@$机器人函数$\n[公开函数]谁\n我是机器人\n\n[公开函数]没标记\n不该被注入\n\n[f]main\n执:$创建执行 独立$\n$执.设置变量 昵称 测试者$\n数:$执.注入函数 %f%$\n面:$执.执行文件 {user_path} 测试$\n$面.结果$\n"
         ),
     )
     .unwrap();
@@ -82,6 +62,206 @@ fn inject_collected_pointers_into_isolated_executor() {
     assert!(out.contains("我是机器人"), "got {out:?}");
     assert!(out.contains("昵称=测试者"), "got {out:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 库内 `.f:[]` 声明的模块变量同样收到装饰器收集的函数指针（不能被初始化里的空列表遮蔽）。
+#[test]
+fn library_module_var_receives_collected_pointers() {
+    let _guard = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    nebula::init();
+    let base = temp_dir("libmodule");
+    let app = base.join("data");
+    let lib = base.join("pkg").join("演示库");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(
+        lib.join("main.n"),
+        "\n[f]初始化\n.f:[]\n\n[装饰器:f]机器人函数\n.f+:%f%\n\n@$机器人函数$\n[公开函数]打招呼 参数1\n你好 %参数1%\n\n[公开函数]指针数\n$JSON长度 %f%$\n",
+    )
+    .unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+
+    let d = NebulaDic::from_text(
+        "入口.n",
+        "*:$引入 演示库$\n\n[f]main\n$指针数$\n",
+    );
+    let out = dic_run(&d, "main");
+    assert_eq!(out.trim(), "1", "库模块变量 f 应收到收集到的指针：{out:?}");
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// 子包里声明的库模块 `.f` 同样收到装饰器收集的函数指针（库入口从子包引入）。
+#[test]
+fn subpackage_decorator_pointer_var_targets_library_module() {
+    let _guard = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    nebula::init();
+    let base = temp_dir("libsub");
+    let app = base.join("data");
+    let lib = base.join("pkg").join("演示库");
+    let sub = lib.join("接口");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(
+        lib.join("main.n"),
+        "$引入 @/接口$\n\n[公开函数]库函数\n$JSON长度 %f%$\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sub.join("main.n"),
+        "\n[f]初始化\n.f:[]\n\n[装饰器:f]机器人函数\n.f+:%f%\n\n@$机器人函数$\n[公开函数]打招呼 参数1\n你好 %参数1%\n",
+    )
+    .unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+
+    let d = NebulaDic::from_text("入口.n", "*:$引入 演示库$\n\n[f]main\n$库函数$\n");
+    let out = dic_run(&d, "main");
+    assert_eq!(out.trim(), "1", "子包装饰器指针应进入库模块变量 f：{out:?}");
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// 多个库同名指针变量、同名被装饰函数时，各自库模块只收集本库的函数指针。
+#[test]
+fn library_module_pointer_vars_are_isolated_per_library() {
+    let _guard = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    nebula::init();
+    let base = temp_dir("libmulti");
+    let app = base.join("data");
+    let lib_a = base.join("pkg").join("库甲");
+    let lib_b = base.join("pkg").join("库乙");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&lib_a).unwrap();
+    std::fs::create_dir_all(&lib_b).unwrap();
+    for (dir, name) in [(&lib_a, "库甲"), (&lib_b, "库乙")] {
+        std::fs::write(
+            dir.join("main.n"),
+            format!(
+                "\n[f]初始化\n.f:[]\n\n[装饰器:f]标记\n.f+:%f%\n\n@$标记$\n[函数]同名\n{name}\n\n[公开函数]{name}数量\n$JSON长度 %f%$\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+
+    let d = NebulaDic::from_text(
+        "入口.n",
+        "*:$引入 库甲$\n*:$引入 库乙$\n\n[f]main\n甲:$库甲数量$\n乙:$库乙数量$\n%甲%|%乙%\n",
+    );
+    let out = dic_run(&d, "main");
+    assert_eq!(out.trim(), "1|1", "每个库模块只应收集本库指针：{out:?}");
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// 收集目录下参与检查的 `.n` 文件（跳过文档 / 资源）。
+fn collect_n_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        if p.is_dir() {
+            if matches!(name.as_str(), "文档库" | "资源") {
+                continue;
+            }
+            collect_n_files(&p, out);
+        } else if name.ends_with(".n") {
+            out.push(p);
+        }
+    }
+}
+
+/// 所有机器人云库都能正常编译，且每个读取 `%f%` 的词库都拿到了本库装饰器收集的指针。
+#[test]
+fn all_robot_libraries_collect_decorator_pointers() {
+    let _guard = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    nebula::init();
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let app = temp_dir("robotlibs");
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&repo.to_string_lossy());
+
+    for lib in [
+        "discord机器人",
+        "飞书机器人",
+        "云湖机器人",
+        "QQ官方机器人",
+        "Secluded机器人",
+    ] {
+        let dir = repo.join("cloud-pkg").join(lib);
+        let main = dir.join("main.n");
+        let bv = nebula::imports::build_package_from_main(&main.to_string_lossy())
+            .unwrap_or_else(|e| panic!("编译 {lib} 失败：{}", e.message));
+        let errors: Vec<_> = bv
+            .warnings
+            .iter()
+            .filter(|w| w.level == "error")
+            .map(|w| (w.code.clone(), w.line, w.text.clone()))
+            .collect();
+        assert!(errors.is_empty(), "{lib} 编译有错误：{errors:?}");
+
+        let mut files = Vec::new();
+        collect_n_files(&dir, &mut files);
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            let uses_f = text
+                .lines()
+                .any(|l| !l.trim().starts_with("//") && l.contains("%f%"));
+            let imports_interface = text.contains("$引入 @/接口$");
+            if !uses_f && !imports_interface {
+                continue;
+            }
+            let d = NebulaDic::from_file(&file.to_string_lossy())
+                .unwrap_or_else(|e| panic!("编译 {} 失败：{}", file.display(), e.message));
+            let errors: Vec<_> = d
+                .data
+                .warnings
+                .iter()
+                .filter(|w| w.level == "error")
+                .map(|w| (w.code.clone(), w.line, w.text.clone()))
+                .collect();
+            assert!(errors.is_empty(), "{} 编译有错误：{errors:?}", file.display());
+            let found = d
+                .data
+                .deco_vars
+                .iter()
+                .find(|(owner, name, _)| owner.as_deref() == Some(lib) && name == "f");
+            // 直接执行且显式用 `$存在变量 f` 守卫的词库允许没有 f（由引入方带入）。
+            if found.is_none() && text.contains("存在变量 f") {
+                continue;
+            }
+            let found =
+                found.unwrap_or_else(|| panic!("{} 未收集到 f：{:?}", file.display(), d.data.deco_vars));
+            assert!(!found.2.is_empty(), "{} 的 f 列表为空", file.display());
+            for name in &found.2 {
+                let exists = ["函数", "公开函数"].iter().any(|cat| {
+                    d.data
+                        .dic_funcs
+                        .get(*cat)
+                        .is_some_and(|list| list.iter().any(|e| e.trigger == *name))
+                });
+                assert!(
+                    exists,
+                    "{} 的 f 收集到不存在的函数：{name}",
+                    file.display()
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&app);
 }
 
 /// 装饰器收集的指针随 `$引入` 合并：引入方在自己的 `[f]初始化` 之后还原成指针。
@@ -96,7 +276,7 @@ fn collected_pointers_merge_through_import() {
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::write(
         lib.join("main.n"),
-        "\n[f]初始化\nf:[]\n\n[装饰器]机器人函数\nf+:%函数指针%\n\n@$机器人函数$\n[公开函数]打招呼 参数1\n你好 %参数1%\n",
+        "\n[f]初始化\nf:[]\n\n[装饰器:f]机器人函数\n.f+:%f%\n\n@$机器人函数$\n[公开函数]打招呼 参数1\n你好 %参数1%\n",
     )
     .unwrap();
 

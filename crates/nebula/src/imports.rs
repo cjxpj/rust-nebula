@@ -24,7 +24,7 @@ pub const PRIVATE_DIR_NAME: &str = "private";
 /// 词库缓存格式版本；缓存字段结构变化后递增（26 → 27 包目录合并，27 → 28 移除成员类型，
 /// 28 → 29 `json_fields` 改为保存完整字段类型文本，29 → 30 结构体字段元数据按库隔离，
 /// 30 → 31 构建告警新增同名函数重复定义，31 → 32 编译产物新增结构体名集合 `json_names`）。
-pub const DIC_CACHE_VERSION: i64 = 32;
+pub const DIC_CACHE_VERSION: i64 = 33;
 
 static DICT_KEY: LazyLock<Mutex<Vec<u8>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -805,8 +805,7 @@ pub fn build_package_from_main(main_path: &str) -> Result<BuildValue> {
 }
 
 /// 当前词库文件所属库根（虚拟路径，如 `pkg/管理面板` / `cloud-pkg/管理面板`）；
-/// 文件不在含 main.n 的库里时返回 None。
-/// 库内引用先看当前文件目录，未命中再回到库根，因此子包不必写「库名/子包」。
+/// 文件不在含 main.n 的库里时返回 None。`@/` 引入与路径读写都以它为基准。
 pub(crate) fn lib_root_of(dic_path: &str) -> Option<String> {
     let abs = normalize_abs(&import_target_abs(dic_path));
     for (root, dir_name) in [
@@ -850,80 +849,100 @@ pub(crate) fn lib_target_name(target: &str) -> Option<String> {
     Some(segs[0].to_string())
 }
 
-/// 解析库目标：当前词库目录 / 所属库根优先，再全局 pkg/ 平铺库。
-/// 返回 (库名, 入口文件, 是否全局 pkg 库)；None 表示不是库目标（按文件 / 子包解析）。
-fn resolve_library(
+/// 解析 `@/` 引入目标：相对当前词库所属库根（不在库内时相对当前词库目录），
+/// 目标必须是含 main.n 的子库目录。
+fn resolve_at_import(
     dic_path: &str,
     private_rel: &str,
     target: &str,
-) -> Option<Result<(String, String, bool)>> {
-    if target.contains("://") {
-        return Some(Err(EngineError::new(format!(
-            "不支持 URL 引入：{}；请先 install <来源> 安装到本地库",
+) -> Result<(String, String)> {
+    let rest = target
+        .trim()
+        .strip_prefix("@/")
+        .unwrap_or("")
+        .trim_start_matches(['/', '\\']);
+    if rest.is_empty() {
+        return Err(EngineError::new(format!(
+            "引入目标为空（@/ 后需写库内子库路径）：{}",
             target
-        ))));
+        )));
     }
-    let name = lib_target_name(target)?;
-    let near = resolve_import_path(dic_path, &name, private_rel);
-    if import_target_abs(&near).is_dir() {
-        // 同目录同名目录只有含 main.n 才算库；否则可能是数据目录（如 private/AI），
-        // 继续按所属库根 / 全局 pkg 解析，避免数据目录遮蔽同名库。
-        if let Some(entry) = dir_entry_file(&near) {
-            return Some(Ok((name, entry, false)));
-        }
+    let base = if let Some(root) = lib_root_of(dic_path) {
+        path_join(&root, rest)
+    } else {
+        resolve_import_path(dic_path, rest, private_rel)
+    };
+    if let Some(entry) = dir_entry_file(&base) {
+        return Ok((base, entry));
     }
-    // 所属库根：子包 / 深层文件可直接写 `$引入 子包$`，不必带「库名」前缀。
-    // 库根下同名目录没有 main.n 时不算命中，继续按库根散装词库 / 全局 pkg 解析。
-    if let Some(root) = lib_root_of(dic_path) {
-        let cand = path_join(&root, &name);
-        if let Some(entry) = dir_entry_file(&cand) {
-            return Some(Ok((name.clone(), entry, false)));
-        }
-        // 库内散装词库 `<库根>/<名称>.n`：库内文件（含独立入口）可显式 `$引入 名称$` 合并，
-        // 跨库仍只认含 main.n 的目录库，不对全局恢复单文件引入。
-        let file = path_join(&root, &format!("{name}.n"));
-        if app_file_exists(&file) {
-            return Some(Ok((name, file, false)));
-        }
+    // 库根散装词库（如 `@/公共` → `<库根>/公共.n`）：库内显式引入同一份命名空间。
+    let file = format!("{base}.n");
+    if app_file_exists(&file) {
+        return Ok((entry_parent(&file), file));
     }
-    let pkg_base = path_join(crate::layout::PACKAGE_DIR_NAME, &name);
-    if import_target_abs(&pkg_base).is_dir() {
-        return Some(match dir_entry_file(&pkg_base) {
-            Some(entry) => Ok((name, entry, true)),
-            None => Err(EngineError::new(format!(
-                "库缺少入口词库（main.n）：{}",
-                target
-            ))),
-        });
+    if import_target_abs(&base).is_dir() {
+        return Err(EngineError::new(format!(
+            "目录引入缺少入口词库（main.n）：{}",
+            target
+        )));
     }
-    // 可选库源码树：静态检查期 `cloud-pkg/<库名>` 与运行时 `pkg/<库名>` 等价。
-    let cloud_base = path_join(crate::layout::CLOUD_PACKAGE_DIR_NAME, &name);
-    if let Some(entry) = dir_entry_file(&cloud_base) {
-        return Some(Ok((name, entry, true)));
-    }
-    Some(Err(EngineError::new(format!(
-        "库不存在（库必须是含 main.n 的目录；只写「库名」）：{}",
+    Err(EngineError::new(format!(
+        "库不存在（@/ 相对当前库根，须为含 main.n 的目录）：{}",
         target
-    ))))
+    )))
 }
 
-/// 「包/子包」绝对导入的库根候选：目标含 /（如 QQ官方机器人/接口）且不是 `@` 路径时，
-/// 返回 `<prefix>/<目标>` 目录；调用方只接受含 `main.n` 的目录。
-fn subpackage_path(prefix: &str, target: &str) -> Option<String> {
+/// 解析普通引入目标：只在 `<程序目录>/pkg/` 下按平铺库解析（静态检查期回退 `cloud-pkg/`）。
+/// 返回 (库名/路径, 入口文件, 是否全局 pkg 库)。
+fn resolve_pkg_library(target: &str) -> Result<(String, String, bool)> {
     let t = to_slash(target.trim());
-    if t.starts_with('@') || t.starts_with("pkg/") || !t.contains('/') || t.ends_with("/*") {
-        return None;
-    }
-    let t = t.trim_start_matches("./");
+    let t = t.trim_start_matches("./").trim_matches('/');
     if t.is_empty() {
-        return None;
+        return Err(EngineError::new(format!("引入目标为空：{}", target)));
     }
-    // 第一段必须是真实存在的平铺库目录，避免把任意两级目录当成库子包。
-    let first = t.split('/').next()?;
-    if !lib_dir_here(&path_join(prefix, first)) {
-        return None;
+    if t.starts_with('@') {
+        return Err(EngineError::new(format!(
+            "不支持的引入目标（库内子库请用 @/ 前缀）：{}",
+            target
+        )));
     }
-    Some(path_join(prefix, t))
+    let segs: Vec<&str> = t.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.is_empty() {
+        return Err(EngineError::new(format!("引入目标为空：{}", target)));
+    }
+    for (prefix, is_pkg) in [
+        (crate::layout::PACKAGE_DIR_NAME, true),
+        (crate::layout::CLOUD_PACKAGE_DIR_NAME, false),
+    ] {
+        let base = path_join(prefix, t);
+        if segs.len() == 1 {
+            if import_target_abs(&base).is_dir() {
+                return match dir_entry_file(&base) {
+                    Some(entry) => Ok((t.to_string(), entry, is_pkg)),
+                    None => Err(EngineError::new(format!(
+                        "库缺少入口词库（main.n）：{}",
+                        target
+                    ))),
+                };
+            }
+        } else {
+            // 第一段必须是真实存在的平铺库目录，避免把任意目录当成库子包。
+            if !lib_dir_here(&path_join(prefix, segs[0])) {
+                continue;
+            }
+            if let Some(entry) = dir_entry_file(&base) {
+                return Ok((t.to_string(), entry, false));
+            }
+            return Err(EngineError::new(format!(
+                "目录引入缺少入口词库（main.n）：{}",
+                target
+            )));
+        }
+    }
+    Err(EngineError::new(format!(
+        "库不存在（库必须是 pkg/ 下含 main.n 的目录；只写「库名」）：{}",
+        target
+    )))
 }
 
 static IMPORTED_LIBS: std::sync::OnceLock<std::sync::Mutex<Vec<(String, String)>>> =
@@ -1107,7 +1126,7 @@ fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
         "source_path": d.source_path.as_ref(),
         "auto_import": d.auto_import,
         "decorators": d.decorators,
-        "tags": d.tags,
+        "pointer_var": d.pointer_var,
         "code": code,
     })
 }
@@ -1178,7 +1197,10 @@ fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .cloned()
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default(),
-        tags: strs("tags"),
+        pointer_var: j
+            .get("pointer_var")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
         compiled,
         compiled_lines,
         compiled_debug: Arc::new(crate::model::CompiledBody::none()),
@@ -1285,7 +1307,7 @@ fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
     let deco_vars: Vec<serde_json::Value> = v
         .deco_vars
         .iter()
-        .map(|(name, funcs)| serde_json::json!({ "name": name, "funcs": funcs }))
+        .map(|(owner, name, funcs)| serde_json::json!({ "owner": owner, "name": name, "funcs": funcs }))
         .collect();
     let warnings: Vec<serde_json::Value> = v
         .warnings
@@ -1522,6 +1544,10 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
         v.deco_vars = a
             .iter()
             .filter_map(|x| {
+                let owner = x
+                    .get("owner")
+                    .and_then(|o| o.as_str())
+                    .map(|s| s.to_string());
                 let name = x.get("name")?.as_str()?.to_string();
                 let funcs = x
                     .get("funcs")
@@ -1532,7 +1558,7 @@ fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
                             .collect()
                     })
                     .unwrap_or_default();
-                Some((name, funcs))
+                Some((owner, name, funcs))
             })
             .collect();
     }
@@ -2287,70 +2313,40 @@ impl ImportStack {
         let mut lib_name: Option<String> = None;
         let mut lib_entry: Option<String> = None;
         let lib_root: String;
-        if let Some(found) = resolve_library(dic_path, &self.private_rel, target) {
-            match found {
-                Ok((full, entry, is_pkg_lib)) => {
-                    if is_pkg_lib {
-                        lib_name = Some(full);
-                        lib_entry = Some(entry.clone());
-                    }
-                    lib_root = entry_parent(&entry);
-                    self.check_lib_adapter(&entry);
-                    files_to_load.push(entry);
-                }
-                Err(e) => {
-                    self.add_error(crate::diagnostic::code::IMPORT_ERROR, 0, &e.message);
-                    return Ok(LoadedImport {
-                        is_dir: false,
-                        is_file: false,
-                        root: String::new(),
-                        value: pkg,
-                        instance_name: String::new(),
-                    });
-                }
-            }
-        } else if let Some(entry) = [
-            crate::layout::PACKAGE_DIR_NAME,
-            crate::layout::CLOUD_PACKAGE_DIR_NAME,
-        ]
-        .into_iter()
-        .filter_map(|prefix| subpackage_path(prefix, target))
-        .find_map(|sub| dir_entry_file(&sub))
-        {
-            lib_root = entry_parent(&entry);
-            self.check_lib_adapter(&entry);
-            files_to_load.push(entry);
-        } else if subpackage_path(crate::layout::PACKAGE_DIR_NAME, target).is_some()
-            || subpackage_path(crate::layout::CLOUD_PACKAGE_DIR_NAME, target).is_some()
-        {
-            self.add_error(
-                crate::diagnostic::code::IMPORT_ERROR,
-                0,
-                &format!("目录引入缺少入口词库（main.n）：{}", target),
-            );
-            return Ok(LoadedImport {
-                is_dir: false,
-                is_file: false,
-                root: String::new(),
-                value: pkg,
-                instance_name: String::new(),
-            });
+        let resolved = if trimmed.starts_with("@/") {
+            resolve_at_import(dic_path, &self.private_rel, trimmed).map(|(_, entry)| (None, entry))
         } else {
-            self.add_error(
-                crate::diagnostic::code::IMPORT_ERROR,
-                0,
-                &format!(
-                    "库不存在（库必须是含 main.n 的目录；只写「库名」）：{}",
+            if trimmed.contains("://") {
+                Err(EngineError::new(format!(
+                    "不支持 URL 引入：{}；请先 install <来源> 安装到本地库",
                     target
-                ),
-            );
-            return Ok(LoadedImport {
-                is_dir: false,
-                is_file: false,
-                root: String::new(),
-                value: pkg,
-                instance_name: String::new(),
-            });
+                )))
+            } else {
+                resolve_pkg_library(trimmed).map(|(full, entry, is_pkg_lib)| {
+                    (is_pkg_lib.then_some(full), entry)
+                })
+            }
+        };
+        match resolved {
+            Ok((name, entry)) => {
+                if let Some(name) = name {
+                    lib_name = Some(name.clone());
+                    lib_entry = Some(entry.clone());
+                }
+                lib_root = entry_parent(&entry);
+                self.check_lib_adapter(&entry);
+                files_to_load.push(entry);
+            }
+            Err(e) => {
+                self.add_error(crate::diagnostic::code::IMPORT_ERROR, 0, &e.message);
+                return Ok(LoadedImport {
+                    is_dir: false,
+                    is_file: false,
+                    root: String::new(),
+                    value: pkg,
+                    instance_name: String::new(),
+                });
+            }
         }
         // 词库包（库根或库内子包）按包语义并入同目录全部顶层 .n；
         // 只有入口是 main.n 时才整包合并：显式引入库根某个散装 .n 时只合并那一个文件。
@@ -2632,18 +2628,24 @@ fn merge_import_value_opts(
     pkg.class_values = std::sync::OnceLock::new();
 }
 
-/// 合并装饰器收集的函数指针列表：同名变量按出现顺序去重追加。
-pub(crate) fn merge_deco_vars(dst: &mut Vec<(String, Vec<String>)>, src: &[(String, Vec<String>)]) {
-    for (name, funcs) in src {
-        match dst.iter_mut().find(|(n, _)| n == name) {
-            Some((_, list)) => {
+/// 合并装饰器收集的函数指针列表：同所属库、同变量名按出现顺序去重追加。
+pub(crate) fn merge_deco_vars(
+    dst: &mut Vec<(Option<String>, String, Vec<String>)>,
+    src: &[(Option<String>, String, Vec<String>)],
+) {
+    for (owner, name, funcs) in src {
+        match dst
+            .iter_mut()
+            .find(|(o, n, _)| o.as_deref() == owner.as_deref() && n.as_str() == name.as_str())
+        {
+            Some((_, _, list)) => {
                 for f in funcs {
                     if !list.contains(f) {
                         list.push(f.clone());
                     }
                 }
             }
-            None => dst.push((name.clone(), funcs.clone())),
+            None => dst.push((owner.clone(), name.clone(), funcs.clone())),
         }
     }
 }

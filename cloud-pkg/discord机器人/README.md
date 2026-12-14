@@ -2,7 +2,7 @@
 
 两种接入方式二选一：网关长连接收普通消息，或 HTTP 回调（interactions）收斜杠命令；两者都执行用户词库。
 
-- 版本：1.3.3
+- 版本：1.3.4
 - 适配版本：4（引擎词库 API 代次；不一致会提示更新库或引擎）
 - 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/discord机器人`
 

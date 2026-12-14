@@ -297,8 +297,8 @@ pub(crate) fn build_dic_opts(
     let source_lib: Option<Arc<str>> = crate::runner::lib_name_of_path(dic_path).map(Arc::from);
     let mut resources: HashMap<String, crate::value::Value> = HashMap::new();
     let once_resources: HashSet<String> = HashSet::new();
-    // 装饰器收集的函数指针列表：本文件求值结果 + 引入文件的合并结果。
-    let mut deco_vars: Vec<(String, Vec<String>)> = Vec::new();
+    // 装饰器收集的函数指针列表：(所属库, 变量名, 函数名)，含本文件与引入文件的合并结果。
+    let mut deco_vars: Vec<(Option<String>, String, Vec<String>)> = Vec::new();
     let mut resource_block: Option<bool> = None;
     let mut dic_text: Vec<Arc<BuildDic>> = Vec::new();
     let mut chajian_text: HashMap<String, Vec<Arc<BuildDic>>> = HashMap::new();
@@ -329,6 +329,8 @@ pub(crate) fn build_dic_opts(
     let mut class_n = String::new();
     let mut f_header_name = String::new();
     let mut f_param_rule = String::new();
+    // `[装饰器:变量名]名称`：装饰器局部变量名，执行正文前写入当前函数指针。
+    let mut f_pointer_var: Option<String> = None;
     let mut f_ret_type: Option<crate::types::Type> = None;
     let mut f_type_params: Vec<String> = Vec::new();
     let mut json_const = false;
@@ -1008,8 +1010,19 @@ pub(crate) fn build_dic_opts(
                 match category.as_str() {
                     "函数" | "公开函数" | "私有函数" | "广播函数" | "装饰器" => {
                         chajian = true;
-                        class_n = class;
                         build_category = category.clone();
+                        if build_category == "装饰器" {
+                            // `[装饰器:变量名]名称` 的冒号段是装饰器局部变量名，不是类名。
+                            class_n.clear();
+                            let var = class.trim();
+                            f_pointer_var = if var.is_empty() {
+                                None
+                            } else {
+                                Some(var.to_string())
+                            };
+                        } else {
+                            class_n = class;
+                        }
                         // 显式私有函数已移除：`[函数]` 本身就是本库私有，类方法统一写 `[函数:类名]`。
                         // 这里仍按函数解析，保证正文被正常吞掉、只报一条「已移除」错误。
                         if build_category == "私有函数" {
@@ -1190,7 +1203,7 @@ pub(crate) fn build_dic_opts(
                 if empty_body
                     && (matches!(
                         build_category.as_str(),
-                        "函数" | "公开函数" | "广播函数" | "装饰器" | "变量" | "公开变量"
+                        "函数" | "公开函数" | "广播函数" | "变量" | "公开变量"
                     ) || build_category.starts_with("类型函数::")
                         || build_category.starts_with("公开类型函数::"))
                 {
@@ -1411,7 +1424,7 @@ pub(crate) fn build_dic_opts(
                             && dic_trigger != crate::model::INIT_TRIGGER,
                         auto_import: false,
                         decorators: std::mem::take(&mut pending_decorators),
-                        tags: Vec::new(),
+                        pointer_var: f_pointer_var.take(),
                         compiled: Arc::new(crate::model::CompiledBody::none()),
                         compiled_lines: Arc::new(crate::model::CompiledBody::none()),
                         compiled_debug: Arc::new(crate::model::CompiledBody::none()),
@@ -1498,6 +1511,7 @@ pub(crate) fn build_dic_opts(
                 class_n.clear();
                 build_category.clear();
                 f_param_rule.clear();
+                f_pointer_var = None;
                 f_ret_type = None;
                 f_type_params.clear();
                 f_extra_names.clear();
@@ -1564,7 +1578,7 @@ pub(crate) fn build_dic_opts(
             private: false,
             auto_import: false,
             decorators: Vec::new(),
-            tags: Vec::new(),
+            pointer_var: None,
             compiled: Arc::new(crate::model::CompiledBody::none()),
             compiled_lines: Arc::new(crate::model::CompiledBody::none()),
             compiled_debug: Arc::new(crate::model::CompiledBody::none()),
@@ -1622,8 +1636,8 @@ pub(crate) fn build_dic_opts(
         dic_path,
     ));
 
-    // 构建期装饰器：在未定义函数 / 类型检查之前求值，返回非函数值的词条不再参与后续检查。
-    // 返回值是装饰器收集的函数指针列表（`f+:%函数指针%`），由运行期还原成函数值。
+    // 构建期装饰器：在未定义函数 / 类型检查之前求值，有返回值的词条不再参与后续检查。
+    // 装饰器正文显式追加进共享变量的函数指针列表由运行期还原成函数值。
     let local_deco = crate::decorator::apply_decorators(
         dic_path,
         &mut chajian_text,

@@ -18,10 +18,12 @@ fn alias_calls_library_function_as_member() {
     nebula::init();
     let dir = temp_dir("member");
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    let pkg = dir.join("pkg");
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
-    std::fs::create_dir_all(private.join("lib")).unwrap();
-    std::fs::write(private.join("lib").join("main.n"), "\n[公开函数]问候\n来自别名\n").unwrap();
+    std::fs::create_dir_all(pkg.join("lib")).unwrap();
+    std::fs::write(pkg.join("lib").join("main.n"), "\n[公开函数]问候\n来自别名\n").unwrap();
     let main = private.join("main.n");
     std::fs::write(&main, "工具:$引入 lib$\n\n[f]main\n$工具.问候$\n").unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
@@ -35,11 +37,13 @@ fn alias_passes_arguments() {
     nebula::init();
     let dir = temp_dir("args");
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    let pkg = dir.join("pkg");
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
-    std::fs::create_dir_all(private.join("lib")).unwrap();
+    std::fs::create_dir_all(pkg.join("lib")).unwrap();
     std::fs::write(
-        private.join("lib").join("main.n"),
+        pkg.join("lib").join("main.n"),
         "\n[公开函数]加法 甲 乙\n[%甲% + %乙%]\n",
     )
     .unwrap();
@@ -57,11 +61,13 @@ fn plain_import_binds_library_name() {
     nebula::init();
     let dir = temp_dir("auto_member");
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    let pkg = dir.join("pkg");
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
-    std::fs::create_dir_all(private.join("工具")).unwrap();
+    std::fs::create_dir_all(pkg.join("工具")).unwrap();
     std::fs::write(
-        private.join("工具").join("main.n"),
+        pkg.join("工具").join("main.n"),
         "\n[公开函数]问候\n来自自动模块\n",
     )
     .unwrap();
@@ -83,11 +89,13 @@ fn star_import_flattens_public_functions() {
     nebula::init();
     let dir = temp_dir("star_flat");
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    let pkg = dir.join("pkg");
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
-    std::fs::create_dir_all(private.join("工具")).unwrap();
+    std::fs::create_dir_all(pkg.join("工具")).unwrap();
     std::fs::write(
-        private.join("工具").join("main.n"),
+        pkg.join("工具").join("main.n"),
         "\n[公开函数]问候\n来自星号\n",
     )
     .unwrap();
@@ -102,22 +110,26 @@ fn star_import_flattens_public_functions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 子包目录同样按末段绑定：`$引入 作者/库/配置$` 后可直接 `$配置.函数$`。
+/// 子包目录同样按末段绑定：`$引入 库名/配置$` 后可直接 `$配置.函数$`。
 #[test]
 fn plain_import_binds_subpackage_name() {
     let _guard = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = temp_dir("auto_sub");
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    let pkg = dir.join("pkg");
     let private = dir.join("private");
-    std::fs::create_dir_all(private.join("配置")).unwrap();
+    std::fs::create_dir_all(&private).unwrap();
+    std::fs::create_dir_all(pkg.join("演示库").join("配置")).unwrap();
+    std::fs::write(pkg.join("演示库").join("main.n"), "\n[公开函数]库入口\n库\n").unwrap();
     std::fs::write(
-        private.join("配置").join("main.n"),
+        pkg.join("演示库").join("配置").join("main.n"),
         "\n[公开函数]根\nprivate/demo\n",
     )
     .unwrap();
     let main = private.join("main.n");
-    std::fs::write(&main, "$引入 配置$\n\n[f]main\n$配置.根$\n").unwrap();
+    std::fs::write(&main, "$引入 演示库/配置$\n\n[f]main\n$配置.根$\n").unwrap();
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
     assert_eq!(dic_run(&d, "main"), "private/demo");
     let _ = std::fs::remove_dir_all(&dir);
@@ -204,16 +216,19 @@ fn single_file_inits_share_one_block() {
     nebula::init();
     let dir = temp_dir("init_block");
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    let pkg = dir.join("pkg");
     let private = dir.join("private");
-    std::fs::create_dir_all(private.join("甲")).unwrap();
-    std::fs::create_dir_all(private.join("乙")).unwrap();
+    std::fs::create_dir_all(&private).unwrap();
+    std::fs::create_dir_all(pkg.join("甲")).unwrap();
+    std::fs::create_dir_all(pkg.join("乙")).unwrap();
     std::fs::write(
-        private.join("甲").join("main.n"),
+        pkg.join("甲").join("main.n"),
         "\n[f]初始化\n甲值:一号\n\n[公开函数]说甲\n%甲值%\n",
     )
     .unwrap();
     std::fs::write(
-        private.join("乙").join("main.n"),
+        pkg.join("乙").join("main.n"),
         "\n[f]初始化\n乙值:二号\n\n[公开函数]说乙\n%乙值%\n",
     )
     .unwrap();
@@ -255,11 +270,13 @@ fn alias_method_call_works() {
     nebula::init();
     let dir = temp_dir("ns_ref");
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    let pkg = dir.join("pkg");
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
-    std::fs::create_dir_all(private.join("lib")).unwrap();
+    std::fs::create_dir_all(pkg.join("lib")).unwrap();
     std::fs::write(
-        private.join("lib").join("main.n"),
+        pkg.join("lib").join("main.n"),
         "\n[公开函数]加法 甲 乙\n[%甲% + %乙%]\n",
     )
     .unwrap();

@@ -892,17 +892,14 @@ impl Server {
         }
         push_unique_dir(&mut out, lib.clone());
 
-        let mut bases = vec![dir.to_path_buf(), lib.clone()];
-        if let Some(parent) = lib.parent() {
-            bases.push(parent.to_path_buf());
-        }
+        let mut pkg_bases = Vec::new();
         // 从文件目录向上找最近的 `pkg/`：`start/main.n` 之类的非库文件也能按库名解析引入。
         let mut cur = Some(dir);
         let mut depth = 0;
         while let Some(d) = cur {
             let pkg = d.join("pkg");
             if pkg.is_dir() {
-                bases.push(pkg);
+                pkg_bases.push(pkg);
                 break;
             }
             if self.root.as_deref() == Some(d) {
@@ -915,14 +912,30 @@ impl Server {
             }
         }
         if let Some(root) = self.root.as_ref() {
-            bases.push(root.join("pkg"));
-            bases.push(root.clone());
+            pkg_bases.push(root.join("pkg"));
         }
         for raw in text.lines() {
             let Some((_alias, target)) = crate::syntax::parse_import_line(raw.trim()) else {
                 continue;
             };
-            if let Some(found) = resolve_import_dir(&target, &bases) {
+            if let Some(rest) = target.trim().strip_prefix("@/") {
+                let rest = rest.trim_start_matches(['/', '\\']);
+                if rest.is_empty() {
+                    continue;
+                }
+                let dir_buf = dir.to_path_buf();
+                for base in [&lib, &dir_buf] {
+                    let path = base.join(rest);
+                    if path.join("main.n").is_file() {
+                        push_unique_dir(&mut out, path);
+                        break;
+                    }
+                    if base.join(format!("{rest}.n")).is_file() {
+                        push_unique_dir(&mut out, base.clone());
+                        break;
+                    }
+                }
+            } else if let Some(found) = resolve_import_dir(&target, &pkg_bases) {
                 push_unique_dir(&mut out, found);
             }
         }
@@ -1205,32 +1218,28 @@ fn push_unique_dir(out: &mut Vec<PathBuf>, dir: PathBuf) {
     }
 }
 
-/// `$引入 目标$` → 目录：在当前文件目录 / 库根 / pkg 根下依次尝试；
-/// 地址（如 `github.com/作者/库`）再按末段库名试一次。
-fn resolve_import_dir(target: &str, bases: &[PathBuf]) -> Option<PathBuf> {
+/// `$引入 目标$` → 目录：只在 pkg 根下按库路径解析；地址（如 `github.com/作者/库`）再按末段库名试一次。
+fn resolve_import_dir(target: &str, pkg_bases: &[PathBuf]) -> Option<PathBuf> {
     let target = target.trim();
-    if target.is_empty() {
+    if target.is_empty() || target.starts_with('@') {
         return None;
     }
     let rel = target.replace('\\', "/");
-    let mut names = vec![rel.clone()];
+    let rel = rel.trim_start_matches("./").trim_matches('/');
+    if rel.is_empty() {
+        return None;
+    }
+    let mut names = vec![rel.to_string()];
     if let Some(last) = rel.rsplit('/').next() {
         if !last.is_empty() && last != rel {
             names.push(last.to_string());
         }
     }
-    for base in bases {
+    for base in pkg_bases {
         for name in &names {
             let path = base.join(name);
-            if path.is_dir() {
+            if path.is_dir() && path.join("main.n").is_file() {
                 return Some(path);
-            }
-            if path.is_file() {
-                return path.parent().map(Path::to_path_buf);
-            }
-            let file = base.join(format!("{name}.n"));
-            if file.is_file() {
-                return file.parent().map(Path::to_path_buf);
             }
         }
     }

@@ -1,5 +1,5 @@
-$引入 状态$
-$引入 接口$
+$引入 @/状态$
+$引入 @/接口$
 
 // Discord HTTP interactions 端点（POST）。
 //

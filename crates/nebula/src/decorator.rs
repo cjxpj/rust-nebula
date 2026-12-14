@@ -1,11 +1,15 @@
 //! 构建期装饰器：`@$名称 参数...$` 在词条注册前运行一次。
 //!
-//! 取装饰器正文最后一个非空行作为返回值（返回值替换掉函数）：
-//! 没有返回值时自动返回 `%函数指针%`；返回函数指针保留目标词条，
-//! 返回其它值等于把函数替换成非函数值，目标词条移除。
+//! 返回值语义与 Python 装饰器一致：取正文最后一个非空输出作为返回值替换掉函数；
+//! 返回函数指针（`%变量名%` / `%函数@名%`）保留目标词条，返回其它值等于把函数替换成
+//! 非函数值、目标词条移除；没有输出是新增特性，默认返回函数指针（保留目标词条）。
 //!
+//! `[装饰器:变量名]名称` 会在执行正文前把当前被装饰函数的指针写入局部变量 `变量名`，
+//! 正文用 `%变量名%` 读取；不读取指针时直接写 `[装饰器]名称`。需要收集函数指针时，
+//! 在正文里显式追加进变量（如 `.f+:%变量名%`），构建结束后扫描本文件 `[f]初始化`
+//! 建立的共享作用域里的函数名列表，带到运行期还原成函数值。
 //! 求值在本文件 `[f]初始化` 建立的共享作用域里进行：初始化先跑一次，装饰器随后
-//! 在同一作用域里读写模块变量，`%函数指针%` 指向当前被装饰的词条。
+//! 在同一作用域里读写模块变量。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -14,14 +18,25 @@ use crate::model::{BuildDic, BuildValue, BuildWarning};
 
 const DECORATOR_CATEGORY: &str = "装饰器";
 
+/// 当前文件所属的库名（`pkg/<库名>/...` 或 `cloud-pkg/<库名>/...`），不在库内返回 None。
+fn decorator_owner(dic_path: &str) -> Option<String> {
+    let root = crate::imports::lib_root_of(dic_path)?;
+    let name = root.rsplit(['/', '\\']).next()?;
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
+    }
+}
+
 /// 对当前文件已解析出的词条求值全部装饰器调用，返回装饰器收集的函数指针列表
-/// （变量名 → 函数名），交由运行期在 `[f]初始化` 之后还原成函数值。
+/// （(所属库, 变量名, 函数名列表)），交由运行期在 `[f]初始化` 之后还原成函数值。
 pub(crate) fn apply_decorators(
     dic_path: &str,
     chajian_text: &mut HashMap<String, Vec<Arc<BuildDic>>>,
     dic_text: &mut Vec<Arc<BuildDic>>,
     warnings: &mut Vec<BuildWarning>,
-) -> Vec<(String, Vec<String>)> {
+) -> Vec<(Option<String>, String, Vec<String>)> {
     let mut jobs: Vec<Arc<BuildDic>> = Vec::new();
     for list in chajian_text.values() {
         for entry in list {
@@ -99,8 +114,8 @@ pub(crate) fn apply_decorators(
                             call.line,
                             1,
                             format!(
-                                "装饰器「{}」未声明：请在词库中写 `[装饰器]{} 参数`",
-                                call.name, call.name
+                                "装饰器「{}」未声明：请在词库中写 `[装饰器]{} 参数`（读取函数指针写 `[装饰器:变量名]{}`）",
+                                call.name, call.name, call.name
                             ),
                         )),
                     }
@@ -109,47 +124,49 @@ pub(crate) fn apply_decorators(
         }
     }
 
-    // 装饰器在共享作用域里追加的列表（如 `f+:%函数指针%`）就是运行期的函数指针来源。
-    let deco_vars = collect_pointers(&dic, &decorated);
+    // 装饰器正文在共享作用域里显式追加的列表（如 `.f+:%f%`）就是运行期的指针来源。
+    let owner = decorator_owner(dic_path);
+    let deco_vars = collect_pointers(&dic, &decorated, owner.as_deref());
 
-    // 被拒绝的词条从注册表移除；保留的词条把装饰器转成标签保留（供 `$装饰函数$` 查询），
-    // 再清空待求值调用，避免被引入后重复求值。
+    // 被拒绝的词条从注册表移除；保留的词条清空待求值调用，避免被引入后重复求值。
     for list in chajian_text.values_mut() {
         list.retain(|entry| !disabled.contains(&Arc::as_ptr(entry)));
         for entry in list.iter_mut() {
-            promote_tags(entry);
+            clear_decorators(entry);
         }
     }
     chajian_text.retain(|_, list| !list.is_empty());
 
     dic_text.retain(|entry| !disabled.contains(&Arc::as_ptr(entry)));
     for entry in dic_text.iter_mut() {
-        promote_tags(entry);
+        clear_decorators(entry);
     }
     deco_vars
 }
 
-/// 从装饰器共享作用域里取出「函数名列表」变量：元素全部是本次文件的函数名才收集。
+/// 从装饰器共享作用域里取出「函数名列表」变量：元素含本次被装饰的函数名才收集。
 fn collect_pointers(
     dic: &crate::runner::NebulaDic,
     decorated: &HashSet<String>,
-) -> Vec<(String, Vec<String>)> {
+    owner: Option<&str>,
+) -> Vec<(Option<String>, String, Vec<String>)> {
     if decorated.is_empty() {
         return Vec::new();
     }
     let mut out = Vec::new();
     for (name, value) in dic.val.root().get_all() {
-        let names = json_string_list(&value);
-        let Some(names) = names else { continue };
+        let Some(names) = json_string_list(&value) else {
+            continue;
+        };
         if !names.iter().any(|n| decorated.contains(n)) {
             continue;
         }
         if crate::model::is_merge_reserved(&name) {
             continue;
         }
-        out.push((name, names));
+        out.push((owner.map(str::to_string), name, names));
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.sort_by(|a, b| a.1.cmp(&b.1));
     out
 }
 
@@ -174,27 +191,17 @@ fn json_string_list(v: &crate::value::Value) -> Option<Vec<String>> {
     }
 }
 
-/// 把已求值通过的装饰器调用转成运行期可查的标签：`名称` 或 `名称 参数…`。
-fn promote_tags(entry: &mut Arc<BuildDic>) {
+/// 清空已求值过的装饰器调用，避免被引入后重复求值。
+fn clear_decorators(entry: &mut Arc<BuildDic>) {
     if entry.decorators.is_empty() {
         return;
     }
-    let calls = entry.decorators.clone();
-    let d = Arc::make_mut(entry);
-    for call in calls {
-        let mut tag = call.name;
-        if !call.args.is_empty() {
-            tag.push(' ');
-            tag.push_str(&call.args.join(" "));
-        }
-        d.tags.push(tag);
-    }
-    d.decorators.clear();
+    Arc::make_mut(entry).decorators.clear();
 }
 
-/// 装饰器返回值决定词条去留（返回值替换掉函数）：
-/// 没有输出时自动返回 `%函数指针%`；返回函数指针（文本即词条名）保留；
-/// 其它值等于把函数替换成非函数值，词条移除。
+/// 装饰器返回值决定词条去留（与 Python 装饰器一致：返回值替换函数）：
+/// 没有输出时默认返回函数指针（保留目标词条）；返回函数指针（`%变量名%` / `%函数@名%`）保留；
+/// 返回其它值（含 `true` / `false` / 普通文本）等于把函数替换成非函数值，目标词条移除。
 fn keeps(dic: &crate::runner::NebulaDic, out: &str, own: &str) -> bool {
     let Some(last) = out.lines().rev().find(|line| !line.trim().is_empty()) else {
         return true;

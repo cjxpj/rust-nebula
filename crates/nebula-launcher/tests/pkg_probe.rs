@@ -14,6 +14,7 @@ fn pkg_manager_functions_probe() {
 
     let ws = assets.join("pkg").join("管理面板").join("WS").join("main.n");
     let d = nebula::NebulaDic::from_file(&ws.to_string_lossy()).unwrap();
+    nebula::runner::dic_run(&d, "main");
     let dir_out = nebula::runner::call_func(&d, "列目录", &[r#"{"path":"."}"#.to_string()]);
     eprintln!("DIR={dir_out}");
     let out = nebula::runner::call_func(&d, "库列表", &[]);
@@ -26,11 +27,82 @@ fn pkg_manager_functions_probe() {
     let _ = std::fs::remove_dir_all(&lib);
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::write(lib.join("main.n"), "[f]main\nok\n").unwrap();
-    std::fs::write(lib.join("nebula.ini"), "名称 = _pkgtest\n版本 = 0.0.1\n").unwrap();
+    std::fs::write(
+        lib.join("nebula.ini"),
+        "名称 = _pkgtest\n版本 = 0.0.1\n自启动 = true\n",
+    )
+    .unwrap();
+    let listed = nebula::runner::call_func(&d, "库列表", &[]);
+    let lv: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    let item = lv["libs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["name"].as_str() == Some("_pkgtest"))
+        .expect("库列表缺少临时库");
+    assert_eq!(item["autoStart"].as_bool(), Some(true), "应读取自启动字段：{listed}");
+    let set = nebula::runner::call_func(
+        &d,
+        "设置自启动",
+        &[r#"{"name":"_pkgtest","enabled":false}"#.to_string()],
+    );
+    eprintln!("AUTOSTART={set}");
+    assert!(set.contains("\"ok\""), "设置自启动失败：{set}");
+    // 勾选开关只写库管理自己的配置，不改库的 nebula.ini。
+    let ini = std::fs::read_to_string(lib.join("nebula.ini")).unwrap();
+    assert!(ini.contains("自启动 = true"), "nebula.ini 不应被改写：{ini}");
+    let cfg = app.join("private/system/config/库管理.json");
+    let cfg_text = std::fs::read_to_string(&cfg).expect("缺少库管理自启动配置文件");
+    let cv: serde_json::Value = serde_json::from_str(&cfg_text).unwrap();
+    assert_eq!(cv["_pkgtest"].as_bool(), Some(false), "配置未写入开关：{cfg_text}");
+    let listed2 = nebula::runner::call_func(&d, "库列表", &[]);
+    let lv2: serde_json::Value = serde_json::from_str(&listed2).unwrap();
+    let item2 = lv2["libs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["name"].as_str() == Some("_pkgtest"))
+        .expect("库列表缺少临时库");
+    assert_eq!(item2["autoStart"].as_bool(), Some(false), "关闭后应未勾选：{listed2}");
     let out2 = nebula::runner::call_func(&d, "删库", &[r#"{"name":"_pkgtest"}"#.to_string()]);
     eprintln!("REMOVE={out2}");
     assert!(out2.contains("\"ok\""), "删库失败：{out2}");
     assert!(!lib.exists(), "临时库目录未删除");
+
+    // 管理面板初始化按库管理勾选表加载自启动库：执行库初始化。
+    let auto_lib = assets.join("pkg").join("_autostart_probe");
+    let _ = std::fs::remove_dir_all(&auto_lib);
+    std::fs::create_dir_all(&auto_lib).unwrap();
+    std::fs::write(
+        auto_lib.join("main.n"),
+        "\n[f]初始化\n$写文件 %库目录%/started.txt 1$\n",
+    )
+    .unwrap();
+    let cfg_dir = app.join("private/system/config");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    std::fs::write(cfg_dir.join("库管理.json"), r#"{"_autostart_probe":true}"#).unwrap();
+    nebula::runner::clear_lib_init_done();
+    let db = app
+        .join("database")
+        .join("data.db")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let src = format!(
+        "\n[f]main\n连接:$打开sqlite {db}$\n$系统变量 全局数据库 %连接%$\n建:CREATE TABLE IF NOT EXISTS fs_files (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)\n吞:$连接.执行 %建%$\n"
+    );
+    let cd = nebula::NebulaDic::from_text("connect.n", &src);
+    nebula::runner::dic_run(&cd, "main");
+    let panel_main = assets.join("pkg").join("管理面板").join("main.n");
+    let pd = nebula::NebulaDic::from_file(&panel_main.to_string_lossy()).unwrap();
+    nebula::runner::dic_run(&pd, "main");
+    // 自启动库走 `_#:$引入 %库%$` 异步任务：等初始化写出的标记文件。
+    let mut tries = 0;
+    while !auto_lib.join("started.txt").is_file() {
+        assert!(tries < 200, "库管理未按勾选表启动自启动库");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        tries += 1;
+    }
+    let _ = std::fs::remove_dir_all(&auto_lib);
 
     let _ = std::fs::remove_dir_all(&app);
 }

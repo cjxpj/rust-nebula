@@ -366,11 +366,11 @@ fn uncaught_filter_ignores_caught_errors() {
 #[test]
 fn import_module_breakpoint_stops_in_library() {
     let dir = fixture_dir("import");
-    // 库必须是含 main.n 的目录；DAP 子进程以 fixture 目录为 cwd，
-    // 程序与库都放在 private/ 下，`$引入 库$` 命中同目录库 private/库/main.n。
-    std::fs::create_dir_all(dir.join("private").join("库")).expect("创建库目录");
+    // 普通引入只在程序目录 `<cwd>/pkg/` 下解析：库放在 fixture 的 pkg/ 下，launch 传 cwd。
+    std::fs::create_dir_all(dir.join("pkg").join("库")).expect("创建库目录");
+    std::fs::create_dir_all(dir.join("private")).expect("创建数据目录");
     let library = write_source(
-        &dir.join("private").join("库"),
+        &dir.join("pkg").join("库"),
         "main.n",
         "\n[公开函数]导入函数\n库内命中\n",
     );
@@ -386,7 +386,7 @@ fn import_module_breakpoint_stops_in_library() {
     adapter.wait_event("initialized");
     let (response, _) = adapter.request(
         "launch",
-        json!({"program": program.clone(), "trigger": "main", "stopOnEntry": false}),
+        json!({"program": program.clone(), "trigger": "main", "stopOnEntry": false, "cwd": dir.to_string_lossy()}),
     );
     assert_eq!(response["success"], json!(true), "launch 失败：{response}");
 
@@ -414,7 +414,7 @@ fn import_module_breakpoint_stops_in_library() {
             .as_str()
             .unwrap_or("")
             .replace('\\', "/")
-            .ends_with("private/库/main.n"),
+            .ends_with("pkg/库/main.n"),
         "栈帧应指向导入模块：{response}"
     );
     continue_to_terminated(&mut adapter, &mut events);

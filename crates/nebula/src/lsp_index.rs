@@ -484,38 +484,51 @@ fn resolve_target(dir: &Path, lib: &Path, target: &str, pkgs: &[PathBuf]) -> Opt
         return None;
     }
     let rel = target.replace('\\', "/");
-    let mut names = vec![rel.clone()];
+    if let Some(rest) = rel.strip_prefix("@/") {
+        let rest = rest.trim_start_matches(['/', '\\']);
+        if rest.is_empty() {
+            return None;
+        }
+        let path = lib.join(rest);
+        if path.is_dir() && path.join("main.n").is_file() {
+            return Some(path);
+        }
+        let file = lib.join(format!("{rest}.n"));
+        return file.is_file().then_some(lib.to_path_buf());
+    }
+    let rel = rel.trim_start_matches("./").trim_matches('/');
+    if rel.is_empty() || rel.starts_with('@') {
+        return None;
+    }
+    let mut names = vec![rel.to_string()];
     if let Some(last) = rel.rsplit('/').next() {
         if !last.is_empty() && last != rel {
             names.push(last.to_string());
         }
     }
-    let mut bases: Vec<PathBuf> = vec![dir.to_path_buf(), lib.to_path_buf()];
-    let pkg_start = bases.len();
-    bases.extend(pkgs.iter().cloned());
-    for (idx, base) in bases.iter().enumerate() {
+    for base in pkgs {
         for name in &names {
             let path = base.join(name);
-            if path.is_dir() {
-                // 目录引入只认 main.n；从库根（pkg/<名>）解析时还必须是带 nebula.ini 的库，
-                // 否则同名普通目录会被误当成库。
-                if !path.join("main.n").is_file() {
-                    continue;
-                }
-                if idx >= pkg_start && !path.join(crate::layout::PKG_MANIFEST_FILE).is_file() {
-                    continue;
-                }
-                return Some(path);
-            }
             if path.is_file() {
                 return Some(path);
             }
-            let file = base.join(format!("{name}.n"));
-            if file.is_file() {
-                return Some(file);
+            if !path.is_dir() || !path.join("main.n").is_file() {
+                continue;
             }
+            let first = name.split('/').find(|s| !s.is_empty()).unwrap_or(name);
+            if !name.contains('/') {
+                // 顶层库目录必须带 nebula.ini，普通目录不当库。
+                if !path.join(crate::layout::PKG_MANIFEST_FILE).is_file() {
+                    continue;
+                }
+            } else if !base.join(first).join("main.n").is_file() {
+                // 多段路径的第一段必须也是库，避免普通目录被误当子包。
+                continue;
+            }
+            return Some(path);
         }
     }
+    let _ = dir;
     None
 }
 

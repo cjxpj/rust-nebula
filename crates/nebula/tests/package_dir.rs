@@ -40,7 +40,7 @@ fn subpackage_merges_sibling_dics() {
     std::fs::write(lib.join("nebula.ini"), "名称 = 演示库\n版本 = 1.0.0\n").unwrap();
     std::fs::write(
         lib.join("main.n"),
-        "*:$引入 子包$\n\n[公开函数]入口\n$甲$|$乙$\n",
+        "*:$引入 @/子包$\n\n[公开函数]入口\n$甲$|$乙$\n",
     )
     .unwrap();
     std::fs::write(lib.join("子包").join("main.n"), "\n[公开函数]甲\n来自 main\n").unwrap();

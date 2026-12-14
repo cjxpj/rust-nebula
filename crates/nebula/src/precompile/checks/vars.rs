@@ -217,7 +217,6 @@ pub(crate) fn is_system_var(name: &str) -> bool {
             | "工作目录"
             | "程序目录"
             | "库目录"
-            | "函数指针"
             | "Class"
             | "事件"
             | "事件名"

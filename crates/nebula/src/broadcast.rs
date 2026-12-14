@@ -116,6 +116,8 @@ fn handlers() -> &'static Mutex<Vec<Handler>> {
 /// 清空注册表（启动词库重新执行前调用，避免旧进程状态残留）。
 pub fn clear() {
     handlers().lock().unwrap().clear();
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::startup::clear_started_libraries();
     // 启动窗口随新的启动词库重置；上一轮还在跑的处理线程仍计入在途，不会提前结束窗口。
     *STARTUP_START.lock().unwrap() = None;
     STARTUP_ACTIVE.store(false, Ordering::Release);

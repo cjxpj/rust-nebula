@@ -327,6 +327,10 @@ fn begin_launch(shared: &Arc<Shared>, params: &Value) -> Result<Launch, String> 
         .map(str::trim)
         .filter(|cwd| !cwd.is_empty())
         .map(PathBuf::from);
+    // 普通引入只在程序目录的 `pkg/` 下解析：显式给 `cwd` 时把它当程序目录，便于从项目根调试。
+    if let Some(cwd) = cwd.as_deref() {
+        crate::layout::set_program_dir(&cwd.to_string_lossy());
+    }
     let exec_path = resolve_program(&program, cwd.as_deref())?;
     // 调试副本在系统临时目录时，客户端额外传 sourcePath：适配器只从 program
     // 指向的真实副本读文本，源码身份仍按 private/... 解析，`@/` 与相对引入不变。

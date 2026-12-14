@@ -1,8 +1,15 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use nebula::{dic_run, init, NebulaDic};
+
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// 生成唯一临时目录，避免与其它测试互相干扰。
 fn temp_dir(tag: &str) -> PathBuf {
@@ -20,6 +27,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 #[test]
 fn library_import_falls_back_to_package_dir() {
+    let _g = serial();
     let dir = temp_dir("importdir");
     nebula::layout::set_app_dir(&dir.to_string_lossy());
     nebula::layout::set_program_dir(&dir.to_string_lossy());
@@ -32,7 +40,7 @@ fn library_import_falls_back_to_package_dir() {
     fs::create_dir_all(&mylib).unwrap();
     fs::write(
         mylib.join("main.n"),
-        "*:$引入 工具$\n\n[公开函数]问好\n来自 main\n",
+        "*:$引入 @/工具$\n\n[公开函数]问好\n来自 main\n",
     )
     .unwrap();
     fs::create_dir_all(mylib.join("工具")).unwrap();
@@ -78,11 +86,12 @@ fn library_import_falls_back_to_package_dir() {
         "\n[公开函数]问好\n来自 同目录单文件\n",
     )
     .unwrap();
-    let d = NebulaDic::from_text("private/system/x.n", "*:$引入 优先库$\n\n[f]main\n$问好$\n");
-    assert_eq!(
-        dic_run(&d, "main"),
-        "来自 同目录库目录",
-        "同目录内目录（库）应优先，散落 .n 被忽略"
+    let ws = nebula::runner::check_dic("private/system/x.n", "*:$引入 优先库$\n\n[f]main\n$问好$\n")
+        .expect("应能编译");
+    assert!(
+        ws.iter()
+            .any(|w| w.level == "error" && w.text.contains("库不存在")),
+        "普通引入只在 pkg/ 下解析，当前目录的库目录不应再命中：{ws:?}"
     );
 
     let only = pkg.join("OnlyIndex");
@@ -196,6 +205,7 @@ fn library_import_falls_back_to_package_dir() {
 /// 库内任意词库（非入口）通过事件执行时也直接注入 `库目录`，不再只靠入口模块继承。
 #[test]
 fn library_sub_dictionary_reads_lib_dir() {
+    let _g = serial();
     let dir = temp_dir("libdirvar");
     nebula::layout::set_app_dir(&dir.to_string_lossy());
     nebula::layout::set_program_dir(&dir.to_string_lossy());

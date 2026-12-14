@@ -662,6 +662,12 @@ pub fn parse_entry_head(line: &str) -> Option<EntryHead> {
         return None;
     }
     let (category, class, param, name) = parse_trigger_prefix(t);
+    // `[装饰器:变量名]名称` 的冒号段是函数指针变量名，不是类名。
+    let class = if category == "装饰器" {
+        String::new()
+    } else {
+        class
+    };
     if category == "函数"
         || category == "公开函数"
         || category == "内部"
@@ -768,7 +774,7 @@ pub fn parse_import_line(line: &str) -> Option<(String, String)> {
         if idx > 0 {
             let name = line[..idx].trim();
             let rest = line[idx + 1..].trim();
-            if !name.is_empty() && rest.starts_with("$引入 ") && rest.ends_with('$') {
+            if valid_import_alias(name) && rest.starts_with("$引入 ") && rest.ends_with('$') {
                 if let Some(target) = parse_target(rest) {
                     return Some((name.to_string(), target));
                 }
@@ -790,7 +796,7 @@ pub fn valid_import_alias(alias: &str) -> bool {
             c.is_whitespace()
                 || matches!(
                     c,
-                    '$' | '%' | ':' | '/' | '\\' | '.' | '[' | ']' | '{' | '}' | '"' | '\''
+                    '$' | '%' | ':' | '#' | '/' | '\\' | '.' | '[' | ']' | '{' | '}' | '"' | '\''
                 )
         })
 }

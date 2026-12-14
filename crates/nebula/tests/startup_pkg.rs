@@ -112,3 +112,47 @@ fn start_dir_function_can_be_referenced() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// 动态启动库：执行库初始化并登记广播函数，后续 `广播 $服务器启动` 会分发到它。
+#[test]
+fn start_library_runs_init_and_registers_broadcast() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("start_lib");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    let on = pkg.join("自启库");
+    let off = pkg.join("关闭库");
+    for d in [&app, &on, &off] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(
+        on.join("main.n"),
+        "\n[f]初始化\n$写文件 %库目录%/init.txt 1$\n\n[广播函数]服务器启动 服务器\n$写文件 %库目录%/started.txt 1$\n",
+    )
+    .unwrap();
+    std::fs::write(
+        off.join("main.n"),
+        "\n[f]初始化\n$写文件 %库目录%/init.txt 1$\n",
+    )
+    .unwrap();
+
+    nebula::broadcast::clear();
+    nebula::runner::clear_lib_init_done();
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::startup::import_library_runtime("自启库").expect("引入库失败");
+    assert!(on.join("init.txt").is_file(), "引入库未执行 [f]初始化");
+    nebula::startup::import_library_runtime("自启库").expect("重复引入失败");
+    let n = nebula::broadcast::emit("服务器启动", &nebula::Value::Str("测试".into()));
+    assert!(n >= 1, "启动库未登记服务器启动广播");
+    let mut tries = 0;
+    while !on.join("started.txt").is_file() {
+        assert!(tries < 200, "启动库未收到服务器启动广播");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        tries += 1;
+    }
+    assert!(!off.join("init.txt").exists(), "未启动的库不应被加载");
+
+    let _ = std::fs::remove_dir_all(&base);
+}

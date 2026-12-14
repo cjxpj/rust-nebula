@@ -348,7 +348,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::INTERFACE_UNKNOWN, severity: Severity::Error, title: "未知接口", hint: "[实现:类]接口 只能引用 [接口:名] 声明过的接口；检查接口名拼写。" },
     CodeInfo { code: code::ENUM_INVALID, severity: Severity::Error, title: "枚举声明无效", hint: "[枚举:名] 后每个变体另起一行，写 `变体` 或 `变体 载荷字段1 载荷字段2`；枚举至少一个变体，名字不能与类同名，变体与字段不能重复。" },
     CodeInfo { code: code::ENUM_MATCH_INCOMPLETE, severity: Severity::Warning, title: "枚举匹配未覆盖全部变体", hint: "匹配 :%值.变体% 时补齐所有变体分支，或末尾写 `否则` / `如果是:_` 兜底；枚举新增变体后，这里的缺项会随之增加。" },
-    CodeInfo { code: code::DECORATOR_UNKNOWN, severity: Severity::Error, title: "装饰器未声明", hint: "先写 `[装饰器]名称 参数...`；`@$名称 参数...$` 必须能解析到同文件或已引入库的装饰器。" },
+    CodeInfo { code: code::DECORATOR_UNKNOWN, severity: Severity::Error, title: "装饰器未声明", hint: "先写 `[装饰器]名称 参数...`（收集函数指针写 `[装饰器:变量名]名称`）；`@$名称 参数...$` 必须能解析到同文件或已引入库的装饰器。" },
     CodeInfo { code: code::DECORATOR_INVALID, severity: Severity::Error, title: "装饰器用法无效", hint: "`@$名称 参数...$` 必须紧邻下一个顶层函数词条；装饰器不能用于 JSON 结构体、类方法，也不能再被装饰。" },
     CodeInfo { code: code::TYPE_METHOD_MISSING, severity: Severity::Error, title: "类型方法调用无效", hint: "`$变量.方法$` 不支持链式调用：先把中间结果赋给变量；方法名写错时会明确报错，取对象键请用 `%变量.键%`。" },
     CodeInfo { code: code::TYPE_METHOD_SHADOWED, severity: Severity::Warning, title: "类型方法与内置方法重名", hint: "内置类型方法优先且不可覆盖：请给自定义方法改名。" },

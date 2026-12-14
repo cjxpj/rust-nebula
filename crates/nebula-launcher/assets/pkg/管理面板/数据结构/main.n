@@ -100,6 +100,7 @@ warn=?
 updated:0
 address=?
 autoUpdate:false
+autoStart:false
 icon=?
 
 [JSON]库列表

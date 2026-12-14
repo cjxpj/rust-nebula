@@ -3923,6 +3923,9 @@ pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
 
 /// 带类型标注的赋值（`let 名=类型:值`）；`ty` 为 None 时与 [run_val_set] 等价。
 pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, ty: Option<&str>) {
+    if try_runtime_import(ctx, value) {
+        return;
+    }
     // 任务体 / `#:` 链式语句：`结束执行 <语句>` 按 defer 登记，不当作赋值表达式。
     if let Some(body) = value.trim().strip_prefix("结束执行 ") {
         let body = body.trim();
@@ -5215,6 +5218,27 @@ fn eval_member_assign(
     Some(v)
 }
 
+/// 运行期 `$引入 <目标>$`（正文 / 任务体，如 `_#:$引入 %库%$`）：
+/// 编译库入口并执行初始化、登记广播函数；头部 `$引入` 仍走编译期合并。
+fn try_runtime_import(ctx: &ExecCtx, text: &str) -> bool {
+    let text = text.trim();
+    if !text.starts_with("$引入 ") || !text.ends_with('$') {
+        return false;
+    }
+    let Some((_, raw)) = crate::syntax::parse_import_line(text) else {
+        return false;
+    };
+    let target = any_to_string(&runs(ctx, &raw));
+    let target = target.trim();
+    if target.is_empty() {
+        return true;
+    }
+    if let Err(e) = crate::startup::import_library_runtime(target) {
+        handle_func_error(ctx, "引入", &e.message, false);
+    }
+    true
+}
+
 /// 执行一条叶子语句，返回该行产生的输出文本。
 pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>) -> String {
     if text.contains('%') || text.contains('$') || text.starts_with('.') {
@@ -5230,6 +5254,10 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     ctx.set_line(line);
 
     if ctx.stop() {
+        return String::new();
+    }
+
+    if try_runtime_import(ctx, text) {
         return String::new();
     }
 

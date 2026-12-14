@@ -164,7 +164,7 @@ fn private_json_fields_stay_in_own_lib() {
 #[test]
 fn subpackage_json_fields_stay_in_own_lib() {
     write_lib("VisFieldsSub/数据结构", "\n[JSON]内部数据\n甲=文本:x\n");
-    write_lib("VisFieldsSub", "$引入 数据结构$\n\n[公开函数]调\n甲\n");
+    write_lib("VisFieldsSub", "$引入 @/数据结构$\n\n[公开函数]调\n甲\n");
     let path = nebula::layout::pkg_root()
         .join("VisFieldsSub")
         .join("main.n");

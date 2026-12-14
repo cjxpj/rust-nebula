@@ -262,48 +262,6 @@ pub fn register() {
     });
 
     reg("创建执行", 2, false, |d| Ok(create_runner(d)));
-
-    // 装饰函数 <装饰名> [词库文件]：列出带该装饰器标签的顶层函数名（`[函数]` / `[公开函数]`）。
-    // 不传文件时查当前词库。
-    reg("装饰函数", 2, false, |d| {
-        let tag = d.inputs.string(1);
-        let tag = tag.trim();
-        if tag.is_empty() {
-            return Ok(Value::Str("[]".to_string()));
-        }
-        let path = d.inputs.string(2);
-        let names = if path.trim().is_empty() {
-            tagged_names(&d.dic, tag)
-        } else {
-            let dic = NebulaDic::from_file(path.trim())
-                .map_err(|e| err(format!("装饰函数：加载词库失败 {}：{}", path, e)))?;
-            tagged_names(&dic.data, tag)
-        };
-        let list: Vec<Value> = names.into_iter().map(Value::Str).collect();
-        Ok(Value::List(Arc::new(list)))
-    });
-}
-
-/// 收集带指定装饰器标签的顶层函数名（`[函数]` / `[公开函数]`），按声明顺序去重。
-///
-/// 标签形如 `名称` 或 `名称 参数…`；这里按首段比较，`装饰函数 机器人函数` 能命中
-/// `@$机器人函数 用户端$` 这类带参数的标记。
-fn tagged_names(dic: &crate::model::BuildValue, tag: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for cat in ["函数", "公开函数"] {
-        let Some(list) = dic.dic_funcs.get(cat) else {
-            continue;
-        };
-        for f in list.iter() {
-            if !f.tags.iter().any(|t| t.split(' ').next() == Some(tag)) {
-                continue;
-            }
-            if !out.contains(&f.trigger) {
-                out.push(f.trigger.clone());
-            }
-        }
-    }
-    out
 }
 
 /// 注入函数的处理器：调用时把执行器 `设置变量` 的变量作为函数局部变量带入目标函数。
@@ -324,8 +282,7 @@ fn injected_handler(
     })
 }
 
-/// 从函数值 / 函数值列表里取 (词库文件, 函数名)：只认词条函数值
-/// （`%函数@名%` 或装饰器里的 `%函数指针%`）。
+/// 从函数值 / 函数值列表里取 (词库文件, 函数名)：只认词条函数值（`%函数@名%`）。
 fn pointer_targets(v: &Value, out: &mut Vec<(String, String)>) -> crate::error::Result<()> {
     match v {
         Value::Func(b) => match &b.body {
@@ -341,7 +298,7 @@ fn pointer_targets(v: &Value, out: &mut Vec<(String, String)>) -> crate::error::
             }
             crate::model::FuncBody::Text { .. } => {
                 return Err(crate::error::EngineError::new(
-                    "注入函数：匿名函数块没有可注入的名字，请用 %函数@名% 或装饰器 %函数指针%",
+                    "注入函数：匿名函数块没有可注入的名字，请用 %函数@名%",
                 ))
             }
         },
@@ -1288,7 +1245,7 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "注入函数".to_string(),
             Arc::new(move |d: &mut DicInputs| {
-                // 也可以直接注入函数指针 / 函数指针列表（装饰器收集的 `%f%`）：
+                // 也可以直接注入函数指针 / 函数指针列表（如装饰器正文 `.f+:%f%` 收集的 `%f%`）：
                 // 词库文件与函数名都从指针本身取，按词条名注入，返回注入个数。
                 let first = d.inputs.get_cloned(1);
                 if matches!(first, Value::Func(_) | Value::List(_) | Value::Tuple(_)) {

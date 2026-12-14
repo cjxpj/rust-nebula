@@ -396,7 +396,7 @@ fn check_import_files(path: &str, text: &str, warns: &mut Vec<(usize, String)>) 
         let Some((_, target)) = crate::parser::parse_import_line(raw) else {
             continue;
         };
-        if import_exists(&target, dic_dir) {
+        if import_exists(&target, path, dic_dir) {
             continue;
         }
         warns.push((
@@ -406,28 +406,40 @@ fn check_import_files(path: &str, text: &str, warns: &mut Vec<(usize, String)>) 
     }
 }
 
-/// 引入目标是否存在：只认含 `main.n` 的目录库；裸库名先当前词库同目录、再全局 pkg/，`库名/子包` 按 pkg/ 库根解析。
-fn import_exists(target: &str, dic_dir: Option<&std::path::Path>) -> bool {
+/// 引入目标是否存在：只认含 `main.n` 的目录库；普通目标只在 pkg/ 下解析，
+/// `@/` 目标相对当前词库所属库根（不在库内时相对当前词库目录）。
+fn import_exists(
+    target: &str,
+    path: &str,
+    dic_dir: Option<&std::path::Path>,
+) -> bool {
     let t = target.trim();
-    if t.is_empty() || t.ends_with(".n") || t.ends_with("/*") || t.starts_with("@/") {
+    if t.is_empty() || t.ends_with(".n") || t.ends_with("/*") {
         return false;
     }
-    if let Some(name) = crate::imports::lib_target_name(t) {
-        let near: std::path::PathBuf = match dic_dir.filter(|d| !d.as_os_str().is_empty()) {
-            Some(d) => d.join(&name),
-            None => crate::layout::app_dir_path()
-                .join(crate::imports::PRIVATE_DIR_NAME)
-                .join(&name),
-        };
-        return near.join("main.n").is_file()
-            || crate::layout::lib_dir(&name).join("main.n").is_file();
+    if let Some(rest) = t.strip_prefix("@/") {
+        let rest = rest.trim_start_matches(['/', '\\']);
+        if rest.is_empty() {
+            return false;
+        }
+        let base = crate::imports::lib_root_of(path)
+            .map(|root| crate::imports::import_target_abs(&root))
+            .or_else(|| dic_dir.filter(|d| !d.as_os_str().is_empty()).map(|d| d.to_path_buf()));
+        return base.is_some_and(|b| {
+            b.join(rest).join("main.n").is_file() || b.join(format!("{rest}.n")).is_file()
+        });
     }
-    let rel = t.trim_start_matches("./");
+    if t.starts_with('@') {
+        return false;
+    }
+    let rel = t.trim_start_matches("./").trim_matches('/');
     let Some(first) = rel.split('/').find(|s| !s.is_empty()) else {
         return false;
     };
-    crate::layout::lib_dir(first).join("main.n").is_file()
-        && crate::layout::lib_dir(rel).join("main.n").is_file()
+    let has = |root: std::path::PathBuf| {
+        root.join(first).join("main.n").is_file() && root.join(rel).join("main.n").is_file()
+    };
+    has(crate::layout::pkg_root()) || has(crate::layout::cloud_pkg_root())
 }
 
 /// 去重并按行号稳定排序，输出展示文本。

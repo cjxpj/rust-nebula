@@ -77,8 +77,8 @@ pub struct BuildDic {
     pub auto_import: bool,
     /// `@$装饰器 参数...$`：构建期求值后清空，不进运行时。
     pub decorators: Vec<DecoratorCall>,
-    /// 装饰器求值通过后保留的标签（`装饰器名` 或 `装饰器名 参数`），供 `$装饰函数$` 查询。
-    pub tags: Vec<String>,
+    /// `[装饰器:变量名]名称` 声明的局部变量名：执行装饰器正文前写入当前函数指针。
+    pub pointer_var: Option<String>,
     pub compiled: Arc<CompiledBody>,
     pub compiled_lines: Arc<CompiledBody>,
     /// 调试器挂载时的字节码槽（禁用函数折叠）：函数断点与单步进入函数体都依赖它。
@@ -157,7 +157,7 @@ impl BuildDic {
             private: false,
             auto_import: false,
             decorators: Vec::new(),
-            tags: Vec::new(),
+            pointer_var: None,
             compiled: Arc::new(CompiledBody::none()),
             compiled_lines: Arc::new(CompiledBody::none()),
             compiled_debug: Arc::new(CompiledBody::none()),
@@ -503,9 +503,9 @@ pub struct BuildValue {
     pub warnings: Vec<BuildWarning>,
     pub resources: HashMap<String, Value>,
     pub once_resources: HashSet<String>,
-    /// 构建期装饰器收集的函数指针列表：变量名 → 函数名（按追加顺序）。
-    /// 运行期在 `[f]初始化` 之后还原成 `Value::Func` 列表写回作用域。
-    pub deco_vars: Vec<(String, Vec<String>)>,
+    /// 构建期装饰器收集的函数指针列表：(所属库, 变量名, 函数名列表)。
+    /// 运行期在 `[f]初始化` 之后还原成 `Value::Func` 列表写回实例根与对应库模块作用域。
+    pub deco_vars: Vec<(Option<String>, String, Vec<String>)>,
     pub deps: HashMap<String, String>,
     pub dir: String,
     pub sandbox: bool,
@@ -863,22 +863,64 @@ impl BuildValue {
         }
     }
 
-    /// 还原装饰器收集的函数指针列表：按函数名找回词条，写成 `Value::Func` 列表。
+    /// 还原装饰器收集的函数指针列表：按所属库与函数名找回词条，写成 `Value::Func` 列表。
     ///
-    /// 必须在 `[f]初始化` 之后调用：初始化里的 `f:[]` 会先占位，再由这里填入真实指针。
+    /// 必须在 `[f]初始化` 之后调用：初始化里的 `.f:[]` / `f:[]` 会先占位，再由这里填入真实指针。
+    /// 带所属库的收集结果写入该库的模块作用域（对应库内 `.f` 变量），不依赖调用方根变量遮蔽关系；
+    /// 同时按变量名合并写一份到实例根，兼容直接引用 `%f%` 的写法。
     pub fn apply_deco_vars(&self, val: &Arc<Val>) {
         if self.deco_vars.is_empty() {
             return;
         }
-        for (name, funcs) in &self.deco_vars {
+        let mut root_vars: Vec<(String, Vec<Value>)> = Vec::new();
+        for (owner, name, funcs) in &self.deco_vars {
             let mut items = Vec::with_capacity(funcs.len());
             for f in funcs {
-                if let Some(entry) = self.find_callable(f) {
+                if let Some(entry) = self.find_callable_in(f, owner.as_deref()) {
                     items.push(Value::Func(FuncBox::from_entry(&entry)));
                 }
             }
-            val.set(name, Value::list(items));
+            if let Some(lib) = owner {
+                let module = crate::runner::lib_module(lib);
+                let merged = merge_pointer_items(module.get_raw(name), items.clone());
+                module.set(name, merged);
+            }
+            match root_vars.iter_mut().find(|(n, _)| n == name) {
+                Some((_, list)) => list.extend(items),
+                None => root_vars.push((name.clone(), items)),
+            }
         }
+        for (name, items) in root_vars {
+            let merged = merge_pointer_items(val.get_raw(&name), items);
+            val.set(&name, merged);
+        }
+    }
+
+    /// 按所属库过滤后按函数名找可调用词条；所属库未命中时退回全局查找。
+    fn find_callable_in(&self, name: &str, owner: Option<&str>) -> Option<Arc<BuildDic>> {
+        if let Some(lib) = owner {
+            let mut suffix = None;
+            for cat in ["函数", "公开函数"] {
+                let Some(list) = self.dic_funcs.get(cat) else {
+                    continue;
+                };
+                for e in list.iter() {
+                    if e.owner.as_deref() != Some(lib) && e.source_lib.as_deref() != Some(lib) {
+                        continue;
+                    }
+                    if e.trigger == name {
+                        return Some(e.clone());
+                    }
+                    if suffix.is_none() && e.trigger.ends_with(&format!(".{name}")) {
+                        suffix = Some(e.clone());
+                    }
+                }
+            }
+            if let Some(e) = suffix {
+                return Some(e);
+            }
+        }
+        self.find_callable(name)
     }
 
     /// 按函数名找可调用词条（精确名优先，其次匹配合并后的 `别名.名`）。
@@ -899,6 +941,37 @@ impl BuildValue {
         }
         suffix
     }
+}
+
+/// 把装饰器收集的函数指针追加进已有变量值：保留初始化的非指针内容，替换上一次还原的指针项，
+/// 使重复执行保持幂等（等价于 `.f+:%f%` 的自动追加效果）。
+fn merge_pointer_items(existing: Option<Value>, items: Vec<Value>) -> Value {
+    let mut out: Vec<Value> = Vec::new();
+    let mut keep = |v: &Value| {
+        if !matches!(v, Value::Func(_)) {
+            out.push(v.clone());
+        }
+    };
+    match existing {
+        Some(Value::List(prev)) => {
+            for v in prev.iter() {
+                keep(v);
+            }
+        }
+        Some(Value::Str(s)) => {
+            let t = s.trim();
+            if !t.is_empty() && t != "[]" {
+                if let Some(Value::List(prev)) = crate::util::is_json_result(t) {
+                    for v in prev.iter() {
+                        keep(v);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out.extend(items);
+    Value::list(out)
 }
 
 /// 从 dic_funcs 的「函数」/「公开函数」类别构建函数名索引（跳过保留钩子）。

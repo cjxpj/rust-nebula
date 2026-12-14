@@ -24,9 +24,9 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// 库内引用先按当前文件目录，再按所属库根解析：子包之间可直接写短名。
+/// 库内子库用 `@/` 相对当前库根解析；普通目标只在 pkg/ 下查找。
 #[test]
-fn library_root_import_falls_back_to_lib_root() {
+fn library_at_import_resolves_against_lib_root() {
     let _g = serial();
     init();
     let base = temp_dir("import");
@@ -44,7 +44,7 @@ fn library_root_import_falls_back_to_lib_root() {
     .unwrap();
     fs::write(
         lib.join("main.n"),
-        "*:$引入 子包$\n\n[公开函数]入口\n$子包名$\n",
+        "*:$引入 @/子包$\n\n[公开函数]入口\n$子包名$\n",
     )
     .unwrap();
     fs::write(
@@ -54,12 +54,12 @@ fn library_root_import_falls_back_to_lib_root() {
     .unwrap();
     fs::write(
         lib.join("子包").join("main.n"),
-        "*:$引入 工具$\n\n[公开函数]子包名\n$工具名$\n",
+        "*:$引入 @/工具$\n\n[公开函数]子包名\n$工具名$\n",
     )
     .unwrap();
     fs::write(
         lib.join("资源").join("说明").join("main.n"),
-        "*:$引入 子包$\n\n[公开函数]资源说明\n$子包名$\n",
+        "*:$引入 @/子包$\n\n[公开函数]资源说明\n$子包名$\n",
     )
     .unwrap();
 
@@ -70,7 +70,7 @@ fn library_root_import_falls_back_to_lib_root() {
     assert_eq!(
         dic_run(&root_entry, "main"),
         "库根工具",
-        "库根 main.n 应能直接引入同库子包"
+        "库根 main.n 应能用 @/ 引入同库子库"
     );
 
     let nested = NebulaDic::from_text(
@@ -80,7 +80,7 @@ fn library_root_import_falls_back_to_lib_root() {
     assert_eq!(
         dic_run(&nested, "main"),
         "库根工具",
-        "库内深层文件未命中当前目录时应回到库根解析"
+        "pkg 下多级子包路径仍可用，且内部的 @/ 回到所属库根"
     );
 
     let full = NebulaDic::from_text(
@@ -88,6 +88,14 @@ fn library_root_import_falls_back_to_lib_root() {
         "*:$引入 演示库/子包$\n\n[f]main\n$子包名$\n",
     );
     assert_eq!(dic_run(&full, "main"), "库根工具", "子包全名写法保持可用");
+
+    let bare = nebula::runner::check_dic("d.n", "*:$引入 子包$\n\n[f]main\nok\n")
+        .expect("应能编译");
+    assert!(
+        bare.iter()
+            .any(|w| w.level == "error" && w.text.contains("库不存在")),
+        "库内普通引入不再隐式查所属库根，必须写 @/子包：{bare:?}"
+    );
 
     let _ = fs::remove_dir_all(&base);
 }

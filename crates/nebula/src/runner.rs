@@ -596,8 +596,18 @@ pub fn lib_module_get(name: &str) -> Option<Arc<Val>> {
     lib_modules().lock().unwrap().get(name).cloned()
 }
 
+/// 库入口的 `[f]初始化` 是否已执行过（`$引入` 与直接启动入口都会登记）。
+pub fn lib_entry_initialized(name: &str) -> bool {
+    entry_init_done()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(name)
+}
+
 /// 清空「库已初始化 / 模块作用域」记录（热重载 / 测试用），使库入口 [f]初始化 可再次执行。
 pub fn clear_lib_init_done() {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::startup::clear_started_libraries();
     if let Ok(mut g) = init_libs_done().lock() {
         g.clear();
     }
@@ -861,7 +871,7 @@ pub(crate) fn decorator_scope(d: &NebulaDic) -> Arc<Val> {
     if inits.is_empty() {
         return root;
     }
-    let ctx = decorator_ctx(d, None);
+    let ctx = decorator_ctx(d, None, root.clone());
     let _func_index =
         crate::template::enter_func_index(d.data.get_func_index(), d.data.clone(), root.clone());
     for entry in inits {
@@ -873,7 +883,10 @@ pub(crate) fn decorator_scope(d: &NebulaDic) -> Arc<Val> {
     root
 }
 
-/// 在装饰器共享作用域里执行 `[装饰器]名称`：`%函数指针%` 指向被装饰词条，写入落在该作用域。
+/// 在装饰器共享作用域里执行 `[装饰器]名称`，返回正文输出。
+///
+/// `[装饰器:变量名]` 声明的变量是装饰器局部变量：执行正文前写入当前被装饰函数指针，
+/// 与 `[f]初始化` 里的同名模块变量（如 `.f:[]`）互不覆盖；正文需要收集时自行写 `.f+:%变量名%`。
 pub(crate) fn call_decorator(
     d: &NebulaDic,
     func: &str,
@@ -882,17 +895,27 @@ pub(crate) fn call_decorator(
 ) -> Option<String> {
     let entry = lookup_func_in(&d.data, func, args.len(), "装饰器", d.lib_name(), &d.path)?;
     let root = d.val.root();
-    root.set(
-        "函数指针",
-        Value::Func(crate::model::FuncBox::from_entry(target)),
-    );
     bind_decorator_params(&root, &entry, func, args);
-    let ctx = decorator_ctx(d, entry.owner.clone());
+    let frame = Val::arc();
+    frame.set_call_frame(true);
+    frame.set_parent(Some(root.clone()));
+    if let Some(var) = entry.pointer_var.as_deref() {
+        frame.set(var, Value::Func(crate::model::FuncBox::from_entry(target)));
+    }
+    let ctx = decorator_ctx(d, entry.owner.clone(), frame.clone());
     let _func_index =
-        crate::template::enter_func_index(d.data.get_func_index(), d.data.clone(), root);
+        crate::template::enter_func_index(d.data.get_func_index(), d.data.clone(), root.clone());
     let _dbg_src = crate::debug::enter_source(&entry.source_path);
     let _source = enter_source_path(&entry.source_path);
-    Some(dic_run_entry(&ctx, &entry))
+    let out = dic_run_entry(&ctx, &entry);
+    // 装饰器正文新建到局部的普通变量仍回写到共享作用域（指针变量本身除外）。
+    for (k, v) in frame.get_all() {
+        if k == "_成员值_" || entry.pointer_var.as_deref() == Some(k.as_str()) {
+            continue;
+        }
+        root.set(&k, v);
+    }
+    Some(out)
 }
 
 /// 装饰器实参按 `参数N` 落位，并按声明把命名参数写进共享作用域。
@@ -950,13 +973,11 @@ fn bind_decorator_params(
     }
 }
 
-/// 装饰器求值用的执行上下文：作用域直接是共享根帧，写入不会被丢弃。
-fn decorator_ctx(d: &NebulaDic, owner: Option<Arc<str>>) -> ExecCtx {
+/// 装饰器求值用的执行上下文：局部帧用于局部指针变量，父帧是共享作用域。
+fn decorator_ctx(d: &NebulaDic, owner: Option<Arc<str>>, scope: Arc<Val>) -> ExecCtx {
     ExecCtx {
         dic: d.data.clone(),
-        val: DicVal {
-            scope: d.val.root(),
-        },
+        val: DicVal { scope },
         sys: SysState::new(),
         output: crate::model::SingleValue::arc(),
         trigger: false,
@@ -1270,7 +1291,7 @@ fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> String {
     // 触发词未命中只表示「没有正文可跑」，头部与 [f]初始化 照常执行：只要词库被执行，它们就在执行范围内。
     let run_middleware = run_middleware(&mut ctx);
     let run_init = run_init_once(&mut ctx, d);
-    // 装饰器在构建期收集的函数指针列表：初始化里的 `f:[]` 之后填入真实指针。
+    // 装饰器按 `[装饰器:变量名]` 收集的函数指针列表：初始化里的 `f:[]` 之后填入真实指针。
     d.data.apply_deco_vars(&ctx.val.root());
     // 库正文使用独立调用帧：否则 put_var_slot 会把词条局部变量写进库的共享模块作用域，
     // 同一库的并发请求（如面板静态资源路由）会互相覆盖 `%请求路径%` 这类中间变量。

@@ -1,4 +1,4 @@
-$引入 状态$
+$引入 @/状态$
 
 // Discord REST 客户端：类 `Discord`（https://discord.com/api/v10）。
 //

@@ -158,16 +158,28 @@
             </div>
 
             <div class="lib-card-foot" @click.stop>
-              <ElButton
-                link
-                size="small"
-                :icon="Document"
-                :disabled="!lib.docs"
-                :title="lib.docs ? '查看该库的文档' : '该库没有文档'"
-                @click="openDocs(lib)"
-              >
-                文档
-              </ElButton>
+              <div class="foot-left">
+                <ElCheckbox
+                  v-if="lib.local"
+                  class="autostart-check"
+                  :model-value="!!lib.autoStart"
+                  :disabled="autoStartBusy === lib.name"
+                  title="下次启动应用时自动引入并执行该库"
+                  @change="(val) => setAutoStart(lib, val)"
+                >
+                  自启动
+                </ElCheckbox>
+                <ElButton
+                  link
+                  size="small"
+                  :icon="Document"
+                  :disabled="!lib.docs"
+                  :title="lib.docs ? '查看该库的文档' : '该库没有文档'"
+                  @click="openDocs(lib)"
+                >
+                  文档
+                </ElButton>
+              </div>
               <div class="foot-ops">
                 <ElButton
                   v-if="lib.local && lib.config"
@@ -328,6 +340,16 @@
         </ElDescriptions>
 
         <div class="detail-actions">
+          <ElCheckbox
+            v-if="detailLib.local"
+            class="autostart-check"
+            :model-value="!!detailLib.autoStart"
+            :disabled="autoStartBusy === detailLib.name"
+            title="下次启动应用时自动引入并执行该库"
+            @change="(val) => setAutoStart(detailLib, val)"
+          >
+            自启动
+          </ElCheckbox>
           <ElButton
             :icon="Document"
             :disabled="!detailLib.docs"
@@ -440,6 +462,7 @@ const cloudLoading = ref(false)
 const installing = ref(false)
 const installVisible = ref(false)
 const removing = ref('')
+const autoStartBusy = ref('')
 const cloudInstalling = ref({})
 const configOpening = ref('')
 const tasks = ref([])
@@ -457,6 +480,7 @@ const categories = [
   { label: '全部', value: 'all' },
   { label: '已安装', value: 'installed' },
   { label: '可下载', value: 'downloadable' },
+  { label: '自启动', value: 'autostart' },
 ]
 const detailVisible = ref(false)
 const detailLib = ref(null)
@@ -481,6 +505,7 @@ const mergedLibs = computed(() => {
     ...lib,
     local: true,
     cloud: false,
+    autoStart: !!lib.autoStart,
     docs: !!lib.docs,
   }))
   const byName = new Map(rows.map((row) => [row.name, row]))
@@ -510,6 +535,7 @@ const mergedLibs = computed(() => {
       builtin: false,
       local: false,
       cloud: true,
+      autoStart: false,
       docs: !!cloud.docs,
       adapt: cloud.adapt || '',
       warn: cloud.warn || '',
@@ -526,6 +552,7 @@ const filteredLibs = computed(() => {
   let list = showCloud.value ? mergedLibs.value : mergedLibs.value.filter((lib) => lib.local)
   if (category.value === 'installed') list = list.filter((lib) => lib.local)
   else if (category.value === 'downloadable') list = list.filter((lib) => lib.cloud && !lib.local)
+  else if (category.value === 'autostart') list = list.filter((lib) => lib.local && lib.autoStart)
 
   const kw = keyword.value.trim().toLowerCase()
   if (kw) {
@@ -595,6 +622,7 @@ const hasFilter = computed(
 const emptyTitle = computed(() => {
   if (keyword.value.trim()) return '没有找到匹配的库'
   if (category.value === 'downloadable') return '没有可下载的云端库'
+  if (category.value === 'autostart') return '没有启用自启动的库'
   if (!showCloud.value) return '本地没有库'
   return '还没有可用库'
 })
@@ -602,6 +630,7 @@ const emptyTitle = computed(() => {
 const emptyHint = computed(() => {
   if (keyword.value.trim()) return '换个关键词，或清除筛选条件再看看'
   if (category.value === 'downloadable') return '所有云端库都已下载到本地'
+  if (category.value === 'autostart') return '在本地库卡片上勾选「自启动」即可启用'
   if (!showCloud.value) return '勾选「显示云端库」看看能下载什么'
   return '可以从仓库安装一个库，或稍后刷新列表'
 })
@@ -989,6 +1018,34 @@ async function cancelTask(task) {
     const next = { ...taskBusy.value }
     delete next[task.id]
     taskBusy.value = next
+  }
+}
+
+// 设置自启动：改写库的 nebula.ini，下次启动时由引擎自动引入执行。
+async function setAutoStart(lib, enabled) {
+  const name = lib?.name
+  if (!name || autoStartBusy.value === name) return
+  autoStartBusy.value = name
+  try {
+    const res = await apiPost({
+      type: 'pkg_set_autostart',
+      data: { name, enabled: !!enabled },
+    })
+    if (!res || res.status === 'error') {
+      throw new Error(res?.error || '设置自启动失败')
+    }
+    libs.value = libs.value.map((item) =>
+      item.name === name ? { ...item, autoStart: !!enabled } : item
+    )
+    if (detailLib.value && detailLib.value.name === name) {
+      detailLib.value = { ...detailLib.value, autoStart: !!enabled }
+    }
+    ElMessage.success((enabled ? '已启用自启动：' : '已关闭自启动：') + (lib.title || name))
+  } catch (e) {
+    console.error('设置自启动失败:', e)
+    ElMessage.error('设置自启动失败：' + (e?.message || e))
+  } finally {
+    autoStartBusy.value = ''
   }
 }
 
@@ -1442,6 +1499,17 @@ onUnmounted(() => {
   gap: 8px;
   padding-top: 10px;
   border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.foot-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.autostart-check {
+  height: auto;
 }
 
 .foot-ops {

@@ -1,9 +1,87 @@
 //! 启动词库执行入口，以及启动器在默认文件就绪后的库载入。
 
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 use crate::error::{EngineError, Result};
 use crate::value::Value;
+
+static STARTED_LIBS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn started_libs() -> &'static Mutex<HashSet<String>> {
+    STARTED_LIBS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// 清空已动态启动的库记录（启动词库重跑 / 测试复位）。
+pub fn clear_started_libraries() {
+    started_libs()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
+/// 运行期 `$引入 <库名>$`：编译库入口（写编译缓存）、执行 `[f]初始化` 并登记 `[广播函数]`。
+/// 已被 `$引入` 或已载入过直接跳过，避免重复初始化与广播。
+pub fn import_library_runtime(name: &str) -> Result<()> {
+    let name = name.trim();
+    if !safe_lib_name(name) {
+        return Err(EngineError::new(format!("非法的库名：{name}")));
+    }
+    if crate::runner::lib_entry_initialized(name)
+        || crate::imports::imported_libs().iter().any(|(n, _)| n == name)
+    {
+        return Ok(());
+    }
+    if !started_libs()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(name.to_string())
+    {
+        return Ok(());
+    }
+    let entry = crate::layout::lib_dir(name).join("main.n");
+    if !entry.is_file() {
+        started_libs()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(name);
+        return Err(EngineError::new(format!("库不存在或缺少 main.n：{name}")));
+    }
+    let path = entry.to_string_lossy().into_owned();
+    let dic = match crate::runner::NebulaDic::from_file(&path) {
+        Ok(d) => d,
+        Err(e) => {
+            started_libs()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(name);
+            return Err(e);
+        }
+    };
+    if let Some(w) = dic.data.warnings.iter().find(|w| {
+        w.level == "error"
+            && matches!(
+                w.code.as_str(),
+                crate::diagnostic::code::IMPORT_FAILED | crate::diagnostic::code::IMPORT_ERROR
+            )
+    }) {
+        started_libs()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(name);
+        let at = if w.file.is_empty() {
+            String::new()
+        } else {
+            format!("（{}:{}）", w.file, w.line)
+        };
+        return Err(EngineError::new(format!("引入库失败：{}{}", w.text, at)));
+    }
+    // 触发词给一个不可能命中的哨兵：只执行库入口的 `[f]初始化` 与头部中间件。
+    crate::runner::dic_run(&dic, "\u{1}");
+    crate::broadcast::register_from_dic(&dic);
+    Ok(())
+}
 
 /// 显式执行启动词库（启动服务器在其中完成）。
 pub fn run_start(path: &Path) -> Result<String> {

@@ -263,6 +263,7 @@ fn alias_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("nebula_fv_alias_{}_{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("private")).unwrap();
+    std::fs::create_dir_all(dir.join("pkg").join("lib")).unwrap();
     dir
 }
 
@@ -272,20 +273,19 @@ fn module_alias_method_is_callable() {
     let _g = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = alias_dir("ref");
-    let private = dir.join("private");
-    std::fs::create_dir_all(private.join("lib")).unwrap();
     std::fs::write(
-        private.join("lib").join("main.n"),
+        dir.join("pkg").join("lib").join("main.n"),
         "\n[公开函数]加法 甲 乙\n[%甲% + %乙%]\n",
     )
     .unwrap();
-    let main = private.join("main.n");
+    let main = dir.join("private").join("main.n");
     std::fs::write(
         &main,
         "工具:$引入 lib$\n\n[f]main\n$工具.加法 2 3$\n",
     )
     .unwrap();
     nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::layout::set_program_dir(&dir.to_string_lossy());
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
     assert_eq!(dic_run(&d, "main"), "5");
     let _ = std::fs::remove_dir_all(&dir);

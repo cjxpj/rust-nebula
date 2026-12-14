@@ -198,7 +198,7 @@ fn cloud_pkg_subpackage_imports_library_root() {
     let sub = lib.join("接口").join("main.n");
     fs::write(
         &sub,
-        "\n$引入 状态$\n\n[公开函数]子\n$状态值$\n",
+        "\n$引入 @/状态$\n\n[公开函数]子\n$状态值$\n",
     )
     .unwrap();
 
