@@ -368,9 +368,11 @@ fn extract_native(entries: &[bundle::Entry], dir: &Path) -> Result<Option<PathBu
             }
             continue;
         }
-        match dll_version(&target) {
-            Some(v) => println!("[启动器] 原生库 {} 已更新到 {v}", file),
-            None => println!("[启动器] 原生库已释放：{}", file),
+        // 只有本地已有旧版本、检测到版本不一致时才提示更新。
+        if local.is_some() {
+            if let Some(v) = dll_version(&target) {
+                println!("[启动器] 原生库 {} 已更新到 {v}", file);
+            }
         }
         if primary.is_none() {
             primary = Some(target);

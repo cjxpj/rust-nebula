@@ -300,12 +300,16 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(resp["data"]["status"], json!("error"));
     assert_eq!(resp["data"]["error"], json!("请求不是合法的 JSON"));
 
-    // data 缺失/非对象：入口直接说清楚，不再让各接口报「参数为空」
-    let (_bad_id, bad) = c.request("ping", Json::Null);
-    assert_eq!(bad["status"], json!("error"), "data 缺失应直接报错：{bad}");
+    // data 缺失按空对象处理：前端无参接口（list_plugins / pkg_list 等）本来就不带 data
+    let (_no_data_id, no_data) = c.request("ping", Json::Null);
+    assert_eq!(no_data["pong"], json!(true), "data 缺失应按空对象处理：{no_data}");
+
+    // data 是非对象（字符串）：入口直接说清楚，不再让各接口报「参数为空」
+    let (_bad_id, bad) = c.request("ping", json!("不是对象"));
+    assert_eq!(bad["status"], json!("error"), "data 非对象应直接报错：{bad}");
     assert!(
-        bad["error"].as_str().unwrap_or("").contains("data 缺失"),
-        "data 缺失时错误信息不够明确：{bad}"
+        bad["error"].as_str().unwrap_or("").contains("不是 JSON 对象"),
+        "data 非对象时错误信息不够明确：{bad}"
     );
 
     // 基础接口

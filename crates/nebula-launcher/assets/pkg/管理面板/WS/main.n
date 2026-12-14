@@ -28,9 +28,10 @@ $服务器.注册WS /nebula %库目录%/WS/main.n$
 _#:$自动检测更新$
 // 目录结构变化推给资源管理器；内容写入推给已打开的编辑器按路径重载，前端不再轮询磁盘。
 // 第 4 参开启内容监听，第 5 参排除运行时高频写入（数据库 / 私有系统文件），避免推送刷屏。
-_:$!监视目录 %函数@文件变化% %工作目录% .git,target,node_modules,.trae,.dic_cache true database,private/system$
+// 句柄必须存进库作用域（.监视）：直接被丢弃时监视对象析构，监听线程会在下一个周期退出。
+.监视:$!监视目录 %函数@文件变化% %工作目录% .git,target,node_modules,.trae,.dic_cache true database,private/system$
 如果:%程序目录%!=%工作目录%
-    _:$!监视目录 %函数@文件变化% %程序目录% .git,target,node_modules,.trae,.dic_cache true database,private/system$
+    .程序监视:$!监视目录 %函数@文件变化% %程序目录% .git,target,node_modules,.trae,.dic_cache true database,private/system$
 如果尾
 
 // ---------------------------------------------------------------------------
@@ -57,25 +58,16 @@ _:$在线确保$
 编号:$请求编号 %文本%$
 类型:%文本.type%
 请求数据:%文本.data%
-// data 取空说明整包请求没解析出来（前端 JSON 里带非法转义等），
-// 各接口只会报「参数不能为空」，把真正原因藏住；在这一层直接说清楚。
-// 注意 $JSON判断$ 对 null / 数字 / 布尔也返回 true，所以先按「取值为空」拦一道。
+// 无参接口（list_plugins / pkg_list / get_opui 等）本来就不带 data，缺省按空对象处理。
 如果:%请求数据%==
-    返回 @响应{
-        id:%编号%
-        data:@错误{
-            error::请求 data 缺失（接口 %类型%）
-        }
-    }
+    请求数据:@{}
 如果尾
+// data 被写成字符串 / 数字等非对象时各接口只会报「参数不能为空」，在这一层直接说清楚。
 数据判:$JSON判断 %请求数据%$
 如果:%数据判%!=true
-    返回 @响应{
-        id:%编号%
-        data:@错误{
-            error::请求 data 不是 JSON 对象（接口 %类型%）
-        }
-    }
+    数据错:@错误
+    数据错.error::请求 data 不是 JSON 对象（接口 %类型%）
+    返回 @响应 "%编号%" %数据错%
 如果尾
 try=异常:
     拒:$鉴权 %类型% %请求数据%$
