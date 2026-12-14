@@ -196,8 +196,8 @@ function setProblems(list) {
   if (list.some((p) => p.level === 'error')) openPanelForRun('problems')
 }
 
-// 运行结束时收尾面板：有输出看输出（错误优先看问题），只有诊断看问题，什么都没有就收起，
-// 避免停在空白的「输出」页上。
+// 运行结束时收尾面板：有输出看输出（错误优先看问题），只有诊断看问题，无输出也停在输出页，
+// 避免空返回时面板闪一下关闭。
 function settlePanel() {
   if (isOutputTabBound(ideDebug.path)) {
     closePanel()
@@ -208,7 +208,7 @@ function settlePanel() {
   } else if (ideDebug.problems.length) {
     openPanel('problems')
   } else {
-    closePanel()
+    openPanel('output')
   }
 }
 

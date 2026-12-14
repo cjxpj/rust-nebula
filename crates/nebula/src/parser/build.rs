@@ -347,7 +347,7 @@ pub(crate) fn build_dic_opts(
     let mut pending_decorators: Vec<crate::model::DecoratorCall> = Vec::new();
     // `//@注册 类名.方法`：紧邻下一个顶层函数时注入该类，构建后统一注册。
     let mut pending_registrations: Vec<(String, i64)> = Vec::new();
-    // (原函数名, 注册目标, 指令行号)：装饰器求值后应用，避免被移除的词条留下注册名。
+    // (原函数名, 注册目标, 指令行号)：装饰器求值后按替换后的实现注册。
     let mut registration_regs: Vec<(String, String, i64)> = Vec::new();
     // `[f]a|b|c` 中主名之后的额外可调用名，构建后与主函数一起注册。
     let mut f_extra_names: Vec<String> = Vec::new();
@@ -488,6 +488,34 @@ pub(crate) fn build_dic_opts(
                 continue;
             } else {
                 resource_block = None;
+            }
+        }
+
+        // `[@]装饰器 参数` 紧邻函数词条时是装饰器使用简写（等价 `@$装饰器 参数...$`）。
+        if tline.starts_with("[@") && !runhead && dic_trigger.is_empty() {
+            let next = lines.get(dic_i + 1).map(|l| l.trim()).unwrap_or("");
+            let (next_cat, _, _, _) = parse_trigger_prefix(next);
+            let (cat, class, param, name) = parse_trigger_prefix(tline);
+            if cat == "装饰器"
+                && class.is_empty()
+                && !name.is_empty()
+                && matches!(
+                    next_cat.as_str(),
+                    "函数" | "公开函数" | "私有函数" | "广播函数"
+                )
+            {
+                let args = crate::inputs::split_top_level_ws(&param)
+                    .into_iter()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                pending_decorators.push(crate::model::DecoratorCall {
+                    name,
+                    args,
+                    line: (dic_i + 1) as i64,
+                });
+                continue;
             }
         }
 
@@ -1646,7 +1674,7 @@ pub(crate) fn build_dic_opts(
     );
     crate::imports::merge_deco_vars(&mut deco_vars, &local_deco);
 
-    // `//@注册`：装饰器求值后再注册，被移除的词条不会留下注册名。
+    // `//@注册`：装饰器求值后再注册，注册副本使用替换后的函数实现。
     apply_registrations(
         &mut chajian_text,
         &mut class_text,
@@ -1655,7 +1683,7 @@ pub(crate) fn build_dic_opts(
         &mut warnings,
         lines,
     );
-    // 重复定义检查放在装饰器与注册之后：被装饰器移除的词条不算定义，注册别名也参与查重。
+    // 重复定义检查放在装饰器与注册之后：最终函数定义与注册别名一起参与查重。
     warnings.extend(crate::imports::duplicate_function_warnings(
         &chajian_text,
         dic_path,
@@ -1945,7 +1973,7 @@ pub(crate) fn apply_registrations(
                 .and_then(|list| list.iter().find(|e| e.trigger == original))
                 .map(|e| (*cat, e.clone()))
         }) else {
-            // 原函数被装饰器移除：注册名一并丢弃。
+            // 原函数不存在（被替换失败或未解析）：注册名一并丢弃。
             continue;
         };
         let column = lines

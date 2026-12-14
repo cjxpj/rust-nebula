@@ -522,6 +522,7 @@ pub fn parse_trigger_prefix(line: &str) -> (String, String, String, String) {
         "F" | "f" => category = "函数".to_string(),
         "G" | "g" => category = "公开函数".to_string(),
         "L" | "l" => category = "内部".to_string(),
+        "@" => category = "装饰器".to_string(),
         _ => {}
     }
     let (name, param) = if matches!(
