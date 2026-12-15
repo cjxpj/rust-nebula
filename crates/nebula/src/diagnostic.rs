@@ -503,7 +503,7 @@ mod tests {
 
     #[test]
     fn nearest_name_finds_close_typo() {
-        let names = ["计算", "名字", "系统变量"];
+        let names = ["计算", "名字", "全局变量"];
         assert_eq!(nearest_name("记算", names).as_deref(), Some("计算"));
         assert_eq!(nearest_name("名子", names).as_deref(), Some("名字"));
         assert_eq!(nearest_name("完全无关", names), None);

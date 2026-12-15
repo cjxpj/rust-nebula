@@ -135,7 +135,7 @@ pub(crate) fn path_maybe_lib(v: &Val) -> bool {
 
 static DISK_CACHE_OVERRIDE: AtomicI8 = AtomicI8::new(0);
 
-/// 注入磁盘编译缓存开关。内存编译缓存默认关闭，由系统变量 `DIC_CACHE_MEM` 开启；
+/// 注入磁盘编译缓存开关。内存编译缓存默认关闭，由全局变量 `DIC_CACHE_MEM` 开启；
 /// 这里只控制编译产物是否读写 `private/.dic_cache`。
 pub fn set_disk_cache(enabled: Option<bool>) {
     DISK_CACHE_OVERRIDE.store(
@@ -164,7 +164,7 @@ pub fn init_dic_cache() {
 }
 
 /// 编译词库并接入分层缓存：内存临时层 → 常驻层 → 磁盘；命中即复用，未命中则编译。
-/// 内存层由系统变量 `DIC_CACHE_MEM` 控制（默认关闭），磁盘层由 [disk_cache_enabled] 控制。
+/// 内存层由全局变量 `DIC_CACHE_MEM` 控制（默认关闭），磁盘层由 [disk_cache_enabled] 控制。
 fn build_dic_cached(
     path: &str,
     lines: &[String],

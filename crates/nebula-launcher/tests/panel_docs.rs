@@ -54,7 +54,7 @@ fn prepare(tag: &str) -> PathBuf {
     root
 }
 
-/// 面板初始化会调用 `db_*`；先按启动词库的方式打开全局数据库并放进系统变量。
+/// 面板初始化会调用 `db_*`；先按启动词库的方式打开全局数据库并放进全局变量。
 fn connect_db(root: &std::path::Path) {
     let db = root
         .join("database")
@@ -62,7 +62,7 @@ fn connect_db(root: &std::path::Path) {
         .to_string_lossy()
         .replace('\\', "/");
     let src = format!(
-        "\n[f]main\n连接:$打开sqlite {db}$\n$系统变量 全局数据库 %连接%$\n建:CREATE TABLE IF NOT EXISTS fs_files (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)\n吞:$连接.执行 %建%$\n"
+        "\n[f]main\n连接:$打开sqlite {db}$\n$全局变量 全局数据库 %连接%$\n建:CREATE TABLE IF NOT EXISTS fs_files (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)\n吞:$连接.执行 %建%$\n"
     );
     let d = nebula::NebulaDic::from_text("connect.n", &src);
     nebula::dic_run(&d, "main");
@@ -202,7 +202,7 @@ fn docs_page_follows_public_document_switch() {
             r#"{"doc_public":true,"doc_path":"/manual"}"#.to_string(),
         ],
     );
-    nebula::value::system_var().set_raw("面板关闭", nebula::Value::Str("1".into()));
+    nebula::value::global_var().set_raw("面板关闭", nebula::Value::Str("1".into()));
     assert_eq!(http_get(port, "/manual").0, 404, "面板关闭后公开文档页应返回 404");
 
     let _ = std::fs::remove_dir_all(&root);
@@ -217,9 +217,9 @@ fn docs_registry_injects_library_docs_and_watches_updates() {
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
 
     // 清空注入表与库初始化标记，保证本次会重新执行各库 [f]初始化。
-    nebula::value::system_var().set_raw("面板文档库", nebula::Value::Str(String::new()));
-    nebula::value::system_var().set_raw("面板文档额外", nebula::Value::Str(String::new()));
-    nebula::value::system_var().set_raw("面板文档内容", nebula::Value::Str(String::new()));
+    nebula::value::global_var().set_raw("面板文档库", nebula::Value::Str(String::new()));
+    nebula::value::global_var().set_raw("面板文档额外", nebula::Value::Str(String::new()));
+    nebula::value::global_var().set_raw("面板文档内容", nebula::Value::Str(String::new()));
     nebula::runner::clear_lib_init_done();
 
     let panel = assets.join("pkg").join("管理面板").join("main.n");

@@ -727,7 +727,7 @@ pub fn env_var_opt(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
-/// 运行环境项统一存放在系统变量：脚本用 `$系统变量 PATH 值$` 定义，缺省回退平台默认值。
+/// 运行环境项统一存放在全局变量：脚本用 `$全局变量 PATH 值$` 定义，缺省回退平台默认值。
 fn runtime_key(key: &str) -> String {
     let key = key.trim();
     if key.eq_ignore_ascii_case("path") {
@@ -756,9 +756,9 @@ fn runtime_env_default(key: &str) -> String {
     }
 }
 
-/// 读取运行环境项；系统变量未设置或为空时用调用方给的 default。
+/// 读取运行环境项；全局变量未设置或为空时用调用方给的 default。
 pub fn runtime_env(key: &str, default: &str) -> String {
-    match crate::value::get_system_var(&runtime_key(key)) {
+    match crate::value::get_global_var(&runtime_key(key)) {
         Some(value) => {
             let text = crate::util::any_to_string(&value);
             if text.trim().is_empty() {
@@ -1502,15 +1502,15 @@ mod tests {
     }
 
     #[test]
-    fn runtime_env_comes_from_system_vars() {
+    fn runtime_env_comes_from_global_vars() {
         assert_eq!(runtime_key("path"), "PATH");
         assert_eq!(runtime_key("主机名"), "主机名");
 
-        crate::value::set_system_var("主机名", Value::Str("面板机".to_string()));
+        crate::value::set_global_var("主机名", Value::Str("面板机".to_string()));
         assert_eq!(runtime_env("主机名", ""), "面板机");
         assert_eq!(effective_runtime_env("主机名"), "面板机");
 
-        crate::value::set_system_var("主机名", Value::Str(String::new()));
+        crate::value::set_global_var("主机名", Value::Str(String::new()));
         assert_eq!(runtime_env("主机名", DEFAULT_HOST_NAME), DEFAULT_HOST_NAME);
     }
 

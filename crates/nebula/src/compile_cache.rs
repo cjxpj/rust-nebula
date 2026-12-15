@@ -1,6 +1,6 @@
 //! 词库编译缓存的内存分层。
 //!
-//! 内存层默认关闭，由启动词库通过系统变量 `DIC_CACHE_MEM` 开启；关闭时
+//! 内存层默认关闭，由启动词库通过全局变量 `DIC_CACHE_MEM` 开启；关闭时
 //! 命中/写入都不驻留产物，显式开启磁盘缓存的话编译结果直接落盘。
 
 use std::collections::HashMap;
@@ -295,7 +295,7 @@ fn deps_unchanged(sigs: &[(String, DepSig)]) -> bool {
     sigs.iter().all(|(p, sig)| dep_sig(p) == *sig)
 }
 
-/// 内存层是否启用：系统变量 `DIC_CACHE_MEM`，默认关闭。
+/// 内存层是否启用：全局变量 `DIC_CACHE_MEM`，默认关闭。
 pub fn memory_enabled() -> bool {
     crate::settings::dic_cache_mem_enabled()
 }

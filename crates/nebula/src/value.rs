@@ -1738,24 +1738,24 @@ pub fn deep_copy(v: &Value) -> Value {
     }
 }
 
-/// 进程级系统变量（版本等），只读共享。
-pub fn system_var() -> &'static Arc<Val> {
-    static SYS: OnceLock<Arc<Val>> = OnceLock::new();
-    SYS.get_or_init(Val::arc)
+/// 进程级全局变量（版本等），只读共享。
+pub fn global_var() -> &'static Arc<Val> {
+    static GLOBAL_VARS: OnceLock<Arc<Val>> = OnceLock::new();
+    GLOBAL_VARS.get_or_init(Val::arc)
 }
 
-/// 当前租户在系统变量表中的隔离键；无租户时返回 None。
+/// 当前租户在全局变量表中的隔离键；无租户时返回 None。
 ///
 /// 用 U+001F 作分隔符，普通词库键不会包含它；宿主启动项（版本等）
-/// 直接用 system_var() 写入无前缀的全局键，租户读取时仍可回退到全局。
-fn tenant_system_key(key: &str) -> Option<String> {
+/// 直接用 global_var() 写入无前缀的全局键，租户读取时仍可回退到全局。
+fn tenant_global_key(key: &str) -> Option<String> {
     crate::tenant::current().map(|id| format!("\u{1f}tenant\u{1f}{}\u{1f}{}", id.as_str(), key))
 }
 
 // 宿主会话的变量覆盖层（线程局部）。
 //
-// 为什么需要它：`$世界.方法$` 的接收者在运行期是按名字查系统变量的。
-// 如果两个宿主会话注册了同名类，全局系统变量只会留下最后一个 —— 会话隔离
+// 为什么需要它：`$世界.方法$` 的接收者在运行期是按名字查全局变量的。
+// 如果两个宿主会话注册了同名类，全局变量只会留下最后一个 —— 会话隔离
 // 就必须在这里再挡一层。作用域只在 `NebulaHostRun` 内部生效，退出即恢复，
 // 不写任何全局状态。
 thread_local! {
@@ -1774,7 +1774,7 @@ impl Drop for HostVarsGuard {
     }
 }
 
-/// 在当前线程内把一组变量盖在系统变量之上执行 `f`；panic 时也会恢复。
+/// 在当前线程内把一组变量盖在全局变量之上执行 `f`；panic 时也会恢复。
 pub fn with_host_vars<R>(
     vars: std::sync::Arc<std::collections::HashMap<String, Value>>,
     f: impl FnOnce() -> R,
@@ -1784,8 +1784,8 @@ pub fn with_host_vars<R>(
     f()
 }
 
-/// 读取系统变量：宿主会话覆盖层 → 当前租户分区 → 全局。
-pub fn get_system_var(key: &str) -> Option<Value> {
+/// 读取全局变量：宿主会话覆盖层 → 当前租户分区 → 全局。
+pub fn get_global_var(key: &str) -> Option<Value> {
     if let Some(v) = HOST_VARS.with(|c| {
         c.borrow()
             .as_ref()
@@ -1794,19 +1794,19 @@ pub fn get_system_var(key: &str) -> Option<Value> {
     }) {
         return Some(v);
     }
-    if let Some(scoped) = tenant_system_key(key) {
-        if let Some(v) = system_var().get_raw_inner(&scoped) {
+    if let Some(scoped) = tenant_global_key(key) {
+        if let Some(v) = global_var().get_raw_inner(&scoped) {
             return Some(v);
         }
     }
-    system_var().get_raw_inner(key)
+    global_var().get_raw_inner(key)
 }
 
-/// 系统变量：租户内写入租户分区，无租户时写全局。
-pub fn set_system_var(key: &str, val: Value) {
-    match tenant_system_key(key) {
-        Some(scoped) => system_var().set_raw_inner(&scoped, val),
-        None => system_var().set_raw_inner(key, val),
+/// 全局变量：租户内写入租户分区，无租户时写全局。
+pub fn set_global_var(key: &str, val: Value) {
+    match tenant_global_key(key) {
+        Some(scoped) => global_var().set_raw_inner(&scoped, val),
+        None => global_var().set_raw_inner(key, val),
     }
 }
 
@@ -1831,21 +1831,21 @@ impl DicVal {
         self.scope.scope_base()
     }
 
-    /// Get：沿作用域链读取；仍未命中回退进程级系统变量。
+    /// Get：沿作用域链读取；仍未命中回退进程级全局变量。
     pub fn get(&self, key: &str) -> Option<Value> {
         if let Some(rest) = key.strip_prefix('*') {
             return self.get(rest).and_then(|v| value_deref(&v));
         }
         self.scope
             .get_raw_inner(key)
-            .or_else(|| get_system_var(key))
+            .or_else(|| get_global_var(key))
     }
 
-    /// 按静态槽 ID 读取（沿作用域链，系统变量兜底），语义同 [Self::get]。
+    /// 按静态槽 ID 读取（沿作用域链，全局变量兜底），语义同 [Self::get]。
     pub fn get_id(&self, id: u32) -> Option<Value> {
         self.scope
             .get_raw_id(id)
-            .or_else(|| name_of_id(id).and_then(|name| get_system_var(&name)))
+            .or_else(|| name_of_id(id).and_then(|name| get_global_var(&name)))
     }
 
     /// 整数快读：作用域链命中 Int 时直接返回；非 Int 返回 None 交回通用路径。

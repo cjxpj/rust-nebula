@@ -8,7 +8,7 @@ use crate::parser::shared::{
 };
 use super::data::plain_read_target;
 use super::vars::{
-    entry_bounds, entry_params, is_block_key, is_system_var, line_writes_var, module_scope_keys,
+    entry_bounds, entry_params, is_block_key, is_global_var, line_writes_var, module_scope_keys,
     var_base_name, var_refs,
 };
 pub(crate) fn check_unclosed_dollar(
@@ -743,8 +743,8 @@ pub(crate) fn check_redundant_assign_output(
             || key == "忽"
             || key.chars().all(|c| c.is_ascii_digit())
             // 这里按原始源码行判断，不会出现展开期生成的 `_结构1`；用户自己写的
-            // `_体` 之类下划线变量照常提示（系统变量只按保留名过滤）。
-            || (is_system_var(key) && !key.starts_with('_') && !key.ends_with('_'))
+            // `_体` 之类下划线变量照常提示（全局变量只按保留名过滤）。
+            || (is_global_var(key) && !key.starts_with('_') && !key.ends_with('_'))
             || is_block_key(key)
         {
             continue;

@@ -175,16 +175,16 @@ fn start_proxy_server() -> (u16, Arc<Mutex<Vec<String>>>) {
     (port, seen)
 }
 
-/// 全局 `HTTP_PROXY` 系统变量让 `$访问$` 走代理；结尾用 `直连` 复位，避免污染同进程其他测试。
+/// 全局 `HTTP_PROXY` 全局变量让 `$访问$` 走代理；结尾用 `直连` 复位，避免污染同进程其他测试。
 #[test]
 fn global_proxy_routes_requests_through_proxy() {
     let (port, seen) = start_proxy_server();
     let src = format!(
         "
 [f]main
-$系统变量 HTTP_PROXY http://127.0.0.1:{port}$
+$全局变量 HTTP_PROXY http://127.0.0.1:{port}$
 体:$访问 http://proxy-test.invalid/x$
-$系统变量 HTTP_PROXY 直连$
+$全局变量 HTTP_PROXY 直连$
 %体%
 "
     );

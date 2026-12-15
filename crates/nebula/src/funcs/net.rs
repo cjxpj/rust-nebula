@@ -43,7 +43,7 @@ fn follow_redirects_compat() -> bool {
 /// 代理选择：跟随全局设置 / 强制直连 / 本对象专用。
 #[derive(Clone, Debug, Default, PartialEq)]
 enum ProxyMode {
-    /// 跟随 `HTTP_PROXY` 系统变量 / 常量 / 环境变量（本机地址与 `NO_PROXY` 自动直连）。
+    /// 跟随 `HTTP_PROXY` 全局变量 / 常量 / 环境变量（本机地址与 `NO_PROXY` 自动直连）。
     #[default]
     Inherit,
     /// 本对象强制直连，忽略全局代理。
@@ -62,7 +62,7 @@ impl ProxyMode {
     }
 }
 
-/// 显式关闭代理的哨兵值（`$系统变量 HTTP_PROXY 直连$`）。
+/// 显式关闭代理的哨兵值（`$全局变量 HTTP_PROXY 直连$`）。
 fn proxy_off_sentinel(raw: &str) -> bool {
     matches!(
         raw.trim().to_ascii_lowercase().as_str(),

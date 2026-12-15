@@ -44,7 +44,7 @@ impl Engine {
             return Ok(());
         }
         let base = std::path::PathBuf::from(crate::layout::app_dir());
-        // 全局沙箱默认关闭：沙箱只由词库按需启用（系统变量 / 执行器一键隔离）。
+        // 全局沙箱默认关闭：沙箱只由词库按需启用（全局变量 / 执行器一键隔离）。
         crate::sandbox::apply_global_from_runtime();
         // 资源级能力策略：宿主策略文件优先，其次数据目录下的 nebula.ini [能力] 段。
         // 加载失败只告警：Enforce 的失败关闭由空策略兜底，不能静默退回宽松模式。

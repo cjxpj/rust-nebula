@@ -126,7 +126,7 @@ pub(crate) fn collect_var_scope(lines: &[String]) -> VarScope {
         if crate::syntax::match_assign_rest(t).is_some() {
             s.declare("匹配");
         }
-        if t.contains("$系统变量") || (t.contains("继承") && t.contains("$执行词库")) {
+        if t.contains("$全局变量") || (t.contains("继承") && t.contains("$执行词库")) {
             s.allow_unknown = true;
         }
         if let Some((kind, rest)) = loop_head_of(t) {
@@ -204,7 +204,7 @@ pub(crate) fn collect_var_scope(lines: &[String]) -> VarScope {
 }
 
 /// 系统注入 / 保留变量：不需要在词库里声明。
-pub(crate) fn is_system_var(name: &str) -> bool {
+pub(crate) fn is_global_var(name: &str) -> bool {
     if name.starts_with('_') || name.ends_with('_') {
         return true;
     }
@@ -403,7 +403,7 @@ pub(crate) fn check_undefined_vars(
             if seg.contains('.') && modules.contains(name) {
                 continue;
             }
-            if is_system_var(name) || scope.has(name) || !reported.insert(name.to_string()) {
+            if is_global_var(name) || scope.has(name) || !reported.insert(name.to_string()) {
                 continue;
             }
             let mut msg = format!(
@@ -542,7 +542,7 @@ pub(crate) fn check_unused_vars(
     let mut items: Vec<(&String, &usize)> = first.iter().collect();
     items.sort_by_key(|(_, idx)| **idx);
     for (name, idx) in items {
-        if name == "_" || name == "忽" || skip.contains(name) || is_system_var(name) {
+        if name == "_" || name == "忽" || skip.contains(name) || is_global_var(name) {
             continue;
         }
         let used = mentions.get(name).copied().unwrap_or(0);
@@ -592,7 +592,7 @@ pub(crate) fn check_empty_var_reads(
         }
     });
     for (name, idx) in decls {
-        if name == "_" || name == "忽" || is_system_var(&name) {
+        if name == "_" || name == "忽" || is_global_var(&name) {
             continue;
         }
         let (start, end) = entry_bounds(lines, idx);
@@ -651,7 +651,7 @@ pub(crate) fn check_redundant_empty_decl(
             return;
         }
         let key = a.key.trim();
-        if !plain_read_target(key) || is_block_key(key) || is_system_var(key) {
+        if !plain_read_target(key) || is_block_key(key) || is_global_var(key) {
             return;
         }
         let Some(next) = lines.get(idx + 1) else {
@@ -1038,7 +1038,7 @@ mod tests {
         warnings.iter().any(|w| w.code == code)
     }
 
-    /// 只报告从未声明 / 赋值的变量；参数、成员、系统变量不误报。
+    /// 只报告从未声明 / 赋值的变量；参数、成员、全局变量不误报。
     #[test]
     fn undefined_var_warns_once_and_skips_known_names() {
         let src = r#"a:1
@@ -1059,10 +1059,10 @@ mod tests {
         assert!(hits[0].text.contains("%b%"), "{}", hits[0].text);
     }
 
-    /// $系统变量$ / 继承场景无法静态枚举变量来源：整体放行，避免误报。
+    /// $全局变量$ / 继承场景无法静态枚举变量来源：整体放行，避免误报。
     #[test]
     fn dynamic_variable_sources_disable_check() {
-        let src = "$系统变量 业务状态 开启$\n\n[函数]入口\n%业务状态%\n";
+        let src = "$全局变量 业务状态 开启$\n\n[函数]入口\n%业务状态%\n";
         let w = build(src);
         assert!(!has_code(&w, crate::diagnostic::code::UNDEFINED_VAR));
     }

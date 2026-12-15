@@ -367,16 +367,16 @@ fn tenant_keys_stay_inside_tenant_root() {
     }
 }
 
-/// 系统变量按租户分区：租户内写读互不可见，全局值仍可回退。
+/// 全局变量按租户分区：租户内写读互不可见，全局值仍可回退。
 #[test]
-fn tenant_system_variables_are_partitioned() {
+fn tenant_global_variables_are_partitioned() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     nebula::init();
     let src = concat!(
         "[f]main\n",
-        "$系统变量 共享 全局值$\n",
+        "$全局变量 共享 全局值$\n",
         "$设置租户 vara$\n",
-        "$系统变量 局部 甲值$\n",
+        "$全局变量 局部 甲值$\n",
         "a局部=%局部%\n",
         "a共享=%共享%\n",
         "$清除租户$\n",
@@ -384,7 +384,7 @@ fn tenant_system_variables_are_partitioned() {
         "$设置租户 varb$\n",
         "b初=%局部%\n",
         "b共享=%共享%\n",
-        "$系统变量 局部 乙值$\n",
+        "$全局变量 局部 乙值$\n",
         "$设置租户 vara$\n",
         "a仍=%局部%\n",
     );

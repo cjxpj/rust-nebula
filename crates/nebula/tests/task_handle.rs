@@ -102,7 +102,7 @@ fn async_function_frame_block_runs_as_task() {
 #[test]
 fn discard_async_line_runs_immediately() {
     // `_#:`：创建任务后立即执行、丢弃句柄；任务体照常运行，结果不回到调用方。
-    let src = "[f]main\n键:丢弃异步测试\n_#:$系统变量 %键% 已完成$\n值:\n循环:40\n    值=$系统变量 %键%$\n    如果:%值%==已完成\n        break\n    如果尾\n    $延迟 50$\n结束\n值%值%\n";
+    let src = "[f]main\n键:丢弃异步测试\n_#:$全局变量 %键% 已完成$\n值:\n循环:40\n    值=$全局变量 %键%$\n    如果:%值%==已完成\n        break\n    如果尾\n    $延迟 50$\n结束\n值%值%\n";
     let out = run_src(src);
     assert!(out.contains("值=已完成"), "output was {out:?}");
 }
@@ -110,7 +110,7 @@ fn discard_async_line_runs_immediately() {
 #[test]
 fn discard_async_block_runs_immediately() {
     // `_#:[函数] … 结束`：块体任务立即执行、丢弃句柄，任务体不打印结果。
-    let src = "[f]main\n键:丢弃异步块测试\n_#:[函数]\n    $系统变量 %键% 已完成$\n结束\n值:\n循环:40\n    值=$系统变量 %键%$\n    如果:%值%==已完成\n        break\n    如果尾\n    $延迟 50$\n结束\n值%值%\n";
+    let src = "[f]main\n键:丢弃异步块测试\n_#:[函数]\n    $全局变量 %键% 已完成$\n结束\n值:\n循环:40\n    值=$全局变量 %键%$\n    如果:%值%==已完成\n        break\n    如果尾\n    $延迟 50$\n结束\n值%值%\n";
     let out = run_src(src);
     assert!(out.contains("值=已完成"), "output was {out:?}");
 }

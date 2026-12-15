@@ -109,8 +109,8 @@ fn run_prepared(dic: &crate::runner::NebulaDic) -> Result<String> {
     dic.val
         .root()
         .set("版本", Value::Str(crate::VERSION.to_string()));
-    crate::value::system_var().set_raw("版本", Value::Str(crate::VERSION.to_string()));
-    crate::value::system_var().set_raw(
+    crate::value::global_var().set_raw("版本", Value::Str(crate::VERSION.to_string()));
+    crate::value::global_var().set_raw(
         "适配版本",
         Value::Str(crate::LIB_ADAPTER_VERSION.to_string()),
     );

@@ -133,12 +133,12 @@ fn high_risk_switch_allows_blocked_builtin() {
     let child = tests_dir().join(format!("__exec_caps_{}.n", std::process::id()));
     std::fs::write(
         &child,
-        "\n[f]main\n$系统变量 执行器能力探针 已运行$\n$系统变量 执行器能力探针$\n",
+        "\n[f]main\n$全局变量 执行器能力探针 已运行$\n$全局变量 执行器能力探针$\n",
     )
     .unwrap();
 
     let src = format!(
-        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置一键隔离 true$\n$执行器.删除禁用函数 系统变量$\n$执行器.设置高危能力 true$\n结:$执行器.执行文件 {} main$\n$结.结果$",
+        "\n[f]main\n执行器:$创建执行 独立$\n$执行器.设置一键隔离 true$\n$执行器.删除禁用函数 全局变量$\n$执行器.设置高危能力 true$\n结:$执行器.执行文件 {} main$\n$结.结果$",
         child.to_string_lossy()
     );
     let out = run(&src, "main");

@@ -27,7 +27,7 @@ wasm 包只包含「解析 → 编译 → 字节码 VM 执行」这条链路：
 | 内置函数：`自然对数`/`变量`/`flow`/`math`/`string`/`regexp`/`sort`/`json`/`编码`/`file`(本地)/`config`/`info`/`cmd`/`time`/`rand`/`zip`/`crypto`/`misc`(除定时任务)/`extra`(除中文转拼音)/`二维码矩阵` | 内置函数：`db`(SQLite/MySQL)、`net`/`http`(HTTP 客户端)、`server`(创建服务器/创建WS)、`ext`(邮件/HTML/Markdown)、`dns`、`image`(图片/画布字体)、`中文转拼音`，以及 `下载文件`/网络图片等 |
 | 依赖：`正则`/`serde`/`rsa`/`ed25519`/`chacha20poly1305`/`encoding_rs` 等纯 Rust 库 | 依赖：`rusqlite`/`mysql`/`libloading`/`tungstenite`/`native-tls`/`ureq`/`comrak`/`html5ever`/`image`/`ab_glyph`/`pinyin`（均在引擎 `Cargo.toml` 的 `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]` 段） |
 
-> `db_*` 全局数据库由内置词库 `lib/全局数据库.n` 实现，依赖 SQLite 与系统变量路径，wasm 下不可用。
+> `db_*` 全局数据库由内置词库 `lib/全局数据库.n` 实现，依赖 SQLite 与全局变量路径，wasm 下不可用。
 >
 > **图片 / 画布字体 / 中文转拼音已被裁掉**（体积占大头）。wasm 下它们的表现不一致，
 > 迁移已有词库时要留意：

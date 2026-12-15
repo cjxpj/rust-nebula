@@ -234,12 +234,12 @@ fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
         return Some(v);
     }
     if g.is_some() {
-        return crate::value::get_system_var(key);
+        return crate::value::get_global_var(key);
     }
     None
 }
 
-/// 静态槽解析：顺序与 [resolve] 一致（当前帧 → 实例根 → 系统变量兜底）。
+/// 静态槽解析：顺序与 [resolve] 一致（当前帧 → 实例根 → 全局变量兜底）。
 fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
     if let Some(v) = p.get_raw_id(id) {
         return Some(v);
@@ -249,7 +249,7 @@ fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
     }
     let name = crate::value::name_of_id(id);
     if g.is_some() {
-        if let Some(v) = name.as_deref().and_then(crate::value::get_system_var) {
+        if let Some(v) = name.as_deref().and_then(crate::value::get_global_var) {
             return Some(v);
         }
     }
@@ -258,7 +258,7 @@ fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
 
 /// `%名%` 未命中真实变量时，执行当前词库 `[变量]名` 的正文，把输出作为值返回。
 ///
-/// 真实变量（当前帧 / 根帧 / 系统变量）优先，找不到时才落到变量函数；
+/// 真实变量（当前帧 / 根帧 / 全局变量）优先，找不到时才落到变量函数；
 /// 同名 `[变量]` 正在执行时直接返回 None，避免 getter 互相递归。
 fn getter_value(name: &str) -> Option<Value> {
     let dic = current_dic()?;

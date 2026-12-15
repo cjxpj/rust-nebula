@@ -7,10 +7,10 @@ $引入 @/接口$
 词:$读配置 private/system/config/discord.yaml 词库 private/bot/discord$
 牌:$读配置 private/system/config/discord.yaml 令牌$
 调:$读配置 private/system/config/discord.yaml 调试打印 false$
-连:$系统变量 discord连接$
-名:$系统变量 discord机器人名$
-号:$系统变量 discord机器人号$
-记:$系统变量 discord最近事件$
+连:$全局变量 discord连接$
+名:$全局变量 discord机器人名$
+号:$全局变量 discord机器人号$
+记:$全局变量 discord最近事件$
 在:false
 如果:%连%==1
     在:true

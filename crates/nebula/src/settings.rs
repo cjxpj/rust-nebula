@@ -1,11 +1,11 @@
 //! 宿主配置：所有进程级安全与资源上限都在这里集中声明。
 //!
-//! 常量只是初始默认值；策略项可存放在系统变量里（`$系统变量 名称 值$`），
-//! 读取时系统变量优先，未设置才回退到这里的默认值。
+//! 常量只是初始默认值；策略项可存放在全局变量里（`$全局变量 名称 值$`），
+//! 读取时全局变量优先，未设置才回退到这里的默认值。
 
-/// 读取系统变量文本；未设置或空串返回 None。
+/// 读取全局变量文本；未设置或空串返回 None。
 fn raw_var(name: &str) -> Option<String> {
-    let value = crate::value::get_system_var(name)?;
+    let value = crate::value::get_global_var(name)?;
     let text = crate::util::any_to_string(&value);
     (!text.trim().is_empty()).then_some(text)
 }
@@ -17,12 +17,12 @@ fn truthy(raw: &str) -> bool {
     )
 }
 
-/// 布尔设置：系统变量优先，未设置用 `default`。
+/// 布尔设置：全局变量优先，未设置用 `default`。
 pub fn bool_of(name: &str, default: bool) -> bool {
     raw_var(name).map(|v| truthy(&v)).unwrap_or(default)
 }
 
-/// 整数设置：系统变量优先，未设置或无法解析用 `default`。
+/// 整数设置：全局变量优先，未设置或无法解析用 `default`。
 pub fn int_of(name: &str, default: i64) -> i64 {
     raw_var(name)
         .and_then(|v| v.trim().parse::<i64>().ok())
@@ -37,12 +37,12 @@ pub fn usize_of(name: &str, default: usize) -> usize {
     int_of(name, default as i64).max(0) as usize
 }
 
-/// 文本设置：系统变量为空时返回 `default`。
+/// 文本设置：全局变量为空时返回 `default`。
 pub fn text_of(name: &str, default: Option<&str>) -> Option<String> {
     raw_var(name).or_else(|| default.map(str::to_string))
 }
 
-/// 列表设置：逗号 / 分号 / 换行分隔；系统变量为空时用 `default`。
+/// 列表设置：逗号 / 分号 / 换行分隔；全局变量为空时用 `default`。
 pub fn list_of(name: &str, default: &[&str]) -> Vec<String> {
     match raw_var(name) {
         Some(raw) => raw
@@ -71,7 +71,7 @@ fn env_proxy() -> Option<String> {
     .find(|v| !v.is_empty())
 }
 
-/// HTTP 客户端代理地址：系统变量优先，其次常量，最后环境变量；空串视为未设置。
+/// HTTP 客户端代理地址：全局变量优先，其次常量，最后环境变量；空串视为未设置。
 ///
 /// 返回 `直连` / `off` 这类哨兵值时表示显式关闭代理（不再回退到环境变量），
 /// 由调用方解释，见 `funcs::net::proxy_for`。
@@ -87,7 +87,7 @@ pub fn http_proxy() -> Option<String> {
         .or_else(env_proxy)
 }
 
-/// 不走代理的主机：系统变量 → 常量 → 环境变量；逗号 / 分号 / 竖线 / 换行分隔。
+/// 不走代理的主机：全局变量 → 常量 → 环境变量；逗号 / 分号 / 竖线 / 换行分隔。
 pub fn no_proxy() -> Vec<String> {
     let raw = raw_var("NO_PROXY").or_else(|| raw_var("no_proxy"));
     let text = match raw {
@@ -106,7 +106,7 @@ pub fn no_proxy() -> Vec<String> {
             }
         }
     };
-    // `|` 也当分隔符：`$系统变量 NO_PROXY a|b$` 里逗号会被 `$...$` 实参切分吃掉。
+    // `|` 也当分隔符：`$全局变量 NO_PROXY a|b$` 里逗号会被 `$...$` 实参切分吃掉。
     split_proxy_list(&text)
 }
 
@@ -118,7 +118,7 @@ fn split_proxy_list(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// 系统变量写入后需要立即重建的子系统。
+/// 全局变量写入后需要立即重建的子系统。
 pub fn apply_runtime_side_effects(name: &str) {
     match name.trim().to_ascii_uppercase().as_str() {
         "CAPABILITY_MODE" | "CAPABILITY_POLICY" => {
@@ -285,9 +285,9 @@ pub const JSON_SCHEMA_MAX_ISSUES: usize = 0;
 // 词库编译缓存
 // ---------------------------------------------------------------------------
 
-/// 是否启用词库编译内存缓存；默认关闭，启动词库用系统变量 `DIC_CACHE_MEM` 显式开启。
+/// 是否启用词库编译内存缓存；默认关闭，启动词库用全局变量 `DIC_CACHE_MEM` 显式开启。
 pub const DIC_CACHE_MEM: bool = false;
-/// 内存编译缓存开关：系统变量 `DIC_CACHE_MEM` 优先，未设置时用默认值（关闭）。
+/// 内存编译缓存开关：全局变量 `DIC_CACHE_MEM` 优先，未设置时用默认值（关闭）。
 pub fn dic_cache_mem_enabled() -> bool {
     bool_of("DIC_CACHE_MEM", DIC_CACHE_MEM)
 }
@@ -357,11 +357,11 @@ pub const DISABLE_CSRF: bool = false;
 /// 是否允许 HTTP 客户端在未显式启用时自动跟随 3xx 跳转；默认 false。
 pub const HTTP_FOLLOW_REDIRECTS: bool = false;
 /// HTTP 客户端默认代理，形如 `http://127.0.0.1:7890` / `http://用户:密码@代理:8080`；
-/// None 表示只读同名环境变量。系统变量 `HTTP_PROXY` 优先于本项。
+/// None 表示只读同名环境变量。全局变量 `HTTP_PROXY` 优先于本项。
 /// 只支持 HTTP(S) 代理（ureq 未编译 socks 特性）；写 `直连` / `off` 可显式关闭。
 pub const HTTP_PROXY: Option<&str> = None;
 /// 不走代理的主机列表；`*` 表示全部直连，`example.com` 同时匹配其子域。
-/// 系统变量 `NO_PROXY` 优先；本机回环地址始终直连。
+/// 全局变量 `NO_PROXY` 优先；本机回环地址始终直连。
 pub const NO_PROXY: &[&str] = &[];
 /// 是否自动加载库私有目录中的原生扩展；默认 false，属于供应链信任边界。
 pub const ALLOW_EXTENSIONS: bool = false;

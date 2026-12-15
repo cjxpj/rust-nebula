@@ -209,7 +209,7 @@ fn prepare_app_dir(tag: &str) -> (PathBuf, String) {
     (root, dic.to_string_lossy().to_string())
 }
 
-/// 面板初始化会调用 `db_*`；先按启动词库的方式打开全局数据库并放进系统变量。
+/// 面板初始化会调用 `db_*`；先按启动词库的方式打开全局数据库并放进全局变量。
 fn connect_db(root: &std::path::Path) {
     let db = root
         .join("database")
@@ -217,7 +217,7 @@ fn connect_db(root: &std::path::Path) {
         .to_string_lossy()
         .replace('\\', "/");
     let src = format!(
-        "\n[f]main\n连接:$打开sqlite {db}$\n$系统变量 全局数据库 %连接%$\n建:CREATE TABLE IF NOT EXISTS fs_files (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)\n吞:$连接.执行 %建%$\n"
+        "\n[f]main\n连接:$打开sqlite {db}$\n$全局变量 全局数据库 %连接%$\n建:CREATE TABLE IF NOT EXISTS fs_files (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)\n吞:$连接.执行 %建%$\n"
     );
     let d = nebula::NebulaDic::from_text("connect.n", &src);
     nebula::dic_run(&d, "main");
@@ -238,7 +238,7 @@ fn warm_up_libs() {
 
 #[test]
 fn dic_ws_panel_basic_protocol() {
-    let _guard = SERIAL.lock().unwrap();
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     nebula::init();
     let (root, dic_path) = prepare_app_dir("basic");
     connect_db(&root);
@@ -857,7 +857,7 @@ fn dic_ws_panel_basic_protocol() {
     );
 
     // 词库编辑：读 → 存（默认不格式化）→ 显式格式化 → 实时检查 → 命令清单
-    let raw = "如果:1==1\n          你好\n如果尾\n";
+    let raw = "如果:1==1\n          你好\n";
     assert_eq!(
         c.call("dic_save_content", json!({ "path": "private/edit.n", "content": raw, "format": false }))["status"],
         json!("ok")
@@ -1157,7 +1157,7 @@ fn dic_ws_panel_basic_protocol() {
 /// 新建文件后通过 `$WS广播$` 把 `file_changed` 推给 `/nebula` 连接。
 #[test]
 fn panel_file_watch_pushes_file_changed() {
-    let _guard = SERIAL.lock().unwrap();
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     nebula::init();
     let (root, dic_path) = prepare_app_dir("watch");
     connect_db(&root);

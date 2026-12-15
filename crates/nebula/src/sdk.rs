@@ -931,7 +931,7 @@ const OBJ_HANDLE_PREFIX: &str = "\u{1}nebula-obj:";
 
 impl HostSession {
     /// 把类的方法表同时装成运行期实例，供 `$类.方法$` 解析。
-    /// 不写全局系统变量：两个会话注册同名类时，各查各的。
+    /// 不写全局变量：两个会话注册同名类时，各查各的。
     fn publish_class(&mut self, class: &str) {
         let methods = self.classes.get(class).cloned().unwrap_or_default();
         let local_value = crate::value::Val::arc();
@@ -1312,7 +1312,7 @@ pub extern "C" fn NebulaHostCallFuncPlugin(
     }
 }
 
-/// 注销一个方法；类空了就整类回收（注入表 + 系统变量）。
+/// 注销一个方法；类空了就整类回收（注入表 + 全局变量）。
 /// 返回 1 成功，-1 表示句柄/名字无效或该方法不存在。
 #[no_mangle]
 pub extern "C" fn NebulaHostUnregisterMethod(
@@ -1854,7 +1854,7 @@ mod host_abi_tests {
     use crate::value::DicVal;
     use std::sync::Mutex;
 
-    /// 注入类表与系统变量都是进程级的，测试必须串行，否则互删。
+    /// 注入类表与全局变量都是进程级的，测试必须串行，否则互删。
     static HOST_SERIAL: Mutex<()> = Mutex::new(());
 
     unsafe extern "C" fn echo(
@@ -2028,8 +2028,8 @@ mod host_abi_tests {
             1
         );
 
-        assert!(crate::value::get_system_var("隔离世界").is_none(), "会话类不应进全局系统变量");
-        assert!(crate::value::get_system_var("隔离背包").is_none(), "会话类不应进全局系统变量");
+        assert!(crate::value::get_global_var("隔离世界").is_none(), "会话类不应进全局变量");
+        assert!(crate::value::get_global_var("隔离背包").is_none(), "会话类不应进全局变量");
         let names: Vec<String> = crate::imports::injected_classes()
             .into_iter()
             .map(|(k, _)| k)

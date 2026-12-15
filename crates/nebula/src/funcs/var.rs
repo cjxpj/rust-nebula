@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::reg;
 use crate::util::any_is_string;
-use crate::value::{get_system_var, set_system_var, Value};
+use crate::value::{get_global_var, set_global_var, Value};
 
 fn temp_store() -> &'static Mutex<HashMap<String, (Value, Option<Instant>)>> {
     static S: OnceLock<Mutex<HashMap<String, (Value, Option<Instant>)>>> = OnceLock::new();
@@ -42,20 +42,20 @@ fn temp_get(key: &str) -> Option<Value> {
 }
 
 pub fn register() {
-    // 系统变量：两参写入、一参读取；进程级共享，`%名%` 可直接回退读取。
-    reg("系统变量", 2, false, |d| {
+    // 全局变量：两参写入、一参读取；进程级共享，`%名%` 可直接回退读取。
+    reg("全局变量", 2, false, |d| {
         let name = d.inputs.string(1);
         let name = name.trim().to_string();
         if name.is_empty() {
-            return Err(super::err("系统变量名不能为空"));
+            return Err(super::err("全局变量名不能为空"));
         }
         if d.inputs.len_ok(&["2"]) {
-            set_system_var(&name, d.inputs.get_cloned(2));
+            set_global_var(&name, d.inputs.get_cloned(2));
             // 能力策略 / 全局沙箱等策略项写入后立即重建。
             crate::settings::apply_runtime_side_effects(&name);
             return Ok(Value::Str(String::new()));
         }
-        Ok(get_system_var(&name).unwrap_or(Value::Str(String::new())))
+        Ok(get_global_var(&name).unwrap_or(Value::Str(String::new())))
     });
 
     reg("存在变量", 1, false, |d| {

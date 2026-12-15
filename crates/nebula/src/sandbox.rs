@@ -30,7 +30,7 @@ pub const BLOCKED: &[&str] = &[
     "创建服务器",
     "设置Ngrok",
     "设置工作目录",
-    "系统变量",
+    "全局变量",
     "备份服务器",
     "PHP",
     "Python",
@@ -331,7 +331,7 @@ pub fn active() -> bool {
     current().enabled || inherit_active()
 }
 
-/// 按系统变量里的运行期设置重建全局沙箱；Engine 启动与 `$系统变量$` 写入共用。
+/// 按全局变量里的运行期设置重建全局沙箱；Engine 启动与 `$全局变量$` 写入共用。
 pub fn apply_global_from_runtime() {
     if crate::settings::bool_of("DISABLE_SANDBOX", crate::settings::DISABLE_SANDBOX) {
         disable();

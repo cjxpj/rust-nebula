@@ -102,7 +102,7 @@ static CAPTURE_ORIG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicU
 #[cfg(windows)]
 static CAPTURE_WRITE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// 转发线程见到管道 EOF 后发出的完成信号。
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 static CAPTURE_DONE: OnceLock<Mutex<std::sync::mpsc::Receiver<()>>> = OnceLock::new();
 
 /// 把 stdout 重定向到匿名管道，后台线程读取后「写回原终端 + 写进缓冲」。
@@ -253,8 +253,134 @@ pub fn flush_stdout_capture() {
     }
 }
 
-#[cfg(not(windows))]
+/// 捕获前的原 stdout 文件描述符（-1 表示尚未建立或已经排空）。
+#[cfg(unix)]
+static CAPTURE_ORIG_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// 给 fd 设 CLOEXEC，避免被 exec 出来的子进程继承（备份 fd 与管道读端用）。
+#[cfg(unix)]
+fn set_cloexec(fd: std::os::raw::c_int) {
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFD);
+        if flags >= 0 {
+            libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+        }
+    }
+}
+
+/// 把 stdout 重定向到匿名管道，后台线程读取后「写回原终端 + 写进缓冲」。
+///
+/// Unix 没有 SetStdHandle：先 `dup` 一份原 fd 1 留作回写目标，再用 `dup2` 把 fd 1
+/// 换成管道写端。备份 fd 与管道读端设 CLOEXEC；fd 1 本身不设，子进程的输出同样进缓冲。
+#[cfg(unix)]
+pub fn start_stdout_capture() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    unsafe {
+        let orig = libc::dup(libc::STDOUT_FILENO);
+        if orig < 0 {
+            return;
+        }
+        set_cloexec(orig);
+
+        let mut fds = [0i32; 2];
+        if libc::pipe(fds.as_mut_ptr()) != 0 {
+            libc::close(orig);
+            return;
+        }
+        let read_fd = fds[0];
+        let write_fd = fds[1];
+        set_cloexec(read_fd);
+
+        // fd 1 指向管道写端；写端临时 fd 随即关闭，引用由 fd 1 持有。
+        if libc::dup2(write_fd, libc::STDOUT_FILENO) < 0 {
+            libc::close(read_fd);
+            libc::close(write_fd);
+            libc::close(orig);
+            return;
+        }
+        libc::close(write_fd);
+
+        // 记下原 stdout，供退出前 flush_stdout_capture 还原与排空。
+        CAPTURE_ORIG_FD.store(orig, Ordering::SeqCst);
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let _ = CAPTURE_DONE.set(Mutex::new(done_rx));
+
+        let _ = std::thread::Builder::new()
+            .name("stdout-capture".into())
+            .spawn(move || {
+                let mut chunk = [0u8; 16384];
+                loop {
+                    let n = libc::read(read_fd, chunk.as_mut_ptr().cast(), chunk.len());
+                    if n <= 0 {
+                        if n < 0
+                            && std::io::Error::last_os_error().kind()
+                                == std::io::ErrorKind::Interrupted
+                        {
+                            continue;
+                        }
+                        break;
+                    }
+                    let data = &chunk[..n as usize];
+                    push_bytes(data);
+                    // 写回原 stdout：处理短写与 EINTR；原 stdout 已关闭等错误只停止回写，
+                    // 缓冲照常记录，不影响进程继续运行。
+                    let mut off = 0;
+                    while off < data.len() {
+                        let w =
+                            libc::write(orig, data[off..].as_ptr().cast(), data.len() - off);
+                        if w > 0 {
+                            off += w as usize;
+                        } else if w < 0
+                            && std::io::Error::last_os_error().kind()
+                                == std::io::ErrorKind::Interrupted
+                        {
+                            continue;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                // 管道排空（写端已全部关闭）才算完，退出前的 flush 就等这个信号。
+                let _ = done_tx.send(());
+            });
+    }
+}
+
+/// 退出前把 stdout 管道里剩下的内容推完；重复调用无副作用。
+///
+/// 先把 Rust 侧缓冲（不带换行的 `print!`）刷进管道，再把 fd 1 还原成原 stdout —— 这一步
+/// 同时关掉本进程的管道写端，转发线程读到 EOF 退出。子进程可能还握着继承的写端，EOF 会
+/// 迟到，同样只等 300ms，不能把退出卡死。
+#[cfg(unix)]
+pub fn flush_stdout_capture() {
+    use std::io::Write as _;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    let orig = CAPTURE_ORIG_FD.swap(-1, Ordering::SeqCst);
+    if orig < 0 {
+        return;
+    }
+    let _ = std::io::stdout().flush();
+    unsafe {
+        libc::dup2(orig, libc::STDOUT_FILENO);
+        // orig 不在这里 close：转发线程退出前仍可能用它写回剩余字节，进程退出时统一回收。
+    }
+    if let Some(done) = CAPTURE_DONE.get() {
+        if let Ok(rx) = done.lock() {
+            let _ = rx.recv_timeout(Duration::from_millis(300));
+        }
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
 pub fn flush_stdout_capture() {}
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 pub fn start_stdout_capture() {}

@@ -24,7 +24,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// 启动词库先建好服务器并存入系统变量，库广播函数读取服务器对象后注入路由。
+/// 启动词库先建好服务器并存入全局变量，库广播函数读取服务器对象后注入路由。
 #[test]
 fn start_dic_exposes_server_object_to_library_broadcast() {
     let _g = serial();

@@ -88,7 +88,7 @@ fn pkg_manager_functions_probe() {
         .to_string_lossy()
         .replace('\\', "/");
     let src = format!(
-        "\n[f]main\n连接:$打开sqlite {db}$\n$系统变量 全局数据库 %连接%$\n建:CREATE TABLE IF NOT EXISTS fs_files (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)\n吞:$连接.执行 %建%$\n"
+        "\n[f]main\n连接:$打开sqlite {db}$\n$全局变量 全局数据库 %连接%$\n建:CREATE TABLE IF NOT EXISTS fs_files (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)\n吞:$连接.执行 %建%$\n"
     );
     let cd = nebula::NebulaDic::from_text("connect.n", &src);
     nebula::runner::dic_run(&cd, "main");

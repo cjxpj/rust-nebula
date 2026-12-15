@@ -186,7 +186,7 @@ private/system/config/discord.yaml   # 本库配置
 ## 与其它 IM 库的差异
 
 - 默认走主动的 `wss://gateway.discord.gg` 长连接；切到 `接入方式: http` 才注册 `POST <回调路径>`，两者不并存（路由会留着但入口自检）。
-- 心跳是 JSON 的 `op=1`（不是 WebSocket Ping 帧），序号与间隔跨线程放在系统变量里。
+- 心跳是 JSON 的 `op=1`（不是 WebSocket Ping 帧），序号与间隔跨线程放在全局变量里。
 - 断线重连一律走新的 IDENTIFY（不做 RESUME），重连期间的离线消息不会补发。
 - 交互回执有 3 秒上限：命令 / 组件 / 模态一律先 defer，再由后台任务改「原消息」；自动补全不能 defer，只能同步跑。
 - `doc --check` 会报「文档多余」：本库的裸名函数是装饰器在运行期注入的，静态注册表里查不到，属已知。

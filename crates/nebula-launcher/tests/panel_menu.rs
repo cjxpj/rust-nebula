@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// 用例会改写进程级布局与菜单系统变量，串行执行避免互相覆盖。
+/// 用例会改写进程级布局与菜单全局变量，串行执行避免互相覆盖。
 static SERIAL: Mutex<()> = Mutex::new(());
 
 /// 准备临时数据目录与仓库资源目录，并清空进程级的菜单 / 初始化状态。
@@ -19,7 +19,7 @@ fn prepare(tag: &str) -> (PathBuf, PathBuf) {
 
     nebula::layout::set_program_dir(&assets.to_string_lossy());
     nebula::layout::set_app_dir_force(&app.to_string_lossy());
-    nebula::value::system_var().set_raw("面板菜单项", nebula::Value::Str("[]".into()));
+    nebula::value::global_var().set_raw("面板菜单项", nebula::Value::Str("[]".into()));
     nebula::runner::clear_lib_init_done();
     (assets, app)
 }

@@ -39,7 +39,7 @@ fn fast_config() -> DicCacheConfig {
 /// 开关内存编译缓存（默认关闭）；空串回退到默认值。
 fn set_memory_cache(on: bool) {
     let v = if on { "开启" } else { "" };
-    nebula::value::set_system_var("DIC_CACHE_MEM", nebula::value::Value::Str(v.to_string()));
+    nebula::value::set_global_var("DIC_CACHE_MEM", nebula::value::Value::Str(v.to_string()));
 }
 
 #[test]

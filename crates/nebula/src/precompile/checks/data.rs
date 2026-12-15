@@ -11,7 +11,7 @@ use super::syntax::{
     bracket_close, is_plain_struct_ref, key_used_before, key_used_in, leading_width,
     loop_bound_with, struct_block_close, var_ref,
 };
-use super::vars::{is_block_key, is_system_var, var_base_name, var_refs};
+use super::vars::{is_block_key, is_global_var, var_base_name, var_refs};
 /// 报错：$...$ 函数段未闭合（缺少结尾 $）。
 /// `$引入` 只在头部（第一个块外空行之前）生效；写在正文里会被静默忽略，
 /// 既不引入任何内容、也不报错。删某个引入时留下的空行会把整个头部截断，
@@ -383,7 +383,7 @@ pub(crate) fn json_parse_fixed_key(v: &str) -> Option<(String, String)> {
     Some((base.to_string(), args[1..].join(".")))
 }
 
-/// 可内联的结果变量名：普通可写变量，排除块头 / 系统变量 / 路径与解构写法。
+/// 可内联的结果变量名：普通可写变量，排除块头 / 全局变量 / 路径与解构写法。
 pub(crate) fn plain_read_target(key: &str) -> bool {
     !key.is_empty()
         && !key.contains('%')
@@ -393,7 +393,7 @@ pub(crate) fn plain_read_target(key: &str) -> bool {
         && key != "_"
         && key != "忽"
         && !key.chars().all(|c| c.is_ascii_digit())
-        && !(is_system_var(key) && !key.starts_with('_') && !key.ends_with('_'))
+        && !(is_global_var(key) && !key.starts_with('_') && !key.ends_with('_'))
         && !is_block_key(key)
 }
 
@@ -480,7 +480,7 @@ pub(crate) fn check_member_after_struct_block(
         let Some(target) = struct_block_target(lines[idx].trim()) else {
             continue;
         };
-        if is_system_var(target) {
+        if is_global_var(target) {
             continue;
         }
         let Ok(cpos) = code.binary_search(&close) else {
@@ -584,7 +584,7 @@ pub(crate) fn check_struct_copy_append(
         let Some((var, name)) = struct_copy_decl(lines[idx].trim()) else {
             continue;
         };
-        if is_system_var(&var) || is_block_key(&var) || !structs.contains_key(&name) {
+        if is_global_var(&var) || is_block_key(&var) || !structs.contains_key(&name) {
             continue;
         }
         let indent = crate::lint::indent_width(&lines[idx]);
@@ -692,7 +692,7 @@ pub(crate) fn check_struct_block_field_merge(
         {
             continue;
         }
-        if is_system_var(&var) || is_block_key(&var) {
+        if is_global_var(&var) || is_block_key(&var) {
             continue;
         }
         let indent = crate::lint::indent_width(&lines[idx]);
@@ -919,7 +919,7 @@ pub(crate) fn check_bare_bracket_assign(
             || key.contains('.')
             || key.contains(',')
             || key.contains('%')
-            || is_system_var(key)
+            || is_global_var(key)
         {
             continue;
         }

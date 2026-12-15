@@ -69,7 +69,7 @@ const DOC_DENY_STEMS: &[&str] = &[
 ];
 
 /// 文档示例沙箱：这些函数名本身视为有副作用。
-const DOC_DENY_NAMES: &[&str] = &["读", "写", "重命名", "复制粘贴", "系统变量"];
+const DOC_DENY_NAMES: &[&str] = &["读", "写", "重命名", "复制粘贴", "全局变量"];
 
 pub fn register() {
     // 参数：路径 触发词 超时秒 文档沙箱 内联模式 内联源码 变量JSON。

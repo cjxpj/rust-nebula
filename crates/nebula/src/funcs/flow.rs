@@ -81,7 +81,7 @@ pub fn register() {
     reg("STOP", 0, false, |_d| Err(super::err("STOP")));
 
     reg("报错", 1, true, |d| {
-        // 消息按空格拼回整段：`$报错 全局数据库未连接：请先设置系统变量$` 这类多词消息不能被切成多参。
+        // 消息按空格拼回整段：`$报错 全局数据库未连接：请先设置全局变量$` 这类多词消息不能被切成多参。
         let msg = d.inputs.string_after(1);
         let msg = msg.trim();
         if msg.is_empty() {

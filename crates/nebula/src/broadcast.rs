@@ -26,7 +26,7 @@ static STARTUP_ACTIVE: AtomicBool = AtomicBool::new(false);
 static STARTUP_MAIN_DONE: AtomicBool = AtomicBool::new(false);
 
 /// 启动等待窗口上限：HTTP 侧为「等待路由注册」最多阻塞这么久。
-/// 系统变量 `STARTUP_ROUTE_WAIT_MS` 可覆盖，便于按部署环境或测试调整。
+/// 全局变量 `STARTUP_ROUTE_WAIT_MS` 可覆盖，便于按部署环境或测试调整。
 pub fn startup_route_wait() -> Duration {
     Duration::from_millis(crate::settings::u64_of(
         "STARTUP_ROUTE_WAIT_MS",

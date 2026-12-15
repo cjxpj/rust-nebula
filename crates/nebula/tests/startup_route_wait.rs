@@ -142,7 +142,7 @@ fn request_waits_for_startup_route_before_dispatch() {
 #[test]
 fn startup_wait_deadline_is_global_and_fixed() {
     let _g = serial();
-    nebula::value::set_system_var(
+    nebula::value::set_global_var(
         "STARTUP_ROUTE_WAIT_MS",
         nebula::value::Value::Str("50".to_string()),
     );
@@ -163,7 +163,7 @@ fn startup_wait_deadline_is_global_and_fixed() {
         nebula::broadcast::startup_wait_deadline().is_none(),
         "离开启动窗口后不应再等待"
     );
-    nebula::value::set_system_var(
+    nebula::value::set_global_var(
         "STARTUP_ROUTE_WAIT_MS",
         nebula::value::Value::Str(String::new()),
     );
