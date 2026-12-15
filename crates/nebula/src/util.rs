@@ -394,6 +394,45 @@ pub fn unescape_brackets(s: &str) -> String {
     out
 }
 
+/// 本机局域网 IP：UDP「连接」只选路不发包，取默认出口网卡地址；取不到时回退 127.0.0.1。
+pub fn local_ip() -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::net::UdpSocket;
+        for (bind, probe) in [
+            ("0.0.0.0:0", "8.8.8.8:80"),
+            ("[::]:0", "[2001:4860:4860::8888]:80"),
+        ] {
+            let Ok(sock) = UdpSocket::bind(bind) else {
+                continue;
+            };
+            if sock.connect(probe).is_err() {
+                continue;
+            }
+            let Ok(addr) = sock.local_addr() else {
+                continue;
+            };
+            let ip = addr.ip();
+            if ip.is_unspecified() || ip.is_loopback() {
+                continue;
+            }
+            // 链路本地地址（169.254.x.x / fe80::）不能用于跨机访问，继续探测下一族。
+            if match ip {
+                std::net::IpAddr::V4(v4) => v4.is_link_local(),
+                std::net::IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+            } {
+                continue;
+            }
+            return ip.to_string();
+        }
+        "127.0.0.1".to_string()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        "127.0.0.1".to_string()
+    }
+}
+
 /// 判断字符是否为汉字（CJK 统一表意文字）。
 pub fn is_han(c: char) -> bool {
     matches!(c as u32,

@@ -2,7 +2,7 @@
 
 提供 `/nebula` 控制面板页面、前端静态资源、面板 WebSocket 与文档接口；扩展库不再启动时注入左侧菜单，改由库管理的「打开配置」按需执行 `入口/配置.n`。
 
-- 版本：2.1.1
+- 版本：2.1.2
 - 地址：`github.com/cjxpj/rust-nebula/管理面板`
 
 ## 引入
@@ -73,7 +73,7 @@ NebulaFreeString(d);
 `security_info` / `ip_blacklist_list|add|remove` / `firewall_get_config|save_config` 支撑面板「安全检查」页：
 
 - 黑名单存 `data.db` 的 `security/ip_blacklist`（逗号分隔的来源 IP），命中即拒绝**所有**面板接口（含 `check_opui_key` / `ping`）；本机回环地址不受限制，误封后仍能本机自救。
-- 访问防火墙存 `security/firewall`（`{"enabled":bool,"dic_path":"..."}`，路径相对数据目录）。启用后每次请求都执行该词库的 `检查` 触发词：返回空或「放行」通过，其他值即拦截原因。词库可读 `%IP%` / `%路径%` / `%方法%`，词库文件不存在时放行（路径写错不锁死面板）。
+- 访问防火墙存 `security/firewall`（`{"enabled":bool,"dic_path":"..."}`，路径相对数据目录）。启用后每次请求都执行该词库的 `检查` 触发词：返回空或「放行」通过，其他值即拦截原因。词库可读 `%IP%`（或 `%ip%`）/ `%路径%` / `%方法%`，词库文件不存在时放行（路径写错不锁死面板）。
 - 登录记录追加到 `private/system/面板登录.json`，只在口令校验时写入；登录本身有冷却（3 次 / 300 秒），记录增长很慢。
 - 在线连接存进程内临时值，断开即删除；300 秒没有请求的连接不再显示。
 

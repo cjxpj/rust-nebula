@@ -242,7 +242,7 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
 
     let srv = httpd::create(&addr, routes.clone());
 
-    // 只接收监听地址；路由、SSL、上限等一律由对象方法单独设置，便于热更新。
+    // 只接收监听地址；代理协议、路由、SSL、上限等一律由对象方法单独设置，便于热更新。
     let local = Val::arc();
     local.set("端口地址", Value::Str(addr.clone()));
     local.set("跨域", Value::Bool(true));
@@ -347,6 +347,35 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
         fn_map.insert(
             "请求体上限".to_string(),
             Arc::new(move |_d: &mut DicInputs| Ok(Value::Str(s.max_body().to_string()))) as NasFunc,
+        );
+    }
+
+    {
+        // 单一方法：无参数读回当前协议；有参数设置协议。
+        // 参数写空值（空串 / null / none / nil / off / 无 / 默认 / 清除，大小写不敏感）
+        // 一律归一为「无」：清空本实例策略、回退全局变量「代理协议」（未设置时回退 TRUST_PROXY）。
+        let s = srv.clone();
+        fn_map.insert(
+            "代理协议".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                if d.inputs.is_empty() {
+                    return Ok(Value::Str(s.proxy_protocol()));
+                }
+                let raw = d.inputs.string(1);
+                let raw = raw.trim();
+                let low = raw.to_ascii_lowercase();
+                let is_empty_value = raw.is_empty()
+                    || matches!(
+                        low.as_str(),
+                        "null" | "none" | "nil" | "off" | "无" | "默认" | "清除"
+                    );
+                if is_empty_value {
+                    s.set_proxy_protocol("");
+                } else {
+                    s.set_proxy_protocol(raw);
+                }
+                Ok(Value::Bool(true))
+            }) as NasFunc,
         );
     }
 
@@ -1388,6 +1417,7 @@ fn ws_handle_object(req: &HttpRequest, writer: &WsWriter) -> Value {
     let local = Val::arc();
     local.set("访问路径", Value::Str(req.path.clone()));
     local.set("IP", Value::Str(req.remote_addr.clone()));
+    local.set("ip", Value::Str(req.remote_addr.clone()));
     ws_handle_value(local, writer)
 }
 
@@ -1460,6 +1490,7 @@ fn ws_access_json(req: &HttpRequest) -> String {
     }
     m.insert("请求头".to_string(), J::Object(h));
     m.insert("IP".to_string(), json!(req.remote_addr));
+    m.insert("ip".to_string(), json!(req.remote_addr));
     m.insert(
         "Host".to_string(),
         json!(req.headers.get("host").cloned().unwrap_or_default()),
@@ -1654,6 +1685,29 @@ mod ws_inbox_tests {
         let t0 = std::time::Instant::now();
         assert_eq!(inbox.wait_cancellable(20).expect("不应 panic"), "");
         assert!(t0.elapsed() >= std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(test)]
+mod access_json_tests {
+    use super::ws_access_json;
+
+    /// WS 访问数据同时提供 `IP` 与小写 `ip`，两个键都指向同一个访问者地址。
+    #[test]
+    fn access_json_exposes_both_ip_keys() {
+        let req = crate::HttpRequest {
+            method: "GET".to_string(),
+            path: "/nebula".to_string(),
+            params: std::collections::HashMap::new(),
+            query: std::collections::HashMap::new(),
+            headers: std::collections::HashMap::new(),
+            body: Vec::new(),
+            remote_addr: "203.0.113.9:4567".to_string(),
+        };
+        let j: serde_json::Value =
+            serde_json::from_str(&ws_access_json(&req)).expect("访问数据应是 JSON");
+        assert_eq!(j["IP"], "203.0.113.9:4567");
+        assert_eq!(j["ip"], "203.0.113.9:4567");
     }
 }
 

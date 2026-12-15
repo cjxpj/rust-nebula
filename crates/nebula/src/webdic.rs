@@ -1180,6 +1180,8 @@ impl WebCtx {
         }
         info.insert("headers".to_string(), Value::map(h));
         info.insert("ip".to_string(), Value::Str(req.remote_addr.clone()));
+        // 访问者 IP 两种大小写都提供：网页/API 词库文档用 ip，WS 访问数据用 IP，避免两套写法互不兼容。
+        info.insert("IP".to_string(), Value::Str(req.remote_addr.clone()));
         info.insert(
             "host".to_string(),
             Value::Str(header_lookup(&req.headers, "host").unwrap_or_default()),

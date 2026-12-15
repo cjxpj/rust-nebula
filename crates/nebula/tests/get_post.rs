@@ -76,6 +76,27 @@ fn lowercase_get_post_in_plain_dic() {
     assert!(out.contains("表全：{\"x\":\"1\",\"y\":\"2\"}"), "{out}");
 }
 
+/// 访问数据里的访问者 IP：`ip` / `IP` 两种写法都读到同一个来源地址。
+#[test]
+fn access_data_ip_both_case() {
+    let _g = serial();
+    nebula::init();
+    let req = HttpRequest {
+        method: "GET".to_string(),
+        path: "/ip".to_string(),
+        params: Default::default(),
+        query: HashMap::new(),
+        headers: HashMap::new(),
+        body: Vec::new(),
+        remote_addr: "203.0.113.9:4567".to_string(),
+    };
+    let src = "\n[f]main\n小：%访问数据.ip%\n大：%访问数据.IP%\n";
+    let out = webdic::serve_content("t.n", ".n", src, ".", "main", &req).expect("执行失败");
+    let body = &out.body;
+    assert!(body.contains("小：203.0.113.9:4567"), "{body}");
+    assert!(body.contains("大：203.0.113.9:4567"), "{body}");
+}
+
 /// JSON 请求体：`$post$` 返回整个对象，`$post 键$` 取顶层字段。
 #[test]
 fn lowercase_post_reads_json_body() {

@@ -25,7 +25,7 @@
 文件:%访问数据.postFile.file%     // 字段名 → 文件数组 {Name, Size, Data}
 ```
 
-`%访问数据%` 另有 `type` / `queryParams` / `headers` / `ip` / `host`；`Data` 是 base64，同名字段多文件时配 `$JSON长度$` / `$遍历$`。
+`%访问数据%` 另有 `type` / `queryParams` / `headers` / `ip`（`IP` 等价） / `host`；`Data` 是 base64，同名字段多文件时配 `$JSON长度$` / `$遍历$`。
 
 ## 三、设置响应
 

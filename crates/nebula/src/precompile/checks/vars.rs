@@ -271,6 +271,7 @@ pub(crate) fn is_global_var(name: &str) -> bool {
             | "描述"
             | "版本"
             | "适配版本"
+            | "本机IP"
             | "菜单"
             | "路由"
             | "接口"

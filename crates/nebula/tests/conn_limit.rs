@@ -27,6 +27,28 @@ fn zero_means_unlimited() {
     assert_eq!(dic_run(&d, "main"), "零=0");
 }
 
+#[test]
+fn server_class_proxy_protocol_methods() {
+    nebula::init();
+    // 单一方法：无参读，有参设置；null/空值归一为清空回退。
+    let d = NebulaDic::from_text(
+        "proxy_protocol.n",
+        "[f]main\n甲:$创建服务器 127.0.0.1:0$\n默认:$甲.代理协议$\n设:$甲.代理协议 nginx$\n始:$甲.代理协议$\n改:$甲.代理协议 cloudflare$\n后:$甲.代理协议$\n清:$甲.代理协议 null$\n尾:$甲.代理协议$\n默认[%默认%]|%始%|%后%|尾[%尾%]\n",
+    );
+    assert_eq!(dic_run(&d, "main"), "默认[]|nginx|cloudflare|尾[]");
+}
+
+#[test]
+fn server_class_proxy_protocol_null_variants_clear() {
+    nebula::init();
+    // null/NULL/none/无/默认/off 都归一为清空；设置后再清，读回应为空串。
+    let d = NebulaDic::from_text(
+        "proxy_protocol_null.n",
+        "[f]main\n甲:$创建服务器 127.0.0.1:0$\n_:$甲.代理协议 nginx$\n_:$甲.代理协议 NULL$\na:$甲.代理协议$\n_:$甲.代理协议 nginx$\n_:$甲.代理协议 none$\nb:$甲.代理协议$\n_:$甲.代理协议 nginx$\n_:$甲.代理协议 off$\nc:$甲.代理协议$\na[%a%]|b[%b%]|c[%c%]\n",
+    );
+    assert_eq!(dic_run(&d, "main"), "a[]|b[]|c[]");
+}
+
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())

@@ -476,6 +476,7 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
         "系统" => return Value::Str(std::env::consts::OS.to_string()),
         "版本" => return Value::Str(crate::VERSION.to_string()),
         "适配版本" => return Value::Str(crate::LIB_ADAPTER_VERSION.to_string()),
+        "本机IP" => return Value::Str(crate::util::local_ip()),
         _ => {}
     }
 

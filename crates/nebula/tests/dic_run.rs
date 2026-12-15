@@ -26,6 +26,21 @@ fn miss_runs_header_and_init_without_body() {
     );
 }
 
+/// `%本机IP%` 是引擎特殊变量：输出本机局域网 IP（取不到时回退回环地址）。
+#[test]
+fn local_ip_variable_renders() {
+    nebula::init();
+    let src = "\n[f]main\nip:%本机IP%\n%ip%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    let out = dic_run(&d, "main");
+    assert!(!out.is_empty(), "本机IP 不应为空");
+    assert!(
+        out.parse::<std::net::IpAddr>().is_ok(),
+        "本机IP 应是 IP 地址：{out:?}"
+    );
+    assert_ne!(out, "0.0.0.0", "本机IP 不应是未指定地址");
+}
+
 /// 只传一个键时整串就是字面键：键里的 `.` 不拆分（文件锁表这类路径键靠它）。
 #[test]
 fn json_single_key_is_literal() {

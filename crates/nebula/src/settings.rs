@@ -118,6 +118,77 @@ fn split_proxy_list(text: &str) -> Vec<String> {
         .collect()
 }
 
+// ---------------------------------------------------------------------------
+// 客户端 IP 获取策略（入站反向代理）
+// ---------------------------------------------------------------------------
+
+/// 历史默认的转发头优先级：`X-Forwarded-For` → `X-Real-IP`。
+pub fn default_client_ip_headers() -> Vec<String> {
+    ["x-forwarded-for", "x-real-ip"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// 解析全局变量「代理协议」的原始值，得到（是否采信转发头, 头名优先级列表）。
+///
+/// - 直连系（`direct`/`off`/`直连`/`关闭`…）：完全不读转发头。
+/// - 内置别名（`nginx`/`cloudflare`/`cf`/`frp`/`traefik`…）：映射到该映射方案的常用头。
+/// - 其它字符串：直接当作头名列表（逗号 / 分号 / 竖线 / 换行分隔，兼容 `$...$` 实参切分）。
+///
+/// 头名统一转小写，比较时用 `eq_ignore_ascii_case`，因此大小写不敏感。
+/// 这是纯函数，便于单测穷举各平台值。
+pub fn parse_client_ip_platform(raw: &str) -> (bool, Vec<String>) {
+    let value = raw.trim();
+    if value.is_empty() {
+        return (false, Vec::new());
+    }
+    let lower = value.to_ascii_lowercase();
+    let headers = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    match lower.as_str() {
+        "direct" | "off" | "none" | "disable" | "disabled" | "关闭" | "直连" | "无" => {
+            (false, Vec::new())
+        }
+        "nginx" | "ng" => (true, headers(&["x-forwarded-for", "x-real-ip"])),
+        "cloudflare" | "cf" => (true, headers(&["cf-connecting-ip", "x-forwarded-for"])),
+        "frp" => (true, headers(&["x-forwarded-for", "x-real-ip"])),
+        "traefik" | "haproxy" | "envoy" | "caddy" | "kong" => {
+            (true, headers(&["x-forwarded-for", "x-real-ip"]))
+        }
+        other => (
+            true,
+            split_proxy_list(other)
+                .into_iter()
+                .map(|s| s.to_ascii_lowercase())
+                .collect(),
+        ),
+    }
+}
+
+/// 全局变量「代理协议」设置的默认代理协议（去首尾空白）；未设置或空串返回 None。
+///
+/// 作为所有服务器的默认值：服务器实例未单独设置 `代理协议` 时使用它。
+pub fn global_proxy_protocol() -> Option<String> {
+    text_of("代理协议", None)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// 当前客户端 IP 策略：全局变量「代理协议」优先。
+///
+/// 设置了协议/平台就用它的策略（覆盖 `TRUST_PROXY`）；没设置则回退到
+/// `TRUST_PROXY` 加默认头，与历史行为完全一致。每次请求实时读取，
+/// 改全局变量「代理协议」后立即生效。
+pub fn client_ip_policy() -> (bool, Vec<String>) {
+    match global_proxy_protocol() {
+        Some(raw) => parse_client_ip_platform(&raw),
+        None => (
+            bool_of("TRUST_PROXY", TRUST_PROXY),
+            default_client_ip_headers(),
+        ),
+    }
+}
+
 /// 全局变量写入后需要立即重建的子系统。
 pub fn apply_runtime_side_effects(name: &str) {
     match name.trim().to_ascii_uppercase().as_str() {
@@ -473,5 +544,45 @@ mod tests {
             ]
         );
         assert!(split_proxy_list("  ").is_empty());
+    }
+
+    #[test]
+    fn client_ip_platform_builtin_presets() {
+        // 直连系：完全不采信转发头。
+        for raw in ["direct", "OFF", "直连", "关闭", "无"] {
+            let (trust, names) = parse_client_ip_platform(raw);
+            assert!(!trust, "{} 应关闭转发头", raw);
+            assert!(names.is_empty());
+        }
+        // nginx / frp：XFF 优先，X-Real-IP 兜底。
+        for raw in ["nginx", "NG", "frp", "traefik"] {
+            let (trust, names) = parse_client_ip_platform(raw);
+            assert!(trust);
+            assert_eq!(names, vec!["x-forwarded-for", "x-real-ip"]);
+        }
+        // cloudflare：CF-Connecting-IP 优先。
+        let (trust, names) = parse_client_ip_platform("cloudflare");
+        assert!(trust);
+        assert_eq!(names, vec!["cf-connecting-ip", "x-forwarded-for"]);
+        let (_, names_cf) = parse_client_ip_platform("cf");
+        assert_eq!(names, names_cf);
+    }
+
+    #[test]
+    fn client_ip_platform_custom_headers_are_lowercased_and_split() {
+        let (trust, names) =
+            parse_client_ip_platform("CF-Connecting-IP|X-Forwarded-For, X-Real-IP");
+        assert!(trust);
+        assert_eq!(
+            names,
+            vec!["cf-connecting-ip", "x-forwarded-for", "x-real-ip"]
+        );
+    }
+
+    #[test]
+    fn client_ip_platform_empty_means_no_trust() {
+        let (trust, names) = parse_client_ip_platform("   ");
+        assert!(!trust);
+        assert!(names.is_empty());
     }
 }

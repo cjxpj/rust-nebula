@@ -57,6 +57,18 @@ pub fn push_bytes(chunk: &[u8]) {
     push_body(&ready);
 }
 
+/// 把管道尾巴（无换行结尾的残余）推入缓冲。转发线程读到 EOF 后调用，
+/// 避免末尾不带换行的输出（裸文本、`print!`）在面板里丢失。
+fn flush_pending() {
+    let Ok(mut p) = pending().lock() else { return };
+    if p.is_empty() {
+        return;
+    }
+    let tail: String = p.drain(..).collect();
+    drop(p);
+    push_body(&tail);
+}
+
 /// 当前缓冲的全部条目（从旧到新）。
 pub fn snapshot() -> Vec<String> {
     buf().lock().map(|b| b.iter().cloned().collect()).unwrap_or_default()
@@ -207,7 +219,8 @@ pub fn start_stdout_capture() {
                     let mut written: u32 = 0;
                     WriteFile(orig, data.as_ptr(), read, &mut written, ptr::null_mut());
                 }
-                // 管道排空（写端已全部关闭）才算完，退出前的 flush 就等这个信号。
+                // 管道读到 EOF：把末尾不带换行的残余也收进缓冲，再发完成信号。
+                flush_pending();
                 let _ = done_tx.send(());
             });
     }
@@ -346,7 +359,10 @@ pub fn start_stdout_capture() {
                         }
                     }
                 }
-                // 管道排空（写端已全部关闭）才算完，退出前的 flush 就等这个信号。
+                // 读到 EOF 后本线程独占的读端已无用，关闭后再发完成信号。
+                libc::close(read_fd);
+                // 管道读到 EOF：把末尾不带换行的残余也收进缓冲，再发完成信号。
+                flush_pending();
                 let _ = done_tx.send(());
             });
     }
@@ -370,11 +386,18 @@ pub fn flush_stdout_capture() {
     let _ = std::io::stdout().flush();
     unsafe {
         libc::dup2(orig, libc::STDOUT_FILENO);
-        // orig 不在这里 close：转发线程退出前仍可能用它写回剩余字节，进程退出时统一回收。
     }
+    let mut drained = false;
     if let Some(done) = CAPTURE_DONE.get() {
         if let Ok(rx) = done.lock() {
-            let _ = rx.recv_timeout(Duration::from_millis(300));
+            drained = rx.recv_timeout(Duration::from_millis(300)).is_ok();
+        }
+    }
+    // 转发线程退出前仍会用 orig 回写剩余字节，等它确认排空（已读到 EOF）才关闭备份 fd，
+    // 避免提前关闭后回写落到被复用的 fd 上；等不到说明子进程还握着写端，留给进程退出回收。
+    if drained {
+        unsafe {
+            libc::close(orig);
         }
     }
 }

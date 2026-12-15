@@ -360,51 +360,78 @@ fn forwarded_header_values<'a>(
 }
 
 /// 从受信代理传来的头里取最接近客户端的非代理地址；没有可用值时返回 `None`。
-fn forwarded_client(nets: &[TrustedNet], headers: &[(String, String)]) -> Option<IpAddr> {
+///
+/// `header_names` 按优先级排列（来自全局变量「代理协议」策略）。对每个头都按
+/// 「逗号分隔的链、从右往左跳过受信代理」处理；单值头（如 `CF-Connecting-IP`）
+/// 走同一套逻辑，语义一致且天然兼容逗号链。
+fn forwarded_client(
+    nets: &[TrustedNet],
+    headers: &[(String, String)],
+    header_names: &[String],
+) -> Option<IpAddr> {
     let mut budget = MAX_FORWARDED_HOPS;
-    // 代理把地址追加在右侧，最右是离服务器最近的一跳；从右往左跳过受信代理。
-    let xff: Vec<&str> = forwarded_header_values(headers, "x-forwarded-for").collect();
-    for value in xff.iter().rev() {
-        for part in value.rsplit(',') {
+    for name in header_names {
+        let values: Vec<&str> = forwarded_header_values(headers, name).collect();
+        // 代理把地址追加在右侧，最右是离服务器最近的一跳；从右往左跳过受信代理。
+        for value in values.iter().rev() {
+            for part in value.rsplit(',') {
+                if budget == 0 {
+                    break;
+                }
+                budget -= 1;
+                if let Some(ip) = parse_forwarded_ip(part) {
+                    if !is_trusted_proxy(nets, ip) {
+                        return Some(ip);
+                    }
+                }
+            }
             if budget == 0 {
                 break;
-            }
-            budget -= 1;
-            if let Some(ip) = parse_forwarded_ip(part) {
-                if !is_trusted_proxy(nets, ip) {
-                    return Some(ip);
-                }
             }
         }
         if budget == 0 {
             break;
         }
     }
-    // 没有可用的 XFF 链时，才采信受信代理覆盖写入的 X-Real-IP。
-    for value in forwarded_header_values(headers, "x-real-ip") {
-        if let Some(ip) = parse_forwarded_ip(value) {
-            if !is_trusted_proxy(nets, ip) {
-                return Some(ip);
-            }
-        }
-    }
     None
 }
 
-/// 按 `settings.rs` 的配置解析客户端 IP；peer 不是受信代理时原样返回对端地址。
-pub(crate) fn client_ip(peer: IpAddr, headers: &[(String, String)]) -> IpAddr {
-    let trust = crate::settings::bool_of("TRUST_PROXY", crate::settings::TRUST_PROXY);
-    let proxies = crate::settings::list_of("TRUSTED_PROXIES", crate::settings::TRUSTED_PROXIES);
-    let trusted_refs: Vec<&str> = proxies.iter().map(String::as_str).collect();
-    client_ip_with(peer, headers, trust, &trusted_refs)
+/// 读取当前客户端 IP 策略，返回（是否采信转发头, 头名列表）。
+/// 单独抽出来是因为调用方（名额统计、metrics 判断）也要用同一份 trust 值。
+fn client_ip_policy_refs() -> (bool, Vec<String>) {
+    crate::settings::client_ip_policy()
 }
 
-/// [client_ip] 的可注入版本：单元测试用它覆盖不同信任配置。
+/// 单元测试注入版本：覆盖信任配置，头名用历史默认表。
+#[cfg(test)]
 pub(crate) fn client_ip_with(
     peer: IpAddr,
     headers: &[(String, String)],
     trust_proxy: bool,
     trusted_proxies: &[&str],
+) -> IpAddr {
+    let names = crate::settings::default_client_ip_headers();
+    client_ip_with_names_inner(peer, headers, trust_proxy, trusted_proxies, &names)
+}
+
+/// 可注入头名表的版本：单测用它覆盖自定义平台头名。
+fn client_ip_with_names(
+    peer: IpAddr,
+    headers: &[(String, String)],
+    trust_proxy: bool,
+    header_names: &[String],
+) -> IpAddr {
+    let proxies = crate::settings::list_of("TRUSTED_PROXIES", crate::settings::TRUSTED_PROXIES);
+    let trusted_refs: Vec<&str> = proxies.iter().map(String::as_str).collect();
+    client_ip_with_names_inner(peer, headers, trust_proxy, &trusted_refs, header_names)
+}
+
+fn client_ip_with_names_inner(
+    peer: IpAddr,
+    headers: &[(String, String)],
+    trust_proxy: bool,
+    trusted_proxies: &[&str],
+    header_names: &[String],
 ) -> IpAddr {
     let peer = canonical_ip(peer);
     if !trust_proxy {
@@ -414,15 +441,21 @@ pub(crate) fn client_ip_with(
     if !is_trusted_proxy(&nets, peer) {
         return peer;
     }
-    forwarded_client(&nets, headers).unwrap_or(peer)
+    forwarded_client(&nets, headers, header_names).unwrap_or(peer)
 }
 
-/// 只复制转发相关头，避免为解析客户端 IP 复制整张头表。
-fn forwarded_header_pairs(headers: &HashMap<String, String>) -> Vec<(String, String)> {
+/// 只复制当前策略指定的转发头，避免为解析客户端 IP 复制整张头表。
+/// 头名来自 `CLIENT_IP_PLATFORM`；比较大小写不敏感。
+fn forwarded_header_pairs(
+    headers: &HashMap<String, String>,
+    header_names: &[String],
+) -> Vec<(String, String)> {
     headers
         .iter()
         .filter(|(key, _)| {
-            key.eq_ignore_ascii_case("x-forwarded-for") || key.eq_ignore_ascii_case("x-real-ip")
+            header_names
+                .iter()
+                .any(|name| key.eq_ignore_ascii_case(name))
         })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect()
@@ -827,9 +860,69 @@ pub struct HttpServer {
     max_conns_per_ip: AtomicUsize,
     limits: Mutex<ServerLimits>,
     tls: Mutex<Option<Arc<crate::tls::TlsState>>>,
+    /// 本实例的代理协议覆盖值。None 表示沿用全局默认：全局变量「代理协议」，未设置时回退 `TRUST_PROXY`。
+    proxy_protocol: Mutex<Option<ProxyProtocol>>,
     /// 测试钩子：settings 里的代理信任是编译期常量，单测用它模拟开启。
     #[cfg(test)]
     trust_override: Mutex<Option<(bool, Vec<String>)>>,
+}
+
+/// 一台服务器的代理协议策略：是否采信转发头 + 按优先级读取的头名。
+#[derive(Clone, Debug, PartialEq)]
+struct ProxyProtocol {
+    raw: String,
+    trust: bool,
+    header_names: Vec<String>,
+}
+
+impl ProxyProtocol {
+    fn from_raw(raw: &str) -> Self {
+        let (trust, header_names) = crate::settings::parse_client_ip_platform(raw);
+        Self {
+            raw: raw.trim().to_string(),
+            trust,
+            header_names,
+        }
+    }
+}
+
+impl HttpServer {
+    /// 设置本服务器的代理协议（空串 = 清除本实例覆盖，回退全局默认）。
+    pub fn set_proxy_protocol(&self, raw: &str) {
+        let value = if raw.trim().is_empty() {
+            None
+        } else {
+            Some(ProxyProtocol::from_raw(raw))
+        };
+        *self
+            .proxy_protocol
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = value;
+    }
+
+    /// 当前代理协议原文：本实例显式设置优先，否则取全局默认（全局变量「代理协议」）；都未设置返回空串。
+    pub fn proxy_protocol(&self) -> String {
+        let guard = self
+            .proxy_protocol
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.as_ref() {
+            Some(p) => p.raw.clone(),
+            None => crate::settings::global_proxy_protocol().unwrap_or_default(),
+        }
+    }
+
+    /// 本服务器实际生效的客户端 IP 策略。
+    fn effective_client_ip_policy(&self) -> (bool, Vec<String>) {
+        let guard = self
+            .proxy_protocol
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.as_ref() {
+            Some(p) => (p.trust, p.header_names.clone()),
+            None => client_ip_policy_refs(),
+        }
+    }
 }
 
 impl HttpServer {
@@ -1159,9 +1252,7 @@ fn proxy_trust_enabled(server: &HttpServer) -> bool {
             return trust;
         }
     }
-    #[cfg(not(test))]
-    let _ = server;
-    crate::settings::bool_of("TRUST_PROXY", crate::settings::TRUST_PROXY)
+    server.effective_client_ip_policy().0
 }
 
 /// 解析请求的客户端 IP 与代理信任开关；未启用信任时不读取任何转发头。
@@ -1170,25 +1261,32 @@ fn request_client_ip(
     peer: IpAddr,
     headers: &HashMap<String, String>,
 ) -> (IpAddr, bool) {
+    // 测试注入路径：沿用历史默认头名，保持既有单测语义不变。
     #[cfg(test)]
     {
         if let Some((trust, trusted)) = server.proxy_trust_override() {
+            let names = crate::settings::default_client_ip_headers();
             let trusted_refs: Vec<&str> = trusted.iter().map(|entry| entry.as_str()).collect();
             let pairs = if trust {
-                forwarded_header_pairs(headers)
+                forwarded_header_pairs(headers, &names)
             } else {
                 Vec::new()
             };
-            return (client_ip_with(peer, &pairs, trust, &trusted_refs), trust);
+            return (
+                client_ip_with_names_inner(peer, &pairs, trust, &trusted_refs, &names),
+                trust,
+            );
         }
     }
-    #[cfg(not(test))]
-    let _ = server;
-    let trust = crate::settings::bool_of("TRUST_PROXY", crate::settings::TRUST_PROXY);
+    let (trust, header_names) = server.effective_client_ip_policy();
     if !trust {
         return (canonical_ip(peer), false);
     }
-    (client_ip(peer, &forwarded_header_pairs(headers)), true)
+    let pairs = forwarded_header_pairs(headers, &header_names);
+    (
+        client_ip_with_names(peer, &pairs, trust, &header_names),
+        true,
+    )
 }
 
 /// 读到请求头后，按真实客户端 IP 补占/改绑每 IP 名额，并同步 `remote`。
@@ -2244,6 +2342,7 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
         max_conns_per_ip: AtomicUsize::new(default_max_conns_per_ip()),
         limits: Mutex::new(ServerLimits::default()),
         tls: Mutex::new(None),
+        proxy_protocol: Mutex::new(None),
         #[cfg(test)]
         trust_override: Mutex::new(None),
     });
@@ -4652,6 +4751,84 @@ mod target_tests {
             "Connection: close 应关闭连接：{second}"
         );
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn client_ip_respects_custom_platform_header_names() {
+        // 模拟 cloudflare 反代：peer 是受信回环代理，真实客户端在 CF-Connecting-IP 里。
+        let proxy = ip_addr("127.0.0.1");
+        let client = ip_addr("198.51.100.7");
+        let headers = header_pairs(&[("CF-Connecting-IP", "198.51.100.7")]);
+
+        let cf_names: Vec<String> = ["cf-connecting-ip", "x-forwarded-for"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            client_ip_with_names_inner(proxy, &headers, true, &[], &cf_names),
+            client,
+            "平台头表包含 CF-Connecting-IP 时应取到真实 IP"
+        );
+
+        // 历史默认头表不含该头，取不到就退回 peer，证明头名表确实生效。
+        let default_names = crate::settings::default_client_ip_headers();
+        assert_eq!(
+            client_ip_with_names_inner(proxy, &headers, true, &[], &default_names),
+            proxy,
+            "默认头表读不到 CF-Connecting-IP，应回退到对端地址"
+        );
+
+        // 优先级：CF 头在 XFF 之前；两个头都在时取 CF 的值。
+        let both = header_pairs(&[
+            ("CF-Connecting-IP", "198.51.100.7"),
+            ("X-Forwarded-For", "198.51.100.9"),
+        ]);
+        assert_eq!(
+            client_ip_with_names_inner(proxy, &both, true, &[], &cf_names),
+            client,
+            "CF 头优先级应高于 XFF"
+        );
+    }
+
+    #[test]
+    fn proxy_protocol_is_per_server_instance() {
+        let routes = Arc::new(RouteRegistry::default());
+        let nginx_srv = create("127.0.0.1:18091", routes.clone());
+        let cf_srv = create("127.0.0.1:18092", routes.clone());
+        let plain_srv = create("127.0.0.1:18093", routes);
+
+        nginx_srv.set_proxy_protocol("nginx");
+        cf_srv.set_proxy_protocol("cloudflare");
+
+        // 各实例读到各自的头表，互不影响。
+        assert!(nginx_srv.effective_client_ip_policy().0);
+        assert_eq!(
+            nginx_srv.effective_client_ip_policy().1,
+            vec!["x-forwarded-for", "x-real-ip"]
+        );
+        assert_eq!(
+            cf_srv.effective_client_ip_policy().1,
+            vec!["cf-connecting-ip", "x-forwarded-for"]
+        );
+        // 未设置的实例走全局回退（默认 TRUST_PROXY=false，不采信）。
+        let (trust, names) = plain_srv.effective_client_ip_policy();
+        assert!(!trust, "未设代理协议的实例应沿用全局默认（不采信）");
+        assert_eq!(names, crate::settings::default_client_ip_headers());
+
+        // getter 返回设置原文；清空后回退。
+        assert_eq!(nginx_srv.proxy_protocol(), "nginx");
+        nginx_srv.set_proxy_protocol("");
+        assert_eq!(nginx_srv.proxy_protocol(), "");
+        assert!(!nginx_srv.effective_client_ip_policy().0);
+
+        // 直连：设了但完全不采信。
+        cf_srv.set_proxy_protocol("直连");
+        assert!(!cf_srv.effective_client_ip_policy().0);
+        assert_eq!(cf_srv.proxy_protocol(), "直连");
+
+        nginx_srv.close();
+        cf_srv.close();
+        plain_srv.close();
     }
 
     #[test]

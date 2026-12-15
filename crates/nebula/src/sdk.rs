@@ -453,6 +453,15 @@ fn build_http_request(access: &Value, body: &str) -> crate::HttpRequest {
             m
         }
     };
+    let ip = {
+        // 宿主访问数据的 IP 字段历史上大写；小写写法也接受，两个都为空时留空。
+        let upper = s("IP");
+        if upper.is_empty() {
+            s("ip")
+        } else {
+            upper
+        }
+    };
     crate::HttpRequest {
         method,
         path: s("路径"),
@@ -460,7 +469,7 @@ fn build_http_request(access: &Value, body: &str) -> crate::HttpRequest {
         query,
         headers,
         body: body.as_bytes().to_vec(),
-        remote_addr: s("IP"),
+        remote_addr: ip,
     }
 }
 
