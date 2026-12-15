@@ -118,6 +118,9 @@ function staticChecks() {
     && debuggerType.languages.length === 1 && debuggerType.languages[0] === 'nebula');
   check('声明 onDebugResolve 激活事件',
     (manifest.activationEvents || []).includes('onDebugResolve:nebula'));
+  const wsSetting = ((manifest.contributes.configuration || {}).properties || {})['nebula.workspaceFolders'];
+  check('声明多工作目录设置 nebula.workspaceFolders',
+    !!wsSetting && wsSetting.type === 'array' && Array.isArray(wsSetting.default));
   check('声明 onDebugDynamicConfigurations 激活事件',
     (manifest.activationEvents || []).includes('onDebugDynamicConfigurations:nebula'));
 

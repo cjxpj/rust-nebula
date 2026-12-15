@@ -2,9 +2,9 @@
 
 回调 → 签名 / 解密校验 → 执行用户词库 → 回复。
 
-- 版本：2.0.0
-- 适配版本：5（引擎词库 API 代次；不一致会提示更新库或引擎）
-- 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/飞书机器人`
+- 版本：3.0.0
+- 适配版本：6（引擎词库 API 代次；不一致会提示更新库或引擎）
+- 地址：`github.com/cjxpj/nebula-feishu`
 
 ## 引入
 

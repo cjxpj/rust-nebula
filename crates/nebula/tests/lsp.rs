@@ -112,10 +112,13 @@ fn did_open_publishes_diagnostics_for_bad_loop() {
     assert_eq!(note["method"], "textDocument/publishDiagnostics");
     let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
     assert!(!diagnostics.is_empty(), "应至少给出一条诊断");
-    assert_eq!(diagnostics[0]["severity"], 1);
-    assert_eq!(diagnostics[0]["source"], "nebula");
+    let error = diagnostics
+        .iter()
+        .find(|d| d["severity"] == json!(1) && d["code"] == json!("NEB0003"))
+        .unwrap_or_else(|| panic!("应给出循环框错误：{diagnostics:?}"));
+    assert_eq!(error["source"], "nebula");
     assert!(
-        diagnostics[0]["message"]
+        error["message"]
             .as_str()
             .unwrap_or("")
             .contains("循环框缺少"),
@@ -296,6 +299,71 @@ fn definition_jumps_to_function_in_same_library() {
     assert_eq!(res["result"]["range"]["start"]["line"], 1);
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 多根工作区：workspaceFolders 里的独立库目录按名称解析跨库 `$引入` 与跳转。
+#[test]
+fn multi_root_workspace_resolves_cross_library_imports() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let base = std::env::temp_dir().join(format!(
+        "nebula-lsp-roots-{}-{stamp}",
+        std::process::id()
+    ));
+    let root_a = base.join("主库");
+    let root_b = base.join("依赖库");
+    std::fs::create_dir_all(&root_a).unwrap();
+    std::fs::create_dir_all(&root_b).unwrap();
+    std::fs::write(root_a.join("nebula.ini"), "名称 = 主库\n").unwrap();
+    std::fs::write(root_b.join("nebula.ini"), "名称 = 依赖库\n").unwrap();
+    let main_a = root_a.join("main.n");
+    let main_b = root_b.join("main.n");
+    let text_a = "\n依赖库:$引入 依赖库$\n\n[f]main\n_:$依赖库.跨库值$\n";
+    let text_b = "\n[公开函数]跨库值\n42\n";
+    std::fs::write(&main_a, text_a).unwrap();
+    std::fs::write(&main_b, text_b).unwrap();
+
+    let mut server = nebula::lsp::Server::new();
+    let out = server.handle_json(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "rootPath": root_a.to_string_lossy(),
+            "workspaceFolders": [
+                {"uri": file_url(&root_a), "name": "主库"},
+                {"uri": file_url(&root_b), "name": "依赖库"}
+            ]
+        }
+    }));
+    let caps = &out[0]["result"]["capabilities"];
+    assert_eq!(caps["workspace"]["workspaceFolders"]["supported"], true);
+
+    let uri_a = file_url(&main_a);
+    let note = open_at(&mut server, &uri_a, text_a);
+    let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d["severity"] != json!(1) && !d["message"].as_str().unwrap_or("").contains("库不存在")),
+        "多根工作区跨库引入不应报错：{diagnostics:?}"
+    );
+
+    let res = request(
+        &mut server,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": uri_a}, "position": {"line": 4, "character": 8}}),
+    );
+    assert_eq!(
+        path_of_uri(res["result"]["uri"].as_str().unwrap_or("")),
+        main_b,
+        "应跳到另一个工作目录里的库定义：{res:?}"
+    );
+
+    nebula::layout::set_extra_library_roots(&[]);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// 多名称函数（`[函数]主名|别名`）：主名与别名都能 hover / Ctrl+点击。

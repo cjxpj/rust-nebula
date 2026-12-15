@@ -216,17 +216,27 @@ fn cmd_install(opts: &Opts, pos: &[String]) -> Result<(), String> {
     } else {
         std::env::current_dir().map_err(|e| format!("读取当前目录失败：{e}"))?
     };
+    // 库索引优先：允许直接 `install <库名>`，并在按仓库地址安装时还原出库目录名。
+    let data_root = root
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| root.clone());
+    let (spec, indexed_name) = match crate::pkg::index::resolve_spec(&data_root, spec) {
+        Some((name, address)) => (address, Some(name)),
+        None => (spec.to_string(), None),
+    };
     let result = install(
-        spec,
+        &spec,
         &InstallOptions {
-            root,
-            name: opts.name.clone(),
+            root: root.clone(),
+            name: opts.name.clone().or(indexed_name),
             author: opts.author.clone(),
             force: opts.force,
             allow_unsigned: opts.allow_unsigned,
             trust_key: opts.trust_key.clone(),
         },
     )?;
+    crate::pkg::index::touch_after_install(&data_root, &result.name, &result.dir);
     if opts.json {
         println!("{}", result.json());
     } else {

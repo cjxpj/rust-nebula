@@ -2,6 +2,128 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+/// 额外工作目录（LSP 多根 / 多工作目录）：库名 → 独立库目录的映射缓存。
+#[derive(Default)]
+struct ExtraLibraryRoots {
+    roots: Vec<PathBuf>,
+    aliases: Vec<(String, PathBuf)>,
+}
+
+fn extra_roots_slot() -> &'static Mutex<ExtraLibraryRoots> {
+    static E: OnceLock<Mutex<ExtraLibraryRoots>> = OnceLock::new();
+    E.get_or_init(|| Mutex::new(ExtraLibraryRoots::default()))
+}
+
+/// 读取目录库清单里的 `名称`。
+fn manifest_name(dir: &Path) -> String {
+    let Ok(text) = std::fs::read_to_string(dir.join(PKG_MANIFEST_FILE)) else {
+        return String::new();
+    };
+    for raw in text.lines() {
+        let Some((k, v)) = raw.trim().split_once('=') else {
+            continue;
+        };
+        if k.trim() == "名称" {
+            return v.trim().to_string();
+        }
+    }
+    String::new()
+}
+
+/// 登记一个库目录的别名：目录名与清单 `名称`。
+fn push_lib_aliases(aliases: &mut Vec<(String, PathBuf)>, lib_dir: &Path) {
+    let mut names: Vec<String> = Vec::new();
+    if let Some(n) = lib_dir.file_name() {
+        names.push(n.to_string_lossy().into_owned());
+    }
+    let m = manifest_name(lib_dir);
+    if !m.is_empty() {
+        names.push(m);
+    }
+    for name in names {
+        let name = name.trim();
+        if name.is_empty() || aliases.iter().any(|(n, _)| n == name) {
+            continue;
+        }
+        aliases.push((name.to_string(), lib_dir.to_path_buf()));
+    }
+}
+
+/// 设置额外工作目录并一次性建立库目录索引（多根工作区 / 多工作目录设置）。
+/// 每个目录可以是独立库目录（含 `main.n` 与 `nebula.ini`），或含 `pkg/<库名>/` 的根目录。
+pub fn set_extra_library_roots(roots: &[PathBuf]) {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut aliases: Vec<(String, PathBuf)> = Vec::new();
+    for root in roots {
+        let abs = crate::imports::normalize_abs(root);
+        if !abs.is_dir() {
+            continue;
+        }
+        if seen
+            .iter()
+            .any(|p| crate::imports::is_within(p, &abs) && crate::imports::is_within(&abs, p))
+        {
+            continue;
+        }
+        seen.push(abs.clone());
+        if abs.join("main.n").is_file() && abs.join(PKG_MANIFEST_FILE).is_file() {
+            push_lib_aliases(&mut aliases, &abs);
+        }
+        let pkg = abs.join(PACKAGE_DIR_NAME);
+        if let Ok(rd) = std::fs::read_dir(&pkg) {
+            let mut dirs: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_dir()
+                        && p.join("main.n").is_file()
+                        && p.join(PKG_MANIFEST_FILE).is_file()
+                })
+                .collect();
+            dirs.sort();
+            for dir in dirs {
+                push_lib_aliases(&mut aliases, &dir);
+            }
+        }
+    }
+    let mut slot = extra_roots_slot().lock().unwrap();
+    *slot = ExtraLibraryRoots {
+        roots: seen,
+        aliases,
+    };
+}
+
+/// 当前额外工作目录列表。
+pub fn extra_library_roots() -> Vec<PathBuf> {
+    extra_roots_slot().lock().unwrap().roots.clone()
+}
+
+/// 按库名在额外工作目录里查库目录（已缓存，不反复扫描文件夹）。
+pub fn extra_library_dir(name: &str) -> Option<PathBuf> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    extra_roots_slot()
+        .lock()
+        .unwrap()
+        .aliases
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, dir)| dir.clone())
+}
+
+/// 路径是否位于额外工作目录里登记的真实库目录内（供静态检查按库文件处理）。
+pub fn is_extra_library_path(path: &str) -> bool {
+    let abs = crate::imports::normalize_abs(Path::new(path));
+    extra_roots_slot()
+        .lock()
+        .unwrap()
+        .aliases
+        .iter()
+        .any(|(_, dir)| crate::imports::is_within(dir, &abs))
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct AccountLayout {
     pub my_dic_dir: String,

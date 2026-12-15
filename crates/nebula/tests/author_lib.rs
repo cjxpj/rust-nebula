@@ -215,3 +215,38 @@ fn cloud_pkg_subpackage_imports_library_root() {
 
     let _ = fs::remove_dir_all(&base);
 }
+
+/// `$引入` 命中本地库但索引里没有该库时，按本地 nebula.ini 的地址补录 private/库索引.json。
+#[test]
+fn import_records_local_library_into_index() {
+    let _g = serial();
+    init();
+    let base = temp_dir("idxrecord");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    let lib = pkg.join("本地库");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(app.join("private")).unwrap();
+    fs::create_dir_all(&lib).unwrap();
+    fs::write(
+        lib.join("nebula.ini"),
+        "名称 = 本地库\n作者 = alice\n版本 = 1.0.0\n地址 = github.com/cjxpj/nebula-本地库\n",
+    )
+    .unwrap();
+    fs::write(lib.join("main.n"), "\n[公开函数]问候\n你好\n").unwrap();
+
+    nebula::layout::set_app_dir_force(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    let _dic = NebulaDic::from_text("app.n", "$引入 本地库$\n\n[f]main\n");
+    // 编译期解析引入即会补录索引；无需真正执行 main。
+    let path = app.join("private").join(nebula::pkg_index::INDEX_FILE_NAME);
+    assert!(path.is_file(), "引入本地库后应写入索引：{}", path.display());
+    let idx: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        idx["packages"]["本地库"]["address"],
+        "github.com/cjxpj/nebula-本地库"
+    );
+
+    let _ = fs::remove_dir_all(&base);
+}

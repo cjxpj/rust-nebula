@@ -17,10 +17,10 @@ struct Document {
 /// LSP 会话状态。每个连接一个实例，文档只保存在内存中。
 pub struct Server {
     docs: BTreeMap<String, Document>,
-    /// 工作区根（`initialize` 的 rootPath / rootUri），用于解析引入库的位置。
-    root: Option<PathBuf>,
-    /// 工作区符号索引（从启动词库展开），懒加载并缓存到磁盘。
-    index: std::cell::RefCell<Option<crate::lsp_index::LspIndex>>,
+    /// 工作区根列表（`initialize` 的 rootPath / rootUri + workspaceFolders），用于解析引入库的位置。
+    roots: Vec<PathBuf>,
+    /// 工作区符号索引：按工作区根分别缓存（多根工作区互不覆盖、不反复扫描）。
+    indexes: std::cell::RefCell<HashMap<PathBuf, crate::lsp_index::LspIndex>>,
     shutdown: bool,
     exit: bool,
 }
@@ -36,8 +36,8 @@ impl Server {
         crate::init();
         Server {
             docs: BTreeMap::new(),
-            root: None,
-            index: std::cell::RefCell::new(None),
+            roots: Vec::new(),
+            indexes: std::cell::RefCell::new(HashMap::new()),
             shutdown: false,
             exit: false,
         }
@@ -64,8 +64,13 @@ impl Server {
             return Vec::new();
         }
         if method == "initialize" {
-            self.root = workspace_root(&params);
+            self.roots = workspace_roots(&params);
+            crate::layout::set_extra_library_roots(&self.roots);
             return vec![response(id, initialize_result())];
+        }
+        if method == "workspace/didChangeWorkspaceFolders" {
+            self.change_workspace_folders(&params);
+            return Vec::new();
         }
         if method == "shutdown" {
             self.shutdown = true;
@@ -181,13 +186,37 @@ impl Server {
     /// 增量刷新索引中的单个文件；索引尚未构建时什么都不做。
     fn refresh_index(&self, uri: &str, text: Option<&str>) {
         let path = PathBuf::from(uri_to_path(uri));
-        let mut slot = self.index.borrow_mut();
-        let Some(index) = slot.as_mut() else {
-            return;
-        };
-        if crate::lsp_index::refresh_file(index, &path, text) {
-            crate::lsp_index::save(index);
+        let mut slot = self.indexes.borrow_mut();
+        for index in slot.values_mut() {
+            if crate::lsp_index::refresh_file(index, &path, text) {
+                crate::lsp_index::save(index);
+                break;
+            }
         }
+    }
+
+    /// 处理 `workspace/didChangeWorkspaceFolders`：按增删更新根列表并重建额外库映射。
+    fn change_workspace_folders(&mut self, params: &Value) {
+        let event = params.get("event").cloned().unwrap_or(Value::Null);
+        if let Some(removed) = event.get("removed").and_then(Value::as_array) {
+            for folder in removed {
+                let Some(uri) = folder.get("uri").and_then(Value::as_str) else {
+                    continue;
+                };
+                let path = PathBuf::from(uri_to_path(uri));
+                self.roots.retain(|r| !same_file(r, &path));
+            }
+        }
+        if let Some(added) = event.get("added").and_then(Value::as_array) {
+            for folder in added {
+                let Some(uri) = folder.get("uri").and_then(Value::as_str) else {
+                    continue;
+                };
+                push_unique_root(&mut self.roots, PathBuf::from(uri_to_path(uri)));
+            }
+        }
+        self.indexes.borrow_mut().clear();
+        crate::layout::set_extra_library_roots(&self.roots);
     }
 
     fn did_close(&mut self, params: &Value) -> Vec<Value> {
@@ -498,8 +527,11 @@ impl Server {
         let lib = lib.canonicalize().unwrap_or(lib);
         self.ensure_index(&lib);
         self.touch_index_file(&from);
-        let cache = self.index.borrow();
-        let index = cache.as_ref()?;
+        let cache = self.indexes.borrow();
+        let index = cache
+            .values()
+            .find(|idx| idx.libs.iter().any(|l| crate::lsp_index::same_path(l, &lib)))
+            .or_else(|| cache.values().next())?;
         let entry = index.lookup(name, &lib)?;
         let text = std::fs::read_to_string(&entry.file).ok()?;
         let line_text = line_at(&text, entry.line).unwrap_or("").to_string();
@@ -508,44 +540,69 @@ impl Server {
 
     /// 增量校验：只检查当前文件，磁盘内容变了就替换该文件的条目，不做全量扫描。
     fn touch_index_file(&self, path: &Path) {
-        let mut slot = self.index.borrow_mut();
-        let Some(index) = slot.as_mut() else {
-            return;
-        };
+        let mut slot = self.indexes.borrow_mut();
         let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let found = index
-            .files
-            .iter()
-            .find(|f| crate::lsp_index::same_path(&f.path, &key))
-            .map(|f| (f.path.clone(), f.mtime, f.size));
-        let Some((stored, mtime, size)) = found else {
-            return;
-        };
-        if crate::lsp_index::file_matches(&stored, mtime, size) {
+        for index in slot.values_mut() {
+            let found = index
+                .files
+                .iter()
+                .find(|f| crate::lsp_index::same_path(&f.path, &key))
+                .map(|f| (f.path.clone(), f.mtime, f.size));
+            let Some((stored, mtime, size)) = found else {
+                continue;
+            };
+            if crate::lsp_index::file_matches(&stored, mtime, size) {
+                return;
+            }
+            if crate::lsp_index::refresh_file(index, &key, None) {
+                crate::lsp_index::save(index);
+            }
             return;
         }
-        if crate::lsp_index::refresh_file(index, &key, None) {
-            crate::lsp_index::save(index);
+    }
+
+    /// 当前库归属的工作区根：优先包含它且路径最深的根，其次任一 Nebula 项目根。
+    fn root_for_lib(&self, lib: &Path) -> Option<PathBuf> {
+        let mut best: Option<PathBuf> = None;
+        for root in &self.roots {
+            if crate::imports::is_within(root, lib)
+                && best
+                    .as_ref()
+                    .map_or(true, |cur| root.as_os_str().len() > cur.as_os_str().len())
+            {
+                best = Some(root.clone());
+            }
         }
+        best.or_else(|| {
+            self.roots
+                .iter()
+                .find(|r| crate::lsp_index::is_nebula_project(r))
+                .cloned()
+        })
+        .or_else(|| self.roots.first().cloned())
     }
 
     /// 确保索引覆盖当前库：内存已有直接复用，内存没有才读缓存，
     /// 缓存不存在（或版本 / 库不符）时才从启动词库全量构建。
     /// 非 Nebula 项目不建索引，直接返回（跳转退回目录扫描）。
     fn ensure_index(&self, lib: &Path) {
-        let root = self.root.clone().unwrap_or_else(|| lib.to_path_buf());
+        let Some(root) = self.root_for_lib(lib) else {
+            return;
+        };
         if !crate::lsp_index::is_nebula_project(&root) {
             return;
         }
-        let mut slot = self.index.borrow_mut();
-        if slot.as_ref().is_some_and(|index| {
-            crate::lsp_index::same_path(&index.root, &root)
-                && index
-                    .libs
-                    .iter()
-                    .any(|l| crate::lsp_index::same_path(l, lib))
-        }) {
-            return;
+        {
+            let slot = self.indexes.borrow();
+            if slot.values().any(|index| {
+                crate::lsp_index::same_path(&index.root, &root)
+                    && index
+                        .libs
+                        .iter()
+                        .any(|l| crate::lsp_index::same_path(l, lib))
+            }) {
+                return;
+            }
         }
         let from_cache = crate::lsp_index::load(&root, lib);
         let index = match from_cache {
@@ -556,7 +613,7 @@ impl Server {
                 index
             }
         };
-        *slot = Some(index);
+        self.indexes.borrow_mut().insert(index.root.clone(), index);
     }
 
     fn references(&self, params: &Value) -> Value {
@@ -577,11 +634,12 @@ impl Server {
         // 当前文档用内存文本，保证未保存的改动也算进来。
         collect_reference_hits(&mut out, &mut seen, uri, &doc.text, &token);
         // 工作区其它 .n / .wn 全量扫一遍：Ctrl+点击引用应当跨文件，而不是只看当前页。
-        // 总读取量设上限，避免大工作区把一次引用查询拖成全盘扫描。
-        if let Some(root) = &self.root {
+        // 多根工作区按根展开并去重；总读取量设上限，避免大工作区把一次引用查询拖成全盘扫描。
+        let mut budget = 16 * 1024 * 1024usize;
+        let mut scanned: HashSet<PathBuf> = HashSet::new();
+        for root in &self.roots {
             let mut files = BTreeSet::new();
             crate::lsp_index::collect_dic_files(root, &mut files, 0);
-            let mut budget = 16 * 1024 * 1024usize;
             for path in files {
                 if budget == 0 {
                     break;
@@ -595,6 +653,10 @@ impl Server {
                     .and_then(|c| c.as_os_str().to_str())
                     .is_some_and(|first| matches!(first, "dev" | "pkg" | "dist"))
                 {
+                    continue;
+                }
+                let key = path.canonicalize().unwrap_or_else(|_| path.clone());
+                if !scanned.insert(key) {
                     continue;
                 }
                 let file_uri = file_uri(&path);
@@ -881,7 +943,7 @@ impl Server {
                 lib = d.to_path_buf();
                 break;
             }
-            if self.root.as_deref() == Some(d) {
+            if self.is_root_boundary(d) {
                 break;
             }
             cur = d.parent();
@@ -902,7 +964,7 @@ impl Server {
                 pkg_bases.push(pkg);
                 break;
             }
-            if self.root.as_deref() == Some(d) {
+            if self.is_root_boundary(d) {
                 break;
             }
             cur = d.parent();
@@ -911,8 +973,8 @@ impl Server {
                 break;
             }
         }
-        if let Some(root) = self.root.as_ref() {
-            pkg_bases.push(root.join("pkg"));
+        for root in &self.roots {
+            push_unique_dir(&mut pkg_bases, root.join("pkg"));
         }
         for raw in text.lines() {
             let Some((_alias, target)) = crate::syntax::parse_import_line(raw.trim()) else {
@@ -935,11 +997,18 @@ impl Server {
                         break;
                     }
                 }
-            } else if let Some(found) = resolve_import_dir(&target, &pkg_bases) {
+            } else if let Some(found) = resolve_import_dir(&target, &pkg_bases)
+                .or_else(|| crate::lsp_index::resolve_extra_library_target(&target))
+            {
                 push_unique_dir(&mut out, found);
             }
         }
         out
+    }
+
+    /// 路径是否正好等于某个工作区根。
+    fn is_root_boundary(&self, dir: &Path) -> bool {
+        self.roots.iter().any(|r| same_file(r, dir))
     }
 
     /// 工作区索引里的词条说明（跨文件 / 跨库）。
@@ -1011,7 +1080,10 @@ fn initialize_result() -> Value {
             "workspaceSymbolProvider": true,
             "signatureHelpProvider": {"triggerCharacters": ["$", " "]},
             "documentFormattingProvider": true,
-            "codeActionProvider": true
+            "codeActionProvider": true,
+            "workspace": {
+                "workspaceFolders": {"supported": true, "changeNotifications": true}
+            }
         },
         "serverInfo": {"name": "nebula-lsp", "version": crate::VERSION}
     })
@@ -1191,25 +1263,46 @@ fn doc_comment_above(lines: &[&str], entry: usize) -> Option<String> {
     Some(out.join("\n\n"))
 }
 
-/// `initialize` 参数里的工作区根：rootPath → rootUri → workspaceFolders[0]。
-fn workspace_root(params: &Value) -> Option<PathBuf> {
+/// `initialize` 参数里的全部工作区根：rootPath / rootUri + workspaceFolders（去重保序）。
+fn workspace_roots(params: &Value) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
     if let Some(path) = params.get("rootPath").and_then(Value::as_str) {
-        if !path.is_empty() {
-            return Some(PathBuf::from(path));
+        if !path.trim().is_empty() {
+            push_unique_root(&mut roots, PathBuf::from(path));
         }
     }
     if let Some(uri) = params.get("rootUri").and_then(Value::as_str) {
-        if !uri.is_empty() {
-            return Some(PathBuf::from(uri_to_path(uri)));
+        if !uri.trim().is_empty() {
+            push_unique_root(&mut roots, PathBuf::from(uri_to_path(uri)));
         }
     }
-    params
-        .get("workspaceFolders")
-        .and_then(Value::as_array)
-        .and_then(|folders| folders.first())
-        .and_then(|folder| folder.get("uri"))
-        .and_then(Value::as_str)
-        .map(|uri| PathBuf::from(uri_to_path(uri)))
+    if let Some(folders) = params.get("workspaceFolders").and_then(Value::as_array) {
+        for folder in folders {
+            if let Some(uri) = folder.get("uri").and_then(Value::as_str) {
+                if !uri.trim().is_empty() {
+                    push_unique_root(&mut roots, PathBuf::from(uri_to_path(uri)));
+                }
+            }
+        }
+    }
+    roots
+}
+
+/// 追加工作区根：按文本路径去重（Windows 下大小写不敏感）。
+fn push_unique_root(out: &mut Vec<PathBuf>, root: PathBuf) {
+    if root.as_os_str().is_empty() {
+        return;
+    }
+    let same = |a: &Path, b: &Path| {
+        if cfg!(windows) {
+            a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+        } else {
+            a == b
+        }
+    };
+    if !out.iter().any(|existing| same(existing, &root)) {
+        out.push(root);
+    }
 }
 
 fn push_unique_dir(out: &mut Vec<PathBuf>, dir: PathBuf) {
@@ -2111,7 +2204,7 @@ mod tests {
         std::fs::write(&b, "\n$目标$\n$目标缓存$\n").unwrap();
         let uri_a = file_uri(&a);
         let mut server = Server::new();
-        server.root = Some(dir.clone());
+        server.roots = vec![dir.clone()];
         server.handle_json(json!({
             "method": "textDocument/didOpen",
             "params": { "textDocument": {

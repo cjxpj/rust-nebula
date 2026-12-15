@@ -2,7 +2,7 @@
   "name": "n-language",
   "displayName": "Rust Nebula",
   "description": "Nebula 语言支持：语法高亮、预编译警告/错误诊断、断点调试、格式化、补全、悬停、跳转、重命名与规则检查",
-  "version": "0.3.19",
+  "version": "0.4.0",
   "publisher": "nebula",
   "license": "MIT",
   "icon": "./icon.png",
@@ -120,6 +120,12 @@
           "type": "string",
           "default": "",
           "markdownDescription": "`nebula` 可执行文件路径。发布态是启动器 `nebula.exe`（它本身透传 `lsp` / `lint` / `fmt` / `dap` 子命令）；开发态也可以指向 `nebula-cli`。留空时依次取环境变量 `NEBULA_CLI`、`NEBULA_PATH` 同目录的启动器、工作区 `target/release` / `target/debug` / `dist/*`，最后才查 PATH。"
+        },
+        "nebula.workspaceFolders": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "markdownDescription": "Nebula 的多个工作目录（绝对路径，或相对第一个 VS Code 工作区文件夹；支持 `${workspaceFolder}` 占位）。留空时使用 VS Code 已打开的全部工作区文件夹。设置后语言服务器按这些目录解析库与跨库引入、只在此范围内建索引与扫描，不再反复检索其他文件夹。"
         },
         "nebula.lsp.enabled": {
           "type": "boolean",

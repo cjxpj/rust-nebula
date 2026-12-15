@@ -48,6 +48,7 @@ pub fn import_library_runtime(name: &str) -> Result<()> {
             .remove(name);
         return Err(EngineError::new(format!("库不存在或缺少 main.n：{name}")));
     }
+    crate::pkg_index::ensure_imported_library_indexed(name, &crate::layout::lib_dir(name));
     let path = entry.to_string_lossy().into_owned();
     let dic = match crate::runner::NebulaDic::from_file(&path) {
         Ok(d) => d,

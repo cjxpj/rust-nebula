@@ -2,8 +2,8 @@
 
 FIGlet / TOIlet 字符画库：把一行文本渲染成多行艺术字。原始字体文件（`.flf` / `.tlf`）放在 `资源/`，由词库运行时解析，引擎不再内置 `炫酷文字` 函数。
 
-- 版本：3.0.0
-- 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/炫酷文字`
+- 版本：4.0.0
+- 地址：`github.com/cjxpj/nebula-text-art`
 - 依赖：无
 
 ## 引入

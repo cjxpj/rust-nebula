@@ -436,10 +436,14 @@ fn install_inner(
         .next()
         .filter(|s| !s.is_empty())
         .unwrap_or("");
+    // 优先按库索引把仓库地址还原成库名（如 github.com/cjxpj/nebula-ffmpeg → ffmpeg），
+    // 避免独立仓库名的 nebula- 前缀被当成库目录名。
+    let indexed_name = index_name_for_module(&opts.root, &module);
     let requested = opts
         .name
         .clone()
         .filter(|s| !s.trim().is_empty())
+        .or(indexed_name)
         .unwrap_or_else(|| {
             let base = if module_short.is_empty() {
                 fallback_name.as_str()
@@ -447,7 +451,13 @@ fn install_inner(
                 module_short
             };
             let generic = matches!(base, "" | "lib" | "src" | "main" | "master" | "repo");
-            if generic && !manifest.name.trim().is_empty() && is_safe_segment(manifest.name.trim())
+            // 独立云库仓库统一叫 `nebula-<ASCII 短名>`：没有索引时按清单 `名称` 落成 `pkg/<库名>`。
+            let repo_prefixed = base.starts_with("nebula-")
+                && !manifest.name.trim().is_empty()
+                && is_safe_segment(manifest.name.trim());
+            if (generic || repo_prefixed)
+                && !manifest.name.trim().is_empty()
+                && is_safe_segment(manifest.name.trim())
             {
                 manifest.name.trim().to_string()
             } else if !base.trim().is_empty() {
@@ -553,6 +563,22 @@ fn install_inner(
         dependencies: manifest.dependencies.clone(),
         warnings: Vec::new(),
     })
+}
+
+/// 按本机库索引把仓库地址解析成库目录名：`<pkg 根>/../private/库索引.json`。
+fn index_name_for_module(root: &Path, module: &str) -> Option<String> {
+    let data_root = root.parent()?;
+    let path = crate::pkg::index::index_path(data_root);
+    if !path.is_file() {
+        return None;
+    }
+    let idx = crate::pkg::index::load(&path)?;
+    let (name, entry) = crate::pkg::index::lookup(&idx, module)?;
+    if entry.address.trim().trim_end_matches('/') == module.trim().trim_end_matches('/') {
+        Some(name.to_string())
+    } else {
+        None
+    }
 }
 
 /// 删除一个库；`name` 为平铺文件夹名。
@@ -1793,6 +1819,48 @@ mod tests {
         let removed = remove(&root, "Greet", false).expect("remove");
         assert_eq!(removed.name, "Greet");
         assert!(!root.join("Greet").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// 独立仓库地址按库索引还原库名：github.com/cjxpj/nebula-演示库 落到 pkg/演示库。
+    #[test]
+    fn install_repo_address_uses_index_name() {
+        let base = temp_dir("index_name");
+        let src = base.join("src").join("演示库");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("nebula.ini"),
+            "名称 = 演示库\n作者 = cjxpj\n版本 = 1.0.0\n地址 = github.com/cjxpj/nebula-演示库\n",
+        )
+        .unwrap();
+        fs::write(src.join("main.n"), "\n[公开函数]问候\n你好\n").unwrap();
+        let root = base.join("pkg");
+        fs::create_dir_all(base.join("private")).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let idx = serde_json::json!({
+            "version": 1,
+            "packages": {
+                "演示库": { "address": "github.com/cjxpj/nebula-演示库", "title": "演示库" }
+            }
+        });
+        fs::write(
+            base.join("private").join(nebula::pkg_index::INDEX_FILE_NAME),
+            serde_json::to_vec(&idx).unwrap(),
+        )
+        .unwrap();
+
+        let r = install(
+            src.to_str().unwrap(),
+            &InstallOptions {
+                root: root.clone(),
+                allow_unsigned: true,
+                ..InstallOptions::default()
+            },
+        )
+        .expect("install");
+        assert_eq!(r.name, "演示库");
+        assert!(root.join("演示库/main.n").is_file());
+        assert!(!root.join("nebula-演示库").exists());
         let _ = fs::remove_dir_all(&base);
     }
 

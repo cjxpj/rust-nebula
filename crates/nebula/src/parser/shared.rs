@@ -946,7 +946,9 @@ pub(crate) fn for_each_code_line<F: FnMut(usize, &str)>(lines: &[String], mut f:
 pub(crate) fn is_library_path(path: &str) -> bool {
     // 库根目录名统一由 layout 维护（内置 pkg + 可选库 cloud-pkg），
     // 另外兼容按程序目录解析出的库属主。
-    crate::layout::is_library_path(path) || crate::imports::lib_owner_from_path(path).is_some()
+    crate::layout::is_library_path(path)
+        || crate::imports::lib_owner_from_path(path).is_some()
+        || crate::layout::is_extra_library_path(path)
 }
 
 /// WS 会话词库由引擎注入 `%ws%` / `%访问数据%`（见 `inject_ws_context`），静态检查看不到：

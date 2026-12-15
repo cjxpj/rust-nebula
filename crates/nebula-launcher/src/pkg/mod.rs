@@ -4,6 +4,10 @@
 pub mod manifest;
 pub mod package;
 
+// 索引与启动预下载：private/库索引.json、主仓总目录拉取与启动前缺失库自动下载。
+pub mod index;
+pub mod preflight;
+
 // 安装与同步：安装事务、依赖解析、来源安全检测与种子同步。
 pub mod dependency;
 pub mod install;
@@ -30,7 +34,9 @@ pub use manifest::{
 };
 pub use package::{find, list_json, scan, Package};
 
-// 公开入口：安装与同步。
+// 公开入口：索引、启动预下载、安装与同步。
+pub use index::{index_path, PackageIndex};
+pub use preflight::{prepare_startup, PrepareReport};
 pub use install::{install, remove, InstallOptions, InstallResult, RemoveResult};
 pub use security::{RiskKind, SecurityWarning};
 pub use sync::sync_packages;

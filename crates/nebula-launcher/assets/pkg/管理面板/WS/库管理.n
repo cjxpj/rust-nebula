@@ -361,96 +361,118 @@ $全局变量 库自动更新中 0$
 如果尾
 %果%
 
-// 网络库列表：从 GitHub 读取 cloud-pkg 下的全部库（tree 接口一次列出，逐个 raw 读清单），不再依赖静态清单。
+// 网络库列表：读取 private/库索引.json（主仓 pkg-index.json 的总目录缓存），
+// 本地已存在同名库时标记 installed，前端与本地库合并成一张卡片。
 [函数]网络库列表
-索:$云端库索引$
-果:$!JSON解析 %索% libs$
+wn索:$云端库索引$
+wn果:$!JSON解析 %wn索% libs$
 如果:%报错%!=
-    果:[]
+    wn果:[]
 如果尾
-如果:!$JSON判断 %果%$
-    果:[]
+如果:!$JSON判断 %wn果%$
+    wn果:[]
 如果尾
-列:[]
-遍历:wl序,项=%果%
-    名:%项.name%
-    // 本地已存在同名库时标记 installed，前端与本地库合并成一张卡片。
-    装:$存在文件 %库目录%/../%名%/main.n$
-    警:$适配告警 "%名%" "%项.adapt%"$
-    条:@{
-        name::%名%
-        title::%项.title%
-        author::%项.author%
-        version::%项.version%
-        desc::%项.desc%
-        source::%项.source%
-        installed:%装%
-        docs:%项.docs%
-        adapt::%项.adapt%
-        warn::%警%
-        icon::%项.icon%
+wn列:[]
+遍历:wn序,wn项=%wn果%
+    wn名:%wn项.name%
+    wn装:$存在文件 %库目录%/../%wn名%/main.n$
+    wn警:$适配告警 "%wn名%" "%wn项.adapt%"$
+    wn条:@{
+        name::%wn名%
+        title:%wn项.title%
+        author:%wn项.author%
+        version:%wn项.version%
+        desc:%wn项.desc%
+        source:%wn项.source%
+        installed:%wn装%
+        docs:%wn项.docs%
+        adapt:%wn项.adapt%
+        warn:%wn警%
+        icon:%wn项.icon%
     }
-    列+:%条%
+    wn列+:%wn条%
 结束
-@网络库列表 %列%
+@网络库列表 %wn列%
 
-// 云端库索引：GitHub tree 接口只列 cloud-pkg 子树的全部路径，再逐个读 raw 清单。
-// 结果缓存在 private/system 下的文件里，重启后仍可直接用；超过 30 分钟也先返回旧列表、
-// 后台静默刷新，刷新页面 / 重复点「刷新列表」都不再重新等 GitHub。
+// 云端库索引：本地缓存 private/库索引.json 的云库清单；缺失时同步拉取主仓总目录，
+// 过期（30 分钟）先返回旧列表并后台刷新。
 [函数]云端库索引
-缓:$读文件 private/system/云端库缓存.json$
-今:$当前时间戳$
-缓时:$读文件 private/system/云端库缓存时间.txt$
-如果:%缓时%==
-    缓时:0
+zsy文:$读文件 private/库索引.json$
+如果:%zsy文%==
+    $!拉取云端库$
+    zsy文:$读文件 private/库索引.json$
 如果尾
-差:$计算 %今% - %缓时%$
-如果:%缓%!=
-    如果:%差%>=1800
-        // 一次性后台任务：立即执行、丢弃句柄，任务体不打印结果。
-        _#:$后台刷新云端库$
-    如果尾
-    %缓%
-    返回
+如果:%zsy文%==
+    返回 @{
+        libs:[]
+    }
 如果尾
-$拉取云端库$
+zsy今:$当前时间戳$
+zsy更新数:[%zsy文.updated%?:0]
+zsy差:$计算 %zsy今% - %zsy更新数%$
+如果:%zsy差%>=1800
+    _#:$后台刷新云端库$
+如果尾
+$索引列表 %zsy文%$
 
-// 拉取云端库索引并写缓存；空列表不覆盖旧缓存，避免一次网络抖动把缓存锁成空。
+// 拉取云端库总目录并合并写回 private/库索引.json：远端覆盖同名条目，保留本地补录的库。
 [函数]拉取云端库
-今:$当前时间戳$
-索:$远程云端库索引$
-列:$!JSON解析 %索% libs$
+lq址:https://raw.githubusercontent.com/cjxpj/rust-nebula/main/pkg-index.json
+lq文:$直连取 %lq址% 12$
+如果:%lq文%==
+    %lq文%
+    返回
+如果尾
+lq远:$!JSON解析 %lq文% packages$
 如果:%报错%!=
-    %索%
+    %lq文%
     返回
 如果尾
-如果:!$JSON判断 %列%$
-    %索%
+如果:!$JSON判断 %lq远%$
+    %lq文%
     返回
 如果尾
-数:$JSON长度 %列%$
-如果:%数%==0
-    %索%
+lq新键:$JSON全部键 %lq远%$
+如果:$JSON长度 %lq新键%$==0
+    %lq文%
     返回
 如果尾
-$写文件 private/system/云端库缓存.json %索%$
-$写文件 private/system/云端库缓存时间.txt %今%$
-%索%
+lq今:$当前时间戳$
+lq旧:$读文件 private/库索引.json$
+lq新包:%lq远%
+如果:%lq旧%!=
+    lq旧包:$!JSON解析 %lq旧% packages$
+    如果:%报错%==&&$JSON判断 %lq旧包%$
+        遍历:lq序,lq名=$JSON全部键 %lq旧包%$
+            lq有:$JSON存在 %lq远% %lq名%$
+            如果:%lq有%!=true
+                lq旧值:$JSON解析 %lq旧包% %lq名%$
+                lq新包:$JSON设置 %lq新包% %lq名% %lq旧值%$
+            如果尾
+        结束
+    如果尾
+如果尾
+lq新文:@{
+    version:1
+    updated:%lq今%
+    packages:%lq新包%
+}
+$写文件 private/库索引.json %lq新文%$
+$索引列表 %lq新文%$
 
 // 后台刷新：同一时间只跑一个，超过 2 分钟视为上次中断。
 [函数]后台刷新云端库
-刷:$全局变量 云端库刷新中$
-今:$当前时间戳$
-如果:%刷%!=
-    差:$计算 %今% - %刷%$
-    如果:%差%<120
+ht刷:$全局变量 云端库刷新中$
+ht今:$当前时间戳$
+如果:%ht刷%!=
+    ht差:$计算 %ht今% - %ht刷%$
+    如果:%ht差%<120
         返回
     如果尾
 如果尾
-$全局变量 云端库刷新中 %今%$
+$全局变量 云端库刷新中 %ht今%$
 $!拉取云端库$
 $全局变量 云端库刷新中 0$
-
 
 // 限时取：带总超时的 GET，返回 {ok, status, body}。
 // ok=false 表示网络层失败（连不上 / 超时），status=0；ok=true 但 status!=200 说明拿到的是 HTTP 错误页。
@@ -513,235 +535,181 @@ $!访.发送$
 如果尾
 true
 
-// cloud-pkg 子树：先取仓库根树拿到 cloud-pkg 的 tree sha，再只递归拉这个子树。
-// 全仓递归树混着大量无关路径，数据量大时还会被 GitHub 截断，云端索引直接失真。
-[函数]云端子树
-根:https://api.github.com/repos/cjxpj/rust-nebula/git/trees/main
-响:$限时取 %根% 12$
-如果:%响.status%!=200
-    返回
-如果尾
-根树:$!JSON解析 %响.body% tree$
+// 索引条目转面板列表：packages 对象（库名 → 仓库地址与元信息）转成 {"libs":[...]}。
+[函数]索引列表 ix文
+ix包:$!JSON解析 %ix文% packages$
 如果:%报错%!=
-    返回
-如果尾
-如果:!$JSON判断 %根树%$
-    返回
-如果尾
-长:$JSON长度 %根树%$
-sha:
-i:0
-条件循环:%i%<%长%
-    原:$JSON解析 %根树% %i%$
-    i+:1
-    如果:%原.path%==cloud-pkg
-        sha:%原.sha%
-    如果尾
-结束
-如果:%sha%==
-    返回
-如果尾
-址:https://api.github.com/repos/cjxpj/rust-nebula/git/trees/%sha%?recursive=1
-响2:$限时取 %址% 12$
-如果:%响2.status%!=200
-    返回
-如果尾
-%响2.body%
-
-// GitHub 子树：只取 cloud-pkg 的全部路径（路径相对 cloud-pkg），缓存 5 分钟（未登录接口限流 60 次/小时）。
-[函数]云端仓库树
-缓:$全局变量 云端树缓存$
-缓时:$全局变量 云端树缓存时间$
-今:$当前时间戳$
-差:$计算 %今% - [%缓时%?:0]$
-如果:%缓%!=&&%差%<300
-    %缓%
-    返回
-如果尾
-// 子树是递归 JSON，两次请求各给 12 秒；接口可能返回错误页 / HTML，校验 JSON 后才缓存。
-文:$云端子树$
-如:$仓库树有效 %文%$
-如果:%如%==true
-    $全局变量 云端树缓存 %文%$
-    $全局变量 云端树缓存时间 %今%$
-    %文%
-    返回
-如果尾
-
-// 远程云端库索引：从 tree 里挑出 cloud-pkg/<库>/nebula.ini，逐个读 raw 清单，并按 文档库/ 是否存在标记文档。
-[函数]远程云端库索引
-树文:$云端仓库树$
-树:
-// 网络失败时仓库树是空串；解析前兜住，返回空清单而不是抛错把整个云端区打挂。
-树:$!JSON解析 %树文% tree$
-如果:%报错%!=
-    空:@{
+    返回 @{
         libs:[]
     }
-    返回 %空%
 如果尾
-如果:!$JSON判断 %树%$
-    空:@{
+如果:!$JSON判断 %ix包%$
+    返回 @{
         libs:[]
     }
-    返回 %空%
 如果尾
-长:$JSON长度 %树%$
-名表:[]
-档表:{}
-i:0
-条件循环:%i%<%长%
-    原:$JSON解析 %树% %i%$
-    i+:1
-    路:%原.path%
-    段:$分割 / %路%$
-    段长:$JSON长度 %段%$
-    // 子树路径相对 cloud-pkg：<库>/nebula.ini 或 <库>/文档库/<文件>.md。
-    如果:%段长%>1
-        名:$JSON解析 %段% 0$
-        末:$JSON解析 %段% [%段长%-1]$
-        匹配:%段长%
-        如果是:2
-            如果:%末%==nebula.ini
-                名表+:%名%
-            如果尾
-        如果是:3
-            如:$查找字 %路% /文档库/$
-            如果:%如%!=-1
-                低:$小写字母 %末%$
-                尾2:$文件后缀 %低%$
-                如果:%尾2%==.md
-                    档表:$JSON设置文本 %档表% 档_%名% true$
-                如果尾
-            如果尾
-        结束
+ix列:[]
+遍历:ix序,ix名=$JSON全部键 %ix包%$
+    ix项:$JSON解析 %ix包% %ix名%$
+    ix址:%ix项.address%
+    ix图:%ix项.icon%
+    ix图址:
+    如果:%ix图%!=
+        ix基:$替换 %ix址% github.com/ https://raw.githubusercontent.com/$
+        ix图址:%ix基%/main/%ix图%
     如果尾
-结束
-列:[]
-遍历:mn序,mn名=%名表%
-    // 单个库清单取失败（接口错误页 / 网络抖动）只留空清单，不打断整张云库列表。
-    文:$!云端文档取 https://raw.githubusercontent.com/cjxpj/rust-nebula/main/cloud-pkg/%mn名%/nebula.ini$
-    如果:%报错%!=
-        文:
+    ix档:%ix项.docs%
+    如果:%ix档%!=true
+        ix档:false
     如果尾
-    有档:$JSON解析 %档表% 档_%mn名%$
-    如果:%有档%==
-        有档:false
+    ix题:%ix项.title%
+    如果:%ix题%==
+        ix题:%ix名%
     如果尾
-    图:$清单字段 %文% 图标 ""$
-    图址:
-    如果:%图%!=
-        图址:https://raw.githubusercontent.com/cjxpj/rust-nebula/main/cloud-pkg/%mn名%/%图%
-    如果尾
-    条:@{
-        name::%mn名%
-        title::$清单字段 %文% 名称 %mn名%$
-        author::$清单字段 %文% 作者 ""$
-        version::$清单字段 %文% 版本 ""$
-        desc::$清单字段 %文% 描述 ""$
-        source::github.com/cjxpj/rust-nebula/cloud-pkg/%mn名%
-        docs:%有档%
-        adapt::$清单字段 %文% 适配版本 ""$
-        icon::%图址%
+    ix条:@{
+        name::%ix名%
+        title::%ix题%
+        author:%ix项.author%
+        version:%ix项.version%
+        desc:%ix项.desc%
+        source:%ix址%
+        adapt:%ix项.adapt%
+        docs:%ix档%
+        icon:%ix图址%
     }
-    列+:%条%
+    ix列+:%ix条%
 结束
 @{
-    libs:%列%
+    libs:%ix列%
 }
 
-// 云端文档列表：从 cloud-pkg 子树里挑出 <库>/文档库/*.md（总览.md 排第一）。
-// 子树路径相对 cloud-pkg；返回 [{path,title,rev,remote}]，path 与本地库文档统一成 扩展库/<库>/<文件>.md。
-[函数]云端文档列表 名
-树文:$云端仓库树$
-树:$JSON解析 %树文% tree$
-如果:!$JSON判断 %树%$
+// 云端文档列表：按索引里的仓库地址取该库的 GitHub 文件树，挑出 文档库/*.md（总览.md 排第一）。
+// 返回 [{path,title,rev,remote}]，path 与本地库文档统一成 扩展库/<库>/<文件>.md。
+[函数]云端文档列表 yd名
+yd索:$云端库索引$
+yd全:$!JSON解析 %yd索% libs$
+如果:%报错%!=
     []
     返回
 如果尾
-长:$JSON长度 %树%$
-总:
-列:[]
-i:0
-条件循环:%i%<%长%
-    原:$JSON解析 %树% %i%$
-    i+:1
-    路:%原.path%
-    段:$分割 / %路%$
-    段长:$JSON长度 %段%$
-    如果:%段长%==3
-        目:$JSON解析 %段% 1$
-        文:$JSON解析 %段% 2$
-        如果:%段.0%==%名%&&%目%==文档库
-            低2:$小写字母 %文%$
-            尾3:$文件后缀 %低2%$
-            如果:%尾3%==.md
-                题:$替换 %文% .md ""$
-                条:@{
-                    path::扩展库/%名%/%文%
-                    title::%题%
-                    rev:%原.sha%
-                    remote:https://raw.githubusercontent.com/cjxpj/rust-nebula/main/cloud-pkg/%路%
-                }
-                如果:%文%==总览.md
-                    总:%条%
-                否则
-                    列+:%条%
-                如果尾
+如果:!$JSON判断 %yd全%$
+    []
+    返回
+如果尾
+yd址:
+遍历:yd序,yd项=%yd全%
+    如果:%yd项.name%==%yd名%
+        yd址:%yd项.source%
+    如果尾
+结束
+如果:%yd址%==
+    []
+    返回
+如果尾
+yd段:$分割 / %yd址%$
+yd段长:$JSON长度 %yd段%$
+如果:%yd段长%<3
+    []
+    返回
+如果尾
+yd主:$JSON解析 %yd段% 1$
+yd库:$JSON解析 %yd段% 2$
+yd树址:https://api.github.com/repos/%yd主%/%yd库%/git/trees/main?recursive=1
+yd树文:$限时取 %yd树址% 12$
+yd如:$仓库树有效 %yd树文.body%$
+如果:%yd如%!=true
+    yd树址:https://api.github.com/repos/%yd主%/%yd库%/git/trees/master?recursive=1
+    yd树文:$限时取 %yd树址% 12$
+如果尾
+yd树:$!JSON解析 %yd树文.body% tree$
+如果:%报错%!=
+    []
+    返回
+如果尾
+如果:!$JSON判断 %yd树%$
+    []
+    返回
+如果尾
+yd长:$JSON长度 %yd树%$
+yd总:
+yd列:[]
+ydi:0
+条件循环:%ydi%<%yd长%
+    yd原:$JSON解析 %yd树% %ydi%$
+    ydi+:1
+    yd路:%yd原.path%
+    yd首段:$分割 / %yd路%$
+    yd首数:$JSON长度 %yd首段%$
+    如果:%yd首数%>=2&&%yd首段.0%==文档库
+        yd文:$JSON解析 %yd首段% [%yd首数%-1]$
+        yd低:$小写字母 %yd文%$
+        yd尾:$文件后缀 %yd低%$
+        如果:%yd尾%==.md
+            yd题:$替换 %yd文% .md ""$
+            yd基:https://raw.githubusercontent.com/%yd主%/%yd库%/main/%yd路%
+            yd条:@{
+                path::扩展库/%yd名%/%yd文%
+                title::%yd题%
+                rev:%yd原.sha%
+                remote:%yd基%
+            }
+            如果:%yd文%==总览.md
+                yd总:%yd条%
+            否则
+                yd列+:%yd条%
             如果尾
         如果尾
     如果尾
 结束
-果:[]
-如果:%总%!=
-    果+:%总%
+yd果:[]
+如果:%yd总%!=
+    yd果+:%yd总%
 如果尾
-遍历:yl序,yl项=%列%
-    果+:%yl项%
+遍历:ydl序,ydl项=%yd列%
+    yd果+:%ydl项%
 结束
-%果%
+%yd果%
 
 // 云端文档取：先走 raw CDN（不限流、无需自定义头）；raw 不通时改用 contents 接口 JSON 里的 base64 正文。
-// 不依赖 Accept 头：失败过的请求之后自定义头会丢失，JSON + base64 解码最稳。
-// 接口可能返回 200 的错误页，解析失败一律按「没取到」处理，不能让一个坏响应打断整张云库清单。
-[函数]云端文档取 地址
-文:$直连取 %地址% 15$
-如果:%文%!=
-    %文%
+[函数]云端文档取 wq地址
+wq文:$直连取 %wq地址% 15$
+如果:%wq文%!=
+    %wq文%
     返回
 如果尾
-址:$替换 %地址% https://raw.githubusercontent.com/cjxpj/rust-nebula/main/ https://api.github.com/repos/cjxpj/rust-nebula/contents/$
-体:$直连取 %址% 15$
-如果:%体%==
+wq址:$替换 %wq地址% https://raw.githubusercontent.com/ https://api.github.com/repos/$
+wq址:$替换 %wq址% /main/ /contents/$
+wq体:$直连取 %wq址% 15$
+如果:%wq体%==
     返回
 如果尾
-编:$!JSON解析 %体% encoding$
+wq编:$!JSON解析 %wq体% encoding$
 如果:%报错%!=
     返回
 如果尾
-如果:%编%!=base64
+如果:%wq编%!=base64
     返回
 如果尾
-字:$!JSON解析 %体% content$
+wq字:$!JSON解析 %wq体% content$
 如果:%报错%!=
     返回
 如果尾
-字:$替换 %字% "\n" ""$
-解:$!B64解码 %字%$
+wq字:$替换 %wq字% "\n" ""$
+wq解:$!B64解码 %wq字%$
 如果:%报错%!=
     返回
 如果尾
-%解%
+%wq解%
 
 // 云端文档查找：按 扩展库/<库>/<文件>.md 在云端文档列表里取条目（没有返回空文本）。
-[函数]云端文档查找 名 路
-档:$云端文档列表 %名%$
-如果:!$JSON判断 %档%$
-    档:[]
+[函数]云端文档查找 c名 c路
+c档:$云端文档列表 %c名%$
+如果:!$JSON判断 %c档%$
+    c档:[]
 如果尾
-遍历:yc序,yc项=%档%
-    如果:%yc项.path%==%路%
-        返回 %yc项%
+遍历:c序,c项=%c档%
+    如果:%c项.path%==%c路%
+        返回 %c项%
     如果尾
 结束
 

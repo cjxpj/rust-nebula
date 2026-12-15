@@ -99,6 +99,7 @@ function fileDocument(fsPath) {
 function makeVscodeMock(state) {
   const defaults = {
     'cliPath': '',
+    'workspaceFolders': [],
     'lsp.enabled': true,
     'diagnostics.enabled': true,
     'diagnostics.trigger': 'onType',
@@ -167,6 +168,7 @@ function makeVscodeMock(state) {
       onDidSaveTextDocument: disposable,
       onDidCloseTextDocument: disposable,
       onDidChangeConfiguration: disposable,
+      onDidChangeWorkspaceFolders: disposable,
     },
     languages: {
       createDiagnosticCollection: (name) => ({
@@ -267,7 +269,7 @@ async function run(report) {
     report('注册动态配置提供器（没有 launch.json 也能选）',
       state.debugProviders.some((item) => item.type === 'nebula' && item.triggerKind === 2),
       JSON.stringify(state.debugProviders.map((item) => item.triggerKind)));
-    report('订阅生命周期资源', context.subscriptions.length >= 17, `实际 ${context.subscriptions.length}`);
+    report('订阅生命周期资源', context.subscriptions.length >= 18, `实际 ${context.subscriptions.length}`);
 
     vscodeMock.window.activeTextEditor = {
       document: { languageId: 'nebula', uri: { scheme: 'untitled', fsPath: '' }, getText: () => '' },

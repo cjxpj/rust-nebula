@@ -2,8 +2,8 @@
 
 在已有 HTTP 服务器上挂一条 `/p2p` WS 路由，节点之间按地址簿互调词库函数，不新增端口、不新增进程。
 
-- 版本：2.0.0
-- 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/P2P`
+- 版本：3.0.0
+- 地址：`github.com/cjxpj/nebula-P2P`
 
 ## 引入
 

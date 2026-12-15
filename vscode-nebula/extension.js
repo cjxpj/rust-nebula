@@ -76,10 +76,63 @@ function extOf(document) {
   return EXT_BY_LANG[document.languageId] || '.n';
 }
 
-function workspaceRoot() {
-  const folders = vscode.workspace.workspaceFolders || [];
-  return folders.length ? folders[0].uri.fsPath : undefined;
+let wsFoldersCache = { key: '', roots: [] };
+
+/**
+ * 有效工作目录列表：优先使用 `nebula.workspaceFolders`（可设置多个目录，支持
+ * `${workspaceFolder}` 与相对第一个 VS Code 工作区文件夹的路径）；未配置时使用
+ * VS Code 已打开的全部工作区文件夹。结果按配置缓存，避免每次操作重复遍历。
+ */
+function workspaceFolders() {
+  const vsFolders = vscode.workspace.workspaceFolders || [];
+  const configured = cfg().get('workspaceFolders', []);
+  const base = vsFolders.length ? vsFolders[0].uri.fsPath : process.cwd();
+  const key = JSON.stringify({
+    vs: vsFolders.map((f) => f.uri.fsPath),
+    configured: Array.isArray(configured) ? configured : [],
+  });
+  if (wsFoldersCache.key === key) {
+    return wsFoldersCache.roots;
+  }
+  let roots = [];
+  if (Array.isArray(configured) && configured.length) {
+    const seen = new Set();
+    for (const item of configured) {
+      if (typeof item !== 'string') {
+        continue;
+      }
+      let raw = item.trim();
+      if (!raw) {
+        continue;
+      }
+      raw = raw.replace(/\$\{workspaceFolder\}/g, base);
+      const abs = path.normalize(path.isAbsolute(raw) ? raw : path.resolve(base, raw));
+      const dedupe = process.platform === 'win32' ? abs.toLowerCase() : abs;
+      if (seen.has(dedupe)) {
+        continue;
+      }
+      seen.add(dedupe);
+      roots.push(abs);
+    }
+  }
+  if (!roots.length) {
+    roots = vsFolders.map((f) => f.uri.fsPath);
+  }
+  wsFoldersCache = { key, roots };
+  return roots;
 }
+
+function workspaceRoot() {
+  const roots = workspaceFolders();
+  return roots.length ? roots[0] : undefined;
+}
+
+function clearWorkspaceCaches() {
+  wsFoldersCache = { key: '', roots: [] };
+  cliCache = null;
+}
+
+let cliCache = null;
 
 /**
  * 候选可执行文件名：发布态是启动器 `nebula.exe`（已透传 lsp / lint / fmt / dap），
@@ -285,6 +338,10 @@ function onPath(name) {
  * 全都找不到就抛错并列出找过的位置——别把裸名丢给 spawn 换一句没头没脑的 ENOENT。
  */
 function findCli() {
+  // 命中缓存后只 stat 一个文件，不再反复遍历多个工作目录与候选子目录。
+  if (cliCache && isFile(cliCache)) {
+    return cliCache;
+  }
   const tried = [];
   const pick = (candidate) => {
     if (!candidate) {
@@ -297,22 +354,21 @@ function findCli() {
   // ① 显式配置
   const configured = pick(cfg().get('cliPath', ''));
   if (configured) {
+    cliCache = configured;
     return configured;
   }
 
   // ② NEBULA_CLI：直接指向可执行文件
   const fromEnv = pick(process.env.NEBULA_CLI);
   if (fromEnv) {
+    cliCache = fromEnv;
     return fromEnv;
   }
 
   // ③ 工作区与扩展自身所在仓库（开发态：cargo build 的产物）。本地构建必须压过 ④ 的
   // 全局安装，否则改完代码会一直跑系统上的旧 nebula.exe。只看工作区不够——用户可能只
   // 打开单个 .n 文件（没有 workspaceFolders），这时按扩展目录的上一级（仓库根）找。
-  const roots = [];
-  for (const folder of vscode.workspace.workspaceFolders || []) {
-    roots.push(folder.uri.fsPath);
-  }
+  const roots = workspaceFolders().slice();
   roots.push(path.resolve(__dirname, '..'));
   const subdirs = ['target/release', 'target/debug', 'dist/win', 'dist/linux', 'dist/mac', 'dist', ''];
   for (const root of roots) {
@@ -320,6 +376,7 @@ function findCli() {
       for (const name of cliNames()) {
         const hit = pick(subdir ? path.join(root, subdir, name) : path.join(root, name));
         if (hit) {
+          cliCache = hit;
           return hit;
         }
       }
@@ -335,6 +392,7 @@ function findCli() {
       for (const name of cliNames()) {
         const hit = pick(path.join(base, name));
         if (hit) {
+          cliCache = hit;
           return hit;
         }
       }
@@ -345,6 +403,7 @@ function findCli() {
   for (const name of cliNames()) {
     const hit = onPath(name);
     if (hit) {
+      cliCache = hit;
       return hit;
     }
   }
@@ -573,7 +632,8 @@ async function ensureServer() {
       throw new Error(`无法启动 ${exe}`);
     }
     watchExecutable(source);
-    const root = workspaceRoot();
+    const roots = workspaceFolders();
+    const root = roots.length ? roots[0] : undefined;
     await c.initialize({
       processId: process.pid,
       rootUri: root ? vscode.Uri.file(root).toString() : null,
@@ -582,9 +642,9 @@ async function ensureServer() {
         workspace: { workspaceFolders: true },
         textDocument: { synchronization: { dynamicRegistration: false, willSave: false } },
       },
-      workspaceFolders: (vscode.workspace.workspaceFolders || []).map((folder) => ({
-        uri: folder.uri.toString(),
-        name: folder.name,
+      workspaceFolders: roots.map((dir) => ({
+        uri: vscode.Uri.file(dir).toString(),
+        name: path.basename(dir),
       })),
     });
     serverReady = true;
@@ -1499,12 +1559,40 @@ function registerEvents(context) {
     })
   );
 
+  if (typeof vscode.workspace.onDidChangeWorkspaceFolders === 'function') {
+    context.subscriptions.push(
+      vscode.workspace.onDidChangeWorkspaceFolders((event) => {
+        clearWorkspaceCaches();
+        if (client && serverReady) {
+          client.notify('workspace/didChangeWorkspaceFolders', {
+            event: {
+              added: (event.added || []).map((folder) => ({
+                uri: folder.uri.toString(),
+                name: folder.name,
+              })),
+              removed: (event.removed || []).map((folder) => ({
+                uri: folder.uri.toString(),
+                name: folder.name,
+              })),
+            },
+          });
+        }
+      })
+    );
+  }
+
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration('nebula')) {
         return;
       }
-      if (event.affectsConfiguration('nebula.lsp.enabled') || event.affectsConfiguration('nebula.cliPath')) {
+      if (event.affectsConfiguration('nebula.cliPath')
+        || event.affectsConfiguration('nebula.workspaceFolders')) {
+        clearWorkspaceCaches();
+      }
+      if (event.affectsConfiguration('nebula.lsp.enabled')
+        || event.affectsConfiguration('nebula.cliPath')
+        || event.affectsConfiguration('nebula.workspaceFolders')) {
         vscode.commands.executeCommand('nebula.restartServer');
         return;
       }

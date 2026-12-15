@@ -1,8 +1,8 @@
-//! 云端库清单：从 GitHub 现拉云端库（无网络时空清单），以及内置库精确判定。
+//! 云端库清单：从主仓总目录拉取并缓存到 private/库索引.json（无网络时空清单），以及内置库精确判定。
 //!
 //! 覆盖两件事：
-//!   1. `pkg_catalog` 能读出 cloud-pkg 下的库并给出正确安装地址；
-//!   2. `pkg_list` 的 builtin 判定是精确匹配，cloud-pkg 前缀的库不会被误标成内置。
+//!   1. `pkg_catalog` 能读出索引里的云库并给出独立仓库的安装地址；
+//!   2. `pkg_list` 的 builtin 判定是精确匹配，云库独立仓库地址不会被误标成内置。
 
 use std::path::PathBuf;
 
@@ -44,12 +44,18 @@ fn cloud_catalog_lists_repo_libs_and_builtin_is_exact() {
     let libs = catalog["libs"]
         .as_array()
         .unwrap_or_else(|| panic!("清单缺 libs：{catalog}"));
-    // 云端库从 GitHub 现拉：无网络时为空数组，有网络时每项地址 / docs 字段必须正确。
+    // 云库清单来自主仓总目录：地址必须与主仓 pkg-index.json 的条目一致（中文库用 ASCII 短名）。
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let catalog_text = std::fs::read_to_string(repo.join("pkg-index.json")).expect("读取 pkg-index.json");
+    let catalog: Json = serde_json::from_str(&catalog_text).expect("pkg-index.json 不是合法 JSON");
     for item in libs {
         let name = item["name"].as_str().unwrap_or("");
+        let expected = catalog["packages"][name]["address"]
+            .as_str()
+            .unwrap_or_else(|| panic!("pkg-index.json 缺少库 {name}"));
         assert_eq!(
             item["source"],
-            Json::String(format!("github.com/cjxpj/rust-nebula/cloud-pkg/{name}")),
+            Json::String(expected.to_string()),
             "{name} 的安装地址不对：{item}"
         );
         assert!(
@@ -133,20 +139,23 @@ fn library_docs_read_from_pkg_dir() {
     if has_cloud {
         let cloud_docs = call_with(&ws, "文档列表", r#"{"lib":"海龟绘图"}"#);
         let cloud_list = cloud_docs["list"].as_array().expect("云端文档列表缺 list");
-        assert_eq!(
-            cloud_list.first().map(|x| x["path"].clone()),
-            Some(Json::String("扩展库/海龟绘图/总览.md".into())),
-            "云端库总览.md 应排第一：{cloud_docs}"
-        );
-        let cloud_one = call_with(
-            &ws,
-            "文档获取",
-            r#"{"doc":"扩展库/海龟绘图/总览.md"}"#,
-        );
-        assert!(
-            !cloud_one["content"].as_str().unwrap_or("").is_empty(),
-            "应能读到未下载云端库的文档正文：{cloud_one}"
-        );
+        // 独立仓库尚未创建 / 无网络时文档列表为空，此时跳过正文断言。
+        if !cloud_list.is_empty() {
+            assert_eq!(
+                cloud_list.first().map(|x| x["path"].clone()),
+                Some(Json::String("扩展库/海龟绘图/总览.md".into())),
+                "云端库总览.md 应排第一：{cloud_docs}"
+            );
+            let cloud_one = call_with(
+                &ws,
+                "文档获取",
+                r#"{"doc":"扩展库/海龟绘图/总览.md"}"#,
+            );
+            assert!(
+                !cloud_one["content"].as_str().unwrap_or("").is_empty(),
+                "应能读到未下载云端库的文档正文：{cloud_one}"
+            );
+        }
     }
 
     // 非法库名不返回任何文档，不能靠 ../ 越过 pkg 目录。
@@ -160,4 +169,77 @@ fn library_docs_read_from_pkg_dir() {
     {
         assert_eq!(item["installed"], Json::Bool(false), "ffmpeg 未下载：{catalog}");
     }
+}
+
+/// private/库索引.json 驱动云库列表：条目字段、图标 raw 地址、docs 布尔与损坏缓存兜底。
+#[test]
+fn cloud_index_cache_drives_panel_catalog() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    nebula::init();
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    nebula::layout::set_program_dir(&assets.to_string_lossy());
+
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let catalog: Json = serde_json::from_str(
+        &std::fs::read_to_string(repo.join("pkg-index.json")).expect("读取 pkg-index.json"),
+    )
+    .expect("pkg-index.json 不是合法 JSON");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let index = serde_json::json!({
+        "version": 1,
+        "updated": now,
+        "packages": catalog["packages"],
+    });
+    let base = std::env::temp_dir().join(format!(
+        "nebula_cloud_index_{}_{}",
+        std::process::id(),
+        now
+    ));
+    let _ = std::fs::create_dir_all(base.join("private"));
+    std::fs::write(
+        base.join("private").join("库索引.json"),
+        serde_json::to_vec(&index).unwrap(),
+    )
+    .unwrap();
+    let old_app = nebula::layout::app_dir();
+    nebula::layout::set_app_dir_force(&base.to_string_lossy());
+
+    let panel = assets.join("pkg").join("管理面板").join("main.n");
+    let d = nebula::NebulaDic::from_file(&panel.to_string_lossy()).expect("加载 管理面板 失败");
+    nebula::runner::dic_run(&d, "main");
+    let ws_path = assets
+        .join("pkg")
+        .join("管理面板")
+        .join("WS")
+        .join("main.n");
+    let ws = nebula::NebulaDic::from_file(&ws_path.to_string_lossy()).expect("加载 WS 词库失败");
+
+    let list = call(&ws, "网络库列表");
+    let libs = list["libs"].as_array().expect("清单缺 libs");
+    assert_eq!(libs.len(), 12, "应列出 pkg-index.json 的 12 个库：{list}");
+    let ai = libs
+        .iter()
+        .find(|x| x["name"] == "AI协作")
+        .unwrap_or_else(|| panic!("缺 AI协作：{list}"));
+    assert_eq!(ai["source"], Json::String("github.com/cjxpj/nebula-ai".into()));
+    assert_eq!(
+        ai["icon"],
+        Json::String(
+            "https://raw.githubusercontent.com/cjxpj/nebula-ai/main/资源/图标.svg".into()
+        ),
+        "图标 raw 地址应按独立仓库地址生成：{ai}"
+    );
+    assert_eq!(ai["docs"], Json::Bool(true), "AI协作 应有文档：{ai}");
+    assert_eq!(ai["installed"], Json::Bool(false), "云库未装到 pkg：{ai}");
+
+    // 损坏缓存不应让云库列表抛错：解析失败按空清单兜底。
+    std::fs::write(base.join("private").join("库索引.json"), "{坏缓存").unwrap();
+    let broken = call(&ws, "网络库列表");
+    assert_eq!(broken["libs"].as_array().map(|a| a.len()), Some(0), "{broken}");
+
+    nebula::layout::set_app_dir_force(&old_app);
+    let _ = std::fs::remove_dir_all(&base);
 }

@@ -45,9 +45,9 @@ pub fn load_defaults_from(source: &Path, dest: &Path) -> Result<DefaultsReport, 
         source: source.to_string_lossy().into_owned(),
         ..DefaultsReport::default()
     };
-    // 数据目录可能在启动词库阶段就被日志 / 数据库写入创建，因此以核心目录 `private/`
-    // 判定是否首次初始化：没有才一键全部生成，已有则只校验。
-    if !dest.join("private").is_dir() {
+    // 数据目录可能在启动词库阶段就被日志 / 数据库 / 库索引写入创建，因此以核心目录
+    // `private/system` 判定是否首次初始化：没有才一键全部生成，已有则只校验。
+    if !dest.join("private").join("system").is_dir() {
         std::fs::create_dir_all(dest)
             .map_err(|e| format!("创建工作目录失败（{}）：{e}", dest.display()))?;
         copy_missing(source, source, dest, &mut report)?;
@@ -252,6 +252,28 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(dest.join("public/index.wn")).unwrap(),
             "用户首页\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 启动前只写了 private/库索引.json（还没有 private/system）：仍按首次初始化生成默认文件，保留已有索引。
+    #[test]
+    fn index_only_private_still_initializes_defaults() {
+        let base = temp_dir("index_only");
+        let src = write_template(&base);
+        let dest = base.join("Nebula");
+        std::fs::create_dir_all(dest.join("private")).unwrap();
+        std::fs::write(dest.join("private/库索引.json"), "{\"version\":1}").unwrap();
+
+        let report = load_defaults_from(&src, &dest).expect("应仍按首次初始化生成默认文件");
+        assert!(dest.join("private/system/router.n").is_file());
+        assert!(dest.join("public/index.wn").is_file());
+        assert_eq!(report.copied.len(), 2, "{report:?}");
+        assert_eq!(
+            std::fs::read_to_string(dest.join("private/库索引.json")).unwrap(),
+            "{\"version\":1}",
+            "已有索引不应被覆盖"
         );
 
         let _ = std::fs::remove_dir_all(&base);

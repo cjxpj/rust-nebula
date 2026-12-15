@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "packages": {
+    "AI协作": {
+      "address": "github.com/cjxpj/nebula-ai",
+      "title": "AI协作",
+      "author": "cjxpj",
+      "version": "3.0.0",
+      "desc": "维护 OpenAI 兼容模型配置，api_key 以 enc: 密文落盘、对外脱敏\n通过 openai 库提供对话、流式对话、补全与文档问答\n提供管理面板 AI 工作台：会话、智能体、技能、记忆、审批、文件变更",
+      "icon": "资源/图标.svg",
+      "adapt": "6",
+      "docs": true
+    },
+    "discord机器人": {
+      "address": "github.com/cjxpj/nebula-discord",
+      "title": "discord机器人",
+      "author": "cjxpj",
+      "version": "3.0.0",
+      "desc": "Discord 机器人：网关长连接收消息，或 HTTP 回调收斜杠命令 / 按钮 / 模态\n两种方式都需要 Bot Token；HTTP 回调另需 AppID + 公钥验签\n支持命令清单自动注册、消息内容意图、自定义网关与接口地址、调试打印",
+      "icon": "资源/图标.svg",
+      "adapt": "6",
+      "docs": true
+    },
+    "ffmpeg": {
+      "address": "github.com/cjxpj/nebula-ffmpeg",
+      "title": "ffmpeg",
+      "author": "cjxpj",
+      "version": "3.0.0",
+      "desc": "FFmpeg 词库封装：转码、截取、截图、封面、压缩、提取音频、缩放、变速\n旋转、拼接、动图、抽帧、水印、字幕、图片转视频与媒体信息\n以 argv 形式启动 ffmpeg，不经 shell",
+      "icon": "资源/图标.svg",
+      "adapt": "6",
+      "docs": true
+    },
+    "Ngrok": {
+      "address": "github.com/cjxpj/nebula-Ngrok",
+      "title": "Ngrok",
+      "author": "cjxpj",
+      "version": "3.0.0",
+      "desc": "完全由词库实现的 ngrok 客户端：用套接字原语走 muxado 帧与 TLS\n把公网地址反向代理到本地服务器，不依赖外部 ngrok 可执行",
+      "icon": "资源/图标.svg",
+      "adapt": "6",
+      "docs": true
+    },
+    "openai": {
+      "address": "github.com/cjxpj/nebula-openai",
+      "title": "openai",
+      "author": "cjxpj",
+      "version": "3.0.0",
+      "desc": "OpenAI 兼容 API 客户端：对话、流式工具调用、补全、向量、模型列表\n带重试与连接测试，只负责协议与网络请求，不读写业务配置",
+      "icon": "资源/图标.svg",
+      "adapt": "6",
+      "docs": true
+    },
+    "P2P": {
+      "address": "github.com/cjxpj/nebula-P2P",
+      "title": "P2P",
+      "author": "cjxpj",
+      "version": "3.0.0",
+      "desc": "在已有 HTTP 服务器上挂一条 /p2p WS 路由，节点之间按地址簿互调词库函数\n不新增端口、不新增进程",
+      "icon": "资源/图标.svg",
+      "adapt": "6",
+      "docs": true
+    },
+    "QQ官方机器人": {
+      "address": "github.com/cjxpj/nebula-qq",
+      "title": "QQ 官方机器人",
+      "author": "cjxpj",
+      "version": "3.0.0",
+      "desc": "QQ 官方机器人：Webhook 回调 + ed25519 验签 + op 13 回执\n可选 WS 长连接，收到消息后执行账号词库并回复\n支持多个账号节：QQ / QQ2 / QQ3 等",
+      "icon": "资源/图标.svg",
+      "adapt": "6",
+      "docs": true
+    },
+    "Secluded机器人": {
+      "address": "github.com/cjxpj/nebula-secluded",
+      "title": "Secluded机器人",
+      "author": "cjxpj",
+      "version": "3.0.0",
+      "desc": "SecludedBot 插件协议：WS 长连接收消息 → 执行用户词库 → 回复\n支持群事件与主动群发 / 私聊，对接地址与令牌写在面板配置",
+      "icon": "资源/图标.svg",
+      "adapt": "6",
+      "docs": true
+    },
+    "飞书机器人": {
+      "address": "github.com/cjxpj/nebula-feishu",
+      "title": "飞书机器人",
+      "author": "cjxpj",
+      "version": "3.0.0",
+      "desc": "飞书机器人：回调 → 签名 / 解密校验 → 执行用户词库 → 回复\n支持 url_verification、AES 解密、event_id 去重与文本 / 图片消息",
+      "icon": "资源/图标.svg",
+      "adapt": "6",
+      "docs": true
+    },
+    "海龟绘图": {
+      "address": "github.com/cjxpj/nebula-turtle",
+      "title": "海龟绘图",
+      "author": "cjxpj",
+      "version": "3.0.0",
+      "desc": "对齐 Python turtle 的海龟绘图：前进后退、转向、抬笔落笔、圆弧、填充\n写字对齐、形状光标、图章与撤销\n结果显示在自动弹出的原生窗口，需要图片字节时用 $输出图$ 显式导出",
+      "icon": "资源/图标.svg",
+      "adapt": "6",
+      "docs": true
+    },
+    "炫酷文字": {
+      "address": "github.com/cjxpj/nebula-text-art",
+      "title": "炫酷文字",
+      "author": "cjxpj",
+      "version": "4.0.0",
+      "desc": "FIGlet / TOIlet 字符画：把单行文本渲染成九种多行艺术字\n内置 standard / small / big / slant / future / mono9 / mono12 / smblock / wideterm",
+      "icon": "资源/图标.svg",
+      "adapt": "6",
+      "docs": true
+    },
+    "云湖机器人": {
+      "address": "github.com/cjxpj/nebula-yunhu",
+      "title": "云湖机器人",
+      "author": "cjxpj",
+      "version": "3.0.0",
+      "desc": "云湖机器人：注册 POST /yunhu 回调 → 执行用户词库 → 回复\n内置群单发与私聊发送，回调密钥与词库目录可在面板配置",
+      "icon": "资源/图标.svg",
+      "adapt": "6",
+      "docs": true
+    }
+  }
+}

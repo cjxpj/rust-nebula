@@ -538,7 +538,19 @@ pub fn validate_import_target(raw: &str) -> Result<()> {
 
 /// 校验目标确实位于本次编译允许的私有目录之内。
 pub fn ensure_within_private(rel_path: &str, private_rel: &str) -> Result<()> {
+    let abs_target = import_target_abs(rel_path);
     if Path::new(rel_path).is_absolute() || has_drive_prefix(rel_path) {
+        for extra in crate::layout::extra_library_roots() {
+            if is_within(&extra, &abs_target) {
+                if path_has_reparse_point(&extra, &abs_target)? {
+                    return Err(EngineError::new(format!(
+                        "引入目标经符号链接/目录联接越界：{}",
+                        rel_path
+                    )));
+                }
+                return Ok(());
+            }
+        }
         return Err(EngineError::new(format!("禁止绝对路径：{}", rel_path)));
     }
     let base = crate::layout::app_dir_path();
@@ -549,7 +561,6 @@ pub fn ensure_within_private(rel_path: &str, private_rel: &str) -> Result<()> {
         private_rel.to_string()
     };
     let root = normalize_abs(&abs_base.join(Path::new(&to_slash(&private_rel))));
-    let abs_target = import_target_abs(rel_path);
     if !is_within(&root, &abs_target) {
         for shared in [
             normalize_abs(&crate::layout::pkg_root()),
@@ -823,6 +834,25 @@ pub(crate) fn lib_root_of(dic_path: &str) -> Option<String> {
             return Some(cand);
         }
     }
+    // 独立库目录（多根工作区里的单独库仓库）：向上找同时含 nebula.ini 与 main.n 的目录。
+    for extra in crate::layout::extra_library_roots() {
+        if !is_within(&extra, &abs) {
+            continue;
+        }
+        let mut cur = abs.parent().map(|p| p.to_path_buf());
+        while let Some(d) = cur {
+            if d.join("nebula.ini").is_file() && d.join("main.n").is_file() {
+                return Some(to_slash(&normalize_abs(&d).to_string_lossy()));
+            }
+            if !is_within(&extra, &d) {
+                break;
+            }
+            if d == extra {
+                break;
+            }
+            cur = d.parent().map(|p| p.to_path_buf());
+        }
+    }
     None
 }
 
@@ -918,7 +948,15 @@ fn resolve_pkg_library(target: &str) -> Result<(String, String, bool)> {
         if segs.len() == 1 {
             if import_target_abs(&base).is_dir() {
                 return match dir_entry_file(&base) {
-                    Some(entry) => Ok((t.to_string(), entry, is_pkg)),
+                    Some(entry) => {
+                        if is_pkg {
+                            crate::pkg_index::ensure_imported_library_indexed(
+                                &t,
+                                &crate::layout::lib_dir(&t),
+                            );
+                        }
+                        Ok((t.to_string(), entry, is_pkg))
+                    }
                     None => Err(EngineError::new(format!(
                         "库缺少入口词库（main.n）：{}",
                         target
@@ -931,7 +969,40 @@ fn resolve_pkg_library(target: &str) -> Result<(String, String, bool)> {
                 continue;
             }
             if let Some(entry) = dir_entry_file(&base) {
+                if is_pkg {
+                    crate::pkg_index::ensure_imported_library_indexed(
+                        segs[0],
+                        &crate::layout::lib_dir(segs[0]),
+                    );
+                }
                 return Ok((t.to_string(), entry, false));
+            }
+            return Err(EngineError::new(format!(
+                "目录引入缺少入口词库（main.n）：{}",
+                target
+            )));
+        }
+    }
+    // 多根工作区 / 多工作目录：额外工作目录里登记的独立库（已按名称缓存，不反复扫描）。
+    if let Some(lib_dir) = crate::layout::extra_library_dir(segs[0]) {
+        let rel = segs[1..].join("/");
+        if rel.is_empty() {
+            if lib_dir.join("main.n").is_file() {
+                let entry = lib_dir.join("main.n");
+                return Ok((
+                    t.to_string(),
+                    to_slash(&normalize_abs(&entry).to_string_lossy()),
+                    true,
+                ));
+            }
+        } else {
+            let entry = lib_dir.join(&rel).join("main.n");
+            if entry.is_file() {
+                return Ok((
+                    t.to_string(),
+                    to_slash(&normalize_abs(&entry).to_string_lossy()),
+                    false,
+                ));
             }
             return Err(EngineError::new(format!(
                 "目录引入缺少入口词库（main.n）：{}",

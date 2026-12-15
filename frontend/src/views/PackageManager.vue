@@ -472,7 +472,7 @@ const expanded = ref({})
 const overflowing = ref({})
 const descEls = new Map()
 
-// 云端库默认一起显示：本地库与 cloud-pkg 云端库共用这一张列表。
+// 云端库默认一起显示：本地库与索引里的云端库共用这一张列表。
 const showCloud = ref(true)
 const keyword = ref('')
 const category = ref('all')
@@ -951,7 +951,7 @@ async function install() {
 async function installCloud(lib) {
   cloudInstalling.value = { ...cloudInstalling.value, [lib.name]: true }
   try {
-    // 云端库源码在 GitHub 仓库的 cloud-pkg/<库名> 子目录；装库接口会调 install 子命令。
+    // 云库来源地址来自主仓 pkg-index.json 总目录（各自独立仓库）；装库接口会调 install 子命令。
     const d = await apiPost(
       { type: 'pkg_install', data: { source: lib.source } },
       { timeout: 180000, noRetry: true }

@@ -2,9 +2,9 @@
 
 Webhook 回调（ed25519 验签 / op=13 回执）+ 可选 WS 长连接，收到消息后执行账号词库并回复。
 
-- 版本：2.0.0
-- 适配版本：5（引擎词库 API 代次；不一致会提示更新库或引擎）
-- 地址：`github.com/cjxpj/rust-nebula/cloud-pkg/QQ官方机器人`
+- 版本：3.0.0
+- 适配版本：6（引擎词库 API 代次；不一致会提示更新库或引擎）
+- 地址：`github.com/cjxpj/nebula-qq`
 
 ## 引入
 

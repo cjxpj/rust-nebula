@@ -259,10 +259,18 @@ pub(crate) fn load(root: &Path, extra_lib: &Path) -> Option<LspIndex> {
     if value.get("version").and_then(Value::as_i64) != Some(CACHE_VERSION) {
         return None;
     }
+    let resolve = |s: &str| -> PathBuf {
+        let p = PathBuf::from(s.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if p.is_absolute() {
+            p
+        } else {
+            root.join(p)
+        }
+    };
     let mut files = Vec::new();
     for item in value.get("files")?.as_array()? {
         let rel = item.get("path")?.as_str()?;
-        let path = root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let path = resolve(rel);
         let mtime = item.get("mtime")?.as_u64()?;
         let size = item.get("size")?.as_u64()?;
         files.push(FileStamp { path, mtime, size });
@@ -273,7 +281,7 @@ pub(crate) fn load(root: &Path, extra_lib: &Path) -> Option<LspIndex> {
         .as_array()?
         .iter()
         .filter_map(Value::as_str)
-        .map(|rel| root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)))
+        .map(&resolve)
         .collect();
     if !libs.iter().any(|lib| same_path(lib, &extra)) {
         return None;
@@ -284,11 +292,7 @@ pub(crate) fn load(root: &Path, extra_lib: &Path) -> Option<LspIndex> {
         .iter()
         .filter_map(|item| {
             Some(IndexEntry {
-                file: root.join(
-                    item.get("file")?
-                        .as_str()?
-                        .replace('/', std::path::MAIN_SEPARATOR_STR),
-                ),
+                file: resolve(item.get("file")?.as_str()?),
                 line: item.get("line")?.as_u64()? as usize,
                 name: item.get("name")?.as_str()?.to_string(),
                 display: item.get("display")?.as_str()?.to_string(),
@@ -323,6 +327,7 @@ pub(crate) fn save(index: &LspIndex) {
             .to_string_lossy()
             .replace('\\', "/")
     };
+    // 多根工作区索引可能包含工作区外的库文件：此时 rel 保留绝对路径，读取侧按绝对路径还原。
     let value = json!({
         "version": CACHE_VERSION,
         "libs": index.libs.iter().map(|p| rel(p)).collect::<Vec<_>>(),
@@ -500,6 +505,9 @@ fn resolve_target(dir: &Path, lib: &Path, target: &str, pkgs: &[PathBuf]) -> Opt
     if rel.is_empty() || rel.starts_with('@') {
         return None;
     }
+    if let Some(found) = resolve_extra_library_target(rel) {
+        return Some(found);
+    }
     let mut names = vec![rel.to_string()];
     if let Some(last) = rel.rsplit('/').next() {
         if !last.is_empty() && last != rel {
@@ -530,6 +538,28 @@ fn resolve_target(dir: &Path, lib: &Path, target: &str, pkgs: &[PathBuf]) -> Opt
     }
     let _ = dir;
     None
+}
+
+/// 多根工作区 / 多工作目录：按库名在额外工作目录里解析 `$引入 库名[/子包]$`。
+pub(crate) fn resolve_extra_library_target(target: &str) -> Option<PathBuf> {
+    let rel = target.trim().replace('\\', "/");
+    let rel = rel.trim_start_matches("./").trim_matches('/');
+    if rel.is_empty() || rel.starts_with('@') {
+        return None;
+    }
+    let mut segs = rel.split('/').filter(|s| !s.is_empty());
+    let first = segs.next()?;
+    let lib_dir = crate::layout::extra_library_dir(first)?;
+    let rest: Vec<&str> = segs.collect();
+    if rest.is_empty() {
+        return lib_dir.join("main.n").is_file().then_some(lib_dir);
+    }
+    let path = lib_dir.join(rest.join("/"));
+    if path.join("main.n").is_file() {
+        Some(path)
+    } else {
+        None
+    }
 }
 
 /// 单个文件是否仍与索引记录一致（增量校验用，只 stat 一个文件）。

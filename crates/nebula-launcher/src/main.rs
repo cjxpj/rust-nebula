@@ -243,6 +243,14 @@ fn run() -> Result<i32, String> {
     host::create(&cfg.to_string())?;
     host::run()?;
 
+    // 启动成功前检索库索引列表，把启动词库及其依赖引用到的缺失库提前下载到 pkg/。
+    // 必需库下载失败会直接返回错误，启动不继续。
+    nebula_launcher::pkg::prepare_startup(
+        &startup,
+        &program_dir.join("pkg"),
+        &program_dir,
+    )?;
+
     // 宿主只装配引擎；启动入口由启动器单独加载：文件走 run_start，文件夹走 run_start_dir。
     if startup.is_file() {
         host::run_start(&startup.to_string_lossy())?;
