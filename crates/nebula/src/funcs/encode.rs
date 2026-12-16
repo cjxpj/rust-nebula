@@ -54,10 +54,14 @@ fn arg_text(d: &DicInputs, i: usize) -> String {
     }
 }
 
-/// 读取第 i 个参数的原始字节：字节串原样，其余取其 UTF-8 字节。
+/// 读取第 i 个参数的原始字节：字节串原样，图片字节标记解码还原，其余取其 UTF-8 字节。
 fn arg_bytes(d: &DicInputs, i: usize) -> Vec<u8> {
     match d.inputs.get(i) {
         Some(Value::Bytes(b)) => (**b).clone(),
+        Some(Value::Str(s)) => match crate::util::decode_image_marker(s) {
+            Some((b, _)) => b,
+            None => s.as_bytes().to_vec(),
+        },
         Some(v) => crate::util::any_to_string(v).into_bytes(),
         None => Vec::new(),
     }
@@ -388,7 +392,10 @@ pub fn register() {
             }
             "ISO-8859-1" => Ok(Value::Str(latin1_decode(&arg_bytes(d, 2)))),
             "十六进制" => match hex_decode(&d.inputs.string(2)) {
-                Some(b) => Ok(Value::Str(String::from_utf8_lossy(&b).into_owned())),
+                Some(b) => Ok(match String::from_utf8(b) {
+                    Ok(s) => Value::Str(s),
+                    Err(e) => bytes_value(e.into_bytes()),
+                }),
                 None => Ok(Value::Str("报错".to_string())),
             },
             "二进制" => {
@@ -421,10 +428,9 @@ pub fn register() {
         Ok(Value::Str(hex_encode(&digest)))
     });
 
+    // B64 编码：自动识别字节串、图片字节标记与普通文本，按原始字节编码。
     reg("B64编码", 1, false, |d| {
-        Ok(Value::Str(crate::util::base64_encode(
-            d.inputs.string(1).as_bytes(),
-        )))
+        Ok(Value::Str(crate::util::base64_encode(&arg_bytes(d, 1))))
     });
 
     reg(
@@ -481,26 +487,15 @@ pub fn register() {
         Ok(Value::Str(hex_encode(&digest)))
     });
 
-    reg("十六进制解码字节", 1, false, |d| {
-        match hex_decode(&d.inputs.string(1)) {
-            Some(b) => Ok(bytes_value(b)),
-            None => Err(err("十六进制解码失败")),
-        }
-    });
-
-    reg("十六进制编码字节", 1, false, |d| {
-        Ok(Value::Str(hex_encode(&arg_bytes(d, 1))))
-    });
-
     reg("字节转文本", 1, false, |d| {
         Ok(Value::Str(
             String::from_utf8_lossy(&arg_bytes(d, 1)).into_owned(),
         ))
     });
 
-    // 文本转字节：按 UTF-8 编码（空参返回空字节串）。
+    // 文本转字节：自动识别字节串、图片字节标记与文本（空参返回空字节串）。
     reg("文本转字节", 1, false, |d| {
-        Ok(bytes_value(d.inputs.string(1).into_bytes()))
+        Ok(bytes_value(arg_bytes(d, 1)))
     });
 
     // 字节是否是可显示的 UTF-8 文本：含 NUL 或非法 UTF-8 视为二进制。
@@ -525,10 +520,6 @@ pub fn register() {
         Ok(bytes_value(b[start..end].to_vec()))
     });
 
-    reg("B64编码字节", 1, false, |d| {
-        Ok(Value::Str(crate::util::base64_encode(&arg_bytes(d, 1))))
-    });
-
     reg("sha1", 1, false, |d| {
         use sha1::{Digest, Sha1};
         let digest = Sha1::digest(d.inputs.string(1).as_bytes());
@@ -551,25 +542,6 @@ pub fn register() {
             Hmac::<Sha512>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
         mac.update(&arg_bytes(d, 2));
         Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
-    });
-
-    reg("Byte生成", 1, false, |d| {
-        Ok(bytes_value(d.inputs.string(1).into_bytes()))
-    });
-    reg("Byte转String", 1, false, |d| match d.inputs.get(1) {
-        None | Some(Value::Null) => Err(err("Byte转String失败: 参数为空")),
-        Some(Value::Bytes(b)) => Ok(Value::Bytes(b.clone())),
-        Some(Value::List(l)) | Some(Value::Tuple(l)) => {
-            let mut out = Vec::with_capacity(l.len());
-            for v in l.iter() {
-                match v {
-                    Value::Int(n) if (0..=255).contains(n) => out.push(*n as u8),
-                    _ => return Err(err("Byte转String失败: 参数不是byte类型")),
-                }
-            }
-            Ok(bytes_value(out))
-        }
-        _ => Err(err("Byte转String失败: 参数不是byte类型")),
     });
 
     // 整数 → 小端字节（默认 8 字节，最多 8）。用于二进制尾部长度等。
@@ -807,6 +779,21 @@ mod tests {
     }
 
     #[test]
+    fn b64_encode_is_binary_safe() {
+        let out = run(r#"
+[f]main
+b:$解码 十六进制 ff00$
+c:$B64编码 %b%$
+d:$解码 十六进制 89504e470d0a1a0a$
+e:$B64编码 %d%$
+m:±img=iVBORw0KGgo=±
+f:$B64编码 %m%$
+%c%|%e%|%f%
+"#);
+        assert_eq!(out, "/wA=|iVBORw0KGgo=|iVBORw0KGgo=", "got {out:?}");
+    }
+
+    #[test]
     fn md_escape_matches_native_golden() {
         let out = run(r#"
 [f]main
@@ -823,13 +810,14 @@ $MD转义 %h%$
     fn text_bytes_check_detects_binary() {
         let out = run(r#"
 [f]main
-a:$Byte生成 你好世界$
-b:$十六进制解码字节 ff00$
+a:$文本转字节 你好世界$
+b:$解码 十六进制 ff00$
+h:$编码 十六进制 %a%$
 x:$是文本字节 %a%$
 y:$是文本字节 %b%$
-%x%|%y%
+%h%|%x%|%y%
 "#);
-        assert_eq!(out, "true|false", "got {out:?}");
+        assert_eq!(out, "e4bda0e5a5bde4b896e7958c|true|false", "got {out:?}");
     }
 
     #[test]

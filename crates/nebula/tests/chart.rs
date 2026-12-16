@@ -95,7 +95,7 @@ d:{
 "标题":"原始字节","类别":["A","B"],"系列":[{"名称":"值","数据":[1,2]}]
 }
 图:$柱状图 %d%$
-$B64编码字节 %图%$
+$B64编码 %图%$
 "#;
     let out = run(src);
     let bytes = base64::engine::general_purpose::STANDARD

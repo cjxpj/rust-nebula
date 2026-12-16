@@ -9,7 +9,7 @@ fn run(src: &str, trigger: &str) -> String {
 
 #[test]
 fn hex_and_byte_roundtrip() {
-    let src = "\n事件\n明:0123456789abcdef\n六:$编码 十六进制 %明%$\n回:$十六进制解码字节 %六%$\n文:$字节转文本 %回%$\n%六%|%文%\n";
+    let src = "\n事件\n明:0123456789abcdef\n六:$编码 十六进制 %明%$\n回:$解码 十六进制 %六%$\n文:$字节转文本 %回%$\n%六%|%文%\n";
     assert_eq!(
         run(src, "事件").trim(),
         "30313233343536373839616263646566|0123456789abcdef"
@@ -18,7 +18,7 @@ fn hex_and_byte_roundtrip() {
 
 #[test]
 fn byte_slice_and_b64_bytes() {
-    let src = "\n事件\n明:$sha256 nebula$\n前:$字节截取 %明% 0 16$\n四:$B64编码字节 %前%$\n回:$B64解码 %四%$\n六:$编码 十六进制 %回%$\n%六%\n";
+    let src = "\n事件\n明:$sha256 nebula$\n前:$字节截取 %明% 0 16$\n四:$B64编码 %前%$\n回:$B64解码 %四%$\n六:$编码 十六进制 %回%$\n%六%\n";
     assert_eq!(
         run(src, "事件").trim().len(),
         32,

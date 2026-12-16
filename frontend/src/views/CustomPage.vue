@@ -31,6 +31,7 @@
 <script setup>
 import { computed, ref, watch, inject, onBeforeUnmount } from 'vue'
 import { apiPost } from '@/api.js'
+import { injectSandboxInstance } from '@/views/adapter/botSandboxShared.js'
 
 const props = defineProps({
   // 外链地址：渲染成 <iframe src>，跨域，不注入主题
@@ -42,6 +43,7 @@ const props = defineProps({
 })
 
 const isDarkMode = inject('isDarkMode', ref(true))
+const navigate = inject('navigate', null)
 
 const frameRef = ref(null)
 const loading = ref(false)
@@ -161,6 +163,22 @@ function onFrameLoad() {
   try {
     win.nebula = {
       apiPost,
+      // 打开面板内置页面（如 bot-sandbox）并带上沙箱实例与平台。
+      navigate(pageId) {
+        try {
+          if (navigate) navigate(pageId)
+        } catch (e) {
+          console.error('自定义页面跳转失败:', e)
+        }
+      },
+      openSandbox(inst, platform) {
+        try {
+          injectSandboxInstance(inst || {}, platform || 'qq')
+          if (navigate) navigate('bot-sandbox')
+        } catch (e) {
+          console.error('打开沙箱失败:', e)
+        }
+      },
       // 页面想画自己的深浅色分支时读这个
       get dark() {
         return isDarkNow()

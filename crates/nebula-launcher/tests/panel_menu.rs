@@ -1,10 +1,10 @@
-//! 面板菜单与库配置入口回归。
+//! 面板菜单与库管理面板扫描回归。
 //!
-//! 扩展库不再在启动时往左侧菜单注入条目：菜单里只有面板自己的内置页面，
-//! 各库配置页由库管理卡片的「打开配置」按需执行 `入口/配置.n` 后打开。
-//! 这里钉住「菜单只有内置项」「库列表能识别配置入口」「打开配置能执行配置入口」三件事。
+//! 菜单由两部分组成：面板内置项（source:panel）与库管理遍历 `pkg/<库名>/管理面板/页面/`
+//! 生成的库菜单项（source:library，htmlFile 指向库内页面）。库不再需要 `入口/配置.n`，
+//! 库管理卡片也不再提供「打开配置」；面板事件词库统一放在 `管理面板/配置/面板.n`。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// 用例会改写进程级布局与菜单全局变量，串行执行避免互相覆盖。
@@ -20,49 +20,80 @@ fn prepare(tag: &str) -> (PathBuf, PathBuf) {
     nebula::layout::set_program_dir(&assets.to_string_lossy());
     nebula::layout::set_app_dir_force(&app.to_string_lossy());
     nebula::value::global_var().set_raw("面板菜单项", nebula::Value::Str("[]".into()));
+    nebula::value::global_var().set_raw("面板菜单组", nebula::Value::Str("[]".into()));
     nebula::runner::clear_lib_init_done();
     (assets, app)
 }
 
-fn dic_of(path: &std::path::Path) -> nebula::runner::NebulaDic {
+fn dic_of(path: &Path) -> nebula::runner::NebulaDic {
     nebula::NebulaDic::from_file(&path.to_string_lossy())
         .unwrap_or_else(|e| panic!("加载 {} 失败：{e}", path.display()))
 }
 
-fn panel_dic(assets: &std::path::Path) -> nebula::runner::NebulaDic {
+fn panel_dic(assets: &Path) -> nebula::runner::NebulaDic {
     dic_of(&assets.join("pkg").join("管理面板").join("main.n"))
 }
 
-fn panel_ws_dic(assets: &std::path::Path) -> nebula::runner::NebulaDic {
-    dic_of(&assets.join("pkg").join("管理面板").join("WS").join("main.n"))
+/// 面板初始化会调用 `db_*`；先按启动词库的方式打开全局数据库并放进全局变量。
+fn connect_db(root: &Path) {
+    let db = root
+        .join("database")
+        .join("data.db")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let src = format!(
+        "\n[f]main\n连接:$打开sqlite {db}$\n$全局变量 全局数据库 %连接%$\n建:CREATE TABLE IF NOT EXISTS fs_files (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)\n吞:$连接.执行 %建%$\n"
+    );
+    let d = nebula::NebulaDic::from_text("connect.n", &src);
+    nebula::runner::dic_run(&d, "main");
 }
 
-/// 导航菜单：面板内置项带 source:panel 标记，扩展库注入的项没有。
-///
-/// 用数据自带的来源标记判断，不从源码反推 id 清单：面板以后加菜单项只要走 加面板分组项
-/// 就自动合法，不会误报；库若用 加菜单项/加分组项/加菜单项JSON 注入，该项没有 source，
-/// 这里会红。
+fn panel_ws_dic(base: &Path) -> nebula::runner::NebulaDic {
+    dic_of(&base.join("pkg").join("管理面板").join("WS").join("main.n"))
+}
+
+fn parse_menu(d: &nebula::runner::NebulaDic) -> serde_json::Value {
+    let out = nebula::runner::call_func(d, "导航菜单", &[]);
+    serde_json::from_str(&out)
+        .unwrap_or_else(|e| panic!("导航菜单 返回的不是合法 JSON（{e}）：{out}"))
+}
+
+/// 导航菜单：面板内置项带 source:panel；库自带的管理面板页由扫描生成，带 source:library。
+/// BeerFrp 内置库自带 `管理面板/`，因此必须出现在「设置」分组里并指向库内 HTML。
 #[test]
-fn panel_menu_has_no_library_items() {
+fn panel_menu_includes_builtin_and_library_items() {
     let _guard = SERIAL.lock().unwrap();
     nebula::init();
-    let (assets, app) = prepare("empty");
+    let (assets, app) = prepare("menu");
 
     let d = panel_dic(&assets);
     nebula::runner::dic_run(&d, "main");
-    let out = nebula::runner::call_func(&d, "导航菜单", &[]);
-    let v: serde_json::Value =
-        serde_json::from_str(&out).unwrap_or_else(|e| panic!("导航菜单 返回的不是合法 JSON（{e}）：{out}"));
+    let v = parse_menu(&d);
     let items = v["items"].as_array().cloned().unwrap_or_default();
-    assert!(!items.is_empty(), "面板内置菜单不应为空：{v}");
+    assert!(!items.is_empty(), "面板菜单不应为空：{v}");
+
+    let mut lib_item = None;
     for item in &items {
         let id = item["id"].as_str().unwrap_or("");
-        assert_eq!(
-            item["source"].as_str(),
-            Some("panel"),
-            "菜单项 {id} 缺 source:panel 标记（疑似扩展库注入）：{v}"
+        let source = item["source"].as_str().unwrap_or("");
+        assert!(
+            source == "panel" || source == "library",
+            "菜单项 {id} 来源非法（{source}）：{v}"
         );
+        if id == "lib-BeerFrp" {
+            lib_item = Some(item);
+        }
     }
+    let lib_item = lib_item.unwrap_or_else(|| panic!("缺少 BeerFrp 管理面板菜单项：{v}"));
+    assert_eq!(lib_item["title"].as_str(), Some("BeerFrp"), "{v}");
+    assert_eq!(lib_item["group"].as_str(), Some("设置"), "{v}");
+    assert_eq!(lib_item["icon"].as_str(), Some("Connection"), "{v}");
+    assert_eq!(
+        lib_item["htmlFile"].as_str(),
+        Some("pkg/BeerFrp/管理面板/页面/index.html"),
+        "{v}"
+    );
+
     // 分组按编号唯一：重新初始化 / 重复登记不应在左侧多出第二个同名分组。
     let groups = v["groups"].as_array().cloned().unwrap_or_default();
     let mut ids = std::collections::HashSet::new();
@@ -70,6 +101,100 @@ fn panel_menu_has_no_library_items() {
         let id = group["id"].as_str().unwrap_or("");
         assert!(ids.insert(id.to_string()), "菜单分组 {id} 重复：{v}");
     }
+
+    let _ = std::fs::remove_dir_all(&app);
+}
+
+/// 库管理扫描：带 `管理面板/页面/menu.json` + 页面的库自动生成菜单项，
+/// 没写 menu.json 时默认 `index.html`、设置分组、Box 图标；没有页面目录的忽略。
+#[test]
+fn pkg_panel_menu_scans_library_folders() {
+    let _guard = SERIAL.lock().unwrap();
+    nebula::init();
+    let (assets, app) = prepare("scan");
+    let pkg = app.join("pkg");
+    copy_dir(&assets.join("pkg"), &pkg);
+
+    let custom = pkg.join("自定义库");
+    std::fs::create_dir_all(custom.join("管理面板").join("页面")).unwrap();
+    std::fs::write(
+        custom.join("main.n"),
+        "\n[f]初始化\n返回 true\n",
+    )
+    .unwrap();
+    std::fs::write(custom.join("管理面板").join("页面").join("menu.json"), r#"{"title":"自定义","icon":"Cpu","group":"设置","parent":"工具","order":33}"#).unwrap();
+    std::fs::write(custom.join("管理面板").join("页面").join("index.html"), "<div>自定义配置</div>").unwrap();
+
+    let bare = pkg.join("无菜单库");
+    std::fs::create_dir_all(bare.join("管理面板").join("页面")).unwrap();
+    std::fs::write(bare.join("main.n"), "\n[f]初始化\n返回 true\n").unwrap();
+    std::fs::write(bare.join("管理面板").join("页面").join("index.html"), "<div>默认</div>").unwrap();
+
+    let no_page = pkg.join("无页面库");
+    std::fs::create_dir_all(no_page.join("管理面板").join("配置")).unwrap();
+    std::fs::write(no_page.join("main.n"), "\n[f]初始化\n返回 true\n").unwrap();
+    std::fs::write(no_page.join("管理面板").join("配置").join("面板.n"), "[函数]状态\n{}\n").unwrap();
+
+    nebula::layout::set_program_dir(&app.to_string_lossy());
+    let d = panel_dic(&app);
+    nebula::runner::dic_run(&d, "main");
+    let v = parse_menu(&d);
+    let items = v["items"].as_array().cloned().unwrap_or_default();
+
+    let find = |id: &str| {
+        items
+            .iter()
+            .find(|it| it["id"].as_str() == Some(id))
+            .cloned()
+            .unwrap_or_else(|| panic!("菜单缺少 {id}：{v}"))
+    };
+    let c = find("lib-自定义库");
+    assert_eq!(c["title"].as_str(), Some("自定义"), "{v}");
+    assert_eq!(c["icon"].as_str(), Some("Cpu"), "{v}");
+    assert_eq!(c["parent"].as_str(), Some("工具"), "{v}");
+    assert_eq!(c["order"].as_i64(), Some(33), "{v}");
+    assert_eq!(c["htmlFile"].as_str(), Some("pkg/自定义库/管理面板/页面/index.html"), "{v}");
+    assert_eq!(c["source"].as_str(), Some("library"), "{v}");
+
+    let b = find("lib-无菜单库");
+    assert_eq!(b["title"].as_str(), Some("无菜单库"), "{v}");
+    assert_eq!(b["icon"].as_str(), Some("Box"), "{v}");
+    assert_eq!(b["group"].as_str(), Some("设置"), "{v}");
+    assert_eq!(b["htmlFile"].as_str(), Some("pkg/无菜单库/管理面板/页面/index.html"), "{v}");
+    assert!(items.iter().all(|it| it["id"].as_str() != Some("lib-无页面库")), "没有页面不应生成菜单：{v}");
+
+    let _ = std::fs::remove_dir_all(&app);
+}
+
+/// 带 `管理面板/` 文件夹的库在管理面板初始化时自动引入（不需要在库管理里勾选自启动）。
+#[test]
+fn pkg_panel_library_is_auto_loaded() {
+    let _guard = SERIAL.lock().unwrap();
+    nebula::init();
+    let (assets, app) = prepare("autoload");
+    let pkg = app.join("pkg");
+    copy_dir(&assets.join("pkg"), &pkg);
+    let lib = pkg.join("带面板库");
+    std::fs::create_dir_all(lib.join("管理面板").join("页面")).unwrap();
+    std::fs::write(lib.join("管理面板").join("页面").join("index.html"), "<div>面板</div>").unwrap();
+    std::fs::write(
+        lib.join("main.n"),
+        "\n[f]初始化\n忽:$写文件 %库目录%/loaded.txt 1$\n",
+    )
+    .unwrap();
+
+    nebula::layout::set_program_dir(&app.to_string_lossy());
+    connect_db(&app);
+    let d = panel_dic(&app);
+    nebula::runner::dic_run(&d, "main");
+    let marker = lib.join("loaded.txt");
+    for _ in 0..50 {
+        if marker.is_file() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(marker.is_file(), "带管理面板的库应在面板初始化时自动引入");
 
     let _ = std::fs::remove_dir_all(&app);
 }
@@ -95,9 +220,7 @@ fn add_menu_group_is_idempotent() {
             ],
         );
     }
-    let out = nebula::runner::call_func(&d, "导航菜单", &[]);
-    let v: serde_json::Value =
-        serde_json::from_str(&out).unwrap_or_else(|e| panic!("导航菜单 返回的不是合法 JSON（{e}）：{out}"));
+    let v = parse_menu(&d);
     let count = v["groups"]
         .as_array()
         .map(|a| a.iter().filter(|g| g["id"].as_str() == Some("设置")).count())
@@ -107,12 +230,12 @@ fn add_menu_group_is_idempotent() {
     let _ = std::fs::remove_dir_all(&app);
 }
 
-/// 库列表：识别 `入口/配置.n`，没有配置入口的库标记为 false。
+/// 库列表不再输出配置入口标记，库管理卡片也不再据此显示「打开配置」。
 #[test]
-fn pkg_list_reports_config_entry() {
+fn pkg_list_has_no_config_entry_field() {
     let _guard = SERIAL.lock().unwrap();
     nebula::init();
-    let (assets, app) = prepare("config-flag");
+    let (assets, app) = prepare("no-config-flag");
 
     let d = panel_ws_dic(&assets);
     nebula::runner::dic_run(&d, "main");
@@ -120,80 +243,22 @@ fn pkg_list_reports_config_entry() {
     let v: serde_json::Value =
         serde_json::from_str(&out).unwrap_or_else(|e| panic!("库列表 返回的不是合法 JSON（{e}）：{out}"));
     let libs = v["libs"].as_array().cloned().unwrap_or_default();
-    let find = |name: &str| {
-        libs.iter()
-            .find(|i| i["name"].as_str() == Some(name))
-            .cloned()
-            .unwrap_or_else(|| panic!("库列表缺少 {name}：{v}"))
-    };
-    assert_eq!(
-        find("BeerFrp")["config"].as_bool(),
-        Some(true),
-        "BeerFrp 的入口/配置.n 未被识别"
-    );
-    assert_eq!(
-        find("管理面板")["config"].as_bool(),
-        Some(false),
-        "管理面板不应标记配置入口"
-    );
-    // 库管理卡片显示「更新时间」：库目录 mtime（Unix 秒），应为正数。
-    let updated = find("管理面板")["updated"].as_i64().unwrap_or(0);
-    assert!(updated > 0, "库列表应返回 updated（库目录 mtime）：{v}");
+    assert!(!libs.is_empty(), "库列表不应为空：{v}");
+    for lib in &libs {
+        assert!(lib.get("config").is_none(), "库列表不应再包含 config 字段：{lib}");
+    }
+    let updated = libs
+        .iter()
+        .find(|i| i["name"].as_str() == Some("管理面板"))
+        .and_then(|i| i["updated"].as_i64())
+        .unwrap_or(0);
+    assert!(updated > 0, "库列表应返回 updated（库时间）：{v}");
 
     let _ = std::fs::remove_dir_all(&app);
 }
 
-/// 打开配置：执行库的 入口/配置.n，并原样返回 page / title。
-#[test]
-fn open_lib_config_runs_entry() {
-    let _guard = SERIAL.lock().unwrap();
-    nebula::init();
-    let (assets, app) = prepare("open-config");
-
-    let d = panel_ws_dic(&assets);
-    nebula::runner::dic_run(&d, "main");
-    let req = r#"{"name":"BeerFrp"}"#.to_string();
-    let out = nebula::runner::call_func(&d, "打开库配置", &[req]);
-    let v: serde_json::Value = serde_json::from_str(&out)
-        .unwrap_or_else(|e| panic!("打开配置 返回的不是合法 JSON（{e}）：{out}"));
-    assert_eq!(v["status"].as_str(), Some("ok"), "配置入口执行失败：{v}");
-    assert_eq!(v["page"].as_str(), Some("beerfrp-panel"), "配置页 id 不对：{v}");
-    // 首次打开配置时只补本库的模板，其他库不预生成。
-    let cfg = app.join("private/system/config/BeerFrp.yaml");
-    assert!(cfg.is_file(), "打开配置应把库自带的配置模板补到 private/system/config");
-
-    // 配置入口注册的面板事件必须能转发：目标路径不能依赖 %库目录%（执行配置入口时不可用）。
-    let status = nebula::runner::call_func(
-        &d,
-        "转发事件",
-        &["frp_status".to_string(), "{}".to_string()],
-    );
-    assert!(
-        status.contains("\"status\":\"ok\""),
-        "frp_status 没有转发到 BeerFrp 面板：{status}"
-    );
-
-    // 没有配置入口的库应返回可读错误，而不是 panic。
-    let bad = nebula::runner::call_func(
-        &d,
-        "打开库配置",
-        &[r#"{"name":"管理面板"}"#.to_string()],
-    );
-    assert!(
-        bad.contains("没有配置入口"),
-        "没有配置入口的库应返回可读错误：{bad}"
-    );
-    // 失败响应本身必须是 JSON：执行完配置入口后调用方的 `@错误{…}` 模板要还在，
-    // 否则前端拿到的是一段 `_结构N.error::…@错误` 文本，只会提示「执行失败」。
-    let bv: serde_json::Value = serde_json::from_str(&bad)
-        .unwrap_or_else(|e| panic!("失败响应不是合法 JSON（{e}）：{bad}"));
-    assert_eq!(bv["status"].as_str(), Some("error"), "失败响应缺 status：{bv}");
-
-    let _ = std::fs::remove_dir_all(&app);
-}
-
-/// 递归复制目录：为旧式配置入口造一个独立的 pkg。
-fn copy_dir(src: &std::path::Path, dst: &std::path::Path) {
+/// 递归复制目录：为扫描用例造一个独立的 pkg。
+fn copy_dir(src: &Path, dst: &Path) {
     std::fs::create_dir_all(dst).unwrap();
     for entry in std::fs::read_dir(src).unwrap() {
         let entry = entry.unwrap();
@@ -205,74 +270,4 @@ fn copy_dir(src: &std::path::Path, dst: &std::path::Path) {
             std::fs::copy(&from, &to).unwrap();
         }
     }
-}
-
-/// 造一个只带 `入口/配置.n` 的库；`body` 是 打开配置 的函数体。
-fn write_config_lib(pkg: &std::path::Path, name: &str, body: &str) {
-    let lib = pkg.join(name);
-    std::fs::create_dir_all(lib.join("入口")).unwrap();
-    std::fs::write(
-        lib.join("main.n"),
-        format!("\n[JSON]配置页\npage=?\ntitle=?\nicon=?\n\n[公开函数]初始化\n返回 true\n"),
-    )
-    .unwrap();
-    std::fs::write(
-        lib.join("入口/配置.n"),
-        format!("\n$引入 {name}\n\n[公开函数]打开配置\n{body}"),
-    )
-    .unwrap();
-}
-
-/// 旧式配置入口：`返回 @配置页{…}` 与裸 `@配置页响应{…}` 结构块都要能打开。
-///
-/// 配置入口是按需执行的（`$执行词库函数` 不跑目标文件头部），库头部里的
-/// `[JSON]` 模板因此不在作用域。结构块必须按空对象起步，否则整块退化成
-/// `_结构N.键::值@类型` 文本，面板只会报「配置入口没有返回页面 JSON」。
-#[test]
-fn open_legacy_config_entry_returns_page() {
-    let _guard = SERIAL.lock().unwrap();
-    nebula::init();
-    let (assets, app) = prepare("legacy-config");
-    let pkg = app.join("pkg");
-    copy_dir(&assets.join("pkg"), &pkg);
-    write_config_lib(
-        &pkg,
-        "旧库甲",
-        "返回 @配置页{\n    page::legacy-a\n    title::旧库甲\n    icon::Box\n}\n",
-    );
-    write_config_lib(
-        &pkg,
-        "旧库乙",
-        "@配置页响应{\n    page::legacy-b\n    title::旧库乙\n}\n",
-    );
-    // 返回不是 JSON 时的失败响应：执行完配置入口后调用方的 `@错误{…}` 模板必须还在。
-    write_config_lib(&pkg, "坏库", "这里只有一段文本\n");
-
-    nebula::layout::set_program_dir(&app.to_string_lossy());
-    nebula::runner::clear_lib_init_done();
-    let d = dic_of(&pkg.join("管理面板").join("WS").join("main.n"));
-    nebula::runner::dic_run(&d, "main");
-
-    for (name, page) in [("旧库甲", "legacy-a"), ("旧库乙", "legacy-b")] {
-        let out = nebula::runner::call_func(
-            &d,
-            "打开库配置",
-            &[format!("{{\"name\":\"{name}\"}}")],
-        );
-        let v: serde_json::Value = serde_json::from_str(&out)
-            .unwrap_or_else(|e| panic!("{name} 打开配置返回的不是合法 JSON（{e}）：{out}"));
-        assert_eq!(v["page"].as_str(), Some(page), "{name} 配置页 id 不对：{v}");
-    }
-
-    // 入口返回文本而不是 JSON：失败响应本身也得是 JSON，前端才能拿到 error。
-    let bad = nebula::runner::call_func(&d, "打开库配置", &[r#"{"name":"坏库"}"#.to_string()]);
-    let bv: serde_json::Value = serde_json::from_str(&bad)
-        .unwrap_or_else(|e| panic!("失败响应不是合法 JSON（{e}）：{bad}"));
-    assert_eq!(bv["status"].as_str(), Some("error"), "失败响应缺 status：{bv}");
-    assert!(
-        bv["error"].as_str().unwrap_or("").contains("没有返回页面 JSON"),
-        "失败原因不对：{bv}"
-    );
-
-    let _ = std::fs::remove_dir_all(&app);
 }

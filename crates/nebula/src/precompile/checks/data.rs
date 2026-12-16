@@ -13,9 +13,10 @@ use super::syntax::{
 };
 use super::vars::{is_block_key, is_global_var, var_base_name, var_refs};
 /// 报错：$...$ 函数段未闭合（缺少结尾 $）。
-/// `$引入` 只在头部（第一个块外空行之前）生效；写在正文里会被静默忽略，
-/// 既不引入任何内容、也不报错。删某个引入时留下的空行会把整个头部截断，
-/// 后续 `$引入` 全部掉到正文里失效——这种失效极难自查，直接给一条警告。
+/// `$引入` 只在头部（第一个块外空行之前）做编译期合并；掉到正文顶层的 `$引入` 会被静默忽略，
+/// 既不引入任何内容、也不报错。删某个引入时留下的空行会把整个头部截断，后续 `$引入` 全部掉到
+/// 正文里失效——这种失效极难自查，直接给一条警告。函数 / 词条正文里的 `$引入` 属于运行期引入，
+/// 由执行器按目标加载库，不在此列。
 pub(crate) fn check_import_outside_header(
     lines: &[String],
     dic_path: &str,
@@ -26,6 +27,8 @@ pub(crate) fn check_import_outside_header(
     };
     let mut in_comment = false;
     let mut text_delim: Option<String> = None;
+    let mut in_entry = false;
+    let mut tracker = crate::syntax::BlockTracker::new();
     for (i, raw) in lines.iter().enumerate().skip(boundary) {
         let t = raw.trim();
         if let Some(delim) = text_delim.as_deref() {
@@ -49,6 +52,22 @@ pub(crate) fn check_import_outside_header(
         if let Some((delim, _)) = text_box_open(t) {
             text_delim = Some(delim.to_string());
             continue;
+        }
+        if t.is_empty() {
+            if !tracker.is_open_at_blank(crate::syntax::next_code_line(lines, i + 1)) {
+                in_entry = false;
+            }
+            continue;
+        }
+        if !in_entry && crate::syntax::is_any_entry_head_line(raw) {
+            in_entry = true;
+            continue;
+        }
+        if in_entry {
+            tracker.feed_with_next(raw, crate::syntax::next_nonblank_line(lines, i + 1));
+            if crate::syntax::parse_import_line(t).is_some() {
+                continue;
+            }
         }
         if crate::syntax::parse_import_line(t).is_none() {
             continue;
@@ -558,10 +577,38 @@ pub(crate) fn struct_copy_decl(t: &str) -> Option<(String, String)> {
     Some((key.to_string(), value[1..].trim().to_string()))
 }
 
+/// 带参单行结构体实例声明：`名:@结构 参数...`，返回（变量名, 结构体名, `@结构 参数...` 原文）。
+fn struct_args_decl(t: &str) -> Option<(String, String, String)> {
+    let a = crate::syntax::lex_assign(t)?;
+    if a.op != crate::syntax::AssignOp::Value {
+        return None;
+    }
+    let value = a.value.trim();
+    let rest = value.strip_prefix('@')?;
+    if rest.contains(['{', '}']) {
+        return None;
+    }
+    let mut parts = rest.splitn(2, char::is_whitespace);
+    let name = parts.next()?.trim();
+    let args = parts.next()?.trim();
+    if name.is_empty()
+        || args.is_empty()
+        || !name.chars().all(|c| c.is_alphanumeric() || c == '_')
+    {
+        return None;
+    }
+    let key = a.key.trim();
+    if key.is_empty() || !key.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some((key.to_string(), name.to_string(), value.to_string()))
+}
+
 /// 结构体复制后逐字段赋值、最后整体追加进数组：`let 项:@名`（或空实例 `let 项:@名{}`）+ `项.键:值`… + `列+:%项%`。
 ///
 /// 三段等价于追加对象块 `列+:@名{ … }`：块内直接子行就是 `键:值` / `键::值`，
 /// 闭合处把复制好的实例整体追加进数组，省掉中间变量与逐次 JSON 读写。
+/// 带参数的 `库:@结构名 参数...` 紧跟 `果+:%库%` 也属于同类冗余，可直接写 `果+:@结构名 参数...`。
 pub(crate) fn check_struct_copy_append(
     lines: &[String],
     dic_path: &str,
@@ -581,7 +628,45 @@ pub(crate) fn check_struct_copy_append(
         {
             entry_start = idx;
         }
-        let Some((var, name)) = struct_copy_decl(lines[idx].trim()) else {
+        let t = lines[idx].trim();
+        // 带参单行结构体实例后紧跟整体追加：直接改写为 `目标+:@结构名 参数...`。
+        if let Some((var, name, value)) = struct_args_decl(t) {
+            if is_global_var(&var) || is_block_key(&var) || !structs.contains_key(&name) {
+                continue;
+            }
+            let indent = crate::lint::indent_width(&lines[idx]);
+            let Some(&append_idx) = code.get(pos + 1) else {
+                continue;
+            };
+            let Some(a) = crate::syntax::lex_assign(lines[append_idx].trim()) else {
+                continue;
+            };
+            if a.op != crate::syntax::AssignOp::Inc
+                || a.key.trim().is_empty()
+                || a.key.trim() == var.as_str()
+                || a.value.trim() != format!("%{var}%")
+                || crate::lint::indent_width(&lines[append_idx]) != indent
+            {
+                continue;
+            }
+            let entry_stop = next_entry_line(lines, append_idx + 1);
+            if key_used_before(lines, entry_start, idx, &var)
+                || key_used_in(lines, &code_set, append_idx + 1, entry_stop, &var)
+            {
+                continue;
+            }
+            let target = a.key.trim();
+            warnings.push(BuildWarning::new(
+                crate::diagnostic::code::STRUCT_COPY_APPEND_BLOCK,
+                "warning",
+                dic_path,
+                (idx + 1) as i64,
+                crate::diagnostic::indent_column(&lines[idx]),
+                format!("`{t}` 仅用于 `{target}+:%{var}%` 追加：可直接写 `{target}+:{value}`，省掉中间变量"),
+            ));
+            continue;
+        }
+        let Some((var, name)) = struct_copy_decl(t) else {
             continue;
         };
         if is_global_var(&var) || is_block_key(&var) || !structs.contains_key(&name) {

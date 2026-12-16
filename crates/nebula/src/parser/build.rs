@@ -429,7 +429,7 @@ pub(crate) fn build_dic_opts(
     // 其中的 `$set` 之类 JSON 键会被误当成未闭合调用。
     check_unclosed_dollar(&raw_lines, dic_path, &mut warnings);
 
-    check_import_outside_header(lines, dic_path, &mut warnings);
+    check_import_outside_header(&raw_lines, dic_path, &mut warnings);
 
     check_unknown_struct_ref(lines, dic_path, &mut warnings);
 

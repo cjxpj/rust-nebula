@@ -228,12 +228,24 @@
         <ElButton v-if="updateProgress?.status === 'failed'" type="primary" @click="resumeUpdate">重试</ElButton>
       </template>
     </ElDialog>
+
+    <div class="restart-fab">
+      <ElButton
+        type="danger"
+        :icon="RefreshLeft"
+        :loading="restarting"
+        :size="isMobile ? 'small' : 'default'"
+        @click="restartServer"
+      >
+        重启
+      </ElButton>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { Refresh, ArrowDown, RefreshRight } from '@element-plus/icons-vue'
+import { Refresh, ArrowDown, RefreshRight, RefreshLeft } from '@element-plus/icons-vue'
 import { useTransition } from '@vueuse/core'
 import { apiPost, onPush } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
@@ -404,6 +416,33 @@ onUnmounted(() => {
   if (unsubUpdatePush) unsubUpdatePush()
   unsubUpdatePush = null
 })
+
+const restarting = ref(false)
+
+// 重启服务：二次确认后请求后端重启，期间服务短暂中断。
+async function restartServer() {
+  if (restarting.value) return
+  try {
+    await ElMessageBox.confirm(
+      '重启后所有服务会短暂中断，正在进行中的任务与连接将被中断，确定要重启吗？',
+      '重启提示',
+      { confirmButtonText: '确定重启', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch (e) {
+    if (e !== 'cancel') console.error('重启确认框异常:', e)
+    return
+  }
+  restarting.value = true
+  try {
+    await apiPost({ type: 'restart_server' }, { noRetry: true })
+    ElMessage.success('服务正在重启，请稍候...')
+  } catch (e) {
+    console.error('重启服务失败:', e)
+    ElMessage.error('重启服务失败: ' + (e.message || '未知错误'))
+  } finally {
+    restarting.value = false
+  }
+}
 
 const checkingUpdate = ref(false)
 const updateDialogVisible = ref(false)
@@ -587,6 +626,13 @@ function bindUpdatePush() {
   color: var(--el-text-color-secondary);
 }
 
+.restart-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 20;
+}
+
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -742,6 +788,11 @@ function bindUpdatePush() {
 
   .last-update {
     display: none;
+  }
+
+  .restart-fab {
+    right: 12px;
+    bottom: 12px;
   }
 }
 

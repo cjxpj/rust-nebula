@@ -1,0 +1,120 @@
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;padding:20px 24px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--nb-fg);background:var(--nb-bg-page)}
+  .card{max-width:760px;padding:20px 24px;background:var(--nb-bg);border:1px solid var(--nb-border);border-radius:10px}
+  h3{margin:0 0 18px;font-size:16px;font-weight:600}
+  .field{display:flex;gap:12px;margin-bottom:14px;align-items:flex-start}
+  .field>label{width:110px;padding-top:6px;text-align:right;color:var(--nb-fg-regular);flex-shrink:0}
+  .ctrl{flex:1;min-width:0}
+  input{width:100%;padding:8px 10px;border:1px solid var(--nb-border);border-radius:6px;background:var(--nb-bg-overlay);color:var(--nb-fg);font:inherit;outline:none}
+  input:focus{border-color:var(--nb-accent)}
+  .hint{margin-top:4px;font-size:12px;color:var(--nb-muted)}
+  .btn{padding:7px 14px;border:1px solid var(--nb-border);border-radius:6px;background:var(--nb-bg);color:var(--nb-fg);font:inherit;cursor:pointer}
+  .btn.primary{border-color:var(--nb-accent);background:var(--nb-accent);color:#fff}
+  .btn:disabled{opacity:.55;cursor:not-allowed}
+  .actions{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
+  .badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;background:var(--nb-fill);color:var(--nb-muted)}
+  .badge.on{background:rgba(103,194,58,.15);color:var(--nb-success)}
+  .url{margin-left:8px;font-size:12px;color:var(--nb-accent);word-break:break-all}
+  .err{margin-left:8px;font-size:12px;color:var(--nb-danger)}
+  .sw{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+  .toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);padding:8px 16px;border-radius:6px;background:var(--nb-bg-overlay);border:1px solid var(--nb-border);box-shadow:0 4px 16px rgba(0,0,0,.15);z-index:99;display:none;max-width:90%}
+  .toast.err{color:var(--nb-danger)}
+  @media(max-width:700px){.field{flex-direction:column;gap:4px}.field>label{width:auto;padding-top:0;text-align:left}}
+</style>
+<div class="card">
+  <h3>BeerFrp</h3>
+  <div class="field">
+    <label>启用 BeerFrp</label>
+    <div class="ctrl"><label class="sw"><input id="open" type="checkbox" style="width:auto"> 开启隧道</label></div>
+  </div>
+  <div class="field">
+    <label>密钥</label>
+    <div class="ctrl">
+      <input id="token" type="password" placeholder="BeerWebFrp 服务端令牌的 secret" autocomplete="off">
+      <div class="hint">服务端固定 wss://frp.cjxpj.com/api/ws，本地目标固定为核心服务器；密钥留空为匿名连接（公网地址随机，每次重连变化）</div>
+    </div>
+  </div>
+  <div class="field">
+    <label>连接状态</label>
+    <div class="ctrl">
+      <span id="state" class="badge">未连接</span>
+      <span id="url" class="url"></span>
+      <span id="error" class="err"></span>
+    </div>
+  </div>
+  <div class="actions">
+    <button id="restart" class="btn" type="button">重连</button>
+    <button id="save" class="btn primary" type="button">保存配置</button>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+<script>
+(async function () {
+  const nebula = await window.__nebulaReady
+  const api = nebula.apiPost
+  const $ = (id) => document.getElementById(id)
+  let toastTimer
+  function toast(msg, isErr) {
+    const el = $('toast')
+    el.textContent = msg
+    el.className = 'toast' + (isErr ? ' err' : '')
+    el.style.display = 'block'
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => { el.style.display = 'none' }, 2500)
+  }
+  function apply(data, syncForm) {
+    if (syncForm) {
+      $('open').checked = Boolean(data.open)
+      $('token').value = data.token || ''
+    }
+    const on = Boolean(data.connected)
+    const st = $('state')
+    st.textContent = on ? '已连接' : '未连接'
+    st.className = 'badge' + (on ? ' on' : '')
+    $('url').textContent = data.address || ''
+    $('error').textContent = data.lastError || ''
+  }
+  let loading = false
+  async function load(syncForm) {
+    if (loading) return
+    loading = true
+    try {
+      const data = await api({ type: 'frp_status' }, { noRetry: true })
+      apply(data, syncForm !== false)
+    } catch (e) {
+      $('error').textContent = '加载失败：' + (e?.message || e)
+    } finally {
+      loading = false
+    }
+  }
+  $('save').onclick = async () => {
+    const btn = $('save')
+    btn.disabled = true
+    try {
+      await api({ type: 'frp_save', data: { open: $('open').checked, token: $('token').value } }, { noRetry: true })
+      toast('BeerFrp 配置已保存')
+      await load(true)
+    } catch (e) {
+      toast(e?.message || '保存失败', true)
+    } finally {
+      btn.disabled = false
+    }
+  }
+  $('restart').onclick = async () => {
+    const btn = $('restart')
+    btn.disabled = true
+    try {
+      await api({ type: 'frp_restart' }, { noRetry: true })
+      toast('已触发重连')
+      await load(false)
+    } catch (e) {
+      toast(e?.message || '重连失败', true)
+    } finally {
+      btn.disabled = false
+    }
+  }
+  await load(true)
+  setInterval(() => { if (!$('save').disabled && !$('restart').disabled) load(false) }, 3000)
+})()
+</script>

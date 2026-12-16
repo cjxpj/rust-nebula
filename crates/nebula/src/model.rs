@@ -1266,6 +1266,8 @@ pub struct SysState {
     pub no_func: AtomicBool,
     /// `返回 <字节值>` 暂存的原始字节；函数调用方据此原样返回字节而不是文本。
     pub ret_bytes: Mutex<Option<Arc<Vec<u8>>>>,
+    /// 最近一行表达式输出的原始字节及其文本渲染；函数自然结束且输出只有这一行时按字节返回。
+    pub last_out_bytes: Mutex<Option<(String, Arc<Vec<u8>>)>>,
     /// 取消令牌；多个执行上下文可共享同一个令牌（异步 #: 会克隆）。
     pub cancel: Arc<AtomicBool>,
 }
@@ -1278,6 +1280,7 @@ impl SysState {
             in_try: AtomicBool::new(false),
             no_func: AtomicBool::new(false),
             ret_bytes: Mutex::new(None),
+            last_out_bytes: Mutex::new(None),
             cancel: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -1292,6 +1295,16 @@ impl SysState {
         self.ret_bytes.lock().unwrap().take()
     }
 
+    /// 登记一行表达式输出的字节值与其文本渲染。
+    pub fn set_last_out_bytes(&self, rendered: String, bytes: Arc<Vec<u8>>) {
+        *self.last_out_bytes.lock().unwrap() = Some((rendered, bytes));
+    }
+
+    /// 取走最近一行表达式输出的字节值与其文本渲染。
+    pub fn take_last_out_bytes(&self) -> Option<(String, Arc<Vec<u8>>)> {
+        self.last_out_bytes.lock().unwrap().take()
+    }
+
     /// 复位以便复用（仅由函数帧池在确认无外部引用时调用）。
     pub fn reset_for_reuse(&self) {
         self.stop.store(false, Ordering::Relaxed);
@@ -1299,6 +1312,7 @@ impl SysState {
         self.in_try.store(false, Ordering::Relaxed);
         self.no_func.store(false, Ordering::Relaxed);
         *self.ret_bytes.lock().unwrap() = None;
+        *self.last_out_bytes.lock().unwrap() = None;
         self.cancel.store(false, Ordering::Relaxed);
     }
 }

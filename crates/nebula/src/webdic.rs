@@ -83,6 +83,7 @@ pub fn serve_with_route_func(
             ctx.g.set_raw(&k, v);
         }
     }
+    crate::funcs::server::inject_request_vars(&ctx.g, req);
     let mut dic = (*handler.dic).detached();
     dic.my_func = ctx.funcs.clone();
     let dic = Arc::new(dic);

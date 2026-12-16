@@ -117,24 +117,33 @@ fn docs_page_follows_public_document_switch() {
     let nebula::Value::Class(cls) = &srv else {
         panic!("服务器应是对象");
     };
-    let static_dic = assets
-        .join("pkg")
-        .join("管理面板")
-        .join("入口")
-        .join("静态.n")
-        .to_string_lossy()
-        .to_string();
-    call_method(
-        cls,
-        "注册路由",
-        vec![
-            nebula::Value::Str("注册路由".into()),
-            nebula::Value::Str("GET".into()),
-            nebula::Value::Str("/docs".into()),
-            nebula::Value::Str(static_dic),
-            nebula::Value::Str("文档页".into()),
-        ],
+    // 路由直接传 `文档页` 函数值（主词库已导入 WS/静态.n），注册点保存主词库的 dic / scope。
+    let entry = d
+        .data
+        .dic_funcs
+        .get("函数")
+        .and_then(|list| list.iter().find(|e| e.trigger == "文档页"))
+        .expect("主词库应包含 文档页");
+    let func = nebula::Value::Func(nebula::model::FuncBox::from_entry(entry));
+    let method = cls
+        .fn_map
+        .get("注册路由")
+        .expect("缺少 注册路由 方法")
+        .clone();
+    let mut inputs = nebula::inputs::DicInputs::new(
+        d.data.clone(),
+        d.val.clone(),
+        nebula::inputs::Args {
+            list: vec![
+                nebula::Value::Str("注册路由".into()),
+                nebula::Value::Str("GET".into()),
+                nebula::Value::Str("/docs".into()),
+                func,
+            ],
+        },
+        std::sync::Arc::new(nebula::model::SingleValue::new()),
     );
+    (method)(&mut inputs).expect("注册路由失败");
     call_method(cls, "启动", vec![nebula::Value::Str("启动".into())]);
     std::thread::sleep(Duration::from_millis(200));
 

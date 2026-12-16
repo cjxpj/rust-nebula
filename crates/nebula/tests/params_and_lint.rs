@@ -2111,6 +2111,38 @@ fn struct_copy_append_block_empty_instance_warns() {
     );
 }
 
+/// 带参单行结构体实例后紧跟整体追加：提示直接写 `目标+:@结构名 参数...`，两种写法结果一致。
+#[test]
+fn struct_instance_with_args_can_append_directly() {
+    let old = "\n[JSON]库项\nname=?\ncount:0\n\n[f]main\n果:[]\n名:甲\n库:@库项 \"%名%\" 3\n果+:%库%\n%果%\n";
+    let direct = "\n[JSON]库项\nname=?\ncount:0\n\n[f]main\n果:[]\n名:甲\n果+:@库项 \"%名%\" 3\n%果%\n";
+    let d_old = build(old);
+    let hits: Vec<_> = d_old
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0109")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d_old.data.warnings);
+    assert_eq!(hits[0].line, 9, "应指向结构体实例行：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("果+:@库项 \"%名%\" 3"),
+        "建议应给出直接追加写法：{}",
+        hits[0].text
+    );
+    let d_new = build(direct);
+    assert!(
+        !d_new.data.warnings.iter().any(|w| w.code == "NEB0109"),
+        "直接追加不应告警：{:?}",
+        d_new.data.warnings
+    );
+    let out_old = dic_run(&d_old, "main");
+    let out_new = dic_run(&d_new, "main");
+    assert_eq!(out_old, out_new, "直接追加与原写法输出应一致");
+    assert!(out_new.contains("\"name\":\"甲\""), "带引号参数应按文本：{out_new}");
+    assert!(out_new.contains("\"count\":3"), "不带引号参数应按数字：{out_new}");
+}
+
 /// 字段值读取自身 / 追加后复用变量 / 分支内写入 / 未声明的结构体 / 追加不是纯变量引用都不报 NEB0109。
 #[test]
 fn struct_copy_append_block_skips() {

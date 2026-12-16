@@ -840,12 +840,14 @@ impl ServerLimits {
     }
 }
 
-/// 注入到服务器的路由函数：路由表未命中时按请求路径调用，返回值即响应体。
+/// 注入到服务器的路由函数：按请求路径调用，返回值即响应体。
 #[derive(Clone)]
 pub struct RouteHandler {
     pub dic: Arc<crate::model::BuildValue>,
     pub scope: crate::value::DicVal,
     pub func: Arc<crate::model::FuncBox>,
+    /// 保持注册时作用域根的强引用：父帧只存弱引用，注册所在函数退出后根帧会被释放。
+    pub scope_root: Arc<crate::value::Val>,
 }
 
 pub struct HttpServer {

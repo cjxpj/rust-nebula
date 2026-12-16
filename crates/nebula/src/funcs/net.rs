@@ -1047,7 +1047,7 @@ fn access_content(state: &Arc<Mutex<AccessRequest>>) -> Result<Value> {
     }
 }
 
-/// `$a.内容字节$`：响应体原始字节（二进制安全，配合 `$B64编码字节$` 使用）。
+/// `$a.内容字节$`：响应体原始字节（二进制安全，配合 `$B64编码$` 使用）。
 fn access_content_bytes(state: &Arc<Mutex<AccessRequest>>) -> Result<Value> {
     let st = state.lock().unwrap();
     match &st.res {

@@ -135,7 +135,7 @@ fn image_convert_methods() {
     };
     std::fs::write(&path, &png).unwrap();
     let out = run(&format!(
-        "\n[f]main\na:$读文件 {}$\n图:$a.转PNG 8 12$\n$B64编码字节 %图%$\n",
+        "\n[f]main\na:$读文件 {}$\n图:$a.转PNG 8 12$\n$B64编码 %图%$\n",
         path.to_string_lossy()
     ));
     let bytes = base64::engine::general_purpose::STANDARD
@@ -150,7 +150,7 @@ fn image_convert_methods() {
     );
 
     let out = run(&format!(
-        "\n[f]main\na:$读文件 {}$\n图:$a.转ICO$\n$B64编码字节 %图%$\n",
+        "\n[f]main\na:$读文件 {}$\n图:$a.转ICO$\n$B64编码 %图%$\n",
         path.to_string_lossy()
     ));
     let bytes = base64::engine::general_purpose::STANDARD

@@ -443,6 +443,9 @@ pub(crate) fn is_system_call(name: &str) -> bool {
             | "跳行"
             | "回调"
             | "STOP"
+            | "获取上传字节"
+            | "获取上传文件"
+            | "断开连接"
     )
 }
 
@@ -826,6 +829,16 @@ mod tests {
 
     fn has_code(warnings: &[BuildWarning], code: &str) -> bool {
         warnings.iter().any(|w| w.code == code)
+    }
+
+    /// API 词库的请求级上传 / WS 函数由引擎注入，不报未定义函数（路径不限 public/）。
+    #[test]
+    fn api_dict_allows_web_context_functions() {
+        crate::init();
+        let src = "\n[f]main\n文件:$获取上传文件 file$\n字节:$获取上传字节 file$\n$断开连接$\n";
+        let lines: Vec<String> = src.lines().map(|s| s.to_string()).collect();
+        let w = crate::parser::build_dic("private/路由/接口.n", &lines).warnings;
+        assert!(!has_code(&w, crate::diagnostic::code::UNDEFINED_FUNC), "{:?}", w);
     }
 
     /// 未定义函数：本词库函数 / 内置函数 / 方法调用 / 函数框变量都不报。

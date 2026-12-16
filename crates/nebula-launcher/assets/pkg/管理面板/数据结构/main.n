@@ -94,7 +94,6 @@ builtin:false
 count:0
 size:0
 docs:false
-config:false
 adapt=?
 warn=?
 updated:0

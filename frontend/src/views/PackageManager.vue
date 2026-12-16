@@ -185,16 +185,6 @@
               </div>
               <div class="foot-ops">
                 <ElButton
-                  v-if="lib.local && lib.config"
-                  link
-                  size="small"
-                  :icon="Setting"
-                  :loading="configOpening === lib.name"
-                  @click="openConfig(lib)"
-                >
-                  打开配置
-                </ElButton>
-                <ElButton
                   v-if="lib.cloud"
                   link
                   size="small"
@@ -361,14 +351,6 @@
             查看文档
           </ElButton>
           <ElButton
-            v-if="detailLib.local && detailLib.config"
-            :icon="Setting"
-            :loading="configOpening === detailLib.name"
-            @click="openConfig(detailLib)"
-          >
-            打开配置
-          </ElButton>
-          <ElButton
             v-if="detailLib.cloud"
             type="primary"
             :icon="Download"
@@ -429,14 +411,11 @@ import {
   Delete,
   Link,
   Warning,
-  Setting,
   VideoPause,
   VideoPlay,
   Close,
 } from '@element-plus/icons-vue'
 
-// 打开配置：HomeView 提供，把 pkg_open_config 返回的 page 信息登记后打开标签页。
-const openConfigPage = inject('openConfigPage', null)
 // 打开标签页：库文档随库下载到 pkg/<库>/文档库/，直接用面板的 doc-lib 标签读本地文档。
 const navigate = inject('navigate', null)
 
@@ -467,7 +446,6 @@ const installVisible = ref(false)
 const removing = ref('')
 const autoStartBusy = ref('')
 const cloudInstalling = ref({})
-const configOpening = ref('')
 const tasks = ref([])
 const taskBusy = ref({})
 const source = ref('')
@@ -1049,29 +1027,6 @@ async function setAutoStart(lib, enabled) {
     ElMessage.error('设置自启动失败：' + (e?.message || e))
   } finally {
     autoStartBusy.value = ''
-  }
-}
-
-// 打开配置：按需执行该库的 入口/配置.n；云库不再需要启动时主动引入并注入菜单。
-async function openConfig(lib) {
-  if (!lib?.config || !lib.local) return
-  configOpening.value = lib.name
-  try {
-    const res = await apiPost(
-      { type: 'pkg_open_config', data: { name: lib.name } },
-      { timeout: 30000, noRetry: true }
-    )
-    if (!res || res.status === 'error') {
-      throw new Error(res?.error || '配置入口执行失败')
-    }
-    if (!openConfigPage || !openConfigPage(res)) {
-      throw new Error('无法打开配置页')
-    }
-    detailVisible.value = false
-  } catch (e) {
-    ElMessage.error('打开配置失败：' + (e?.message || e))
-  } finally {
-    configOpening.value = ''
   }
 }
 

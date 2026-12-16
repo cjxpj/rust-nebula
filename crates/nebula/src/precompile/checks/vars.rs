@@ -277,6 +277,20 @@ pub(crate) fn is_global_var(name: &str) -> bool {
             | "接口"
             | "网站根目录"
             | "WS连接数据"
+            | "响应状态"
+            | "输出头部"
+            | "访问数据"
+            | "get"
+            | "post"
+            | "请求租户"
+            | "请求方法"
+            | "请求路径"
+            | "请求体"
+            | "远端地址"
+            | "请求参数"
+            | "路径参数"
+            | "请求头"
+            | "ws"
     ) {
         return true;
     }
@@ -1082,6 +1096,23 @@ mod tests {
         assert!(!has_code(&w, crate::diagnostic::code::UNDEFINED_VAR));
     }
 
+    /// API 词库由引擎注入请求上下文（路径不限 public/）：请求变量不报未定义，隐式响应变量不报只赋不读。
+    #[test]
+    fn api_dict_skips_injected_vars_and_implicit_response_vars() {
+        crate::init();
+        let src = "$设置头部 Content-Type application/json;charset=UTF-8$\n\
+名字:$get 名字 访客$\n\
+响应状态:200\n\
+输出头部:{}\n\
+\n\
+[f]main\n\
+{\"名字\":\"%名字%\",\"ip\":\"%访问数据.ip%\",\"查询\":\"%get.名字%\",\"表\":\"%post.名字%\",\"方法\":\"%请求方法%\"}\n";
+        let lines: Vec<String> = src.lines().map(|s| s.to_string()).collect();
+        let w = crate::parser::build_dic("private/路由/接口.n", &lines).warnings;
+        assert!(!has_code(&w, crate::diagnostic::code::UNDEFINED_VAR), "{:?}", w);
+        assert!(!has_code(&w, crate::diagnostic::code::UNUSED_VAR), "{:?}", w);
+    }
+
     /// 死代码：只赋不读的变量报一次 UNUSED_VAR；参数 / 已引用变量不报。
     #[test]
     fn unused_var_warns_once_and_skips_params() {
@@ -1211,7 +1242,7 @@ robot=?
             });
         for rel in [
             "Ngrok/main.n",
-            "云湖机器人/入口/面板.n",
+            "云湖机器人/管理面板/配置/面板.n",
             "QQ官方机器人/令牌.n",
             "QQ官方机器人/协议/main.n",
             "QQ官方机器人/接口/main.n",

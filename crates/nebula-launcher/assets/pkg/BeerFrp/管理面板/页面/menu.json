@@ -1,0 +1,7 @@
+{
+  "title": "BeerFrp",
+  "icon": "Connection",
+  "group": "设置",
+  "order": 12,
+  "page": "index.html"
+}

@@ -83,6 +83,51 @@ fn builtin_qrcode_lib_returns_img_marker() {
     common::assert_png(&out, 256, 256);
 }
 
+/// 库函数返回的是原始图片字节，不是 `±img=…±` 文本信封。
+#[test]
+fn image_library_function_returns_raw_bytes() {
+    init();
+    let path = std::env::temp_dir().join(format!("nebula_img_bytes_{}.png", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let path_text = path.to_string_lossy().replace('\\', "/");
+    let d = NebulaDic::from_text(
+        "t.n",
+        &format!("\n[f]main\n图:$二维码 hello$\n_:$写文件 {} %图%$\n", path_text),
+    );
+    let _ = dic_run(&d, "main");
+    let bytes = std::fs::read(&path).expect("写文件应写出二维码图片");
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "二维码应返回原始 PNG 字节，实际开头：{:?}",
+        String::from_utf8_lossy(&bytes[..bytes.len().min(32)])
+    );
+}
+
+/// 函数最后一行直接输出图片字节时，返回值同样是原始字节。
+#[test]
+fn natural_end_image_function_returns_raw_bytes() {
+    init();
+    let path = std::env::temp_dir().join(format!("nebula_img_fn_{}.png", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let path_text = path.to_string_lossy().replace('\\', "/");
+    let d = NebulaDic::from_text(
+        "t.n",
+        &format!(
+            "\n[函数]画图\n图:$创建画布 8 8$\n_:$图.绘制线 0 0 7 7$\n$图.获取 png$\n\n[f]main\n图:$画图$\n_:$写文件 {} %图%$\n",
+            path_text
+        ),
+    );
+    let _ = dic_run(&d, "main");
+    let bytes = std::fs::read(&path).expect("写文件应写出画布 PNG");
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "函数末行输出图片应返回原始 PNG 字节，实际开头：{:?}",
+        String::from_utf8_lossy(&bytes[..bytes.len().min(32)])
+    );
+}
+
 #[test]
 fn dic_own_definition_wins_over_builtin_lib() {
     init();

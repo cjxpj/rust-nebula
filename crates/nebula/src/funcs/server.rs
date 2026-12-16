@@ -101,18 +101,15 @@ pub fn register() {
     });
 }
 
-/// 把一条词库路由登记到指定服务器的路由表（全局注册 / `服务器.注册路由` 共用）。
+/// 把一条路由登记到指定服务器的路由表（全局注册 / `服务器.注册路由` 共用）。
+/// 第三参可以是词库文件路径（配合触发词执行）或函数值 `%函数@名%`（直接调用）。
 /// base 为「方法」参数下标：全局注册从 1 开始，服务器方法从 1 开始。
 fn register_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize) -> Result<Value> {
     let method = d.inputs.string(base);
     let path = d.inputs.string(base + 1);
-    // 路由词库可能被其他线程 / 进程加载，登记时就把 `@/` 展开成真实路径。
-    let file = crate::funcs::expand_at_path(&d.inputs.string(base + 2));
-    let trigger = d
-        .inputs
-        .string_default(base + 3, crate::model::MAIN_TRIGGER);
+    let target = d.inputs.get_cloned(base + 2);
     let tenant_raw = d.inputs.string_default(base + 4, "");
-    if method.trim().is_empty() || path.trim().is_empty() || file.trim().is_empty() {
+    if method.trim().is_empty() || path.trim().is_empty() {
         return Err(EngineError::new(
             "注册路由：方法 / 路径 / 词库文件 不能为空",
         ));
@@ -127,8 +124,39 @@ fn register_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize)
             .map_err(|e| EngineError::new(format!("注册路由：创建租户目录失败：{e}")))?;
         Some(id)
     };
+    let handler: crate::http_types::HttpHandler = match target {
+        Value::Func(func) => {
+            let handler = httpd::RouteHandler {
+                dic: d.dic.clone(),
+                scope: d.v.clone(),
+                func,
+                scope_root: d.v.root(),
+            };
+            Arc::new(move |req: &HttpRequest| {
+                crate::webdic::serve_with_route_func(&handler, &req.path, req)
+            })
+        }
+        Value::Ptr(_) => {
+            return Err(EngineError::new(
+                "注册路由：函数值请用 `%函数@函数名%` 取得",
+            ))
+        }
+        other => {
+            // 路由词库可能被其他线程 / 进程加载，登记时就把 `@/` 展开成真实路径。
+            let file = crate::funcs::expand_at_path(&crate::util::any_to_string(&other));
+            if file.trim().is_empty() {
+                return Err(EngineError::new(
+                    "注册路由：方法 / 路径 / 词库文件 不能为空",
+                ));
+            }
+            let trigger = d
+                .inputs
+                .string_default(base + 3, crate::model::MAIN_TRIGGER);
+            let (file2, trigger2) = (file.clone(), trigger.clone());
+            Arc::new(move |req: &HttpRequest| dispatch_dic_file(&file2, &trigger2, req))
+        }
+    };
     routes.unregister(&method, &path);
-    let (file2, trigger2) = (file.clone(), trigger.clone());
     routes.register(
         &method,
         &path,
@@ -139,27 +167,14 @@ fn register_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize)
                     return response;
                 }
             }
-            dispatch_dic_file(&file2, &trigger2, req)
+            handler(req)
         }),
     );
     Ok(Value::Str(String::new()))
 }
 
-/// 执行一个「路由词库」文件并合成响应：注入请求上下文全局变量，输出即响应体。
-fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpResponse {
-    let Ok(dic) = NebulaDic::from_file(path) else {
-        // 不把绝对路径回显给客户端，详细原因只写日志。
-        crate::logger::log(
-            crate::logger::Level::Error,
-            "httpd",
-            &format!("路由词库文件缺失或无法加载：{path}"),
-            &[],
-        );
-        let mut resp = HttpResponse::text("服务器内部错误");
-        resp.status = 500;
-        return resp;
-    };
-    let g = &dic.val.root();
+/// 把路由请求上下文写入全局变量（路由词库文件与函数值路由共用）。
+pub(crate) fn inject_request_vars(g: &Val, req: &HttpRequest) {
     g.set(
         "请求租户",
         Value::Str(
@@ -178,6 +193,24 @@ fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpRespon
     g.set("请求参数", Value::Str(json_map(&req.query)));
     g.set("路径参数", Value::Str(json_map(&req.params)));
     g.set("请求头", Value::Str(json_map(&req.headers)));
+}
+
+/// 执行一个「路由词库」文件并合成响应：注入请求上下文全局变量，输出即响应体。
+fn dispatch_dic_file(path: &str, trigger: &str, req: &HttpRequest) -> HttpResponse {
+    let Ok(dic) = NebulaDic::from_file(path) else {
+        // 不把绝对路径回显给客户端，详细原因只写日志。
+        crate::logger::log(
+            crate::logger::Level::Error,
+            "httpd",
+            &format!("路由词库文件缺失或无法加载：{path}"),
+            &[],
+        );
+        let mut resp = HttpResponse::text("服务器内部错误");
+        resp.status = 500;
+        return resp;
+    };
+    let g = &dic.val.root();
+    inject_request_vars(g, req);
     let out = dic_run(&dic, trigger);
     let st = crate::httpd::take_response_status();
     let hs = crate::httpd::take_response_headers();
@@ -648,6 +681,7 @@ fn set_route(srv: &Arc<HttpServer>, d: &mut DicInputs) -> Result<Value> {
             dic: d.dic.clone(),
             scope: d.v.clone(),
             func: func.clone(),
+            scope_root: d.v.root(),
         }));
         return Ok(Value::Str(String::new()));
     }
@@ -702,6 +736,8 @@ struct WsFuncHandler {
     dic: Arc<crate::model::BuildValue>,
     scope: crate::value::DicVal,
     func: Arc<crate::model::FuncBox>,
+    /// 保持注册时作用域根的强引用：父帧只存弱引用，注册函数退出后根帧会被释放。
+    scope_root: Arc<Val>,
 }
 
 struct WsState {
@@ -815,6 +851,7 @@ fn parse_ws_session(d: &DicInputs, func: &str) -> Result<WsSession> {
             dic: d.dic.clone(),
             scope: d.v.clone(),
             func: f,
+            scope_root: d.v.root(),
         })),
         Value::Ptr(_) => Err(EngineError::new(format!(
             "{func}：函数值请用 `%函数@函数名%` 取得"
@@ -932,6 +969,7 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
                         dic: d.dic.clone(),
                         scope: d.v.clone(),
                         func: f,
+                        scope_root: d.v.root(),
                     }),
                     Value::Ptr(_) => {
                         return Err(EngineError::new(
@@ -1137,6 +1175,7 @@ fn build_ws_session(session: WsSession, writer: &Option<WsWriter>) -> WsSessionR
                     dic: Arc::new(data),
                     scope: h.scope,
                     func: h.func,
+                    scope_root: h.scope_root,
                 }),
             }
         }
@@ -1384,7 +1423,7 @@ fn ws_serve(
 }
 
 /// 以 [内部] 触发词执行会话词库，返回输出（同一连接的实例由 session 持有）。
-/// 函数值模式没有 `[内部]` 词条，连接事件不回调（需要生命周期时用会话词库）。
+/// 函数值模式注入 `%事件%` 调用回调，连接事件输出丢弃（消息事件才回帧）。
 fn run_ws_private_trigger(
     session: &mut WsSessionRun,
     req: &HttpRequest,
@@ -1392,6 +1431,11 @@ fn run_ws_private_trigger(
     ws_obj: Option<&Value>,
     trigger: &str,
 ) -> String {
+    if let Some(h) = session.func.as_ref() {
+        inject_ws_session_vars(req, ws_obj);
+        let _ = call_ws_func(h, Vec::new(), "事件", trigger);
+        return String::new();
+    }
     let Some(dic) = session.dic.as_mut() else {
         return String::new();
     };
@@ -1420,6 +1464,7 @@ fn run_ws_message(
     inject_ws_closer(dic.build_mut(), writer);
     let p = Val::arc();
     p.set("类型", Value::Str(typ.to_string()));
+    p.set("事件", Value::Str("消息".to_string()));
     call_func_with_p(dic, "消息", &[text.to_string()], p)
 }
 
@@ -1441,6 +1486,9 @@ fn call_ws_func(h: &WsFuncHandler, args: Vec<Value>, var: &str, value: &str) -> 
     let scope = Val::arc();
     scope.reset(h.scope.scope.get_all_chain());
     scope.set(var, Value::Str(value.to_string()));
+    if var != "事件" {
+        scope.set("事件", Value::Str("消息".to_string()));
+    }
     let scope = crate::value::DicVal { scope };
     match crate::interp::call_func_value(&h.dic, &scope, &h.func, args) {
         Ok(v) => crate::util::any_to_string(&v),
@@ -1947,6 +1995,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                         dic: d.dic.clone(),
                         scope: d.v.clone(),
                         func: f,
+                        scope_root: d.v.root(),
                     }),
                     Value::Ptr(_) => {
                         return Err(EngineError::new(
@@ -2430,6 +2479,7 @@ impl WsClientRun {
                     dic: Arc::new(data),
                     scope: h.scope.clone(),
                     func: h.func.clone(),
+                    scope_root: h.scope_root.clone(),
                 })
             }
             WsClientEntry::File(_) => None,

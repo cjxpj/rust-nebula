@@ -335,3 +335,56 @@ fn import_in_comment_or_text_block_is_not_reported() {
         bv.warnings
     );
 }
+
+/// 函数 / 词条正文里的 `$引入` 是运行期引入（如库管理的自启库预热），不是头部漏写，不该报 NEB0025。
+#[test]
+fn runtime_import_in_entry_body_is_not_reported() {
+    let lines: Vec<String> = [
+        "*:$引入 配置$",
+        "",
+        "[函数]启动自启库",
+        "    $引入 %库名%$",
+        "    异步=任务:$引入 %库名%$",
+        "    如果:1==1",
+        "        异步=任务2:$引入 %库名%$",
+        "    如果尾",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let bv = build_dic("t.n", &lines);
+    assert!(
+        !bv.warnings
+            .iter()
+            .any(|w| w.code == code::IMPORT_OUTSIDE_HEADER),
+        "正文里的运行期引入不应告警：{:?}",
+        bv.warnings
+    );
+}
+
+/// 头部之外顶层 `$引入` 的告警行号必须按原始源码行号报，不能受块展开丢行影响。
+#[test]
+fn import_outside_header_reports_original_line_number() {
+    let lines: Vec<String> = [
+        "*:$引入 配置$",
+        "",
+        "[f]main",
+        "如果:1==1",
+        "    ok",
+        "如果尾",
+        "// 注释",
+        "",
+        "*:$引入 示例库$",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let bv = build_dic("t.n", &lines);
+    let hits: Vec<i64> = bv
+        .warnings
+        .iter()
+        .filter(|w| w.code == code::IMPORT_OUTSIDE_HEADER)
+        .map(|w| w.line)
+        .collect();
+    assert_eq!(hits, vec![9], "告警应落在原始第 9 行：{:?}", bv.warnings);
+}

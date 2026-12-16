@@ -16,7 +16,7 @@
 
 ```text
 资源/默认/
-  private/system/config/       # 只含 system.yaml / 管理面板.yaml；各库配置由其 资源/配置模板 在打开配置时补
+  private/system/config/       # 只含 system.yaml / 管理面板.yaml；各库配置在首次保存时生成
   private/websocket/app.n
   private/websocket/server.n
   public/api.n

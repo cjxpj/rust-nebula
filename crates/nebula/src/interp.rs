@@ -1562,6 +1562,22 @@ fn is_plain_text(s: &str) -> bool {
     !s.contains('$') && !s.contains('%') && !s.contains('[')
 }
 
+/// 显式 `返回 <字节值>` 暂存的字节；取走时顺带清掉自然结束用的末行字节记录。
+fn take_explicit_bytes(sys: &SysState) -> Option<Arc<Vec<u8>>> {
+    let _ = sys.take_last_out_bytes();
+    sys.take_ret_bytes()
+}
+
+/// 函数自然结束时取回原始字节：仅当整个输出恰好是最后一行字节表达式的渲染结果。
+fn take_out_bytes(sys: &SysState, res: &str) -> Option<Arc<Vec<u8>>> {
+    let (rendered, bytes) = sys.take_last_out_bytes()?;
+    if res == rendered {
+        Some(bytes)
+    } else {
+        None
+    }
+}
+
 pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
     if let Some(raw) = crate::syntax::parse_raw_literal(text) {
         return Value::Str(raw);
@@ -2030,7 +2046,11 @@ fn run_type_method(
             ));
         }
     }
-    if let Some(bytes) = child.sys.take_ret_bytes() {
+    if child.halted() {
+        if let Some(bytes) = take_explicit_bytes(&child.sys) {
+            return Value::Bytes(bytes);
+        }
+    } else if let Some(bytes) = take_out_bytes(&child.sys, &res) {
         return Value::Bytes(bytes);
     }
     Value::Str(res)
@@ -2543,7 +2563,7 @@ fn funcs_impl(
                     dic_run_instrs_meta_boundary(&child, &cached.instrs, cached.skip_line)
                 };
                 if child.halted() {
-                    if let Some(bytes) = child.sys.take_ret_bytes() {
+                    if let Some(bytes) = take_explicit_bytes(&child.sys) {
                         return Ok(Value::Bytes(bytes));
                     }
                     return Ok(Value::Str(res));
@@ -2574,6 +2594,9 @@ fn funcs_impl(
                     .and_then(|ty| return_type_error_bind(fname, &res, ty, &type_bindings))
                 {
                     return Ok(Value::Str(handle_func_error(ctx, name, &enc, capture_err)));
+                }
+                if let Some(bytes) = take_out_bytes(&child.sys, &res) {
+                    return Ok(Value::Bytes(bytes));
                 }
                 return Ok(Value::Str(res));
             }
@@ -2997,7 +3020,11 @@ fn invoke_class_entry(
             )));
         }
     }
-    if let Some(bytes) = child.sys.take_ret_bytes() {
+    if child.halted() {
+        if let Some(bytes) = take_explicit_bytes(&child.sys) {
+            return Some(Value::Bytes(bytes));
+        }
+    } else if let Some(bytes) = take_out_bytes(&child.sys, &res) {
         return Some(Value::Bytes(bytes));
     }
     Some(Value::Str(res))
@@ -4285,7 +4312,14 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
         2 | 9 => {
             // `+::` 追加时值一律按纯文本存，不把 `{...}` / `[...]` 解析成 JSON 结构。
             let force_string = v_type == 9;
-            let right = run_num_operand(ctx, suffix);
+            // `+:@结构名 参数...`：按结构体模板复制并填值后整体追加，与 `变量:@结构名 参数...` 等价。
+            let struct_inst = if force_string {
+                None
+            } else {
+                bare_struct_output(ctx, suffix.trim())
+            };
+            let is_struct = struct_inst.is_some();
+            let right = struct_inst.unwrap_or_else(|| run_num_operand(ctx, suffix));
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
             if left.is_tuple() {
                 return fail_arith(ctx, "参数组（元组）不可追加".to_string());
@@ -4301,6 +4335,8 @@ fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix: &str, decl
                     // JSON 对象 / 数组按结构追加，其余仍按文本；`+::` 强制按文本。
                     let add_value = if force_string {
                         Value::Str(add)
+                    } else if is_struct {
+                        right.clone()
                     } else {
                         json_literal_or_text(&add)
                     };
@@ -5034,20 +5070,35 @@ impl<'a> Runtime for Interp<'a> {
         if self.ctx.stop() {
             return String::new();
         }
-        any_to_string(&crate::template::render_segments(
+        let v = crate::template::render_segments(
             &self.ctx.val.scope,
             Some(&self.ctx.val.root()),
             &plan.segs,
-        ))
+        );
+        let s = any_to_string(&v);
+        if !s.is_empty() {
+            if let Value::Bytes(b) = &v {
+                self.ctx.sys.set_last_out_bytes(s.clone(), b.clone());
+            }
+        }
+        s
     }
 
     fn call_fast(&mut self, args: &crate::inputs::Args, slots: &[Option<u32>]) -> String {
-        let s = match funcs_impl(self.ctx, args, slots, true) {
-            Ok(Value::Str(s)) => s,
-            Ok(Value::Null) => String::new(),
-            Ok(other) => any_to_string(&other),
-            Err(e) => e.message,
+        let v = match funcs_impl(self.ctx, args, slots, true) {
+            Ok(v) => v,
+            Err(e) => Value::Str(e.message),
         };
+        let s = match &v {
+            Value::Str(s) => s.clone(),
+            Value::Null => String::new(),
+            other => any_to_string(other),
+        };
+        if let Value::Bytes(b) = &v {
+            if !s.is_empty() {
+                self.ctx.sys.set_last_out_bytes(s.clone(), b.clone());
+            }
+        }
         if self.ctx.stop() {
             String::new()
         } else {
@@ -5609,17 +5660,30 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     }
 
     if let Some(plan) = lower {
-        return any_to_string(&crate::template::render_segments(
+        let v = crate::template::render_segments(
             &ctx.val.scope,
             Some(&ctx.val.root()),
             &plan.segs,
-        ));
+        );
+        let s = any_to_string(&v);
+        if !s.is_empty() {
+            if let Value::Bytes(b) = &v {
+                ctx.sys.set_last_out_bytes(s.clone(), b.clone());
+            }
+        }
+        return s;
     }
     if !text.contains('%') && !text.contains('$') && !text.contains('[') && !text.contains('\\') {
         return text.to_string();
     }
     let text = unescape_text(text);
-    let res = unescape_brackets(&any_to_string(&runs(ctx, &text)));
+    let v = runs(ctx, &text);
+    let res = unescape_brackets(&any_to_string(&v));
+    if !res.is_empty() {
+        if let Value::Bytes(b) = &v {
+            ctx.sys.set_last_out_bytes(res.clone(), b.clone());
+        }
+    }
     if ctx.stop() {
         return String::new();
     }
@@ -5715,6 +5779,7 @@ fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) -> Arc<crate::t
         in_try: AtomicBool::new(false),
         no_func: AtomicBool::new(false),
         ret_bytes: Mutex::new(None),
+        last_out_bytes: Mutex::new(None),
         cancel: token.clone(),
     });
     let module_name = ctx
@@ -6035,7 +6100,11 @@ fn run_func_box(
     {
         return Value::Str(handle_func_error(ctx, fname, &enc, capture_err));
     }
-    if let Some(bytes) = child.sys.take_ret_bytes() {
+    if child.halted() {
+        if let Some(bytes) = take_explicit_bytes(&child.sys) {
+            return Value::Bytes(bytes);
+        }
+    } else if let Some(bytes) = take_out_bytes(&child.sys, &res) {
         return Value::Bytes(bytes);
     }
     Value::Str(res)

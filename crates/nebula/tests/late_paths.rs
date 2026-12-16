@@ -163,6 +163,42 @@ fn route_func_handles_request() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// `注册路由` 接受函数值：`%函数@名%` 直接登记，无需指定词库文件，请求上下文变量照常注入。
+#[test]
+fn register_route_accepts_function_value() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("register_route_func");
+    let old = std::env::current_dir().unwrap();
+    nebula::layout::set_app_dir(&base.to_string_lossy());
+    std::env::set_current_dir(&base).unwrap();
+
+    let d = NebulaDic::from_text(
+        "t.n",
+        "\n[f]main\n$注册路由 POST /hook %函数@事件%$\n\n[函数]事件\n%请求体%|%请求路径%\n",
+    );
+    let out = dic_run(&d, "main");
+    assert!(
+        !out.contains("Error") && !out.contains("错误"),
+        "注册路由不应拒绝函数值：{out}"
+    );
+
+    let mut req = get_req("/hook");
+    req.method = "POST".to_string();
+    req.body = b"hello".to_vec();
+    let handler = httpd::routes().find("POST", "/hook").expect("应登记路由");
+    let resp = handler(&req);
+    let body = String::from_utf8_lossy(&resp.body).to_string();
+    assert!(
+        body.contains("hello|/hook"),
+        "函数值路由应注入请求上下文：{body}"
+    );
+
+    httpd::routes().unregister("POST", "/hook");
+    let _ = std::env::set_current_dir(&old);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// `创建WS` 不再按默认路径自动释放内嵌会话词库：只登记路径，默认文件由启动器首次初始化时生成。
 #[test]
 fn create_ws_does_not_release_default_dic() {
