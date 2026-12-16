@@ -101,6 +101,8 @@ address=?
 autoUpdate:false
 autoStart:false
 icon=?
+autoStartLocked:false
+autoStartDeclared:false
 
 [JSON]库列表
 root=?

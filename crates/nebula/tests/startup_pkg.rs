@@ -156,3 +156,36 @@ fn start_library_runs_init_and_registers_broadcast() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// 函数正文里的运行期 `$引入 <库名>$` 应执行目标库的 `[f]初始化`（安装后热载靠它即时生效）。
+#[test]
+fn runtime_import_in_body_runs_library_init() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("runtime_import_body");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    let lib = pkg.join("热载 库");
+    for d in [&app, &lib] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(
+        lib.join("main.n"),
+        "\n[f]初始化\n$写文件 %库目录%/init.txt 1$\n",
+    )
+    .unwrap();
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::layout::set_app_dir_force(&app.to_string_lossy());
+    nebula::broadcast::clear();
+    nebula::runner::clear_lib_init_done();
+    let d = nebula::NebulaDic::from_text(
+        "probe.n",
+        "\n[f]main\n异步=t:$引入 热载 库$\n_:$t.执行$\n_:$!t.等待 5000$\nok\n",
+    );
+    let out = nebula::runner::dic_run(&d, "main");
+    assert!(
+        lib.join("init.txt").is_file(),
+        "运行期 $引入 未执行库初始化：{out}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

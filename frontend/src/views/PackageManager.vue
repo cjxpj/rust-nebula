@@ -75,10 +75,6 @@
             v-for="lib in visibleLibs"
             :key="lib.name"
             class="lib-card"
-            role="button"
-            tabindex="0"
-            @click="openDetail(lib)"
-            @keydown.enter="openDetail(lib)"
           >
             <div class="lib-card-top">
               <div class="lib-avatar" :class="`tone-${toneOf(lib.name)}`">
@@ -97,11 +93,11 @@
               </div>
               <div class="lib-card-side">
                 <ElCheckbox
-                  v-if="lib.local"
+                  v-if="lib.local && (lib.autoStartLocked || lib.autoStartDeclared)"
                   class="autostart-check"
-                  :model-value="!!lib.autoStart"
-                  :disabled="autoStartBusy === lib.name"
-                  title="下次启动应用时自动引入并执行该库"
+                  :model-value="lib.autoStartLocked ? true : !!lib.autoStart"
+                  :disabled="lib.autoStartLocked || autoStartBusy === lib.name"
+                  :title="lib.autoStartLocked ? '带管理面板的库随面板自动启动，不能取消' : '下次启动应用时自动引入并执行该库'"
                   @click.stop
                   @change="(val) => setAutoStart(lib, val)"
                 >
@@ -275,103 +271,6 @@
       </div>
     </ElDrawer>
 
-    <!-- 详情抽屉 -->
-    <ElDrawer v-model="detailVisible" :size="drawerSize" class="lib-detail">
-      <template #header>
-        <span class="detail-drawer-title">库详情</span>
-      </template>
-      <div v-if="detailLib" class="detail-body">
-        <div class="detail-head">
-          <div class="detail-avatar" :class="`tone-${toneOf(detailLib.name)}`">
-            <img
-              v-if="detailLib.icon"
-              :src="detailLib.icon"
-              class="lib-avatar-img"
-              :alt="detailLib.title || detailLib.name"
-              @error="detailLib.icon = ''"
-            />
-            <template v-else>{{ iconChar(detailLib) }}</template>
-          </div>
-          <div class="detail-heading">
-            <h2>{{ detailLib.title || detailLib.name }}</h2>
-            <code>{{ detailLib.name }}</code>
-          </div>
-        </div>
-
-        <div class="detail-tags">
-          <ElTag v-if="detailLib.local" size="small" type="success" effect="plain">已安装</ElTag>
-          <ElTag
-            v-if="detailLib.local && detailLib.autoUpdate"
-            size="small"
-            type="primary"
-            effect="plain"
-          >
-            自动更新
-          </ElTag>
-          <ElTag v-if="detailLib.builtin" size="small" type="info" effect="plain">内置</ElTag>
-          <ElTag v-if="detailLib.cloud" size="small" type="warning" effect="plain">云端</ElTag>
-          <ElTag v-if="detailLib.version" size="small" type="info">v{{ detailLib.version }}</ElTag>
-        </div>
-
-        <p class="detail-desc">{{ detailLib.desc || '暂无描述' }}</p>
-        <div v-if="detailLib.warn" class="detail-warn">
-          <ElIcon :size="15"><Warning /></ElIcon>
-          <span>{{ detailLib.warn }}</span>
-        </div>
-
-        <ElDescriptions :column="1" border label-width="88px" class="detail-meta">
-          <ElDescriptionsItem label="状态">{{ statusText(detailLib) }}</ElDescriptionsItem>
-          <ElDescriptionsItem label="占用空间">
-            {{ detailLib.local ? fmtSize(detailLib.size) : '未下载' }}
-          </ElDescriptionsItem>
-          <ElDescriptionsItem label="词库文件">{{ detailLib.count ?? '—' }}</ElDescriptionsItem>
-          <ElDescriptionsItem label="更新时间">{{ fmtTime(detailLib.updated) }}</ElDescriptionsItem>
-          <ElDescriptionsItem label="适配版本">{{ detailLib.adapt || '未声明' }}</ElDescriptionsItem>
-          <ElDescriptionsItem label="来源">
-            <span class="detail-source">{{ detailLib.source || '—' }}</span>
-          </ElDescriptionsItem>
-        </ElDescriptions>
-
-        <div class="detail-actions">
-          <ElCheckbox
-            v-if="detailLib.local"
-            class="autostart-check"
-            :model-value="!!detailLib.autoStart"
-            :disabled="autoStartBusy === detailLib.name"
-            title="下次启动应用时自动引入并执行该库"
-            @change="(val) => setAutoStart(detailLib, val)"
-          >
-            自启动
-          </ElCheckbox>
-          <ElButton
-            :icon="Document"
-            :disabled="!detailLib.docs"
-            @click="openDocs(detailLib)"
-          >
-            查看文档
-          </ElButton>
-          <ElButton
-            v-if="detailLib.cloud"
-            type="primary"
-            :icon="Download"
-            :loading="!!cloudInstalling[detailLib.name]"
-            @click="installCloud(detailLib)"
-          >
-            {{ detailLib.local ? '重新下载' : '下载库' }}
-          </ElButton>
-          <ElButton
-            v-if="detailLib.local && !detailLib.builtin"
-            type="danger"
-            :icon="Delete"
-            :loading="removing === detailLib.name"
-            @click="remove(detailLib.name)"
-          >
-            删除库
-          </ElButton>
-        </div>
-      </div>
-    </ElDrawer>
-
     <!-- 仓库安装 -->
     <ElDialog v-model="installVisible" title="从仓库安装" width="480px" class="install-dialog">
       <div class="install-body">
@@ -410,7 +309,6 @@ import {
   Search,
   Delete,
   Link,
-  Warning,
   VideoPause,
   VideoPlay,
   Close,
@@ -456,27 +354,55 @@ const descEls = new Map()
 // 云端库默认一起显示：本地库与索引里的云端库共用这一张列表。
 const showCloud = ref(true)
 const keyword = ref('')
-const category = ref('all')
+// 分类筛选默认查看已安装，并记住上次切换结果，刷新后沿用。
+const CATEGORY_KEY = 'nebula_pkg_category'
 const categories = [
   { label: '全部', value: 'all' },
   { label: '已安装', value: 'installed' },
   { label: '可下载', value: 'downloadable' },
   { label: '自启动', value: 'autostart' },
 ]
-const detailVisible = ref(false)
-const detailLib = ref(null)
+function readCategory() {
+  try {
+    const v = localStorage.getItem(CATEGORY_KEY)
+    return categories.some((c) => c.value === v) ? v : 'installed'
+  } catch {
+    return 'installed'
+  }
+}
+function writeCategory(v) {
+  try {
+    localStorage.setItem(CATEGORY_KEY, v)
+  } catch {
+    // 浏览器禁用存储时忽略，不影响本次筛选。
+  }
+}
+const category = ref(readCategory())
+watch(category, writeCategory)
 const queueVisible = ref(false)
-// 抽屉宽度：窄视口退成 92%，避免固定 460px 在手机上溢出。
+// 抽屉宽度：窄视口退成 92%，避免固定宽度在手机上溢出。
 const viewportWidth = ref(window.innerWidth)
-const drawerSize = computed(() => (viewportWidth.value < 768 ? '92%' : '460px'))
 const queueDrawerSize = computed(() => (viewportWidth.value < 768 ? '92%' : '380px'))
 
 // 本地库全部都要展示（含随启动器发布的内置库）：内置库不可删除，但同样算「已安装」。
 // 过滤掉内置库会让 pkg/ 里只剩内置库时整个列表变空，看起来就像已安装库消失了。
 const localCount = computed(() => libs.value.length)
-const cloudCount = computed(() => cloudLibs.value.length)
+// 云端可选：只统计还没装到本地的云端库（已安装的按本地卡片展示）。
+const cloudCount = computed(
+  () => mergedLibs.value.filter((lib) => lib.cloud && !lib.local).length
+)
 
-// 本地库 + 云端库合并：同名视为同一个库（卡片取本地清单，再挂上云端标签与下载地址），
+// 仓库地址归一：本地目录名与云端库名不一致时（如带空格 / 不同短名）仍能按地址认出同一个库。
+function normSource(v) {
+  return String(v || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/\/+$/, '')
+    .toLowerCase()
+}
+
+// 本地库 + 云端库合并：同名或同仓库地址视为同一个库（卡片取本地清单，再挂上云端标签与下载地址），
 // 云端独有的库补在后面，等用户点「下载」。
 const mergedLibs = computed(() => {
   const builtinNames = new Set(
@@ -490,14 +416,21 @@ const mergedLibs = computed(() => {
     docs: !!lib.docs,
   }))
   const byName = new Map(rows.map((row) => [row.name, row]))
+  const bySource = new Map()
+  for (const row of rows) {
+    const key = normSource(row.address)
+    if (key && !bySource.has(key)) bySource.set(key, row)
+  }
   const extra = []
+  const extraBySource = new Map()
   for (const cloud of cloudLibs.value) {
     // 内置库即使出现在云端清单里，也不作为「可下载」项展示。
     if (builtinNames.has(cloud.name)) continue
-    const hit = byName.get(cloud.name)
+    const srcKey = normSource(cloud.source)
+    const hit = byName.get(cloud.name) || (srcKey && bySource.get(srcKey))
     if (hit) {
       hit.cloud = true
-      hit.source = cloud.source
+      if (!hit.source) hit.source = cloud.source
       if (!hit.desc) hit.desc = cloud.desc
       if (!hit.icon) hit.icon = cloud.icon
       if (!hit.author) hit.author = cloud.author
@@ -505,7 +438,9 @@ const mergedLibs = computed(() => {
       if (!hit.docs) hit.docs = !!cloud.docs
       continue
     }
-    extra.push({
+    // 云端清单里同仓库地址的别名条目不重复生成卡片。
+    if (srcKey && extraBySource.has(srcKey)) continue
+    const row = {
       name: cloud.name,
       title: cloud.title,
       author: cloud.author,
@@ -521,7 +456,9 @@ const mergedLibs = computed(() => {
       adapt: cloud.adapt || '',
       warn: cloud.warn || '',
       size: 0,
-    })
+    }
+    extra.push(row)
+    if (srcKey) extraBySource.set(srcKey, row)
   }
   return [...rows, ...extra]
 })
@@ -632,18 +569,6 @@ function toneOf(name) {
 
 function iconChar(lib) {
   return String(lib?.title || lib?.name || '?').charAt(0).toUpperCase()
-}
-
-function statusText(lib) {
-  if (lib.builtin) return '内置库 · 随启动器发布，不可删除'
-  if (lib.local && lib.cloud) return '本地已安装 · 云端可更新'
-  if (lib.local) return '本地已安装'
-  return '云端 · 未下载'
-}
-
-function openDetail(lib) {
-  detailLib.value = lib
-  detailVisible.value = true
 }
 
 // 记录每张卡片描述节点，用于判断是否真的超过三行。
@@ -903,6 +828,15 @@ async function install() {
     ElMessage.warning('请填写 GitHub / Gitee 链接或仓库名')
     return
   }
+  try {
+    await ElMessageBox.confirm(
+      '安装完成后会自动启动该库：预加载并执行初始化，可能立即注册路由 / 面板事件。',
+      '安装并自启动',
+      { type: 'warning', confirmButtonText: '安装并启动', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
   installing.value = true
   try {
     // 下载仓库可能超过默认 15 秒，单独放宽超时；安装不重试，避免重复拉取。
@@ -930,6 +864,15 @@ async function install() {
 }
 
 async function installCloud(lib) {
+  try {
+    await ElMessageBox.confirm(
+      `下载「${lib.title || lib.name}」后会自动启动该库：预加载并执行初始化，可能立即注册路由 / 面板事件。`,
+      '下载并自启动',
+      { type: 'warning', confirmButtonText: '下载并启动', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
   cloudInstalling.value = { ...cloudInstalling.value, [lib.name]: true }
   try {
     // 云库来源地址来自主仓 pkg-index.json 总目录（各自独立仓库）；装库接口会调 install 子命令。
@@ -1005,7 +948,7 @@ async function cancelTask(task) {
 // 设置自启动：改写库的 nebula.ini，下次启动时由引擎自动引入执行。
 async function setAutoStart(lib, enabled) {
   const name = lib?.name
-  if (!name || autoStartBusy.value === name) return
+  if (!name || lib.autoStartLocked || autoStartBusy.value === name) return
   autoStartBusy.value = name
   try {
     const res = await apiPost({
@@ -1018,9 +961,6 @@ async function setAutoStart(lib, enabled) {
     libs.value = libs.value.map((item) =>
       item.name === name ? { ...item, autoStart: !!enabled } : item
     )
-    if (detailLib.value && detailLib.value.name === name) {
-      detailLib.value = { ...detailLib.value, autoStart: !!enabled }
-    }
     ElMessage.success((enabled ? '已启用自启动：' : '已关闭自启动：') + (lib.title || name))
   } catch (e) {
     console.error('设置自启动失败:', e)
@@ -1042,7 +982,6 @@ async function remove(name) {
   try {
     await apiPost({ type: 'pkg_remove', data: { name } })
     ElMessage.success('已删除：' + name)
-    detailVisible.value = false
     await load()
   } catch (e) {
     console.error('删除库失败:', e)
@@ -1280,19 +1219,14 @@ onUnmounted(() => {
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color-light);
   border-radius: 14px;
-  cursor: pointer;
   transition:
     border-color 0.2s,
-    box-shadow 0.2s,
-    transform 0.2s;
+    box-shadow 0.2s;
 }
 
-.lib-card:hover,
-.lib-card:focus-visible {
+.lib-card:hover {
   border-color: var(--el-border-color-dark);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
-  transform: translateY(-2px);
-  outline: none;
 }
 
 .lib-card-top {
@@ -1301,8 +1235,7 @@ onUnmounted(() => {
   gap: 12px;
 }
 
-.lib-avatar,
-.detail-avatar {
+.lib-avatar {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1356,8 +1289,7 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.lib-dir,
-.detail-heading code {
+.lib-dir {
   overflow: hidden;
   font-family: 'Menlo', 'Monaco', 'Consolas', 'Courier New', monospace;
   font-size: 12px;
@@ -1520,93 +1452,9 @@ onUnmounted(() => {
   font-size: 12px;
 }
 
-/* 详情抽屉 */
 .detail-drawer-title {
   font-size: 15px;
   font-weight: 600;
-}
-
-.lib-detail :deep(.el-drawer__body) {
-  padding: 0 24px 24px;
-}
-
-.detail-body {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.detail-head {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.detail-avatar {
-  width: 56px;
-  height: 56px;
-  border-radius: 12px;
-  font-size: 24px;
-}
-
-.detail-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.detail-heading h2 {
-  margin: 0;
-  overflow: hidden;
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.detail-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.detail-desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.75;
-  color: var(--el-text-color-regular);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.detail-warn {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
-  color: var(--el-color-danger);
-  background: var(--el-color-danger-light-9);
-  border-radius: 8px;
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.detail-warn .el-icon {
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-
-.detail-source {
-  word-break: break-all;
-}
-
-.detail-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 4px;
 }
 
 /* 安装弹窗 */

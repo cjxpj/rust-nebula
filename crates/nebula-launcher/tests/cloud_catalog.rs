@@ -230,9 +230,10 @@ fn cloud_index_cache_drives_panel_catalog() {
     assert_eq!(
         ai["icon"],
         Json::String(
-            "https://raw.githubusercontent.com/cjxpj/nebula-ai/main/资源/图标.svg".into()
+            "https://ghproxy.net/https://raw.githubusercontent.com/cjxpj/nebula-ai/main/资源/图标.svg"
+                .into()
         ),
-        "图标 raw 地址应按独立仓库地址生成：{ai}"
+        "图标地址应走 ghproxy 镜像按独立仓库地址生成：{ai}"
     );
     assert_eq!(ai["docs"], Json::Bool(true), "AI协作 应有文档：{ai}");
     assert_eq!(ai["installed"], Json::Bool(false), "云库未装到 pkg：{ai}");

@@ -12,6 +12,16 @@ pub const PUBLIC_INDEX_URL: &str =
     "https://raw.githubusercontent.com/cjxpj/rust-nebula/main/pkg-index.json";
 /// 索引缓存默认有效时长（秒）：过期后启动器 / 面板会尝试拉取最新总目录。
 pub const INDEX_TTL_SECS: u64 = 1800;
+/// GitHub 加速镜像前缀（与启动词库的更新地址一致）。
+pub const MIRROR_PREFIX: &str = "https://ghproxy.net/";
+
+/// 把 GitHub 官方地址换成 ghproxy.net 镜像地址；非 GitHub 地址返回 None。
+pub fn mirror_url(url: &str) -> Option<String> {
+    let url = url.trim();
+    (url.starts_with("https://raw.githubusercontent.com/")
+        || url.starts_with("https://github.com/"))
+    .then(|| format!("{MIRROR_PREFIX}{url}"))
+}
 
 /// 一条库索引：库名由 `packages` 的键承载，条目只存仓库地址与展示信息。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -101,8 +111,25 @@ pub fn is_fresh(index: &PackageIndex) -> bool {
     now_secs().saturating_sub(index.updated) < INDEX_TTL_SECS
 }
 
-/// 拉取主仓总目录；校验 JSON 结构后返回，空包列表视为无效响应。
+/// 拉取主仓总目录：先直连官方地址，失败时回退 ghproxy.net 镜像。
+/// 校验 JSON 结构后返回，空包列表视为无效响应。
 pub fn fetch_remote(url: &str, timeout: Duration) -> Result<PackageIndex, String> {
+    let mut errors = Vec::new();
+    match fetch_remote_once(url, timeout) {
+        Ok(idx) => return Ok(idx),
+        Err(e) => errors.push(e),
+    }
+    if let Some(mirror) = mirror_url(url) {
+        match fetch_remote_once(&mirror, timeout) {
+            Ok(idx) => return Ok(idx),
+            Err(e) => errors.push(e),
+        }
+    }
+    Err(errors.join("；"))
+}
+
+/// 从单个地址拉取主仓总目录。
+fn fetch_remote_once(url: &str, timeout: Duration) -> Result<PackageIndex, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(8))
         .timeout_read(timeout)
@@ -296,6 +323,20 @@ mod tests {
         let loaded = load(&path).unwrap();
         assert_eq!(loaded.packages["远程库"].address, "github.com/cjxpj/nebula-远程库");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn mirror_url_prefixes_github_only() {
+        assert_eq!(
+            mirror_url("https://raw.githubusercontent.com/a/b/main/x.json").as_deref(),
+            Some("https://ghproxy.net/https://raw.githubusercontent.com/a/b/main/x.json")
+        );
+        assert_eq!(
+            mirror_url("https://github.com/a/b/archive/HEAD.zip").as_deref(),
+            Some("https://ghproxy.net/https://github.com/a/b/archive/HEAD.zip")
+        );
+        assert_eq!(mirror_url("https://gitee.com/a/b/x"), None);
+        assert_eq!(mirror_url("http://127.0.0.1:8080/x"), None);
     }
 
     #[test]
