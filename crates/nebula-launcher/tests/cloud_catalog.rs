@@ -21,12 +21,27 @@ fn call_with(ws: &nebula::NebulaDic, func: &str, arg: &str) -> Json {
     serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{func} 不是合法 JSON（{e}）：{raw}"))
 }
 
+/// 临时数据目录：库列表 / 云库索引会往 app_dir 写 private/，避免落到仓库目录。
+fn temp_app(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "nebula-cloud-catalog-{}-{}",
+        tag,
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("private")).unwrap();
+    dir
+}
+
 #[test]
 fn cloud_catalog_lists_repo_libs_and_builtin_is_exact() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     nebula::init();
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let app = temp_app("repo");
+    let old_app = nebula::layout::app_dir();
     nebula::layout::set_program_dir(&assets.to_string_lossy());
+    nebula::layout::set_app_dir_force(&app.to_string_lossy());
 
     // 预热库头（[JSON] 常量在库入口里注册，call_func 自己不跑库头）。
     let panel = assets.join("pkg").join("管理面板").join("main.n");
@@ -81,6 +96,8 @@ fn cloud_catalog_lists_repo_libs_and_builtin_is_exact() {
         installed.iter().all(|x| x["builtin"] == true),
         "内置库应全部标记 builtin：{listed}"
     );
+    nebula::layout::set_app_dir_force(&old_app);
+    let _ = std::fs::remove_dir_all(&app);
 }
 
 /// 单库文档：库管理「查看文档」按 pkg/<库>/文档库/ 现读，不再依赖 面板文档库 登记。
@@ -89,7 +106,10 @@ fn library_docs_read_from_pkg_dir() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     nebula::init();
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let app = temp_app("docs");
+    let old_app = nebula::layout::app_dir();
     nebula::layout::set_program_dir(&assets.to_string_lossy());
+    nebula::layout::set_app_dir_force(&app.to_string_lossy());
 
     let panel = assets.join("pkg").join("管理面板").join("main.n");
     let d = nebula::NebulaDic::from_file(&panel.to_string_lossy()).expect("加载 管理面板 失败");
@@ -169,6 +189,8 @@ fn library_docs_read_from_pkg_dir() {
     {
         assert_eq!(item["installed"], Json::Bool(false), "ffmpeg 未下载：{catalog}");
     }
+    nebula::layout::set_app_dir_force(&old_app);
+    let _ = std::fs::remove_dir_all(&app);
 }
 
 /// private/库索引.json 驱动云库列表：条目字段、图标 raw 地址、docs 布尔与损坏缓存兜底。

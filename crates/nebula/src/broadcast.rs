@@ -107,15 +107,28 @@ struct Handler {
     owner: Option<String>,
 }
 
-static HANDLERS: OnceLock<Mutex<Vec<Handler>>> = OnceLock::new();
+#[derive(Default)]
+struct BroadcastState {
+    handlers: Vec<Handler>,
+    /// 启动广播是否已派发过；派发后运行期引入的库注册 `服务器启动` 时补发一次。
+    startup_emitted: bool,
+    /// 最近一次启动广播的参数（服务器对象），供补发使用。
+    startup_payload: Option<Value>,
+}
 
-fn handlers() -> &'static Mutex<Vec<Handler>> {
-    HANDLERS.get_or_init(|| Mutex::new(Vec::new()))
+static STATE: OnceLock<Mutex<BroadcastState>> = OnceLock::new();
+
+fn state() -> &'static Mutex<BroadcastState> {
+    STATE.get_or_init(|| Mutex::new(BroadcastState::default()))
 }
 
 /// 清空注册表（启动词库重新执行前调用，避免旧进程状态残留）。
 pub fn clear() {
-    handlers().lock().unwrap().clear();
+    let mut st = state().lock().unwrap();
+    st.handlers.clear();
+    st.startup_emitted = false;
+    st.startup_payload = None;
+    drop(st);
     #[cfg(not(target_arch = "wasm32"))]
     crate::startup::clear_started_libraries();
     // 启动窗口随新的启动词库重置；上一轮还在跑的处理线程仍计入在途，不会提前结束窗口。
@@ -124,7 +137,23 @@ pub fn clear() {
     STARTUP_MAIN_DONE.store(false, Ordering::Release);
 }
 
+/// 派发单个广播处理器：启动广播先计入在途，线程启动失败时归还名额。
+fn spawn_handler(h: Handler, data: Value) {
+    let startup = is_startup(&h.name);
+    if startup {
+        STARTUP_INFLIGHT.fetch_add(1, Ordering::AcqRel);
+    }
+    let name = h.name.clone();
+    let spawned = std::thread::Builder::new()
+        .name(format!("nebula-broadcast-{}", name))
+        .spawn(move || run_handler(h, data));
+    if spawned.is_err() && startup {
+        leave_startup();
+    }
+}
+
 /// 注册一个广播函数；同一 (名称, 文件, 词条, 库) 只保留一次。
+/// 启动广播已派发后注册的 `服务器启动` 处理器用最近一次参数补发，运行期引入的库也能注册路由。
 pub fn register(name: &str, file: &str, trigger: &str, owner: Option<&str>) {
     let name = name.trim();
     let trigger = trigger.trim();
@@ -137,9 +166,20 @@ pub fn register(name: &str, file: &str, trigger: &str, owner: Option<&str>) {
         trigger: trigger.to_string(),
         owner: owner.map(str::to_string),
     };
-    let mut list = handlers().lock().unwrap();
-    if !list.contains(&h) {
-        list.push(h);
+    let late = {
+        let mut st = state().lock().unwrap();
+        if st.handlers.contains(&h) {
+            return;
+        }
+        st.handlers.push(h.clone());
+        if is_startup(&h.name) && st.startup_emitted {
+            st.startup_payload.clone()
+        } else {
+            None
+        }
+    };
+    if let Some(data) = late {
+        spawn_handler(h, data);
     }
 }
 
@@ -195,28 +235,24 @@ pub fn register_from_dic(dic: &NebulaDic) -> usize {
 /// 广播：对全部同名处理函数各起一个线程，立即返回投递数量。
 /// 数据按值传给处理函数，`%参数1%` 保留原类型（如服务器对象）。
 pub fn emit(name: &str, data: &Value) -> usize {
-    let list: Vec<Handler> = handlers()
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|h| h.name == name)
-        .cloned()
-        .collect();
+    let list: Vec<Handler> = {
+        let mut st = state().lock().unwrap();
+        let list: Vec<Handler> = st
+            .handlers
+            .iter()
+            .filter(|h| h.name == name)
+            .cloned()
+            .collect();
+        if is_startup(name) {
+            st.startup_emitted = true;
+            st.startup_payload = Some(data.clone());
+        }
+        list
+    };
     for h in &list {
-        let h = h.clone();
-        let data = data.clone();
         // 启动广播先在投递处计数：`广播` 返回后 `startup_pending()` 必须已为真，
         // 否则启动期的请求会在这段空档里被判成 404。
-        let startup = is_startup(&h.name);
-        if startup {
-            STARTUP_INFLIGHT.fetch_add(1, Ordering::AcqRel);
-        }
-        let spawned = std::thread::Builder::new()
-            .name(format!("nebula-broadcast-{}", name))
-            .spawn(move || run_handler(h, data));
-        if spawned.is_err() && startup {
-            leave_startup();
-        }
+        spawn_handler(h.clone(), data.clone());
     }
     list.len()
 }
@@ -240,10 +276,10 @@ fn run_handler(h: Handler, data: Value) {
 
 /// 供诊断：广播函数总数。
 pub fn count() -> usize {
-    handlers().lock().unwrap().len()
+    state().lock().unwrap().handlers.len()
 }
 
 /// 清空 `imported_libs` 后广播表也通常需要重建；这里只暴露路径判断辅助。
 pub fn is_empty() -> bool {
-    handlers().lock().unwrap().is_empty()
+    state().lock().unwrap().handlers.is_empty()
 }

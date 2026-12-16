@@ -69,3 +69,41 @@ fn broadcast_calls_all_registered_functions_async() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// 启动广播派发后才运行期引入的库，注册的 `[广播函数]服务器启动` 应补发收到服务器参数。
+#[test]
+fn startup_broadcast_reaches_runtime_imported_library() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("late");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    std::fs::create_dir_all(&app).unwrap();
+    let lib = pkg.join("丙库");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("nebula.ini"), "名称 = 丙库\n版本 = 1.0.0\n").unwrap();
+    std::fs::write(
+        lib.join("main.n"),
+        "\n[广播函数]服务器启动 服务器\n$写文件 %库目录%/got.txt %服务器%$\n",
+    )
+    .unwrap();
+    let start = app.join("start.n");
+    std::fs::write(
+        &start,
+        "\n[f]main\n服务:hello\n广播 $服务器启动 %服务%$\n异步=任务:$引入 丙库$\n_:$任务.执行$\n_:$任务.等待 5000$\n",
+    )
+    .unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    startup::run_start(&start).expect("启动词库执行失败");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let marker = lib.join("got.txt");
+    while Instant::now() < deadline && !marker.is_file() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_to_string(&marker).unwrap_or_default(), "hello");
+
+    let _ = std::fs::remove_dir_all(&base);
+}

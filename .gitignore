@@ -12,6 +12,7 @@ target*
 /cloud-pkg
 /.trae
 /.vscode
+/nebula.code-workspace
 /.agent
 /crates/nebula/private
 /android/build

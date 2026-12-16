@@ -1,30 +1,5 @@
 <template>
   <div class="package-manager">
-    <!-- 概览 -->
-    <section class="pm-hero">
-      <div class="pm-stats">
-        <div class="stat-item">
-          <span class="stat-value">{{ localCount }}</span>
-          <span class="stat-label">本地已安装</span>
-        </div>
-        <span class="stat-divider"></span>
-        <div class="stat-item">
-          <span class="stat-value">
-            <ElIcon v-if="cloudLoading" class="is-loading stat-spinner" :size="15">
-              <Loading />
-            </ElIcon>
-            <template v-else>{{ cloudCount }}</template>
-          </span>
-          <span class="stat-label">云端可选</span>
-        </div>
-        <span class="stat-divider"></span>
-        <div class="stat-item">
-          <span class="stat-value" :class="{ 'is-warn': warnCount }">{{ warnCount }}</span>
-          <span class="stat-label">需关注</span>
-        </div>
-      </div>
-    </section>
-
     <!-- 搜索与筛选 -->
     <section class="pm-toolbar">
       <ElInput v-model="keyword" class="search-input" placeholder="搜索库名称或描述…" clearable>
@@ -93,11 +68,11 @@
               </div>
               <div class="lib-card-side">
                 <ElCheckbox
-                  v-if="lib.local && (lib.autoStartLocked || lib.autoStartDeclared)"
+                  v-if="lib.local && lib.autoStartDeclared"
                   class="autostart-check"
-                  :model-value="lib.autoStartLocked ? true : !!lib.autoStart"
-                  :disabled="lib.autoStartLocked || autoStartBusy === lib.name"
-                  :title="lib.autoStartLocked ? '带管理面板的库随面板自动启动，不能取消' : '下次启动应用时自动引入并执行该库'"
+                  :model-value="!!lib.autoStart"
+                  :disabled="autoStartBusy === lib.name"
+                  title="下次启动应用时自动引入并执行该库"
                   @click.stop
                   @change="(val) => setAutoStart(lib, val)"
                 >
@@ -384,14 +359,6 @@ const queueVisible = ref(false)
 const viewportWidth = ref(window.innerWidth)
 const queueDrawerSize = computed(() => (viewportWidth.value < 768 ? '92%' : '380px'))
 
-// 本地库全部都要展示（含随启动器发布的内置库）：内置库不可删除，但同样算「已安装」。
-// 过滤掉内置库会让 pkg/ 里只剩内置库时整个列表变空，看起来就像已安装库消失了。
-const localCount = computed(() => libs.value.length)
-// 云端可选：只统计还没装到本地的云端库（已安装的按本地卡片展示）。
-const cloudCount = computed(
-  () => mergedLibs.value.filter((lib) => lib.cloud && !lib.local).length
-)
-
 // 仓库地址归一：本地目录名与云端库名不一致时（如带空格 / 不同短名）仍能按地址认出同一个库。
 function normSource(v) {
   return String(v || '')
@@ -462,8 +429,6 @@ const mergedLibs = computed(() => {
   }
   return [...rows, ...extra]
 })
-
-const warnCount = computed(() => mergedLibs.value.filter((lib) => lib.warn).length)
 
 // 先按「显示云端库 / 分类」筛，再按关键词过滤名称、目录名与描述。
 const filteredLibs = computed(() => {
@@ -948,7 +913,7 @@ async function cancelTask(task) {
 // 设置自启动：改写库的 nebula.ini，下次启动时由引擎自动引入执行。
 async function setAutoStart(lib, enabled) {
   const name = lib?.name
-  if (!name || lib.autoStartLocked || autoStartBusy.value === name) return
+  if (!name || autoStartBusy.value === name) return
   autoStartBusy.value = name
   try {
     const res = await apiPost({
@@ -1024,59 +989,6 @@ onUnmounted(() => {
   width: 100%;
   padding: 28px 32px 40px;
   box-sizing: border-box;
-}
-
-/* 概览 */
-.pm-hero {
-  margin-bottom: 20px;
-}
-
-.pm-stats {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  padding: 14px 20px;
-  background: var(--el-fill-color-lighter);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 12px;
-}
-
-.stat-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 72px;
-}
-
-.stat-value {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 24px;
-  font-size: 20px;
-  font-weight: 650;
-  line-height: 1.2;
-  color: var(--el-text-color-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.stat-spinner {
-  color: var(--el-text-color-secondary);
-}
-
-.stat-value.is-warn {
-  color: var(--el-color-danger);
-}
-
-.stat-label {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.stat-divider {
-  width: 1px;
-  height: 28px;
-  background: var(--el-border-color-light);
 }
 
 /* 搜索与筛选 */
@@ -1488,11 +1400,6 @@ onUnmounted(() => {
 @media (max-width: 768px) {
   .package-manager {
     padding: 20px 16px 32px;
-  }
-
-  .pm-stats {
-    flex-wrap: wrap;
-    gap: 16px;
   }
 
   .search-input {

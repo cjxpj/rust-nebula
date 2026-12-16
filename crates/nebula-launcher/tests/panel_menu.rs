@@ -166,9 +166,9 @@ fn pkg_panel_menu_scans_library_folders() {
     let _ = std::fs::remove_dir_all(&app);
 }
 
-/// 带 `管理面板/` 文件夹的库在管理面板初始化时自动引入（不需要在库管理里勾选自启动）。
+/// 带 `管理面板/` 的库不再强制自启动：只按库管理勾选表引入，且自启动开关可以取消。
 #[test]
-fn pkg_panel_library_is_auto_loaded() {
+fn pkg_panel_library_autostart_follows_config() {
     let _guard = SERIAL.lock().unwrap();
     nebula::init();
     let (assets, app) = prepare("autoload");
@@ -177,6 +177,7 @@ fn pkg_panel_library_is_auto_loaded() {
     let lib = pkg.join("带面板库");
     std::fs::create_dir_all(lib.join("管理面板").join("页面")).unwrap();
     std::fs::write(lib.join("管理面板").join("页面").join("index.html"), "<div>面板</div>").unwrap();
+    std::fs::write(lib.join("nebula.ini"), "名称 = 带面板库\n自启动 = true\n").unwrap();
     std::fs::write(
         lib.join("main.n"),
         "\n[f]初始化\n忽:$写文件 %库目录%/loaded.txt 1$\n",
@@ -188,13 +189,42 @@ fn pkg_panel_library_is_auto_loaded() {
     let d = panel_dic(&app);
     nebula::runner::dic_run(&d, "main");
     let marker = lib.join("loaded.txt");
+    // 首次启动还没有勾选记录：没写 自启动 记录时不因带 管理面板/ 而强制引入。
+    assert!(!marker.is_file(), "未勾选自启动的带面板库不应自动引入");
+
+    // 首次进入库列表按 nebula.ini 记录默认开关；此时可以取消勾选。
+    let listed = nebula::runner::call_func(&d, "库列表", &[]);
+    let lv: serde_json::Value =
+        serde_json::from_str(&listed).unwrap_or_else(|e| panic!("库列表 返回非法 JSON（{e}）：{listed}"));
+    let item = lv["libs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["name"].as_str() == Some("带面板库"))
+        .unwrap_or_else(|| panic!("库列表缺少带面板库：{listed}"));
+    assert_eq!(item["autoStart"].as_bool(), Some(true), "应读取自启动字段：{listed}");
+    assert!(item.get("autoStartLocked").is_none(), "库列表不应再输出 autoStartLocked：{listed}");
+    let set = nebula::runner::call_func(
+        &d,
+        "设置自启动",
+        &[r#"{"name":"带面板库","enabled":false}"#.to_string()],
+    );
+    assert!(set.contains("\"ok\""), "带面板库应允许关闭自启动：{set}");
+    let set = nebula::runner::call_func(
+        &d,
+        "设置自启动",
+        &[r#"{"name":"带面板库","enabled":true}"#.to_string()],
+    );
+    assert!(set.contains("\"ok\""), "带面板库应允许开启自启动：{set}");
+
+    nebula::runner::call_func(&d, "启动自启库", &[]);
     for _ in 0..50 {
         if marker.is_file() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    assert!(marker.is_file(), "带管理面板的库应在面板初始化时自动引入");
+    assert!(marker.is_file(), "勾选自启动的带面板库应被引入");
 
     let _ = std::fs::remove_dir_all(&app);
 }
