@@ -394,13 +394,30 @@ wn列:[]
 结束
 @网络库列表 %wn列%
 
-// 云端库索引：本地缓存 private/库索引.json 的云库清单；缺失时同步拉取主仓总目录，
-// 过期（30 分钟）先返回旧列表并后台刷新。
+// 云端库索引：本地缓存 private/库索引.json 的云库清单；缺失或从未拉取过主仓总目录
+// （updated=0，例如启动预下载只补录了本地库）时同步拉取，过期（30 分钟）先返回旧列表并后台刷新。
 [函数]云端库索引
 zsy文:$读文件 private/库索引.json$
+zsy更:0
+zsy验:$!JSON解析 %zsy文% updated$
+如果:%报错%==
+    zsy更:[%zsy验%?:0]
+如果尾
+zsy需刷:false
 如果:%zsy文%==
-    $!拉取云端库$
+    zsy需刷:true
+如果尾
+如果:%zsy更%==0
+    zsy需刷:true
+如果尾
+如果:%zsy需刷%==true
+    zsy拉:$!拉取云端库$
     zsy文:$读文件 private/库索引.json$
+    zsy更:0
+    zsy验:$!JSON解析 %zsy文% updated$
+    如果:%报错%==
+        zsy更:[%zsy验%?:0]
+    如果尾
 如果尾
 如果:%zsy文%==
     返回 @{
@@ -408,17 +425,35 @@ zsy文:$读文件 private/库索引.json$
     }
 如果尾
 zsy今:$当前时间戳$
-zsy更新数:[%zsy文.updated%?:0]
-zsy差:$计算 %zsy今% - %zsy更新数%$
+zsy差:$计算 %zsy今% - %zsy更%$
 如果:%zsy差%>=1800
     _#:$后台刷新云端库$
 如果尾
 $索引列表 %zsy文%$
 
 // 拉取云端库总目录并合并写回 private/库索引.json：远端覆盖同名条目，保留本地补录的库。
+// raw CDN 不通时回退 GitHub contents 接口（JSON 里的 base64 正文）。
 [函数]拉取云端库
-lq址:https://raw.githubusercontent.com/cjxpj/rust-nebula/main/pkg-index.json
+lq址:$环境变量 NEBULA_PKG_INDEX_URL __未设置__$
+如果:%lq址%==__未设置__
+    lq址:https://raw.githubusercontent.com/cjxpj/rust-nebula/main/pkg-index.json
+如果尾
 lq文:$直连取 %lq址% 12$
+如果:%lq文%==
+    lq接口:https://api.github.com/repos/cjxpj/rust-nebula/contents/pkg-index.json
+    lq体:$直连取 %lq接口% 12$
+    如果:%lq体%!=
+        lq编:$!JSON解析 %lq体% encoding$
+        lq容:$!JSON解析 %lq体% content$
+        如果:%lq编%==base64&&%lq容%!=
+            lq串:$替换 %lq容% "\n" ""$
+            lq文:$!B64解码 %lq串$
+            如果:%报错%!=
+                lq文:
+            如果尾
+        如果尾
+    如果尾
+如果尾
 如果:%lq文%==
     %lq文%
     返回
@@ -471,7 +506,7 @@ ht今:$当前时间戳$
     如果尾
 如果尾
 $全局变量 云端库刷新中 %ht今%$
-$!拉取云端库$
+ht拉:$!拉取云端库$
 $全局变量 云端库刷新中 0$
 
 // 限时取：带总超时的 GET，返回 {ok, status, body}。

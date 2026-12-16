@@ -204,6 +204,8 @@ fn cloud_index_cache_drives_panel_catalog() {
         serde_json::to_vec(&index).unwrap(),
     )
     .unwrap();
+    // 损坏缓存兜底用例不依赖外网：把同步刷新地址指到不可达的本机端口。
+    std::env::set_var("NEBULA_PKG_INDEX_URL", "http://127.0.0.1:1/pkg-index.json");
     let old_app = nebula::layout::app_dir();
     nebula::layout::set_app_dir_force(&base.to_string_lossy());
 
@@ -240,6 +242,113 @@ fn cloud_index_cache_drives_panel_catalog() {
     let broken = call(&ws, "网络库列表");
     assert_eq!(broken["libs"].as_array().map(|a| a.len()), Some(0), "{broken}");
 
+    std::env::remove_var("NEBULA_PKG_INDEX_URL");
     nebula::layout::set_app_dir_force(&old_app);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// 本机只响应一次的 HTTP 服务：用于为面板总目录拉取提供离线可复现的远端响应。
+fn serve_once(body: String) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("绑定本地测试端口失败");
+    let addr = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    (
+        format!("http://127.0.0.1:{}/pkg-index.json", addr.port()),
+        handle,
+    )
+}
+
+/// 启动预下载只补录了本地库（updated=0）时，面板首次列表必须同步拉取完整云库总目录。
+#[test]
+fn partial_preflight_index_syncs_full_catalog() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    nebula::init();
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    nebula::layout::set_program_dir(&assets.to_string_lossy());
+
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let catalog: Json = serde_json::from_str(
+        &std::fs::read_to_string(repo.join("pkg-index.json")).expect("读取 pkg-index.json"),
+    )
+    .expect("pkg-index.json 不是合法 JSON");
+    let full = serde_json::json!({
+        "version": 1,
+        "packages": catalog["packages"],
+    });
+    let (url, handle) = serve_once(full.to_string());
+    std::env::set_var("NEBULA_PKG_INDEX_URL", &url);
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let base = std::env::temp_dir().join(format!(
+        "nebula_cloud_partial_{}_{stamp}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(base.join("private")).unwrap();
+    let partial = serde_json::json!({
+        "version": 1,
+        "packages": {
+            "管理面板": {
+                "address": "github.com/cjxpj/rust-nebula/管理面板",
+                "title": "管理面板",
+                "version": "4.0.1"
+            }
+        }
+    });
+    std::fs::write(
+        base.join("private").join("库索引.json"),
+        serde_json::to_vec(&partial).unwrap(),
+    )
+    .unwrap();
+
+    let old_app = nebula::layout::app_dir();
+    nebula::layout::set_app_dir_force(&base.to_string_lossy());
+    let panel = assets.join("pkg").join("管理面板").join("main.n");
+    let d = nebula::NebulaDic::from_file(&panel.to_string_lossy()).expect("加载 管理面板 失败");
+    nebula::runner::dic_run(&d, "main");
+    let ws_path = assets
+        .join("pkg")
+        .join("管理面板")
+        .join("WS")
+        .join("main.n");
+    let ws = nebula::NebulaDic::from_file(&ws_path.to_string_lossy()).expect("加载 WS 词库失败");
+
+    // 只调用一次列表：必须由这一次调用完成「同步拉取 → 合并本地补录 → 返回完整列表」。
+    let list = call(&ws, "网络库列表");
+    let libs = list["libs"].as_array().expect("清单缺 libs");
+    let names: Vec<&str> = libs.iter().filter_map(|x| x["name"].as_str()).collect();
+    assert_eq!(libs.len(), 13, "应合并 12 个云库与本地补录条目：{list}");
+    assert!(names.contains(&"AI协作"), "应包含云库 AI协作：{names:?}");
+    assert!(names.contains(&"管理面板"), "应保留本地补录：{names:?}");
+
+    let saved: Json = serde_json::from_str(
+        &std::fs::read_to_string(base.join("private").join("库索引.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        saved["updated"].as_u64().unwrap_or(0) > 0,
+        "同步拉取后 updated 应写入时间戳：{saved}"
+    );
+    assert!(saved["packages"]["AI协作"].is_object(), "{saved}");
+    assert!(saved["packages"]["管理面板"].is_object(), "{saved}");
+
+    std::env::remove_var("NEBULA_PKG_INDEX_URL");
+    nebula::layout::set_app_dir_force(&old_app);
+    let _ = handle.join();
     let _ = std::fs::remove_dir_all(&base);
 }
