@@ -465,3 +465,15 @@ fn json_box_keeps_class_instance() {
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "对象还在");
 }
+
+/// 事件.监听 传函数值（%函数@名%）时，触发会注入接口数据并返回监听结果。
+#[test]
+fn event_listen_accepts_function_value() {
+    init();
+    let src = "\n[函数]状态\n数:%接口数据%\n{\"status\":\"ok\",\"n\":%数.n%}\n\n[f]main\nE:new $事件$\n$E.监听 回归_函数值事件 %函数@状态%$\n发:$E.发送 回归_函数值事件 {\"n\":7}$\n$E.取消 回归_函数值事件$\n%发%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(
+        dic_run(&d, "main").trim(),
+        "{\"status\":\"ok\",\"n\":7}"
+    );
+}

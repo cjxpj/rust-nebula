@@ -88,7 +88,7 @@ fn qq_panel_entries_return_json() {
     nebula::layout::set_app_dir_force(&app.to_string_lossy());
     nebula::runner::clear_lib_init_done();
 
-    let panel = pkg.join(LIB).join("管理面板/配置/面板.n");
+    let panel = pkg.join(LIB).join("注册管理面板.n");
 
     // 状态：没有 QQ 配置节时也必须回 `{"instances":[]}`，而不是空串 / 错误文本。
     let status = call_entry(&panel, "状态");

@@ -2,7 +2,7 @@
 //!
 //! 菜单由两部分组成：面板内置项（source:panel）与库管理遍历 `pkg/<库名>/管理面板/页面/`
 //! 生成的库菜单项（source:library，htmlFile 指向库内页面）。库不再需要 `入口/配置.n`，
-//! 库管理卡片也不再提供「打开配置」；面板事件词库统一放在 `管理面板/配置/面板.n`。
+//! 库管理卡片也不再提供「打开配置」；面板事件处理函数统一放在库根 `注册管理面板.n`。
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -131,9 +131,9 @@ fn pkg_panel_menu_scans_library_folders() {
     std::fs::write(bare.join("管理面板").join("页面").join("index.html"), "<div>默认</div>").unwrap();
 
     let no_page = pkg.join("无页面库");
-    std::fs::create_dir_all(no_page.join("管理面板").join("配置")).unwrap();
+    std::fs::create_dir_all(&no_page).unwrap();
     std::fs::write(no_page.join("main.n"), "\n[f]初始化\n返回 true\n").unwrap();
-    std::fs::write(no_page.join("管理面板").join("配置").join("面板.n"), "[函数]状态\n{}\n").unwrap();
+    std::fs::write(no_page.join("注册管理面板.n"), "[函数]状态\n{}\n").unwrap();
 
     nebula::layout::set_program_dir(&app.to_string_lossy());
     let d = panel_dic(&app);

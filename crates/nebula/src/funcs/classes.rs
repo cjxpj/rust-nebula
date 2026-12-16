@@ -152,6 +152,36 @@ fn register_event() {
         "监听".to_string(),
         method(|d| {
             let event = d.inputs.string(1);
+            if let Value::Func(func) = d.inputs.get_cloned(2) {
+                let name = event.clone();
+                let dic = Arc::new(d.dic.detached());
+                let chain = d.v.scope.get_all_chain();
+                let listener: runtime_bus::EventListener = Arc::new(move |data| {
+                    let _depth = match crate::interp::enter_call_depth() {
+                        Ok(guard) => guard,
+                        Err(limit) => {
+                            return Some(serde_json::json!({
+                                "status": "error",
+                                "error": format!("事件监听调用层级超限：{limit}")
+                            }))
+                        }
+                    };
+                    let scope = crate::value::Val::arc();
+                    scope.reset(chain.clone());
+                    let raw = data.to_string();
+                    scope.set("事件名", Value::Str(name.clone()));
+                    scope.set("事件数据", Value::Str(raw.clone()));
+                    scope.set("接口类型", Value::Str(name.clone()));
+                    scope.set("接口数据", Value::Str(raw));
+                    let scope = crate::value::DicVal { scope };
+                    match crate::interp::call_func_value(&dic, &scope, &func, Vec::new()) {
+                        Ok(v) => listener_value(&crate::util::any_to_string(&v)),
+                        Err(e) => Some(serde_json::json!({ "status": "error", "error": e })),
+                    }
+                });
+                runtime_bus::on(&event, listener);
+                return Ok(Value::Str(String::new()));
+            }
             if let Value::Ptr(p) = d.inputs.get_cloned(2) {
                 let name = event.clone();
                 let listener: runtime_bus::EventListener = Arc::new(move |data| {
