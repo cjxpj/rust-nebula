@@ -88,12 +88,27 @@ fn panel_serves_frontend_from_library() {
     std::fs::create_dir_all(&app).unwrap();
     std::fs::create_dir_all(&pkg).unwrap();
 
-    // 真实的面板库（内置 assets/pkg）+ 机器人依赖库（仓库根 cloud-pkg，按需下载）复制到临时 pkg 才能完成编译。
+    // 真实的面板库（内置 assets/pkg）+ 机器人云库（各自独立仓库，本地检出后由 NEBULA_CLOUD_LIBS_DIR 指定）
+    // 复制到临时 pkg 才能完成编译；没有检出云库源码时跳过本用例。
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let builtin_pkg = repo.join("crates/nebula-launcher/assets/pkg");
+    let cloud_dir = std::env::var("NEBULA_CLOUD_LIBS_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| repo.join("cloud-pkg"));
+    let cloud_libs = ["QQ官方机器人", "云湖机器人", "飞书机器人", "Secluded机器人"];
+    if !cloud_libs
+        .iter()
+        .all(|lib| cloud_dir.join(lib).is_dir())
+    {
+        eprintln!(
+            "跳过：未找到云库源码目录 {}（设置 NEBULA_CLOUD_LIBS_DIR 后可运行）",
+            cloud_dir.display()
+        );
+        return;
+    }
     copy_dir(&builtin_pkg.join("管理面板"), &pkg.join("管理面板"));
-    for lib in ["QQ官方机器人", "云湖机器人", "飞书机器人", "Secluded机器人"] {
-        copy_dir(&repo.join("cloud-pkg").join(lib), &pkg.join(lib));
+    for lib in cloud_libs {
+        copy_dir(&cloud_dir.join(lib), &pkg.join(lib));
     }
 
     // 模拟 vite 产物（库内 public/），覆盖真实构建产物，保证断言稳定。

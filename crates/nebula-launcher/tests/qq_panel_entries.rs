@@ -4,7 +4,7 @@
 //! 顶层的 `@类型{}` 声明因此不生效。`状态` / `函数列表` 两个入口把结果拼成 JSON 返回，
 //! 前端直接解析——这里断言输出仍是合法 JSON，且结构没变（空配置下 instances 为空数组）。
 //!
-//! 库源码在仓库根 `cloud-pkg/`（按需下载，不随发布包分发）：没检出就跳过，
+//! 云库已拆分到各自独立仓库（`NEBULA_CLOUD_LIBS_DIR` 可指向本地检出目录）：没检出就跳过，
 //! 不让裁剪过的源码树误报失败。
 
 use std::fs;
@@ -13,10 +13,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-/// 被验证的云端库目录名（相对仓库根 `cloud-pkg/`）。
+/// 被验证的云端库目录名（位于独立仓库 / `NEBULA_CLOUD_LIBS_DIR` 指定的检出目录）。
 const LIB: &str = "QQ官方机器人";
 
-/// 递归复制目录：把 cloud-pkg 里的库按「已安装到 pkg/」的布局铺进临时程序目录。
+/// 递归复制目录：把云库按「已安装到 pkg/」的布局铺进临时程序目录。
 ///
 /// 用 `file_type()` 判断类型（不跟随符号链接），链接成环时不会无限递归；
 /// 任何一步失败都往上抛，由调用方决定是跳过还是失败，而不是直接 panic。
@@ -64,10 +64,13 @@ fn parse(func: &str, raw: &str) -> Value {
 #[test]
 fn qq_panel_entries_return_json() {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let src = repo.join("cloud-pkg").join(LIB);
+    let cloud_dir = std::env::var("NEBULA_CLOUD_LIBS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| repo.join("cloud-pkg"));
+    let src = cloud_dir.join(LIB);
     if !src.is_dir() {
         eprintln!(
-            "跳过：未找到 {}（cloud-pkg 按需下载，不进发布包）",
+            "跳过：未找到 {}（设置 NEBULA_CLOUD_LIBS_DIR 指向云库检出目录后可运行）",
             src.display()
         );
         return;

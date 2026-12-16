@@ -39,7 +39,17 @@ fn dispatch_exposes_context_to_user_dic() {
     nebula::layout::set_program_dir(&dir.to_string_lossy());
     init();
 
-    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../cloud-pkg/Secluded机器人");
+    let cloud_dir = std::env::var("NEBULA_CLOUD_LIBS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../cloud-pkg"));
+    let src = cloud_dir.join("Secluded机器人");
+    if !src.is_dir() {
+        eprintln!(
+            "跳过：未找到云库源码目录 {}（设置 NEBULA_CLOUD_LIBS_DIR 后可运行）",
+            src.display()
+        );
+        return;
+    }
     copy_dir(&src, &dir.join("pkg/Secluded机器人"));
 
     let echo = dir.join("_echo.txt");

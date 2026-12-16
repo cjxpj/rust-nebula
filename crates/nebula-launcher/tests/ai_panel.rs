@@ -184,7 +184,7 @@ impl Client {
     }
 }
 
-/// 递归复制目录：把 cloud-pkg 里的库按「已安装到 pkg/」的布局铺进临时程序目录。
+/// 递归复制目录：把云库按「已安装到 pkg/」的布局铺进临时程序目录。
 fn copy_dir(src: &std::path::Path, dst: &std::path::Path) {
     fs::create_dir_all(dst).unwrap();
     for ent in fs::read_dir(src).unwrap() {
@@ -214,21 +214,27 @@ fn ai_panel_events() {
     let (root, assets) = prepare();
 
     // 预热：加载 AI协作 主模块并注册面板事件（真实宿主由 `[广播函数]服务器启动` 完成）。
-    // AI协作 已移到仓库根 cloud-pkg/（按需下载，不随包发布），openai 是独立云库，
-    // 这里按「都装到 pkg/」的布局分别铺进去。
+    // AI协作、openai 已拆分到各自独立仓库：本地检出后通过 NEBULA_CLOUD_LIBS_DIR 指过来。
     // 事件监听按 `%库目录%/main.n` 登记，所以先按「装到 pkg/」的样子铺进临时程序目录再加载。
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..");
+    let cloud_dir = std::env::var("NEBULA_CLOUD_LIBS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| repo.join("cloud-pkg"));
+    let ai_src = cloud_dir.join("AI协作");
+    let openai_src = cloud_dir.join("openai");
+    if !ai_src.is_dir() || !openai_src.is_dir() {
+        eprintln!(
+            "跳过：未找到云库源码 {} / {}（设置 NEBULA_CLOUD_LIBS_DIR 后可运行）",
+            ai_src.display(),
+            openai_src.display()
+        );
+        return;
+    }
     let program = root.join("program");
-    copy_dir(
-        &repo.join("cloud-pkg").join("AI协作"),
-        &program.join("pkg").join("AI协作"),
-    );
-    copy_dir(
-        &repo.join("cloud-pkg").join("openai"),
-        &program.join("pkg").join("openai"),
-    );
+    copy_dir(&ai_src, &program.join("pkg").join("AI协作"));
+    copy_dir(&openai_src, &program.join("pkg").join("openai"));
     // 面板 WS 的库内 `$引入` 按程序目录 pkg/ 解析：同时把内置的管理面板铺进去，
     // 与真实安装布局一致。
     copy_dir(

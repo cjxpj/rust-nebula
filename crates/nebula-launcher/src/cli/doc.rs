@@ -24,7 +24,7 @@ pub(super) fn cmd_doc(args: &[String]) -> Result<i32, String> {
         return Err("--check 与 --index 不能同时使用".to_string());
     }
 
-    // 库版本文档一致性：只在源码仓库里跑（cwd 下有 cloud-pkg / assets/pkg）。
+    // 库版本文档一致性：只在源码仓库里跑（cwd 下有 assets/pkg）。
     // 与函数文档漂移一起决定 --check 的退出码。
     let libver = super::libver::scan(&std::env::current_dir().unwrap_or_default());
     let report = nebula::doccheck::scan(&targets)?;

@@ -1324,9 +1324,15 @@ $set:{"年龄":19}
     /// 上传图片的 image_key 直接作为输出行，不再经过 `像` 中转。
     #[test]
     fn feishu_upload_image_has_no_temp_output_var() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../cloud-pkg/飞书机器人/接口/main.n");
-        let text = std::fs::read_to_string(&path).unwrap();
+        let cloud_dir = std::env::var("NEBULA_CLOUD_LIBS_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cloud-pkg")
+            });
+        let path = cloud_dir.join("飞书机器人/接口/main.n");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
         crate::init();
         let warnings = crate::runner::check_dic(&path.to_string_lossy(), &text).unwrap();
         let hits: Vec<&BuildWarning> = warnings

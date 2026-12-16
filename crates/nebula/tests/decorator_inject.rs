@@ -190,18 +190,32 @@ fn all_robot_libraries_collect_decorator_pointers() {
         .parent()
         .unwrap()
         .to_path_buf();
-    let app = temp_dir("robotlibs");
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&repo.to_string_lossy());
-
-    for lib in [
+    let cloud_dir = std::env::var("NEBULA_CLOUD_LIBS_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| repo.join("cloud-pkg"));
+    let robot_libs = [
         "discord机器人",
         "飞书机器人",
         "云湖机器人",
         "QQ官方机器人",
         "Secluded机器人",
-    ] {
-        let dir = repo.join("cloud-pkg").join(lib);
+    ];
+    if !robot_libs
+        .iter()
+        .all(|lib| cloud_dir.join(lib).join("main.n").is_file())
+    {
+        eprintln!(
+            "跳过：未找到云库源码目录 {}（设置 NEBULA_CLOUD_LIBS_DIR 后可运行）",
+            cloud_dir.display()
+        );
+        return;
+    }
+    let app = temp_dir("robotlibs");
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&repo.to_string_lossy());
+
+    for lib in robot_libs {
+        let dir = cloud_dir.join(lib);
         let main = dir.join("main.n");
         let bv = nebula::imports::build_package_from_main(&main.to_string_lossy())
             .unwrap_or_else(|e| panic!("编译 {lib} 失败：{}", e.message));

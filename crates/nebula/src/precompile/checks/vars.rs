@@ -1203,7 +1203,11 @@ robot=?
     /// 迁移到 cloud-pkg 的库不得再报跨文件变量误判（真实文件回归）。
     #[test]
     fn cloud_pkg_real_sources_have_no_cross_file_false_positives() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cloud-pkg");
+        let root = std::env::var("NEBULA_CLOUD_LIBS_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cloud-pkg")
+            });
         for rel in [
             "Ngrok/main.n",
             "云湖机器人/入口/面板.n",
