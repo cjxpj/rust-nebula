@@ -86,17 +86,98 @@ fn app_sleep(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(String::new()))
 }
 
-/// 重启：以当前可执行文件与参数启动新进程后退出自身。
-fn restart_process(_d: &mut DicInputs) -> Result<Value> {
+/// 重启前等待在途连接结束的上限：面板重启以快速恢复为先，长下载 / 长连接直接中断。
+const RESTART_DRAIN_MS: u64 = 3_000;
+
+/// 当前可执行文件路径；Linux 下程序文件被原地升级替换后，`/proc/self/exe` 会带
+/// ` (deleted)` 后缀，去掉后缀指回路径上的新文件，重启后才能跑到新版本。
+#[cfg(not(target_arch = "wasm32"))]
+fn current_exe_path() -> Result<std::path::PathBuf> {
     let exe = std::env::current_exe().map_err(|e| err(format!("无法找到程序路径: {}", e)))?;
+    if !exe.exists() {
+        if let Some(name) = exe.file_name().and_then(|n| n.to_str()) {
+            if let Some(real) = name.strip_suffix(" (deleted)") {
+                let candidate = exe.with_file_name(real);
+                if candidate.exists() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+    Ok(exe)
+}
+
+/// 重启前停机：关闭监听并短暂排空、执行停机钩子（数据库 / 日志 / 锁），最后排空并还原
+/// stdout 捕获，保证新进程继承的是真实终端而不是本进程即将失效的捕获管道。
+#[cfg(not(target_arch = "wasm32"))]
+fn shutdown_before_restart() {
+    use std::io::Write as _;
+
+    let drain = Duration::from_millis(crate::settings::SHUTDOWN_DRAIN_MS.min(RESTART_DRAIN_MS));
+    if !crate::httpd::shutdown_and_drain(drain) {
+        eprintln!("[重启] HTTP 未在 {} ms 内排空，继续重启", drain.as_millis());
+    }
+    if let Err(e) = crate::shutdown::register_builtins() {
+        eprintln!("[重启] 内置停机钩子注册失败：{}", e.message);
+    }
+    let report = crate::shutdown::run_all(crate::shutdown::HOOK_TIMEOUT);
+    for (name, msg) in &report.failed {
+        eprintln!("[重启] 停机钩子失败：{}：{}", name, msg);
+    }
+    for name in &report.timed_out {
+        eprintln!("[重启] 停机钩子超时：{}", name);
+    }
+    let _ = std::io::stdout().flush();
+    crate::console::flush_stdout_capture();
+}
+
+/// 重启：优雅停机后以当前可执行文件与参数重新启动。
+/// Unix 原地 exec 替换进程镜像（PID 不变，容器 / systemd / 终端下都不留孤儿）；
+/// Windows 无法 exec，起新进程后退出自身。
+#[cfg(not(target_arch = "wasm32"))]
+fn restart_process(_d: &mut DicInputs) -> Result<Value> {
+    let exe = current_exe_path()?;
+    if !exe.is_file() {
+        return Err(err(format!("重启失败: 程序文件不存在: {}", exe.display())));
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(&args)
-        .stdin(std::process::Stdio::inherit())
-        .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit());
-    cmd.spawn().map_err(|e| err(format!("重启失败: {}", e)))?;
-    std::process::exit(0)
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    {
+        use std::os::unix::process::CommandExt;
+        shutdown_before_restart();
+        // exec 成功即替换当前进程，不返回；失败才回到这里。
+        let e = std::process::Command::new(&exe).args(&args).exec();
+        Err(err(format!("重启失败: {}", e)))
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = args;
+        Err(err("重启失败: Android 宿主不支持重启进程"))
+    }
+    #[cfg(windows)]
+    {
+        // 先关监听释放端口，避免子进程启动时端口仍被本进程占用。
+        shutdown_before_restart();
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args(&args)
+            .stdin(std::process::Stdio::inherit())
+            .stdout(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit());
+        cmd.spawn().map_err(|e| err(format!("重启失败: {}", e)))?;
+        std::process::exit(0)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = args;
+        Err(err("重启失败: 当前平台不支持重启"))
+    }
+}
+
+/// 重启：wasm 没有可执行文件与子进程，直接报错。
+#[cfg(target_arch = "wasm32")]
+fn restart_process(_d: &mut DicInputs) -> Result<Value> {
+    Err(err("重启失败: 当前平台不支持重启"))
 }
 
 #[derive(serde::Serialize)]
