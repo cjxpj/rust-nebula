@@ -153,6 +153,65 @@ fn flat_library_import_and_identity() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// 旧适配版本（适配版本 = 5）的本地库仍可加载，只提示 NEB0101 警告不阻断；
+/// 直接加载库内文件时也会检查自身适配版本。
+#[test]
+fn old_adapter_library_warns_without_blocking() {
+    let _g = serial();
+    init();
+    let base = temp_dir("adapter");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    let old = pkg.join("旧库");
+    let cur = pkg.join("新库");
+    for dir in [&old, &cur] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(
+        old.join("nebula.ini"),
+        "名称 = 旧库\n版本 = 1.0.0\n适配版本 = 5\n",
+    )
+    .unwrap();
+    fs::write(old.join("main.n"), "\n[公开函数]问候\n旧库正常\n").unwrap();
+    fs::write(
+        cur.join("nebula.ini"),
+        "名称 = 新库\n版本 = 1.0.0\n适配版本 = 6\n",
+    )
+    .unwrap();
+    fs::write(cur.join("main.n"), "\n[公开函数]问候\n新库正常\n").unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+
+    let dic = NebulaDic::from_text("start.n", "*:$引入 旧库$\n\n[f]main\n$问候$\n");
+    let hits: Vec<_> = dic
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0101")
+        .collect();
+    assert_eq!(hits.len(), 1, "旧适配版本应提示一次：{:?}", dic.data.warnings);
+    assert_eq!(hits[0].level, "warning", "适配版本不一致不应阻断加载");
+    assert!(hits[0].text.contains("请更新该库"), "{}", hits[0].text);
+    assert_eq!(dic_run(&dic, "main"), "旧库正常");
+
+    let ok = NebulaDic::from_text("start.n", "*:$引入 新库$\n\n[f]main\n$问候$\n");
+    assert!(
+        !ok.data.warnings.iter().any(|w| w.code == "NEB0101"),
+        "适配版本一致不应提示：{:?}",
+        ok.data.warnings
+    );
+
+    let direct = NebulaDic::from_file(&old.join("main.n").to_string_lossy()).unwrap();
+    assert!(
+        direct.data.warnings.iter().any(|w| w.code == "NEB0101"),
+        "直接加载旧库文件也应提示适配版本：{:?}",
+        direct.data.warnings
+    );
+
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// 仓库自带的启动文件夹与所有内置库：按平铺布局应能全部解析。
 #[test]
 fn repo_start_n_resolves_all_authors_libraries() {

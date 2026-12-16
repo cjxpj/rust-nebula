@@ -365,6 +365,7 @@ pub(crate) fn static_check_lines(lines: &[String]) -> Vec<bool> {
             if next.is_some() && !tracker.is_open_at_blank(next) {
                 at_entry_start = true;
                 in_code = false;
+                tracker = crate::syntax::BlockTracker::new();
             }
             out[i] = in_code;
             continue;

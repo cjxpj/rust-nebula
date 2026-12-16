@@ -356,9 +356,9 @@ fn non_variant_match_target_is_not_checked() {
     assert!(ws.is_empty(), "{ws:?}");
 }
 
-/// 12. 同一变量被赋过两个枚举，无法确定类型，不检查（不猜）。
+/// 12. 变量被重新赋成另一个枚举后按最新类型判定；分支不属于该枚举时不报。
 #[test]
-fn ambiguous_enum_variable_is_not_checked() {
+fn reassigned_enum_variable_uses_latest_type() {
     let ws = enum_match_warnings(r#"
 [枚举:结果]
 成功
@@ -443,4 +443,239 @@ fn nested_loop_inside_branch_keeps_match_context() {
 "#);
     assert_eq!(ws.len(), 1, "{ws:?}");
     assert!(ws[0].contains("超时"), "{ws:?}");
+}
+
+/// 16. 先把 `%值.变体%` 存进变量再匹配，仍能确定枚举并检查穷尽性。
+#[test]
+fn variant_alias_match_is_checked() {
+    let ws = enum_match_warnings(r#"
+[枚举:结果]
+成功 数据
+失败 原因
+
+[f]main
+值:$枚举 结果 成功 1$
+变:%值.变体%
+匹配:%变%
+    如果是:成功
+        好
+结束
+"#);
+    assert_eq!(ws.len(), 1, "{ws:?}");
+    assert!(ws[0].contains("失败"), "{ws:?}");
+}
+
+/// 17. 点路径成员写入与整值复制别名都能保留枚举归属。
+#[test]
+fn enum_alias_and_member_path_are_tracked() {
+    let dotted = enum_match_warnings(r#"
+[枚举:状态]
+开启
+关闭
+
+[f]main
+对象:@{}
+对象.状态:$枚举 状态 开启$
+匹配:%对象.状态.变体%
+    如果是:开启
+        好
+结束
+"#);
+    assert_eq!(dotted.len(), 1, "{dotted:?}");
+    assert!(dotted[0].contains("关闭"), "{dotted:?}");
+
+    let copied = enum_match_warnings(r#"
+[枚举:状态]
+开启
+关闭
+
+[f]main
+值:$枚举 状态 开启$
+副本:%值%
+匹配:%副本.变体%
+    如果是:开启
+        好
+结束
+"#);
+    assert_eq!(copied.len(), 1, "{copied:?}");
+    assert!(copied[0].contains("关闭"), "{copied:?}");
+}
+
+/// 18. 变量被重新赋成普通值、成员写入或 `$JSON设置` 改写后，不再按枚举检查。
+#[test]
+fn reassignment_and_mutation_invalidate_enum_type() {
+    let plain = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[f]main
+值:$枚举 结果 成功$
+值:普通文本
+匹配:%值.变体%
+    如果是:成功
+        好
+结束
+"#);
+    assert!(plain.is_empty(), "{plain:?}");
+
+    let member = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[f]main
+值:$枚举 结果 成功$
+值.变体:普通文本
+匹配:%值.变体%
+    如果是:成功
+        好
+结束
+"#);
+    assert!(member.is_empty(), "{member:?}");
+
+    let json = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[f]main
+值:$枚举 结果 成功$
+$JSON设置 %值% 变体 普通文本$
+匹配:%值.变体%
+    如果是:成功
+        好
+结束
+"#);
+    assert!(json.is_empty(), "{json:?}");
+}
+
+/// 19. 判断分支闭合时按「各路径类型一致才保留」合并，不会猜类型。
+#[test]
+fn branch_merge_keeps_only_consistent_types() {
+    let same = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[f]main
+如果:%开关%==真
+    值:$枚举 结果 成功$
+否则
+    值:$枚举 结果 失败$
+如果尾
+匹配:%值.变体%
+    如果是:成功
+        好
+结束
+"#);
+    assert_eq!(same.len(), 1, "{same:?}");
+    assert!(same[0].contains("失败"), "{same:?}");
+
+    let missing_else = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[f]main
+如果:%开关%==真
+    值:$枚举 结果 成功$
+如果尾
+匹配:%值.变体%
+    如果是:成功
+        好
+结束
+"#);
+    assert!(missing_else.is_empty(), "{missing_else:?}");
+
+    let mixed = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[枚举:颜色]
+红
+绿
+
+[f]main
+如果:%开关%==真
+    值:$枚举 结果 成功$
+否则
+    值:$枚举 颜色 红$
+如果尾
+匹配:%值.变体%
+    如果是:成功
+        好
+结束
+"#);
+    assert!(mixed.is_empty(), "{mixed:?}");
+}
+
+/// 20. 不同词条的同名变量互不冲突，各自独立检查。
+#[test]
+fn entries_have_independent_enum_scopes() {
+    let ws = enum_match_warnings(r#"
+[枚举:结果]
+成功 数据
+失败 原因
+
+[枚举:颜色]
+红
+绿
+
+[f]甲
+值:$枚举 结果 成功 1$
+匹配:%值.变体%
+    如果是:成功
+        好
+结束
+
+[f]乙
+值:$枚举 颜色 红$
+匹配:%值.变体%
+    如果是:红
+        好
+结束
+"#);
+    assert_eq!(ws.len(), 2, "{ws:?}");
+    assert!(ws.iter().any(|t| t.contains("失败")), "{ws:?}");
+    assert!(ws.iter().any(|t| t.contains("绿")), "{ws:?}");
+}
+
+/// 21. `[f]初始化` 留下的模块变量在其它词条里仍按枚举检查，本词条重新赋值后失效。
+#[test]
+fn init_module_enum_vars_are_visible_to_other_entries() {
+    let ws = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[f]初始化
+当前:$枚举 结果 成功$
+
+[f]处理
+匹配:%当前.变体%
+    如果是:成功
+        好
+结束
+"#);
+    assert_eq!(ws.len(), 1, "{ws:?}");
+    assert!(ws[0].contains("失败"), "{ws:?}");
+
+    let shadowed = enum_match_warnings(r#"
+[枚举:结果]
+成功
+失败
+
+[f]初始化
+当前:$枚举 结果 成功$
+
+[f]处理
+当前:普通文本
+匹配:%当前.变体%
+    如果是:成功
+        好
+结束
+"#);
+    assert!(shadowed.is_empty(), "{shadowed:?}");
 }

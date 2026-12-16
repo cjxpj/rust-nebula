@@ -243,29 +243,54 @@ fn run() -> Result<i32, String> {
     host::create(&cfg.to_string())?;
     host::run()?;
 
-    // 启动成功前检索库索引列表，把启动词库及其依赖引用到的缺失库提前下载到 pkg/。
-    // 必需库下载失败会直接返回错误，启动不继续。
-    nebula_launcher::pkg::prepare_startup(
-        &startup,
-        &program_dir.join("pkg"),
-        &program_dir,
-    )?;
+    // 依赖准备、启动词库执行与默认文件校验放到后台线程：启动词库可能联网下载或初始化较慢，
+    // 不阻塞启动器主线程，主线程只负责等待结果并监控服务状态。
+    let (start_tx, start_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let startup_path = startup.clone();
+    let program_dir_bg = program_dir.clone();
+    std::thread::Builder::new()
+        .name("nebula-startup".to_string())
+        .spawn(move || {
+            let result = (|| -> Result<(), String> {
+                // 启动成功前检索库索引列表，把启动词库及其依赖引用到的缺失库提前下载到 pkg/。
+                // 必需库下载失败会直接返回错误，启动不继续。
+                nebula_launcher::pkg::prepare_startup(
+                    &startup_path,
+                    &program_dir_bg.join("pkg"),
+                    &program_dir_bg,
+                )?;
 
-    // 宿主只装配引擎；启动入口由启动器单独加载：文件走 run_start，文件夹走 run_start_dir。
-    if startup.is_file() {
-        host::run_start(&startup.to_string_lossy())?;
-    } else {
-        host::run_start_dir(&startup.to_string_lossy())?;
-    }
+                // 宿主只装配引擎；启动入口由启动器单独加载：文件走 run_start，文件夹走 run_start_dir。
+                if startup_path.is_file() {
+                    host::run_start(&startup_path.to_string_lossy())?;
+                } else {
+                    host::run_start_dir(&startup_path.to_string_lossy())?;
+                }
 
-    // 启动词库执行完毕、数据目录就是工作目录：首次初始化生成全部默认文件，
-    // 已初始化则只校验，缺文件直接报错退出。
-    nebula_launcher::defaults::load_defaults()
-        .map_err(|e| format!("默认文件校验失败：{e}"))?;
+                // 启动词库执行完毕、数据目录就是工作目录：首次初始化生成全部默认文件，
+                // 已初始化则只校验，缺文件直接报错退出。
+                nebula_launcher::defaults::load_defaults()
+                    .map_err(|e| format!("默认文件校验失败：{e}"))?;
+                Ok(())
+            })();
+            let _ = start_tx.send(result);
+        })
+        .map_err(|e| format!("启动线程创建失败：{e}"))?;
 
+    let mut startup_done = false;
     let mut idle = 0;
     loop {
         std::thread::sleep(Duration::from_secs(1));
+        if !startup_done {
+            match start_rx.try_recv() {
+                Ok(Ok(())) => startup_done = true,
+                Ok(Err(e)) => return Err(e),
+                Err(std::sync::mpsc::TryRecvError::Empty) => continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return Err("启动线程异常退出".to_string())
+                }
+            }
+        }
         if host::serving() {
             idle = 0;
         } else {

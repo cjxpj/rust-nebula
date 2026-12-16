@@ -1105,6 +1105,44 @@ impl Drop for WsRunGuard {
     }
 }
 
+/// WS 会话事件：读循环只收帧并投递，会话词库由独立线程按顺序执行，慢词库不再堵住读循环。
+enum WsEvent {
+    Connect,
+    Message { text: String, typ: String },
+    Disconnect { close: Option<(u16, String)> },
+}
+
+/// 构造一条连接的会话执行器：词库模式加载一次并跑初始化 / 头部，函数值模式注入 `$断开连接$`。
+///
+/// 会话词库按连接复用：连接建立时加载一次，之后本连接的所有消息与 [内部] 触发
+/// 都跑同一个实例。加载后先跑一次「初始化 + 头部」：页面类词库每次执行都会跑，
+/// 会话词库存活时间更长，更需要这份状态（`$引入` 库的模块变量、库入口 [f]初始化
+/// 建的索引都在这里落地）。
+fn build_ws_session(session: WsSession, writer: &Option<WsWriter>) -> WsSessionRun {
+    match session {
+        WsSession::File(file) => {
+            let dic = NebulaDic::from_file(&file).ok();
+            if let Some(d) = dic.as_ref() {
+                let _ = crate::runner::dic_run_script(d);
+            }
+            WsSessionRun { dic, func: None }
+        }
+        WsSession::Func(h) => {
+            // 函数值模式没有词库生命周期，只按连接复制一份编译产物用于注入 `$断开连接$`。
+            let mut data = (*h.dic).detached();
+            inject_ws_closer(&mut data, writer);
+            WsSessionRun {
+                dic: None,
+                func: Some(WsFuncHandler {
+                    dic: Arc::new(data),
+                    scope: h.scope,
+                    func: h.func,
+                }),
+            }
+        }
+    }
+}
+
 /// WS 连接处理：
 fn ws_serve(
     mut conn: WsConn,
@@ -1116,13 +1154,6 @@ fn ws_serve(
     // 连接对象每条连接只构造一次：词库用 `$ws.设置变量 名 值$` 写、`%ws.名%` 读，
     // 同一连接的多条消息共享这份状态，断开后随对象回收。
     let ws_obj = writer.as_ref().map(|w| ws_handle_object(req, w));
-    struct SessionScopeGuard;
-    impl Drop for SessionScopeGuard {
-        fn drop(&mut self) {
-            crate::value::clear_session_scope();
-        }
-    }
-    let _session_scope_guard = SessionScopeGuard;
 
     let activity = Arc::new(AtomicU64::new(now_ms()));
     let running = Arc::new(AtomicBool::new(true));
@@ -1137,32 +1168,154 @@ fn ws_serve(
         writer: writer.clone(),
     };
 
-    // 会话词库按连接复用：连接建立时加载一次，之后本连接的所有消息与 [内部] 触发
-    // 都跑同一个实例。
-    // 加载后先跑一次「初始化 + 头部」：页面类词库每次执行都会跑，会话词库存活时间更长，
-    // 更需要这份状态（`$引入` 库的模块变量、库入口 [f]初始化 建的索引都在这里落地）。
-    let mut session = match session {
-        WsSession::File(file) => {
-            let dic = NebulaDic::from_file(&file).ok();
-            if let Some(d) = dic.as_ref() {
-                let _ = crate::runner::dic_run_script(d);
+    // 共享写句柄可用时，会话词库放到独立会话线程顺序执行：读循环只负责收帧、
+    // 心跳应答与投递，词库运行 / 联网等待不再占住连接读循环。
+    if let Some(worker_writer) = writer.clone() {
+        let (tx, rx) = std::sync::mpsc::channel::<WsEvent>();
+        let worker_req = req.clone();
+        let worker_ws_obj = ws_obj.clone();
+        let worker_writer2 = worker_writer.clone();
+        let spawned = std::thread::Builder::new()
+            .name("nebula-ws-session".to_string())
+            .spawn(move || {
+                struct SessionScopeGuard;
+                impl Drop for SessionScopeGuard {
+                    fn drop(&mut self) {
+                        crate::value::clear_session_scope();
+                    }
+                }
+                let _session_scope_guard = SessionScopeGuard;
+                let writer_opt = Some(worker_writer2);
+                let mut session = build_ws_session(session, &writer_opt);
+                while let Ok(ev) = rx.recv() {
+                    match ev {
+                        WsEvent::Connect => {
+                            let out = run_ws_private_trigger(
+                                &mut session,
+                                &worker_req,
+                                &writer_opt,
+                                worker_ws_obj.as_ref(),
+                                "连接成功",
+                            );
+                            if !out.is_empty() {
+                                if let Some(w) = &writer_opt {
+                                    let _ = w.send_text(&out);
+                                }
+                            }
+                        }
+                        WsEvent::Message { text, typ } => {
+                            let out = run_ws_message(
+                                &mut session,
+                                &worker_req,
+                                &writer_opt,
+                                worker_ws_obj.as_ref(),
+                                &text,
+                                &typ,
+                            );
+                            if !out.is_empty() {
+                                if let Some(w) = &writer_opt {
+                                    let _ = w.send_text(&out);
+                                }
+                            }
+                        }
+                        WsEvent::Disconnect { close } => {
+                            let out = run_ws_private_trigger(
+                                &mut session,
+                                &worker_req,
+                                &writer_opt,
+                                worker_ws_obj.as_ref(),
+                                "断开连接",
+                            );
+                            if !out.is_empty() {
+                                if let Some(w) = &writer_opt {
+                                    let _ = w.send_text(&out);
+                                }
+                            }
+                            if let Some((code, reason)) = close {
+                                if let Some(w) = &writer_opt {
+                                    let _ = w.send_close_with(code, &reason);
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+            });
+        let worker = match spawned {
+            Ok(handle) => handle,
+            Err(_) => return,
+        };
+        let _ = tx.send(WsEvent::Connect);
+        loop {
+            match conn.read_message() {
+                Ok(None) => {
+                    let _ = tx.send(WsEvent::Disconnect { close: None });
+                    break;
+                }
+                Ok(Some(WsMessage::Close(frame))) => {
+                    let (code, reason) = frame
+                        .map(|f| (f.code, f.reason))
+                        .unwrap_or((1000, String::new()));
+                    let _ = tx.send(WsEvent::Disconnect {
+                        close: Some((code, reason)),
+                    });
+                    break;
+                }
+                Ok(Some(WsMessage::Ping(p))) => {
+                    activity.store(now_ms(), Ordering::SeqCst);
+                    let _ = worker_writer.send_pong(&p);
+                }
+                Ok(Some(WsMessage::Pong(_))) => {
+                    activity.store(now_ms(), Ordering::SeqCst);
+                }
+                Ok(Some(WsMessage::Binary(b))) => {
+                    activity.store(now_ms(), Ordering::SeqCst);
+                    let text = String::from_utf8_lossy(&b).to_string();
+                    if tx
+                        .send(WsEvent::Message {
+                            text,
+                            typ: "二进制消息".to_string(),
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Ok(Some(WsMessage::Text(msg))) => {
+                    activity.store(now_ms(), Ordering::SeqCst);
+                    if tx
+                        .send(WsEvent::Message {
+                            text: msg,
+                            typ: "文本消息".to_string(),
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let close = match e {
+                        WsError::Protocol { code, reason } => Some((code, reason.to_string())),
+                        _ => None,
+                    };
+                    let _ = tx.send(WsEvent::Disconnect { close });
+                    break;
+                }
             }
-            WsSessionRun { dic, func: None }
         }
-        WsSession::Func(h) => {
-            // 函数值模式没有词库生命周期，只按连接复制一份编译产物用于注入 `$断开连接$`。
-            let mut data = (*h.dic).detached();
-            inject_ws_closer(&mut data, &writer);
-            WsSessionRun {
-                dic: None,
-                func: Some(WsFuncHandler {
-                    dic: Arc::new(data),
-                    scope: h.scope,
-                    func: h.func,
-                }),
-            }
+        drop(tx);
+        let _ = worker.join();
+        return;
+    }
+
+    struct SessionScopeGuard;
+    impl Drop for SessionScopeGuard {
+        fn drop(&mut self) {
+            crate::value::clear_session_scope();
         }
-    };
+    }
+    let _session_scope_guard = SessionScopeGuard;
+    let mut session = build_ws_session(session, &writer);
 
     let out = run_ws_private_trigger(&mut session, req, &writer, ws_obj.as_ref(), "连接成功");
     if !out.is_empty() {
@@ -1185,11 +1338,7 @@ fn ws_serve(
             }
             Ok(Some(WsMessage::Ping(p))) => {
                 activity.store(now_ms(), Ordering::SeqCst);
-                if let Some(w) = &writer {
-                    let _ = w.send_pong(&p);
-                } else {
-                    let _ = conn.send_pong(&p);
-                }
+                let _ = conn.send_pong(&p);
             }
             Ok(Some(WsMessage::Pong(_))) => {
                 activity.store(now_ms(), Ordering::SeqCst);

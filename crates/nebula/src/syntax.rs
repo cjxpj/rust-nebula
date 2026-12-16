@@ -1532,6 +1532,8 @@ pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, V
 /// [expand_end_blocks] 的完整结果。
 pub struct EndBlockExpansion {
     pub lines: Vec<String>,
+    /// 与 `lines` 一一对应：每行展开结果来自哪一条原始源码行（1 基行号）。
+    pub line_nums: Vec<i64>,
     pub issues: Vec<(i64, String)>,
     /// 落到未闭合块里的词条头：（词条头行号, 块头行号），按块头去重。
     ///
@@ -1800,11 +1802,28 @@ fn child_path(parent: Option<&str>, target: &str, gen: impl FnOnce() -> String) 
     }
 }
 
+struct ExpandedLines {
+    lines: Vec<String>,
+    line_nums: Vec<i64>,
+    current_line: i64,
+}
+
+impl ExpandedLines {
+    fn push(&mut self, line: String) {
+        self.lines.push(line);
+        self.line_nums.push(self.current_line);
+    }
+}
+
 pub fn expand_end_blocks_full(
     lines: &[String],
     line_nums: &[i64],
 ) -> EndBlockExpansion {
-    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut out = ExpandedLines {
+        lines: Vec::with_capacity(lines.len()),
+        line_nums: Vec::with_capacity(lines.len()),
+        current_line: 0,
+    };
     let mut issues: Vec<(i64, String)> = Vec::new();
     let mut entries_in_block: Vec<(i64, i64)> = Vec::new();
     // (块类型, 块头层级, 行号, 匹配框分支缩进)
@@ -1834,6 +1853,7 @@ pub fn expand_end_blocks_full(
     };
     for (i, raw) in lines.iter().enumerate() {
         let t = raw.trim();
+        out.current_line = line_no(i);
         if let Some(l) = &mut leaf {
             out.push(raw.clone());
             if l.closed(t) {
@@ -1880,6 +1900,16 @@ pub fn expand_end_blocks_full(
             continue;
         }
         if t.is_empty() {
+            // 空行后紧跟词条头：当前词条到此结束，未闭合的块按隐式收尾处理。
+            if !stack.is_empty()
+                && frames.is_empty()
+                && arrays.is_empty()
+                && json_buf.is_none()
+                && next_code_line(lines, i + 1).is_some_and(is_any_entry_head_line)
+            {
+                stack.clear();
+                level = 0;
+            }
             // 结构块内的空行会切断词条，跳过不输出。
             if frames.is_empty() && arrays.is_empty() && json_buf.is_none() {
                 out.push(String::new());
@@ -2297,9 +2327,11 @@ pub fn expand_end_blocks_full(
         issues.push((0, "内联 JSON 块缺少 `}` 闭合行".to_string()));
     }
     // 末尾补一个空行：保证最后一个词条在文件结束时被正常冲刷。
+    out.current_line = lines.len() as i64;
     out.push(String::new());
     EndBlockExpansion {
-        lines: out,
+        lines: out.lines,
+        line_nums: out.line_nums,
         issues,
         entries_in_block,
     }
@@ -2940,7 +2972,9 @@ enum BlockFrame {
 enum IndentFrameKind {
     If,
     Match,
-    Other,
+    Try,
+    Loop,
+    Func,
     /// `事务:` 缩进块（`提交:` / `回滚 变量:` 视为其同级分支）。
     Tx,
 }
@@ -2980,14 +3014,17 @@ fn indent_frame_kind(line: &str, in_match: bool, is_match_header: bool) -> Optio
     }
     let py_block = python_block_header(line);
     let normalized = py_block.as_deref().unwrap_or(line);
-    let is_loop_or_try =
-        indent_try_key(normalized).is_some() || indent_loop_header(normalized).is_some();
-    if is_loop_or_try
-        || indent_func_header(line).is_some()
+    if indent_try_key(normalized).is_some() {
+        return Some(IndentFrameKind::Try);
+    }
+    if indent_loop_header(normalized).is_some() {
+        return Some(IndentFrameKind::Loop);
+    }
+    if indent_func_header(line).is_some()
         || async_func_header(line).is_some()
         || discard_async_func_header(line).is_some()
     {
-        return Some(IndentFrameKind::Other);
+        return Some(IndentFrameKind::Func);
     }
     None
 }
@@ -3020,8 +3057,35 @@ impl BlockTracker {
         !self.stack.is_empty() || !self.indent.is_empty() || !self.structs.is_empty()
     }
 
-    /// 空行是否仍位于未闭合块内。
+    /// 当前是否只处于判断 / 匹配 / try 分支内：这些块走到末尾后可以直接落到函数结尾，
+    /// 末尾 `返回` 可改成普通输出或删除；循环、事务、函数框、结构块内不成立。
+    pub fn tail_return_safe(&self) -> bool {
+        if !self.structs.is_empty() {
+            return false;
+        }
+        let stack_ok = self.stack.iter().all(|f| match f {
+            BlockFrame::ExplicitIf => true,
+            BlockFrame::Plain(k) => matches!(k, BlockKind::Match | BlockKind::Try),
+            _ => false,
+        });
+        if !stack_ok {
+            return false;
+        }
+        self.indent.iter().all(|f| {
+            matches!(
+                f.kind,
+                IndentFrameKind::If | IndentFrameKind::Match | IndentFrameKind::Try
+            )
+        })
+    }
+
+    /// 空行是否仍位于未闭合块内。空行后紧跟词条头时按词条结束处理（块隐式收尾）。
     pub fn is_open_at_blank(&self, next_code: Option<&str>) -> bool {
+        if self.structs.is_empty()
+            && next_code.is_some_and(is_any_entry_head_line)
+        {
+            return false;
+        }
         if !self.stack.is_empty() || !self.structs.is_empty() {
             return true;
         }
@@ -3202,7 +3266,7 @@ impl BlockTracker {
             } else {
                 self.indent.push(IndentFrame {
                     width: indent,
-                    kind: IndentFrameKind::Other,
+                    kind: IndentFrameKind::Loop,
                 });
             }
             return;

@@ -260,17 +260,17 @@ pub(crate) fn check_finally_usage(
 ///
 /// 直接在**原始源码行**上按块栈判定，不依赖 `normalize_indent_if` 生成的内部行标记：
 /// 块边界由 `结束` / `如果尾` 与分支缩进共同确定。穷尽性只处理能静态确定枚举名的匹配块
-/// （`%X.变体%` 且 `X` 唯一来自 `$枚举 名 ...$`），任何一步不能确定就跳过，不做猜测。
+/// （按赋值流追踪到的 `%X.变体%` 或变体名变量），任何一步不能确定就跳过，不做猜测。
 pub(crate) fn check_match_blocks(
     lines: &[String],
     enums: &HashMap<String, EnumDecl>,
     dic_path: &str,
     warnings: &mut Vec<BuildWarning>,
 ) {
-    let var_enum = enum_vars(lines, enums);
+    let match_enums = enum_match_targets(lines, enums);
 
     struct MatchCtx {
-        /// 能静态确定的枚举名（`%X.变体%` 且 X 的枚举唯一）；未知时为 None。
+        /// 能静态确定的枚举名（赋值流能追踪到 `%X.变体%` 或变体名变量）；未知时为 None。
         enum_name: Option<String>,
         branch_indent: Option<usize>,
         /// 已出现的枚举变体（用于穷尽性）。
@@ -455,7 +455,7 @@ pub(crate) fn check_match_blocks(
                 continue;
             }
             let ctx = MatchCtx {
-                enum_name: match_target_enum(t.trim_start_matches("匹配:"), &var_enum),
+                enum_name: match_enums.get(&i).cloned(),
                 branch_indent: None,
                 covered: std::collections::HashSet::new(),
                 seen: std::collections::HashSet::new(),
@@ -482,51 +482,6 @@ pub(crate) fn check_match_blocks(
     }
 }
 
-/// 扫描整篇源码，建立「变量名 → 枚举名」映射。
-///
-/// 只认 `变量:$枚举 枚举名 ...$` 这种唯一形态；同名变量对应多个枚举时视为不确定，
-/// 直接移出映射（宁可漏报，也不误报）。
-pub(crate) fn enum_vars(
-    lines: &[String],
-    enums: &HashMap<String, EnumDecl>,
-) -> HashMap<String, String> {
-    let mut map: HashMap<String, String> = HashMap::new();
-    let mut conflicted: Vec<String> = Vec::new();
-    for raw in lines {
-        let t = raw.trim();
-        if t.is_empty() || t.starts_with("//") {
-            continue;
-        }
-        let Some(a) = crate::syntax::lex_assign(t) else {
-            continue;
-        };
-        if a.op != crate::syntax::AssignOp::Value {
-            continue;
-        }
-        let Some(name) = enum_ctor_name(&a.value) else {
-            continue;
-        };
-        if !enums.contains_key(&name) {
-            continue;
-        }
-        let key = a.key.trim();
-        if key.is_empty() || key.contains('%') {
-            continue;
-        }
-        match map.get(key) {
-            Some(prev) if prev != &name => conflicted.push(key.to_string()),
-            Some(_) => {}
-            None => {
-                map.insert(key.to_string(), name);
-            }
-        }
-    }
-    for key in conflicted {
-        map.remove(&key);
-    }
-    map
-}
-
 /// 从整段 `$枚举 枚举名 变体 ...$` 里取出枚举名；不是这个形态就返回 None。
 pub(crate) fn enum_ctor_name(value: &str) -> Option<String> {
     let v = value.trim();
@@ -538,24 +493,417 @@ pub(crate) fn enum_ctor_name(value: &str) -> Option<String> {
     parts.next().map(str::to_string)
 }
 
-/// 匹配对象 `%X.变体%` → 变量名 `X`；其它形态返回 None。
-pub(crate) fn match_target_enum(expr: &str, var_enum: &HashMap<String, String>) -> Option<String> {
+/// 变量在赋值流里的静态归属。
+#[derive(Clone, PartialEq, Eq)]
+enum EnumFlowValue {
+    /// 枚举实例映射（`$枚举 名 ...$` 或复制自其它枚举实例变量）。
+    Instance(String),
+    /// 变体名字符串（`%X.变体%` 或复制自其它变体名变量）。
+    Variant(String),
+}
+
+type EnumFlow = HashMap<String, EnumFlowValue>;
+
+#[derive(Clone, Copy)]
+enum FlowFrameKind {
+    /// 判断块：`如果:` / `否则如果:` / `否则` 共享一个 `如果尾`。
+    If { has_else: bool },
+    /// 匹配块：`如果是:` / `否则` 共享一个 `结束`。
+    Match,
+    /// 循环 / try / 事务 / 函数框等：块体可能不执行，闭合时与进入前状态合并。
+    Maybe,
+}
+
+/// 控制流块的一帧：保存进入前状态与已完成分支的合并结果。
+struct FlowFrame {
+    kind: FlowFrameKind,
+    entry: EnumFlow,
+    merged: Option<EnumFlow>,
+}
+
+impl FlowFrame {
+    fn new(kind: FlowFrameKind, entry: EnumFlow) -> Self {
+        Self {
+            kind,
+            entry,
+            merged: None,
+        }
+    }
+}
+
+/// 两个分支状态汇合：只有两边都存在且类型一致的变量继续保留，其余视为未知。
+fn join_enum_flow(a: &EnumFlow, b: &EnumFlow) -> EnumFlow {
+    a.iter()
+        .filter_map(|(k, v)| (b.get(k) == Some(v)).then(|| (k.clone(), v.clone())))
+        .collect()
+}
+
+/// `child` 是否是 `parent` 下的点路径成员。
+fn is_subpath(parent: &str, child: &str) -> bool {
+    child.len() > parent.len()
+        && child.starts_with(parent)
+        && child.as_bytes()[parent.len()] == b'.'
+}
+
+/// 写入或清除一个变量 / 点路径：同时清掉它的子路径与已失效的父路径缓存。
+fn set_enum_flow(state: &mut EnumFlow, key: &str, val: Option<EnumFlowValue>) {
+    state.retain(|k, _| k != key && !is_subpath(key, k) && !is_subpath(k, key));
+    if let Some(v) = val {
+        state.insert(key.to_string(), v);
+    }
+}
+
+fn plain_flow_seg(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// 把 `%...%` / `%@...%` 引用拆成点路径；不是单个纯引用时返回 None。
+fn parse_ref_path(expr: &str) -> Option<Vec<String>> {
     let e = expr.trim();
     let e = e.strip_prefix("%@").or_else(|| e.strip_prefix('%'))?;
     let e = e.strip_suffix('%')?;
-    let e = e.strip_suffix(".变体")?;
-    if e.is_empty() || e.contains('%') {
-        return None;
-    }
-    let root = e.split('.').next()?;
-    var_enum.get(root).cloned()
+    parse_ref_segments(e)
 }
 
-/// 函数正文最后一条有效语句是 `返回` / `return` 时告警。
+fn parse_ref_segments(seg: &str) -> Option<Vec<String>> {
+    let mut s = seg.trim();
+    if s.is_empty() || s.contains('%') || s.chars().any(char::is_whitespace) {
+        return None;
+    }
+    while let Some(rest) = s.strip_prefix('*') {
+        s = rest;
+    }
+    if let Some(rest) = s.strip_prefix('&') {
+        s = rest.trim();
+    }
+    if let Some(rest) = s.strip_prefix("TYPE@") {
+        s = rest;
+    }
+    if s.is_empty() || s.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let parts: Vec<String> = s.split('.').map(str::to_string).collect();
+    parts.iter().all(|p| plain_flow_seg(p)).then_some(parts)
+}
+
+/// 解析一个变量引用的静态归属：整值复制保留类型，`%X.变体%` 从枚举实例取变体名。
+fn resolve_enum_value_ref(parts: &[String], state: &EnumFlow) -> Option<EnumFlowValue> {
+    if let Some(v) = state.get(&parts.join(".")) {
+        return Some(v.clone());
+    }
+    if parts.len() >= 2 && parts.last().map(String::as_str) == Some("变体") {
+        let base = parts[..parts.len() - 1].join(".");
+        if let Some(EnumFlowValue::Instance(name)) = state.get(&base) {
+            return Some(EnumFlowValue::Variant(name.clone()));
+        }
+    }
+    None
+}
+
+/// 赋值右值的静态归属：枚举构造、枚举实例复制或变体名读取，其余一律未知。
+fn resolve_rhs_enum(
+    value: &str,
+    state: &EnumFlow,
+    enums: &HashMap<String, EnumDecl>,
+) -> Option<EnumFlowValue> {
+    let v = value.trim();
+    if let Some(name) = enum_ctor_name(v) {
+        return enums
+            .contains_key(&name)
+            .then_some(EnumFlowValue::Instance(name));
+    }
+    let parts = parse_ref_path(v)?;
+    resolve_enum_value_ref(&parts, state)
+}
+
+/// 匹配目标指向的枚举：`%X.变体%` 或已绑定到枚举变体名的变量 `%V%`。
+fn resolve_match_enum(expr: &str, state: &EnumFlow) -> Option<String> {
+    let parts = parse_ref_path(expr)?;
+    match resolve_enum_value_ref(&parts, state)? {
+        EnumFlowValue::Variant(name) => Some(name),
+        // 直接匹配枚举实例映射不是按变体名分支，不参与穷尽性检查。
+        EnumFlowValue::Instance(_) => None,
+    }
+}
+
+/// `$JSON设置` / `$JSON设置文本` 会原地改写第一个变量参数，命中的变量类型作废。
+fn invalidate_mutated_enum_vars(t: &str, state: &mut EnumFlow) {
+    for fname in ["JSON设置文本", "JSON设置"] {
+        let needle = format!("${fname}");
+        let mut from = 0usize;
+        while let Some(rel) = t[from..].find(&needle) {
+            let pos = from + rel + needle.len();
+            from = pos;
+            let rest = &t[pos..];
+            let boundary = rest.is_empty()
+                || rest.starts_with('$')
+                || rest.chars().next().is_some_and(char::is_whitespace);
+            if !boundary {
+                continue;
+            }
+            let Some(start) = rest.find('%') else { continue };
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('%') else { continue };
+            let Some(parts) = parse_ref_segments(&after[..end]) else { continue };
+            let key = parts.join(".");
+            set_enum_flow(state, &key, None);
+        }
+    }
+}
+
+/// 处理一行普通代码对变量 / 成员类型的影响。
+fn apply_enum_flow_line(t: &str, state: &mut EnumFlow, enums: &HashMap<String, EnumDecl>) {
+    invalidate_mutated_enum_vars(t, state);
+    if let Some((base, path, value_at, str_)) = crate::syntax::json_member_write_path(t) {
+        if plain_flow_seg(base) && path.iter().all(|p| plain_flow_seg(p)) {
+            let key = format!("{base}.{}", path.join("."));
+            let kind = if str_ {
+                None
+            } else {
+                resolve_rhs_enum(&t[value_at..], state, enums)
+            };
+            set_enum_flow(state, &key, kind);
+        }
+        return;
+    }
+    if let Some((base, path, _, _)) = crate::syntax::json_member_append_path(t) {
+        if plain_flow_seg(base) && path.iter().all(|p| plain_flow_seg(p)) {
+            let key = format!("{base}.{}", path.join("."));
+            set_enum_flow(state, &key, None);
+        }
+        return;
+    }
+    let Some(a) = crate::syntax::lex_assign(t) else {
+        return;
+    };
+    let raw_key = a.key.trim();
+    if raw_key.is_empty() || raw_key.contains('%') {
+        return;
+    }
+    let kind = if a.op == crate::syntax::AssignOp::Value {
+        resolve_rhs_enum(&a.value, state, enums)
+    } else {
+        None
+    };
+    for raw in raw_key.split(',') {
+        let key = raw.trim().trim_start_matches('*');
+        if !plain_flow_seg(key) {
+            continue;
+        }
+        set_enum_flow(state, key, kind.clone());
+    }
+}
+
+/// 把当前分支状态并入帧的合并结果。
+fn finish_flow_branch(frame: &mut FlowFrame, state: &EnumFlow) {
+    frame.merged = Some(match frame.merged.take() {
+        Some(merged) => join_enum_flow(&merged, state),
+        None => state.clone(),
+    });
+}
+
+/// 收尾一个判断块：取所有分支的合并结果，没有 `否则` 时还要并入进入前状态。
+fn finalize_if_frame(mut frame: FlowFrame, state: &mut EnumFlow) {
+    finish_flow_branch(&mut frame, state);
+    let FlowFrame { kind, entry, merged } = frame;
+    let FlowFrameKind::If { has_else } = kind else {
+        return;
+    };
+    let mut out = merged.unwrap_or_else(|| entry.clone());
+    if !has_else {
+        out = join_enum_flow(&entry, &out);
+    }
+    *state = out;
+}
+
+/// `如果尾` 闭合最近的判断块。
+fn close_if_frame(frames: &mut Vec<FlowFrame>, state: &mut EnumFlow) {
+    while let Some(frame) = frames.pop() {
+        if matches!(frame.kind, FlowFrameKind::If { .. }) {
+            finalize_if_frame(frame, state);
+            return;
+        }
+    }
+}
+
+/// `结束` 闭合最近的块。
+fn close_flow_frame(frames: &mut Vec<FlowFrame>, state: &mut EnumFlow) {
+    let Some(mut frame) = frames.pop() else {
+        return;
+    };
+    match frame.kind {
+        FlowFrameKind::If { .. } => finalize_if_frame(frame, state),
+        FlowFrameKind::Match => {
+            finish_flow_branch(&mut frame, state);
+            let FlowFrame { entry, merged, .. } = frame;
+            let branch = merged.unwrap_or_else(|| entry.clone());
+            *state = join_enum_flow(&entry, &branch);
+        }
+        FlowFrameKind::Maybe => {
+            let joined = join_enum_flow(&frame.entry, state);
+            *state = joined;
+        }
+    }
+}
+
+/// 按词条内赋值流推断每个 `匹配:` 行匹配的枚举名，键为行下标（从 0 起）。
+///
+/// 能跟踪的来源：`$枚举 名 ...$` 构造、整值复制 `%实例%`、读取变体名 `%实例.变体%`，
+/// 以及同形点路径写入 `对象.状态:$枚举 名 ...$`。变量被重新赋值、被成员写入或
+/// `$JSON设置` 改写后类型作废；判断 / 匹配分支在闭合处按「两边一致才保留」合并，
+/// 循环 / try 等块体可能不执行，闭合时与进入前状态合并。普通词条以 `[f]初始化`
+/// 结束时确定的模块变量类型为初始状态，词条之间互不影响。任何一步不能确定就跳过。
+fn enum_match_targets(
+    lines: &[String],
+    enums: &HashMap<String, EnumDecl>,
+) -> HashMap<usize, String> {
+    // 先跑一遍取 `[f]初始化` 结束时留下的模块变量，再据此分析其余词条。
+    let (_, init_state) = scan_enum_flow(lines, enums, &EnumFlow::new());
+    scan_enum_flow(lines, enums, &init_state).0
+}
+
+fn scan_enum_flow(
+    lines: &[String],
+    enums: &HashMap<String, EnumDecl>,
+    seed: &EnumFlow,
+) -> (HashMap<usize, String>, EnumFlow) {
+    let mut targets = HashMap::new();
+    let mut state: EnumFlow = seed.clone();
+    let mut init_state: EnumFlow = seed.clone();
+    let mut in_init = false;
+    let mut frames: Vec<FlowFrame> = Vec::new();
+    let mut structs: Vec<char> = Vec::new();
+
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        if t.is_empty() {
+            return;
+        }
+        // 结构块（`@名{ … }` 等）正文是字面量，不改变外部变量类型。
+        if let Some(&closer) = structs.last() {
+            if t.len() == 1 && t.starts_with(closer) {
+                structs.pop();
+                return;
+            }
+            if let Some(k) = crate::syntax::struct_block_open(t) {
+                structs.push(k.closer());
+            }
+            return;
+        }
+        if let Some(k) = crate::syntax::struct_block_open(t) {
+            apply_enum_flow_line(t, &mut state, enums);
+            structs.push(k.closer());
+            return;
+        }
+        // 词条头重置作用域：`[f]初始化` 从空状态开始并记录结束时模块变量，
+        // 其余词条以该模块状态为起点。
+        if !raw.starts_with(char::is_whitespace) {
+            if let Some(head) = crate::syntax::parse_entry_head(t) {
+                if in_init {
+                    init_state = state.clone();
+                }
+                in_init = crate::syntax::entry_names(&head)
+                    .iter()
+                    .any(|n| *n == "初始化");
+                state = if in_init {
+                    EnumFlow::new()
+                } else {
+                    seed.clone()
+                };
+                frames.clear();
+                return;
+            }
+        }
+        if let Some(n) = crate::syntax::close_repeat(t, "如果尾") {
+            for _ in 0..n {
+                close_if_frame(&mut frames, &mut state);
+            }
+            return;
+        }
+        if let Some(n) = crate::syntax::close_repeat(t, "结束") {
+            for _ in 0..n {
+                close_flow_frame(&mut frames, &mut state);
+            }
+            return;
+        }
+        if t == "如果:" || crate::syntax::python_if_header(t).is_some() {
+            frames.push(FlowFrame::new(
+                FlowFrameKind::If { has_else: false },
+                state.clone(),
+            ));
+            return;
+        }
+        if crate::syntax::python_elif_header(t).is_some() {
+            if let Some(frame) = frames.last_mut() {
+                if matches!(frame.kind, FlowFrameKind::If { .. }) {
+                    finish_flow_branch(frame, &state);
+                    state = frame.entry.clone();
+                }
+            }
+            return;
+        }
+        if t == "否则" {
+            if let Some(frame) = frames.last_mut() {
+                match frame.kind {
+                    FlowFrameKind::If { .. } => {
+                        finish_flow_branch(frame, &state);
+                        state = frame.entry.clone();
+                        if let FlowFrameKind::If { has_else } = &mut frame.kind {
+                            *has_else = true;
+                        }
+                    }
+                    FlowFrameKind::Match => {
+                        finish_flow_branch(frame, &state);
+                        state = frame.entry.clone();
+                    }
+                    FlowFrameKind::Maybe => {}
+                }
+            }
+            return;
+        }
+        if t.starts_with(crate::syntax::MATCH_CASE_HEAD) {
+            if let Some(frame) = frames.last_mut() {
+                if matches!(frame.kind, FlowFrameKind::Match) {
+                    finish_flow_branch(frame, &state);
+                    state = frame.entry.clone();
+                }
+            }
+            return;
+        }
+        if t.starts_with("匹配:") {
+            if crate::syntax::is_match_block_header(lines, idx) {
+                if let Some(name) = resolve_match_enum(t.trim_start_matches("匹配:"), &state) {
+                    targets.insert(idx, name);
+                }
+                frames.push(FlowFrame::new(FlowFrameKind::Match, state.clone()));
+            } else {
+                apply_enum_flow_line(t, &mut state, enums);
+            }
+            return;
+        }
+        if let Some(kind) = crate::syntax::block_open(t) {
+            apply_enum_flow_line(t, &mut state, enums);
+            if !matches!(
+                kind,
+                crate::syntax::BlockKind::ValText | crate::syntax::BlockKind::ValTextr
+            ) {
+                frames.push(FlowFrame::new(FlowFrameKind::Maybe, state.clone()));
+            }
+            return;
+        }
+        apply_enum_flow_line(t, &mut state, enums);
+    });
+    if in_init {
+        init_state = state;
+    }
+    (targets, init_state)
+}
+
+/// 函数正文尾部（含后面只剩 `如果尾` / `结束` 闭合行的分支）是 `返回` / `return` 时告警。
 ///
 /// 函数走到正文末尾本来就会结束，并把累积的输出作为返回值带出：
 /// 末尾不带值的 `返回` 不改变结果；带值的 `返回 值` 也可以直接写成 `值` 输出行。
-/// 块内（判断 / 循环 / try 等）的 `返回` 是提前退出，删掉会改变控制流，不能报。
+/// 循环 / 事务 / 函数框内的 `返回` 以及后面还有语句的返回会改变控制流，不报。
 /// 块展开生成的 `返回 %_对象N%`（来自 `返回 @{ … }` 的闭合行）不是用户写的收尾返回，也要跳过。
 pub(crate) fn check_tail_return(
     texts: &[String],
@@ -581,9 +929,22 @@ pub(crate) fn check_tail_return(
             code_lines.push(i);
         }
     });
-    let Some(&i) = code_lines.last() else {
+    // 跳过末尾连续闭合行（`如果尾` / `结束` 及折叠写法），找到函数主干最后一条语句。
+    let mut end = code_lines.len();
+    while end > 0 {
+        let t = texts[code_lines[end - 1]].trim();
+        if crate::syntax::close_repeat(t, "如果尾").is_some()
+            || crate::syntax::close_repeat(t, "结束").is_some()
+        {
+            end -= 1;
+        } else {
+            break;
+        }
+    }
+    if end == 0 {
         return;
-    };
+    }
+    let i = code_lines[end - 1];
     let tail = texts[i].trim();
     let ret_val = if matches!(tail, "返回" | "return") {
         None
@@ -597,7 +958,8 @@ pub(crate) fn check_tail_return(
     } else {
         return;
     };
-    // 这一行必须位于正文顶层：回放块状态，块里的 `返回` 是提前退出。
+    // 回放块状态：只有处于判断 / 匹配 / try 分支内且后面没有别的语句时，
+    // 删掉 / 改写这条 `返回` 才与自然走到函数结尾等价；循环、事务等里的返回不能动。
     let mut tracker = crate::syntax::BlockTracker::new();
     for (j, raw) in texts.iter().enumerate().take(i) {
         if raw.trim().is_empty() {
@@ -605,7 +967,7 @@ pub(crate) fn check_tail_return(
         }
         tracker.feed_with_next(raw, crate::syntax::next_nonblank_line(texts, j + 1));
     }
-    if tracker.is_open() {
+    if !tracker.tail_return_safe() {
         return;
     }
     let line = line_nums
@@ -657,38 +1019,71 @@ pub(crate) fn check_tail_return(
     ));
 }
 
-/// 文件末尾连续的 `如果尾` / `结束` 是多余收尾：文件末尾仍开着的块按隐式收尾处理，
-/// 删掉末尾这些闭合行，块体会一直延伸到文件末尾，运行结果一致。
-/// 只检查文件末尾的连续闭合行；函数 / 词条之间仍必须闭合，否则后续词条会被并进块里（NEB0089）。
+/// 词条 / 文件末尾多余的 `如果尾` / `结束`：后面只剩空行 / 注释或直接到文件末尾时，
+/// 空行（后接下一个词条头）与文件末尾都会隐式收尾尚未闭合的块，删掉闭合行结果一致。
+/// 闭合行后还有本词条正文语句时不报。
 pub(crate) fn check_tail_block_close(
     lines: &[String],
     dic_path: &str,
     warnings: &mut Vec<BuildWarning>,
 ) {
-    let mut code: Vec<usize> = Vec::new();
+    let mut is_code = vec![false; lines.len()];
     for_each_code_line(lines, |idx, raw| {
         if !raw.trim().is_empty() {
-            code.push(idx);
+            is_code[idx] = true;
         }
     });
-    for &i in code.iter().rev() {
-        let t = lines[i].trim();
+    for (i, raw) in lines.iter().enumerate() {
+        if !is_code[i] {
+            continue;
+        }
+        let t = raw.trim();
         let kind = if crate::syntax::close_repeat(t, "如果尾").is_some() {
             "如果尾"
         } else if crate::syntax::close_repeat(t, "结束").is_some() {
             "结束"
         } else {
+            continue;
+        };
+        let mut saw_blank = false;
+        let mut next_is_entry = false;
+        let mut next_is_code = false;
+        for (k, later) in lines.iter().enumerate().skip(i + 1) {
+            let lt = later.trim();
+            if !is_code[k] {
+                if lt.is_empty() {
+                    saw_blank = true;
+                }
+                continue;
+            }
+            if crate::syntax::close_repeat(lt, "如果尾").is_some()
+                || crate::syntax::close_repeat(lt, "结束").is_some()
+            {
+                continue;
+            }
+            next_is_code = true;
+            next_is_entry = saw_blank && crate::syntax::is_any_entry_head_line(lt);
             break;
+        }
+        if next_is_code && !next_is_entry {
+            continue;
+        }
+        let message = if next_is_code {
+            format!(
+                "词条末尾多余的 `{t}`：遇到空行时未闭合的块会自动收尾，末尾的 `{kind}` 可以省略；删除本行后块体会延伸到空行，结果一致"
+            )
+        } else {
+            format!(
+                "文件末尾多余的 `{t}`：文件末尾仍开着的块会自动收尾，末尾的 `{kind}` 可以省略；删除本行后块体会一直延伸到文件末尾，结果一致"
+            )
         };
         warnings.push(BuildWarning::new(
             crate::diagnostic::code::TAIL_BLOCK_CLOSE,
             "warning",
             dic_path,
             (i + 1) as i64,
-            crate::diagnostic::indent_column(&lines[i]),
-            format!(
-                "文件末尾多余的 `{t}`：文件末尾仍开着的块会自动收尾，末尾的 `{kind}` 可以省略；删除本行后块体会一直延伸到文件末尾，结果一致"
-            ),
+            crate::diagnostic::indent_column(raw),
+            message,
         ));
     }
 }

@@ -95,36 +95,49 @@
                 <h3 class="lib-name">{{ lib.title || lib.name }}</h3>
                 <span v-if="lib.author" class="lib-author">{{ lib.author }}</span>
               </div>
-              <div class="lib-tags">
-                <ElTag v-if="lib.local" size="small" type="success" effect="plain">已安装</ElTag>
-                <ElTag
-                  v-if="lib.local && lib.autoUpdate"
-                  size="small"
-                  type="primary"
-                  effect="plain"
-                  title="nebula.ini 已开启启动自动检测更新"
+              <div class="lib-card-side">
+                <ElCheckbox
+                  v-if="lib.local"
+                  class="autostart-check"
+                  :model-value="!!lib.autoStart"
+                  :disabled="autoStartBusy === lib.name"
+                  title="下次启动应用时自动引入并执行该库"
+                  @click.stop
+                  @change="(val) => setAutoStart(lib, val)"
                 >
-                  自动更新
-                </ElTag>
-                <ElTag v-if="lib.builtin" size="small" type="info" effect="plain">内置</ElTag>
-                <ElTag
-                  v-if="lib.cloud"
-                  size="small"
-                  type="warning"
-                  effect="plain"
-                  :title="lib.source"
-                >
-                  云端
-                </ElTag>
-                <ElTag
-                  v-if="lib.warn"
-                  size="small"
-                  type="danger"
-                  effect="plain"
-                  :title="lib.warn"
-                >
-                  适配警告
-                </ElTag>
+                  自启动
+                </ElCheckbox>
+                <div class="lib-tags">
+                  <ElTag v-if="lib.local" size="small" type="success" effect="plain">已安装</ElTag>
+                  <ElTag
+                    v-if="lib.local && lib.autoUpdate"
+                    size="small"
+                    type="primary"
+                    effect="plain"
+                    title="nebula.ini 已开启启动自动检测更新"
+                  >
+                    自动更新
+                  </ElTag>
+                  <ElTag v-if="lib.builtin" size="small" type="info" effect="plain">内置</ElTag>
+                  <ElTag
+                    v-if="lib.cloud"
+                    size="small"
+                    type="warning"
+                    effect="plain"
+                    :title="lib.source"
+                  >
+                    云端
+                  </ElTag>
+                  <ElTag
+                    v-if="lib.warn"
+                    size="small"
+                    type="danger"
+                    effect="plain"
+                    :title="lib.warn"
+                  >
+                    适配警告
+                  </ElTag>
+                </div>
               </div>
             </div>
 
@@ -159,16 +172,6 @@
 
             <div class="lib-card-foot" @click.stop>
               <div class="foot-left">
-                <ElCheckbox
-                  v-if="lib.local"
-                  class="autostart-check"
-                  :model-value="!!lib.autoStart"
-                  :disabled="autoStartBusy === lib.name"
-                  title="下次启动应用时自动引入并执行该库"
-                  @change="(val) => setAutoStart(lib, val)"
-                >
-                  自启动
-                </ElCheckbox>
                 <ElButton
                   link
                   size="small"
@@ -1416,13 +1419,20 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+.lib-card-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .lib-tags {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 4px;
   max-width: 120px;
-  flex-shrink: 0;
 }
 
 .lib-desc {

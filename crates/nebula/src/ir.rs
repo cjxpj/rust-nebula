@@ -431,6 +431,7 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
                 cur.push(raw.clone());
             } else {
                 flush_chunk(&mut chunks, &mut cur);
+                tracker = crate::syntax::BlockTracker::new();
             }
             continue;
         }

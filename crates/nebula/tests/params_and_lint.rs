@@ -523,6 +523,66 @@ fn tail_empty_return_does_not_warn_on_real_returns() {
     }
 }
 
+/// 块展开会丢掉注释与 `如果尾` 闭合行，诊断行号仍必须指向原始源码行。
+#[test]
+fn tail_return_line_points_to_source_line() {
+    let src = "\n// 顶部注释\n[函数]子\n// 正文注释\n如果:1==1\n    甲\n如果尾\n返回\n\n[f]main\n$子$\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0090")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报一次 NEB0090：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 8, "应指向原始源码的 `返回` 行：{:?}", hits[0]);
+}
+
+/// 末尾分支内的 `返回`（后面只剩 `如果尾` / `结束` 闭合行）同样是多余收尾：空返回与带值返回都报 NEB0090。
+#[test]
+fn tail_return_inside_trailing_block_warns() {
+    for (src, needle) in [
+        ("\n[f]a\n如果:1==1\n    返回\n如果尾\n", "多余"),
+        ("\n[f]a\n如果:1==1\n    返回 甲\n如果尾\n", "直接写 `甲`"),
+        (
+            "\n[f]a\n如果:1==1\n    如果:1==1\n        返回\n    如果尾\n如果尾\n",
+            "多余",
+        ),
+        ("\n[f]a\n匹配:1\n    如果是:1\n        返回\n结束\n", "多余"),
+    ] {
+        let d = build(src);
+        let hits: Vec<_> = d
+            .data
+            .warnings
+            .iter()
+            .filter(|w| w.code == "NEB0090")
+            .collect();
+        assert_eq!(hits.len(), 1, "末尾分支内的返回应报且只报一次：{src:?} => {hits:?}");
+        assert!(hits[0].text.contains(needle), "{}", hits[0].text);
+    }
+}
+
+/// 循环 / 事务内的 `返回` 会改变控制流，即使后面只剩闭合行也不报 NEB0090；后面还有语句的分支返回同样不报。
+#[test]
+fn tail_return_inside_loop_or_tx_does_not_warn() {
+    for src in [
+        "\n[f]a\n循环:i=3\n    返回\n结束\n",
+        "\n[f]a\n循环:i=3\n    返回 甲\n结束\n",
+        "\n[f]a\n循环:i=3\n    如果:1==1\n        返回\n    如果尾\n结束\n",
+        "\n[f]a\n事务: 连接\n    返回\n结束\n",
+        "\n[f]a\n如果:1==1\n    返回\n如果尾\n尾\n",
+    ] {
+        let d = build(src);
+        let hits: Vec<_> = d
+            .data
+            .warnings
+            .iter()
+            .filter(|w| w.code == "NEB0090")
+            .collect();
+        assert!(hits.is_empty(), "不应报 NEB0090：{src:?} => {hits:?}");
+    }
+}
+
 /// 文件末尾连续的 `如果尾` / `结束` 多余：文件末尾开着的块会自动收尾（NEB0114），删除后结果一致。
 #[test]
 fn tail_block_close_warns() {
@@ -565,14 +625,41 @@ fn tail_block_close_warns() {
     );
 }
 
-/// 非文件末尾的闭合行（下一个词条头之前）仍必须写，不报 NEB0114。
+/// 词条末尾、空行前的闭合行同样多余：空行后接下一个词条头时块会隐式收尾（NEB0114）。
+#[test]
+fn tail_block_close_warns_before_entry_boundary() {
+    let src = "\n[f]甲\n如果:1==1\n    内\n如果尾\n\n[f]乙\n乙内\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0114")
+        .collect();
+    assert_eq!(hits.len(), 1, "词条末尾空行前的 `如果尾` 应报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 5, "应指向 `如果尾` 行：{:?}", hits[0]);
+
+    let no_close = "\n[f]甲\n如果:1==1\n    内\n\n[f]乙\n乙内\n";
+    assert_eq!(
+        dic_run(&d, "甲"),
+        dic_run(&build(no_close), "甲"),
+        "省略词条末尾 `如果尾` 输出应一致"
+    );
+    assert_eq!(
+        dic_run(&d, "乙"),
+        dic_run(&build(no_close), "乙"),
+        "后续词条应正常注册"
+    );
+}
+
+/// 闭合行后紧跟本词条正文语句时不能省略，不报 NEB0114。
 #[test]
 fn tail_block_close_skips_non_tail() {
-    let src = "\n[f]甲\n如果:1==1\n    内\n如果尾\n\n[f]乙\n乙内\n";
+    let src = "\n[f]甲\n如果:1==1\n    内\n如果尾\n尾\n\n[f]乙\n乙内\n";
     let d = build(src);
     assert!(
         !d.data.warnings.iter().any(|w| w.code == "NEB0114"),
-        "词条之间的闭合行不能省略，不应报 NEB0114：{:?}",
+        "闭合行后还有正文时不应报 NEB0114：{:?}",
         d.data.warnings
     );
 }

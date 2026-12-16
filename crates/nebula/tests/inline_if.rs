@@ -387,21 +387,41 @@ fn folded_close_overflow_reports_error() {
     );
 }
 
-/// 判断块没闭合就写下一个词条头：词条会被并进块里，运行期不存在（NEB0089）。
+/// 判断块没闭合、中间也没有空行就写下一个词条头：词条会被并进块里，运行期不存在（NEB0089）。
 #[test]
 fn entry_head_inside_unclosed_block_is_reported() {
-    let src = "\n[f]甲\n如果:1==2\n    内\n\n[函数]乙\n乙内\n";
+    let src = "\n[f]甲\n如果:1==2\n    内\n[函数]乙\n乙内\n";
     let warns = nebula::runner::check_dic("t.n", src).unwrap();
     assert!(
         warns
             .iter()
-            .any(|w| w.code == "NEB0089" && w.line == 6),
-        "应在第 6 行报 NEB0089，实际：{:?}",
+            .any(|w| w.code == "NEB0089" && w.line == 5),
+        "应在第 5 行报 NEB0089，实际：{:?}",
         warns
             .iter()
             .map(|w| (&w.code, w.line, &w.text))
             .collect::<Vec<_>>()
     );
+}
+
+/// 未闭合的块遇到空行后紧跟下一个词条头：空行处词条结束，块隐式收尾，后续词条正常注册。
+#[test]
+fn blank_line_before_entry_head_closes_unclosed_block() {
+    let src = "\n[f]甲\n如果:1==2\n    内\n\n[函数]乙\n乙内\n";
+    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    assert!(
+        !warns
+            .iter()
+            .any(|w| w.code == "NEB0089" || w.code == "NEB0114"),
+        "空行后接词条头应按隐式收尾处理，实际：{:?}",
+        warns
+            .iter()
+            .map(|w| (&w.code, w.line, &w.text))
+            .collect::<Vec<_>>()
+    );
+    let d = nebula::NebulaDic::from_text("t.n", src);
+    assert_eq!(nebula::dic_run(&d, "甲"), "");
+    assert_eq!(nebula::dic_run(&d, "乙"), "乙内");
 }
 
 /// 块正常闭合时不应误报 NEB0089。

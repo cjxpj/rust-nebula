@@ -371,21 +371,23 @@ pub fn lib_owner_from_path(path: &str) -> Option<String> {
     owner_from_root(&crate::layout::pkg_root(), &abs)
 }
 
-/// 库根清单里声明的适配号：`适配版本 = N`。返回 (库名, 字段原文)。
-/// 只查全局 pkg 平铺库：私有目录里的临时库没有清单，不参与适配检查。
-fn lib_adapter_decl(entry: &str) -> Option<(String, String)> {
-    let owner = lib_owner_from_path(entry)?;
-    let ini = path_join(
-        crate::layout::PACKAGE_DIR_NAME,
-        &format!("{owner}/nebula.ini"),
-    );
+/// 库根清单里声明的适配号：`适配版本 = N`。返回 (库根, 库名, 字段原文)。
+/// 覆盖全局 pkg、cloud-pkg 与多根工作区里的本地库；不在库目录内返回 None。
+fn lib_adapter_decl(entry: &str) -> Option<(String, String, String)> {
+    let root = lib_root_of(entry)?;
+    let owner = root
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let ini = path_join(&root, "nebula.ini");
     let text = read_app_text(&ini)?;
     for raw in text.lines() {
         if let Some((k, v)) = raw.trim().split_once('=') {
             if k.trim() == "适配版本" {
                 let v = v.trim();
                 if !v.is_empty() {
-                    return Some((owner, v.to_string()));
+                    return Some((root, owner, v.to_string()));
                 }
             }
         }
@@ -2281,15 +2283,22 @@ impl ImportStack {
     }
 
     /// 库根清单声明了 `适配版本` 时，与引擎当前适配号比对并给出警告。
-    fn check_lib_adapter(&mut self, entry: &str) {
-        let Some((owner, declared)) = lib_adapter_decl(entry) else {
+    pub(crate) fn check_library_adapter(&mut self, entry: &str, file: &str) {
+        let Some((root, owner, declared)) = lib_adapter_decl(entry) else {
             return;
         };
-        if !self.checked_adapters.insert(owner.clone()) {
+        if !self.checked_adapters.insert(root) {
             return;
         }
         if let Some(text) = adapter_mismatch_text(&owner, &declared, crate::LIB_ADAPTER_VERSION) {
-            self.add_warning(crate::diagnostic::code::LIB_ADAPTER_MISMATCH, 0, &text);
+            self.warnings.push(BuildWarning::new(
+                crate::diagnostic::code::LIB_ADAPTER_MISMATCH,
+                "warning",
+                file.to_string(),
+                0,
+                1,
+                &text,
+            ));
         }
     }
 
@@ -2405,7 +2414,7 @@ impl ImportStack {
                     lib_entry = Some(entry.clone());
                 }
                 lib_root = entry_parent(&entry);
-                self.check_lib_adapter(&entry);
+                self.check_library_adapter(&entry, dic_path);
                 files_to_load.push(entry);
             }
             Err(e) => {

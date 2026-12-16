@@ -246,15 +246,25 @@ pub(crate) fn build_dic_opts(
     stack: &mut ImportStack,
 ) -> BuildValue {
     let mut warnings: Vec<BuildWarning> = Vec::new();
+    // 直接加载库内文件（自启动库、路由词库、单文件检查）时也要比对库根适配版本。
+    stack.check_library_adapter(dic_path, dic_path);
     // 枚举穷尽性检查在文件末尾做（此时枚举表完整），但要用**原始**源码行：
     // 块展开会重排缩进并把 `结束` 改写成注释，那份文本已经看不出分支结构。
     let raw_lines: Vec<String> = lines.to_vec();
+    // 源码行按原始行号取原文：块展开会丢弃注释 / 闭合行并重排缩进，不能再用下标回查原文。
+    let source_line = |no: i64| -> &str {
+        raw_lines
+            .get((no.max(1) - 1) as usize)
+            .map(|s| s.as_str())
+            .unwrap_or("")
+    };
     // 函数框头空格的检查要用原始行：展开阶段会把 `[函数]` 改写成内部标记并丢掉空格。
     check_func_box_header_space(&raw_lines, dic_path, &mut warnings);
     // 文件末尾多余的闭合行（`如果尾` / `结束`）：文件末尾开着的块会自动收尾。
     check_tail_block_close(&raw_lines, dic_path, &mut warnings);
     // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结束`），文件末尾缺失的闭合行按隐式收尾。
     let expanded_end;
+    let expanded_nums: Vec<i64>;
     let base_lines: &[String] = if crate::syntax::has_block_syntax(lines) {
         let expansion = crate::syntax::expand_end_blocks_full(lines, &[]);
         for (line, text) in expansion.issues {
@@ -274,10 +284,7 @@ pub(crate) fn build_dic_opts(
                 "warning",
                 dic_path,
                 entry_line,
-                lines
-                    .get(entry_line.max(1) as usize - 1)
-                    .map(|l| crate::diagnostic::indent_column(l))
-                    .unwrap_or(1),
+                crate::diagnostic::indent_column(source_line(entry_line)),
                 format!(
                     "块未闭合就遇到词条头：第 {} 行的块一直延伸到这里，该词条及其正文会被并进块里（运行期不存在）",
                     header_line
@@ -285,13 +292,16 @@ pub(crate) fn build_dic_opts(
             ));
         }
         expanded_end = expansion.lines;
+        expanded_nums = expansion.line_nums;
         &expanded_end
     } else {
+        expanded_nums = (1..=lines.len() as i64).collect();
         lines
     };
     // `广播 $名称 参数...$` 统一改写为内部调用 `$广播 名称 参数...$`，其余检查只看改写后的行。
     let rewritten_lines = rewrite_broadcast_calls(base_lines);
     let lines: &[String] = &rewritten_lines;
+    let line_nos: &[i64] = &expanded_nums;
     let mut import_aliases: HashSet<String> = HashSet::new();
     let mut module_names: HashSet<String> = HashSet::new();
     let source_lib: Option<Arc<str>> = crate::runner::lib_name_of_path(dic_path).map(Arc::from);
@@ -437,6 +447,7 @@ pub(crate) fn build_dic_opts(
             line.clear();
         }
         let tline = line.trim();
+        let cur_line = line_nos.get(dic_i).copied().unwrap_or((dic_i + 1) as i64);
 
         if zhushi {
             if line.ends_with("*/") {
@@ -480,8 +491,8 @@ pub(crate) fn build_dic_opts(
                         crate::diagnostic::code::RESOURCE_LOAD_FAILED,
                         "error",
                         dic_path,
-                        (dic_i + 1) as i64,
-                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        cur_line,
+                        crate::diagnostic::indent_column(source_line(cur_line)),
                         format!("资源加载失败：{}", e),
                     ));
                 }
@@ -513,7 +524,7 @@ pub(crate) fn build_dic_opts(
                 pending_decorators.push(crate::model::DecoratorCall {
                     name,
                     args,
-                    line: (dic_i + 1) as i64,
+                    line: cur_line,
                 });
                 continue;
             }
@@ -531,8 +542,8 @@ pub(crate) fn build_dic_opts(
                         crate::diagnostic::code::DECORATOR_INVALID,
                         "error",
                         dic_path,
-                        (dic_i + 1) as i64,
-                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        cur_line,
+                        crate::diagnostic::indent_column(source_line(cur_line)),
                         "装饰器行缺少结尾 `$`：请写 `@$装饰器 参数...$`".to_string(),
                     ));
                 } else {
@@ -545,8 +556,8 @@ pub(crate) fn build_dic_opts(
                             crate::diagnostic::code::DECORATOR_INVALID,
                             "error",
                             dic_path,
-                            (dic_i + 1) as i64,
-                            crate::diagnostic::indent_column(&lines[dic_i]),
+                            cur_line,
+                            crate::diagnostic::indent_column(source_line(cur_line)),
                             "装饰器行缺少名称：请写 `@$装饰器 参数...$`".to_string(),
                         ));
                     } else {
@@ -559,7 +570,7 @@ pub(crate) fn build_dic_opts(
                         pending_decorators.push(crate::model::DecoratorCall {
                             name: name.to_string(),
                             args,
-                            line: (dic_i + 1) as i64,
+                            line: cur_line,
                         });
                     }
                 }
@@ -582,8 +593,8 @@ pub(crate) fn build_dic_opts(
                         crate::diagnostic::code::REGISTER_INVALID,
                         "error",
                         dic_path,
-                        (dic_i + 1) as i64,
-                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        cur_line,
+                        crate::diagnostic::indent_column(source_line(cur_line)),
                         msg,
                     ));
                 };
@@ -600,7 +611,7 @@ pub(crate) fn build_dic_opts(
                         target
                     ));
                 } else {
-                    pending_registrations.push((target.to_string(), (dic_i + 1) as i64));
+                    pending_registrations.push((target.to_string(), cur_line));
                 }
             }
             if !tline.starts_with("//@") {
@@ -626,8 +637,8 @@ pub(crate) fn build_dic_opts(
                         crate::diagnostic::code::ENUM_INVALID,
                         "error",
                         dic_path,
-                        (dic_i + 1) as i64,
-                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        cur_line,
+                        crate::diagnostic::indent_column(source_line(cur_line)),
                         msg,
                     ));
                 };
@@ -675,7 +686,7 @@ pub(crate) fn build_dic_opts(
                     enums.entry(class.clone()).or_insert_with(|| EnumDecl {
                         name: class.clone(),
                         variants: Vec::new(),
-                        line: (dic_i + 1) as i64,
+                        line: cur_line,
                     });
                     local_enums.insert(class.clone());
                     enum_mode = Some(class.clone());
@@ -684,8 +695,8 @@ pub(crate) fn build_dic_opts(
                             crate::diagnostic::code::ENUM_INVALID,
                             "error",
                             dic_path,
-                            (dic_i + 1) as i64,
-                            crate::diagnostic::indent_column(&lines[dic_i]),
+                            cur_line,
+                            crate::diagnostic::indent_column(source_line(cur_line)),
                             format!("枚举「{}」重复声明；同一文件只应声明一次", class),
                         ));
                     }
@@ -694,8 +705,8 @@ pub(crate) fn build_dic_opts(
                         crate::diagnostic::code::ENUM_INVALID,
                         "error",
                         dic_path,
-                        (dic_i + 1) as i64,
-                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        cur_line,
+                        crate::diagnostic::indent_column(source_line(cur_line)),
                         format!(
                             "枚举声明「{}」后不能直接写变体「{}」；请把每个变体另起一行",
                             class, rest
@@ -711,7 +722,7 @@ pub(crate) fn build_dic_opts(
                         .or_insert_with(|| InterfaceDecl {
                             name: class.clone(),
                             methods: Vec::new(),
-                            line: (dic_i + 1) as i64,
+                            line: cur_line,
                         });
                     interface_mode = Some(class);
                 } else {
@@ -719,8 +730,8 @@ pub(crate) fn build_dic_opts(
                         crate::diagnostic::code::INTERFACE_UNKNOWN,
                         "error",
                         dic_path,
-                        (dic_i + 1) as i64,
-                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        cur_line,
+                        crate::diagnostic::indent_column(source_line(cur_line)),
                         format!(
                             "接口声明「{}」后不能直接写成员「{}」；请把成员另起一行",
                             class, rest
@@ -741,15 +752,15 @@ pub(crate) fn build_dic_opts(
                         crate::diagnostic::code::INTERFACE_UNKNOWN,
                         "error",
                         dic_path,
-                        (dic_i + 1) as i64,
-                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        cur_line,
+                        crate::diagnostic::indent_column(source_line(cur_line)),
                         format!("实现声明「{}」未指定接口名", class),
                     ));
                 } else {
                     interface_impls.push(InterfaceImpl {
                         class,
                         interfaces: names,
-                        line: (dic_i + 1) as i64,
+                        line: cur_line,
                     });
                 }
                 continue;
@@ -765,8 +776,8 @@ pub(crate) fn build_dic_opts(
                                 crate::diagnostic::code::MODULE_ALIAS,
                                 "error",
                                 dic_path,
-                                (dic_i + 1) as i64,
-                                crate::diagnostic::indent_column(&lines[dic_i]),
+                                cur_line,
+                                crate::diagnostic::indent_column(source_line(cur_line)),
                                 "注入函数不支持赋予值".to_string(),
                             ));
                             continue;
@@ -878,7 +889,7 @@ pub(crate) fn build_dic_opts(
                                         continue;
                                     }
                                     let mut const_lines =
-                                        vec![(format!("{}:{{}}", name), (dic_i + 1) as i64)];
+                                        vec![(format!("{}:{{}}", name), cur_line)];
                                     for (prefix, l) in body {
                                         let field = l.trim();
                                         if field.is_empty() || field.starts_with("//") {
@@ -889,7 +900,7 @@ pub(crate) fn build_dic_opts(
                                         } else {
                                             l.clone()
                                         };
-                                        const_lines.push((text, (dic_i + 1) as i64));
+                                        const_lines.push((text, cur_line));
                                     }
                                     injected.push((name.clone(), const_lines));
                                 }
@@ -908,7 +919,7 @@ pub(crate) fn build_dic_opts(
                                     },
                                 );
                                 runheadtext.push(format!("{}:new ${}$", alias, alias));
-                                runhead_line_nums.push((dic_i + 1) as i64);
+                                runhead_line_nums.push(cur_line);
                             }
                             warnings.extend(li.value.warnings.iter().cloned());
                         } else {
@@ -965,7 +976,7 @@ pub(crate) fn build_dic_opts(
                                     },
                                 );
                                 runheadtext.push(format!("{}:new ${}$", alias, alias));
-                                runhead_line_nums.push((dic_i + 1) as i64);
+                                runhead_line_nums.push(cur_line);
                             }
                             warnings.extend(li.value.warnings.iter().cloned());
                         }
@@ -974,8 +985,8 @@ pub(crate) fn build_dic_opts(
                         crate::diagnostic::code::IMPORT_FAILED,
                         "error",
                         dic_path,
-                        (dic_i + 1) as i64,
-                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        cur_line,
+                        crate::diagnostic::indent_column(source_line(cur_line)),
                         format!("引入失败：{}", e),
                     )),
                 }
@@ -984,7 +995,7 @@ pub(crate) fn build_dic_opts(
             if line.is_empty() {
                 if head_tracker.is_open_at_blank(crate::syntax::next_code_line(lines, dic_i + 1)) {
                     runheadtext.push(String::new());
-                    runhead_line_nums.push((dic_i + 1) as i64);
+                    runhead_line_nums.push(cur_line);
                     continue;
                 }
                 runhead = false;
@@ -992,7 +1003,7 @@ pub(crate) fn build_dic_opts(
             }
             head_tracker.feed_with_next(&line, crate::syntax::next_nonblank_line(lines, dic_i + 1));
             runheadtext.push(line.clone());
-            runhead_line_nums.push((dic_i + 1) as i64);
+            runhead_line_nums.push(cur_line);
             continue;
         }
 
@@ -1005,7 +1016,7 @@ pub(crate) fn build_dic_opts(
                     "error",
                     dic_path,
                     d.line,
-                    crate::diagnostic::indent_column(&lines[d.line as usize - 1]),
+                    crate::diagnostic::indent_column(source_line(d.line)),
                     "装饰器行与目标词条之间不能有空行：请紧邻下一个函数词条".to_string(),
                 ));
                 pending_decorators.clear();
@@ -1016,7 +1027,7 @@ pub(crate) fn build_dic_opts(
                     "error",
                     dic_path,
                     line_no,
-                    crate::diagnostic::indent_column(&lines[line_no as usize - 1]),
+                    crate::diagnostic::indent_column(source_line(line_no)),
                     "注册行与目标函数之间不能有空行：请紧邻下一个顶层函数词条".to_string(),
                 ));
                 pending_registrations.clear();
@@ -1025,14 +1036,14 @@ pub(crate) fn build_dic_opts(
         if !line.is_empty() || blank_in_block {
             if !dic_trigger.is_empty() {
                 dic_texts.push(line.clone());
-                dic_text_line_nums.push((dic_i + 1) as i64);
+                dic_text_line_nums.push(cur_line);
                 if !line.is_empty() {
                     body_tracker
                         .feed_with_next(&line, crate::syntax::next_nonblank_line(lines, dic_i + 1));
                 }
             } else {
                 dic_trigger = tline.to_string();
-                dic_trigger_line = (dic_i + 1) as i64;
+                dic_trigger_line = cur_line;
 
                 let (category, class, param, rest) = parse_trigger_prefix(tline);
                 match category.as_str() {
@@ -1060,7 +1071,7 @@ pub(crate) fn build_dic_opts(
                                     "error",
                                     dic_path,
                                     dic_trigger_line,
-                                    crate::diagnostic::indent_column(&lines[dic_i]),
+                                    crate::diagnostic::indent_column(source_line(cur_line)),
                                     "`[私有函数]` 已移除：`[函数]` / `[f]` 本身就是本库私有"
                                         .to_string(),
                                 ));
@@ -1070,7 +1081,7 @@ pub(crate) fn build_dic_opts(
                                     "error",
                                     dic_path,
                                     dic_trigger_line,
-                                    crate::diagnostic::indent_column(&lines[dic_i]),
+                                    crate::diagnostic::indent_column(source_line(cur_line)),
                                     format!(
                                         "`[私有函数:{}]` 已移除：类方法统一写 `[函数:{}]`",
                                         class_n, class_n
@@ -1106,7 +1117,7 @@ pub(crate) fn build_dic_opts(
                                         "error",
                                         dic_path,
                                         dic_trigger_line,
-                                        crate::diagnostic::indent_column(&lines[dic_i]),
+                                        crate::diagnostic::indent_column(source_line(cur_line)),
                                         "多名称只支持顶层 `[函数]` / `[公开函数]`：类方法、广播函数、装饰器请写单名".to_string(),
                                     ));
                                     dic_trigger = primary;
@@ -1118,7 +1129,7 @@ pub(crate) fn build_dic_opts(
                                         "error",
                                         dic_path,
                                         dic_trigger_line,
-                                        crate::diagnostic::indent_column(&lines[dic_i]),
+                                        crate::diagnostic::indent_column(source_line(cur_line)),
                                         format!("函数多名称写法无效：{}", msg),
                                     ));
                                     dic_trigger =
@@ -1153,7 +1164,7 @@ pub(crate) fn build_dic_opts(
                             "error",
                             dic_path,
                             dic_trigger_line,
-                            crate::diagnostic::indent_column(&lines[dic_i]),
+                            crate::diagnostic::indent_column(source_line(cur_line)),
                             "`[静态函数]` 已移除：改用顶层 `[函数]` / `[公开函数]`，并在上方写 `//@注册 类名.方法`".to_string(),
                         ));
                         f_param_rule = param;
@@ -1170,7 +1181,7 @@ pub(crate) fn build_dic_opts(
                                 "error",
                                 dic_path,
                                 dic_trigger_line,
-                                crate::diagnostic::indent_column(&lines[dic_i]),
+                                crate::diagnostic::indent_column(source_line(cur_line)),
                                 format!(
                                     "「{}」必须写接收者类型：`[{}:文本]方法名`",
                                     category, category
@@ -1190,7 +1201,7 @@ pub(crate) fn build_dic_opts(
                                 "warning",
                                 dic_path,
                                 dic_trigger_line,
-                                crate::diagnostic::indent_column(&lines[dic_i]),
+                                crate::diagnostic::indent_column(source_line(cur_line)),
                                 format!(
                                     "类型方法「{}.{}」与内置方法同名：内置方法优先，本方法不会生效，请改名",
                                     kind, dic_trigger
@@ -1210,7 +1221,7 @@ pub(crate) fn build_dic_opts(
                             "error",
                             dic_path,
                             dic_trigger_line,
-                            crate::diagnostic::indent_column(&lines[dic_i]),
+                            crate::diagnostic::indent_column(source_line(cur_line)),
                             format!(
                                 "`[{}]` 已移除：字段直接在 `[函数:类]new` 里用 `.名:值` 赋值",
                                 category
@@ -1240,7 +1251,7 @@ pub(crate) fn build_dic_opts(
                         "warning",
                         dic_path,
                         dic_trigger_line,
-                        crate::diagnostic::indent_column(&lines[dic_i]),
+                        crate::diagnostic::indent_column(source_line(cur_line)),
                         format!(
                             "函数「{}」正文为空：函数头下一行是空行，函数体会在这里直接结束",
                             dic_trigger
@@ -1286,7 +1297,7 @@ pub(crate) fn build_dic_opts(
                             "error",
                             dic_path,
                             line_no,
-                            crate::diagnostic::indent_column(&lines[line_no as usize - 1]),
+                            crate::diagnostic::indent_column(source_line(line_no)),
                             msg.to_string(),
                         ));
                         pending_decorators.clear();
@@ -1529,7 +1540,7 @@ pub(crate) fn build_dic_opts(
                             "error",
                             dic_path,
                             line_no,
-                            crate::diagnostic::indent_column(&lines[line_no as usize - 1]),
+                            crate::diagnostic::indent_column(source_line(line_no)),
                             "注册只能用于顶层 `[函数]` / `[公开函数]`：不能用于类方法、静态值、JSON 结构体等；多个可调用名请写在函数头 `[f]a|b|c`".to_string(),
                         ));
                     }
@@ -1559,7 +1570,7 @@ pub(crate) fn build_dic_opts(
             "error",
             dic_path,
             d.line,
-            crate::diagnostic::indent_column(&lines[d.line as usize - 1]),
+            crate::diagnostic::indent_column(source_line(d.line)),
             "装饰器行后面没有词条：`@$装饰器 参数...$` 必须紧邻下一个函数词条".to_string(),
         ));
         pending_decorators.clear();
@@ -1571,7 +1582,7 @@ pub(crate) fn build_dic_opts(
             "error",
             dic_path,
             line_no,
-            crate::diagnostic::indent_column(&lines[line_no as usize - 1]),
+            crate::diagnostic::indent_column(source_line(line_no)),
             "注册行后面没有函数词条：`//@注册` 必须紧邻下一个顶层函数".to_string(),
         ));
         pending_registrations.clear();

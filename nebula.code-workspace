@@ -1,0 +1,36 @@
+{
+  "folders": [
+    { "name": "rust-nebula", "path": "." },
+    { "name": "云库/AI协作", "path": "cloud-pkg/AI协作" },
+    { "name": "云库/discord机器人", "path": "cloud-pkg/discord机器人" },
+    { "name": "云库/ffmpeg", "path": "cloud-pkg/ffmpeg" },
+    { "name": "云库/Ngrok", "path": "cloud-pkg/Ngrok" },
+    { "name": "云库/openai", "path": "cloud-pkg/openai" },
+    { "name": "云库/P2P", "path": "cloud-pkg/P2P" },
+    { "name": "云库/QQ官方机器人", "path": "cloud-pkg/QQ官方机器人" },
+    { "name": "云库/Secluded机器人", "path": "cloud-pkg/Secluded机器人" },
+    { "name": "云库/云湖机器人", "path": "cloud-pkg/云湖机器人" },
+    { "name": "云库/海龟绘图", "path": "cloud-pkg/海龟绘图" },
+    { "name": "云库/炫酷文字", "path": "cloud-pkg/炫酷文字" },
+    { "name": "云库/飞书机器人", "path": "cloud-pkg/飞书机器人" }
+  ],
+  "settings": {
+    // rust-analyzer 的 cargo check 使用独立 target 目录（target/rust-analyzer）：
+    // 否则它和 F5 前的 cargo build 抢 target/debug 的构建锁，调试启动会先排队等它检查完。
+    "rust-analyzer.cargo.targetDir": true,
+
+    // 词库插件的 findCli 只在「工作区根 + target/release|debug|dist/*」里找 nebula 可执行文件，
+    // 找不到再依次回落 NEBULA_CLI、NEBULA_PATH 同目录、PATH。
+    // nebula-cli 这个 bin 已删除，发布态统一由 nebula.exe 透传 lsp / lint / fmt / dap。
+    // 这里写死开发态产物，避免被系统上旧的 dist/nebula.exe 抢先命中。
+    // 语言服务（nebula-launcher.exe lsp）必须用 release 产物：它常驻占用该 exe，
+    // 若指向 target/debug 会和 F5 前的 cargo build 抢同一个文件（拒绝访问 os error 5）。
+    // 改动语言能力后执行任务「构建LSP」刷新，再重载窗口；打包win 会删掉这个 release exe，打包后同样需要重建。
+    "nebula.cliPath": "E:/beer/rust/rust-nebula/target/release/nebula-launcher.exe",
+
+    // Java 语言服务：android/ 的 build.gradle.kts 常被 CLI 构建或外部编辑改动，
+    // 默认「交互式」只弹「The build file has been changed and may need reload」提示而不重载；
+    // 改为自动重载项目模型，避免该提示长期挂在问题面板第 1 行。
+    "java.configuration.updateBuildConfiguration": "automatic"
+  }
+}
