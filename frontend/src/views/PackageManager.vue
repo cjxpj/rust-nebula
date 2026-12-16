@@ -1139,13 +1139,15 @@ onUnmounted(() => {
 
 /* 库卡片 */
 .lib-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-around;
+  align-items: stretch;
   gap: 16px;
 }
 
 .lib-load-more {
-  grid-column: 1 / -1;
+  flex: 1 0 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1160,6 +1162,9 @@ onUnmounted(() => {
 .lib-card {
   display: flex;
   flex-direction: column;
+  flex: 0 0 auto;
+  width: 320px;
+  max-width: 100%;
   gap: 12px;
   min-height: 210px;
   padding: 18px;
