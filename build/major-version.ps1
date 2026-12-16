@@ -71,7 +71,7 @@ $oldAdapter = [int]$adapterMatch.Groups[1].Value
 $newAdapter = $oldAdapter + 1
 
 # 先扫描全部库并校验清单，确认无误后再开始写文件。
-$roots = @("crates/nebula-launcher/assets/pkg")
+$roots = @("cloud-pkg", "crates/nebula-launcher/assets/pkg")
 $libs = @()
 foreach ($rootRel in $roots) {
     $rootPath = Resolve-RepoPath $rootRel
@@ -96,7 +96,7 @@ foreach ($rootRel in $roots) {
     }
 }
 if ($libs.Count -eq 0) {
-    Write-Host "未找到任何库（assets/pkg），已中止" -ForegroundColor Red
+    Write-Host "未找到任何库（cloud-pkg / assets/pkg），已中止" -ForegroundColor Red
     exit 1
 }
 

@@ -8,6 +8,8 @@ target*
 /Nebula
 # dev 是开发运行时目录（数据与日志），词库源在内置资源 crate 里
 /dev
+# 本地云库工作目录：cloud-pkg/<库名> 各自是独立 Git 仓库（github.com/cjxpj/nebula-<短名>），不入主仓
+/cloud-pkg
 /.trae
 /.vscode
 /.agent

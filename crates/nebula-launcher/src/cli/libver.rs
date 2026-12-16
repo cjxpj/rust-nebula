@@ -4,13 +4,14 @@
 //! 头部的「版本：x.y.z」是给人看的副本。bump 库版本时漏改副本会让用户
 //! 装到新库却读到旧版本号，所以把三处一致性纳入 `doc --check`。
 //!
-//! 只在仓库源码树里做这件事（cwd 下存在 `assets/pkg` 时）；
+//! 只在仓库源码树里做这件事（cwd 下存在本地 `cloud-pkg/` 或 `assets/pkg` 时）；
 //! 用户机器上没有这些目录，检查直接跳过，不影响 `doc --check` 的常规用法。
+//! 本地 `cloud-pkg/<库名>` 各自是独立 Git 仓库，不入主仓，但与内置库一样参与版本一致性检查。
 
 use std::path::{Path, PathBuf};
 
-/// 参与扫描的库根目录（相对仓库根；云库已拆分到各自独立仓库）。
-const LIB_ROOTS: &[&str] = &["crates/nebula-launcher/assets/pkg"];
+/// 参与扫描的库根目录（相对仓库根）。
+const LIB_ROOTS: &[&str] = &["cloud-pkg", "crates/nebula-launcher/assets/pkg"];
 
 /// 需要对齐的文档及其显示名。
 const DOCS: &[&str] = &["README.md", "文档库/总览.md"];
@@ -190,16 +191,17 @@ mod tests {
     fn scan_reports_only_mismatched_docs() {
         let root = std::env::temp_dir().join(format!("nebula-libver-scan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let libs = root.join("cloud-pkg");
         let docs = root.join("crates/nebula-launcher/assets/pkg");
-        std::fs::create_dir_all(docs.join("一致")).unwrap();
-        std::fs::create_dir_all(docs.join("漂移/文档库")).unwrap();
+        std::fs::create_dir_all(libs.join("一致")).unwrap();
+        std::fs::create_dir_all(libs.join("漂移/文档库")).unwrap();
         std::fs::create_dir_all(docs.join("另一库")).unwrap();
 
-        std::fs::write(docs.join("一致/nebula.ini"), "版本 = 1.0.0\n").unwrap();
-        std::fs::write(docs.join("一致/README.md"), "- 版本：1.0.0\n").unwrap();
-        std::fs::write(docs.join("漂移/nebula.ini"), "版本 = 2.0.0\n").unwrap();
-        std::fs::write(docs.join("漂移/README.md"), "- 版本：1.9.0\n").unwrap();
-        std::fs::write(docs.join("漂移/文档库/总览.md"), "- 版本：2.0.0\n").unwrap();
+        std::fs::write(libs.join("一致/nebula.ini"), "版本 = 1.0.0\n").unwrap();
+        std::fs::write(libs.join("一致/README.md"), "- 版本：1.0.0\n").unwrap();
+        std::fs::write(libs.join("漂移/nebula.ini"), "版本 = 2.0.0\n").unwrap();
+        std::fs::write(libs.join("漂移/README.md"), "- 版本：1.9.0\n").unwrap();
+        std::fs::write(libs.join("漂移/文档库/总览.md"), "- 版本：2.0.0\n").unwrap();
         std::fs::write(docs.join("另一库/nebula.ini"), "版本 = 3.0.0\n").unwrap();
         // 没写 README 的库只计入 checked_libs，不算漂移。
 
