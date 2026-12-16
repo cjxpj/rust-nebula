@@ -140,6 +140,7 @@ tasks=?
 
 [JSON]网络库列表
 libs=?
+refreshing:false
 
 [JSON]目录结果
 entries=?

@@ -20,7 +20,7 @@ pub struct Manifest {
     pub dependencies: Vec<String>,
 }
 
-fn parse_ini(text: &str) -> HashMap<String, String> {
+pub(crate) fn parse_ini(text: &str) -> HashMap<String, String> {
     let mut m: HashMap<String, String> = HashMap::new();
     let mut last: Option<String> = None;
     for raw in text.lines() {

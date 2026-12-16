@@ -66,6 +66,31 @@ fn types_are_preserved() {
 }
 
 #[test]
+fn reads_config_from_text() {
+    let _g = lock();
+    let dir = temp_dir("text");
+    let file = dir.join("nebula.ini");
+    fs::write(
+        &file,
+        "名称 = 演示库\n描述 = 第一行\n     第二行\n[子节]\n版本 = 1.2.3\n",
+    )
+    .unwrap();
+    let src = format!(
+        "[f]main\n文:$读文件 {}$\n整:$读配置文本 %文% ini$\na:$读配置文本 %文% ini 名称 默认$\nb:$读配置文本 %文% ini 描述 默认$\nc:$读配置文本 %文% ini 子节.版本 默认$\nd:$读配置 {}$\ne:$读配置 {} 名称$\n%a%|%b%|%c%|%整.名称%|%整.描述%|%整.子节.版本%|%d.名称%|%e%",
+        file.display(),
+        file.display(),
+        file.display()
+    );
+    let out = run(&src);
+    assert_eq!(
+        out.trim(),
+        "演示库|第一行\n第二行|1.2.3|演示库|第一行\n第二行|1.2.3|演示库|演示库",
+        "输出={out:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn schema_reports_issues_and_redacts_secrets() {
     let _g = lock();
     let dir = temp_dir("schema");

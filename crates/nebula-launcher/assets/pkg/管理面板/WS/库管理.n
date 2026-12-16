@@ -4,37 +4,6 @@ $引入 @/数据结构$
 // 库管理（pkg/）
 // ---------------------------------------------------------------------------
 
-// 清单字段：从 nebula.ini 文本里取 key = value（缺失返回默认）。
-// 值下面紧跟的不含 `=` 的非空行视为续行，用换行拼进同一个值（描述可以写多行）。
-[函数]清单字段 文本 键 默认
-行:$分割 %换行% %文本%$
-果:%默认%
-收:false
-遍历:i,原=%行%
-    净:$去除左右 %原%$
-    如果:%净%==
-        >跳过
-    如果尾
-    等:$查找字 %净% =$
-    如果:%等%==-1
-        如果:%收%==true
-            果:%果%%换行%%净%
-        如果尾
-        >跳过
-    如果尾
-    收:false
-    键文:$截取 %净% 0 %等%$
-    键文:$去除左右 %键文%$
-    如果:%键文%!=%键%
-        >跳过
-    如果尾
-    起:[%等%+1]
-    值:$截取 %净% %起%$
-    果:$去除左右 %值%$
-    收:true
-结束
-%果%
-
 // 开关值：nebula.ini 里的 true / 1 / 是 / yes / on 视为开启。
 [函数]启用值 文
 值:$小写字母 %文%$
@@ -162,15 +131,19 @@ ls改:false
                     如果尾
                 结束
             如果尾
-            题:$清单字段 %文% 名称 %名%$
-            作:$清单字段 %文% 作者 ""$
-            版:$清单字段 %文% 版本 ""$
-            述:$清单字段 %文% 描述 ""$
-            址:$清单字段 %文% 地址 ""$
-            适:$清单字段 %文% 适配版本 ""$
-            更文:$清单字段 %文% 自动更新 ""$
+            清单:$读配置文本 %文% ini$
+            题:%清单.名称%
+            如果:%题%==
+                题:%名%
+            如果尾
+            作:%清单.作者%
+            版:%清单.版本%
+            述:%清单.描述%
+            址:%清单.地址%
+            适:%清单.适配版本%
+            更文:%清单.自动更新%
             更:$启用值 "%更文%"$
-            动文:$清单字段 %文% 自启动 ""$
+            动文:%清单.自启动$
             动:$启用值 "%动文%"$
             // 清单里没写 自启动（留空）的库不显示自启动勾选，也不在自启表里记默认值。
             ls声明:false
@@ -189,7 +162,7 @@ ls改:false
                 ls开:true
             如果尾
             警:$适配告警 "%名%" "%适%"$
-            图:$清单字段 %文% 图标 ""$
+            图:%清单.图标%
             图址:$库图标 "%名%" "%图%"$
             期:github.com/cjxpj/rust-nebula/%名%
             内:false
@@ -295,104 +268,158 @@ $延迟 3000$
 结束
 $全局变量 库自动更新中 0$
 
-// 网络库列表：读取 private/库索引.json（主仓 pkg-index.json 的总目录缓存），
-// 本地已存在同名库或同仓库地址的库（目录名可能不同）时标记 installed，前端与本地库合并成一张卡片。
+// 网络库列表：返回本地缓存的云端库列表以及是否正在后台刷新。
 [函数]网络库列表
-wn索:$云端库索引$
-wn果:$!JSON解析 %wn索% libs$
+$云端库索引$
+
+// 云端缓存需刷：缓存缺失、从未拉取过总目录（updated=0）或超过 30 分钟需要刷新。
+[函数]云端缓存需刷 文
+如果:%文%==
+    true
+    返回
+如果尾
+qx验:$!JSON解析 %文% updated$
 如果:%报错%!=
-    wn果:[]
+    true
+    返回
 如果尾
-如果:!$JSON判断 %wn果%$
-    wn果:[]
+如果:%qx验%==0
+    true
+    返回
 如果尾
-// 本地已安装库的仓库地址集合，用于按地址认出目录名与云端库名不一致的已安装库。
-wn本:$库列表$
-wn址列:[]
-遍历:wnb,wn本项=%wn本.libs%
-    wn地:%wn本项.address%
-    如果:%wn地%!=
-        wn址列+::%wn地%
-    如果尾
-结束
-wn列:[]
-遍历:wn序,wn项=%wn果%
-    wn名:%wn项.name%
-    wn装:$存在文件 %库目录%/../%wn名%/main.n$
-    wn源:%wn项.source%
-    如果:%wn装%!=true&&%wn源%!=
-        遍历:wnc,wn候=%wn址列%
-            如果:%wn候%==%wn源%
-                wn装:true
-                >终止遍历
+qx今:$当前时间戳$
+如果:$计算 %qx今% - %qx验%$>=1800
+    true
+    返回
+如果尾
+false
+
+// 云端刷新进行中：全局刷新标记未超过 2 分钟视为后台任务仍在跑。
+[函数]云端刷新进行中
+jz始:$全局变量 云端库刷新中$
+如果:%jz始%==
+    false
+    返回
+如果尾
+jz今:$当前时间戳$
+如果:$计算 %jz今% - %jz始%$<120
+    true
+    返回
+如果尾
+false
+
+// 云端列表生成：把库索引缓存文本转成面板列表；installed 按本地库目录与仓库地址判定。
+[函数]云端列表生成 文 刷
+yl列:[]
+如果:%文%!=
+    yl索:$索引列表 %文%$
+    yl果:$!JSON解析 %yl索% libs$
+    如果:%报错%==&&$JSON判断 %yl果%$
+        yl本:$库列表$
+        yl址列:[]
+        遍历:ylb,yl本项=%yl本.libs%
+            yl地:%yl本项.address%
+            如果:%yl地%!=
+                yl址列+::%yl地%
             如果尾
         结束
+        遍历:yl序,yl项=%yl果%
+            yl名:%yl项.name%
+            yl装:$存在文件 %库目录%/../%yl名%/main.n$
+            yl源:%yl项.source%
+            如果:%yl装%!=true&&%yl源%!=
+                遍历:ylc,yl候=%yl址列%
+                    如果:%yl候%==%yl源%
+                        yl装:true
+                        >终止遍历
+                    如果尾
+                结束
+            如果尾
+            yl警:$适配告警 "%yl名%" "%yl项.adapt%"$
+            yl条:@{
+                name::%yl名%
+                title:%yl项.title%
+                author:%yl项.author%
+                version:%yl项.version%
+                desc:%yl项.desc%
+                source:%yl项.source%
+                installed:%yl装%
+                docs:%yl项.docs%
+                adapt:%yl项.adapt%
+                warn:%yl警%
+                icon:%yl项.icon%
+            }
+            yl列+:%yl条%
+        结束
     如果尾
-    wn警:$适配告警 "%wn名%" "%wn项.adapt%"$
-    wn条:@{
-        name::%wn名%
-        title:%wn项.title%
-        author:%wn项.author%
-        version:%wn项.version%
-        desc:%wn项.desc%
-        source:%wn项.source%
-        installed:%wn装%
-        docs:%wn项.docs%
-        adapt:%wn项.adapt%
-        warn:%wn警%
-        icon:%wn项.icon%
-    }
-    wn列+:%wn条%
-结束
-@网络库列表 %wn列%
+如果尾
+@网络库列表 %yl列% %刷%
 
-// 云端库索引：本地缓存 private/库索引.json 的云库清单；缺失或从未拉取过主仓总目录
-// （updated=0，例如启动预下载只补录了本地库）时同步拉取，过期（30 分钟）先返回旧列表并后台刷新。
+// 推送云端更新：广播一帧最新列表（仍有仓库在加载）。
+[函数]推送云端更新 快照
+帧:@{
+    type::pkg_cloud_update
+    data:%快照%
+}
+_:$WS广播 /nebula %帧%$
+
+// 推送云端完成：广播刷新结束帧（含最终列表）。
+[函数]推送云端完成 快照
+帧:@{
+    type::pkg_cloud_done
+    data:%快照%
+}
+_:$WS广播 /nebula %帧%$
+
+// 云端库索引：读取 private/库索引.json 缓存并返回完整面板列表；缓存缺失或过期时立即返回
+// 现有缓存，同时启动后台任务逐个仓库刷新（每拉到一个就广播更新列表）。
 [函数]云端库索引
 zsy文:$读文件 private/库索引.json$
-zsy更:0
-zsy验:$!JSON解析 %zsy文% updated$
-如果:%报错%==
-    zsy更:[%zsy验%?:0]
-如果尾
-zsy需刷:false
-如果:%zsy文%==
-    zsy需刷:true
-如果尾
-如果:%zsy更%==0
-    zsy需刷:true
-如果尾
-如果:%zsy需刷%==true
-    zsy拉:$!拉取云端库$
-    zsy文:$读文件 private/库索引.json$
-    zsy更:0
-    zsy验:$!JSON解析 %zsy文% updated$
-    如果:%报错%==
-        zsy更:[%zsy验%?:0]
-    如果尾
-如果尾
-如果:%zsy文%==
-    返回 @{
-        libs:[]
-    }
-如果尾
-zsy今:$当前时间戳$
-zsy差:$计算 %zsy今% - %zsy更%$
-如果:%zsy差%>=1800
+zsy需:$云端缓存需刷 %zsy文%$
+zsy刷:$云端刷新进行中$
+如果:%zsy需%==true&&%zsy刷%!=true
+    zsy今:$当前时间戳$
+    $全局变量 云端库刷新中 %zsy今%$
+    zsy刷:true
     _#:$后台刷新云端库$
 如果尾
-$索引列表 %zsy文%$
+$云端列表生成 %zsy文% %zsy刷%$
 
-// 拉取云端库总目录并合并写回 private/库索引.json：远端覆盖同名条目，保留本地补录的库。
-// raw CDN 不通时回退 GitHub contents 接口（JSON 里的 base64 正文）。
-[函数]拉取云端库
-lq址:$环境变量 NEBULA_PKG_INDEX_URL __未设置__$
+// 仓库清单取：按仓库地址拉取仓库根 nebula.ini，main 取不到时回退 master（直连取自带镜像回退）。
+[函数]仓库清单取 cq址
+cq基:$替换 %cq址% github.com/ https://raw.githubusercontent.com/$
+cq前:$截取 %cq基% 0 4$
+如果:%cq前%!=http
+    cq基:http://%cq基%
+如果尾
+cq文:$直连取 %cq基%/main/nebula.ini 12$
+如果:%cq文%!=
+    %cq文%
+    返回
+如果尾
+$直连取 %cq基%/master/nebula.ini 12$
+
+// 清单入表：任务体内按序号从地址表取出仓库地址并拉取仓库根 nebula.ini，清单文本写入共享字典。
+[函数]清单入表 ib表 ib键 ib址表
+ib址:$字典读 %ib址表% %ib键%$
+ib文:$仓库清单取 %ib址%$
+如果:%ib文%==
+    返回
+如果尾
+_:$字典写 %ib表% %ib键% %ib文%$
+
+// 云端总目录文本：拉取主仓 pkg-list.json（仓库地址数组），raw 不通时回退 GitHub contents 接口。
+[函数]云端总目录文本
+lq址:$环境变量 NEBULA_PKG_LIST_URL __未设置__$
 如果:%lq址%==__未设置__
-    lq址:https://raw.githubusercontent.com/cjxpj/rust-nebula/main/pkg-index.json
+    lq址:$环境变量 NEBULA_PKG_INDEX_URL __未设置__$
+如果尾
+如果:%lq址%==__未设置__
+    lq址:https://raw.githubusercontent.com/cjxpj/rust-nebula/main/pkg-list.json
 如果尾
 lq文:$直连取 %lq址% 12$
 如果:%lq文%==
-    lq接口:https://api.github.com/repos/cjxpj/rust-nebula/contents/pkg-index.json
+    lq接口:https://api.github.com/repos/cjxpj/rust-nebula/contents/pkg-list.json
     lq体:$直连取 %lq接口% 12$
     如果:%lq体%!=
         lq编:$!JSON解析 %lq体% encoding$
@@ -406,6 +433,12 @@ lq文:$直连取 %lq址% 12$
         如果尾
     如果尾
 如果尾
+%lq文%
+
+// 拉取云端库总目录并合并写回 private/库索引.json：总目录的 packages 是仓库地址数组，
+// 并发读取各仓库的 nebula.ini 生成条目；远端覆盖同名条目，保留本地补录或本次取不到清单的旧条目。
+[函数]拉取云端库
+lq文:$云端总目录文本$
 如果:%lq文%==
     %lq文%
     返回
@@ -419,26 +452,100 @@ lq远:$!JSON解析 %lq文% packages$
     %lq文%
     返回
 如果尾
-lq新键:$JSON全部键 %lq远%$
-如果:$JSON长度 %lq新键%$==0
+lq数:$JSON长度 %lq远%$
+如果:%lq数%==0
     %lq文%
     返回
 如果尾
-lq今:$当前时间戳$
+// 并发拉取每个仓库的 nebula.ini：任务只拿序号与共享字典，避免把地址正文带进任务体。
+lq表:$创建字典$
+lq地表:$创建字典$
+lq任列:[]
+遍历:lqi,lq地=%lq远%
+    lq键文:%lqi%
+    _:$字典写 %lq地表% %lq键文% %lq地%$
+    异步=lq任:$清单入表 %lq表% %lq键文% %lq地表%$
+    lq任列+::%lq任%
+结束
+遍历:lqx,lqx项=%lq任列%
+    lq任:%lqx项%
+    _:$lq任.执行$
+结束
+遍历:lqx,lqx项=%lq任列%
+    lq任:%lqx项%
+    _:$lq任.等待 20000$
+结束
+lq文表:$字典全部 %lq表%$
+如果:$JSON长度 %lq文表%$==0
+    %lq文%
+    返回
+如果尾
+// 按总目录顺序把清单文本组装成库名条目，并记下本次成功解析的仓库地址。
+lq新包:{}
+lq址列:[]
+遍历:lqi2,lq址2=%lq远%
+    lq键2:%lqi2%
+    lq文2:$字典读 %lq表% %lq键2%$
+    如果:%lq文2%==
+        >跳过
+    如果尾
+    lq段:$分割 / %lq址2%$
+    lq数:$JSON长度 %lq段%$
+    lq短:$JSON解析 %lq段% [%lq数%-1]$
+    lq单:$读配置文本 %lq文2% ini$
+    lq题:%lq单.名称%
+    lq称:%lq题%
+    lq称:$替换 %lq称% " " ""$
+    lq称:$去除左右 %lq称%$
+    如果:%lq称%==
+        lq称:%lq短%
+    如果尾
+    lq题:$去除左右 %lq题%$
+    如果:%lq题%==
+        lq题:%lq称%
+    如果尾
+    lq作:%lq单.作者%
+    lq版:%lq单.版本%
+    lq述:%lq单.描述%
+    lq图:%lq单.图标%
+    lq适:%lq单.适配版本%
+    lq条:@{
+        name::%lq称%
+        address::%lq址2%
+        title::%lq题%
+        author::%lq作%
+        version::%lq版%
+        desc::%lq述%
+        icon::%lq图%
+        adapt::%lq适%
+        docs:true
+    }
+    lq新包:$JSON设置 %lq新包% %lq称% %lq条%$
+    lq址列+::%lq址2%
+结束
+// 保留旧缓存里本地补录、或本次未取到清单的条目（按仓库地址判断远端是否已覆盖）。
 lq旧:$读文件 private/库索引.json$
-lq新包:%lq远%
 如果:%lq旧%!=
     lq旧包:$!JSON解析 %lq旧% packages$
     如果:%报错%==&&$JSON判断 %lq旧包%$
-        遍历:lq序,lq名=$JSON全部键 %lq旧包%$
-            lq有:$JSON存在 %lq远% %lq名%$
-            如果:%lq有%!=true
-                lq旧值:$JSON解析 %lq旧包% %lq名%$
-                lq新包:$JSON设置 %lq新包% %lq名% %lq旧值%$
+        遍历:lqo,lq旧名=$JSON全部键 %lq旧包%$
+            lq旧值:$JSON解析 %lq旧包% %lq旧名%$
+            lq旧址:%lq旧值.address%
+            lq在远:false
+            遍历:lqr,lq远址=%lq址列%
+                如果:%lq远址%==%lq旧址%
+                    lq在远:true
+                    >终止遍历
+                如果尾
+            结束
+            lq有包:$JSON存在 %lq新包% %lq旧名%$
+            如果:%lq在远%!=true&&%lq有包%!=true
+                lq新包:$JSON设置 %lq新包% %lq旧名% %lq旧值%$
             如果尾
         结束
     如果尾
 如果尾
+lq今:$当前时间戳$
 lq新文:@{
     version:1
     updated:%lq今%
@@ -447,19 +554,98 @@ lq新文:@{
 $写文件 private/库索引.json %lq新文%$
 $索引列表 %lq新文%$
 
-// 后台刷新：同一时间只跑一个，超过 2 分钟视为上次中断。
+// 后台刷新云端库：按总目录仓库地址数组逐个拉取各仓库 nebula.ini，每完成一个就合并进
+// private/库索引.json 并广播最新云端列表；全部结束后写 updated 时间戳并广播完成帧。
 [函数]后台刷新云端库
-ht刷:$全局变量 云端库刷新中$
-ht今:$当前时间戳$
-如果:%ht刷%!=
-    ht差:$计算 %ht今% - %ht刷%$
-    如果:%ht差%<120
-        返回
+ht总文:$云端总目录文本$
+ht远:[]
+如果:%ht总文%!=
+    ht远:$!JSON解析 %ht总文% packages$
+    如果:%报错%!=
+        ht远:[]
     如果尾
 如果尾
-$全局变量 云端库刷新中 %ht今%$
-ht拉:$!拉取云端库$
+如果:!$JSON判断 %ht远%$
+    ht远:[]
+如果尾
+ht旧文:$读文件 private/库索引.json$
+ht包:{}
+如果:%ht旧文%!=
+    ht旧包:$!JSON解析 %ht旧文% packages$
+    如果:%报错%==&&$JSON判断 %ht旧包%$
+        ht包:%ht旧包%
+    如果尾
+如果尾
+ht增:0
+遍历:hti,ht址=%ht远%
+    ht文:$仓库清单取 %ht址%$
+    如果:%ht文%==
+        >跳过
+    如果尾
+    ht段:$分割 / %ht址%$
+    ht数:$JSON长度 %ht段%$
+    ht短:$JSON解析 %ht段% [%ht数%-1]$
+    ht单:$读配置文本 %ht文% ini$
+    ht题:%ht单.名称%
+    ht称:%ht题%
+    ht称:$替换 %ht称% " " ""$
+    ht称:$去除左右 %ht称%$
+    如果:%ht称%==
+        ht称:%ht短%
+    如果尾
+    ht题:$去除左右 %ht题%$
+    如果:%ht题%==
+        ht题:%ht称%
+    如果尾
+    ht作:%ht单.作者%
+    ht版:%ht单.版本%
+    ht述:%ht单.描述%
+    ht图:%ht单.图标%
+    ht适:%ht单.适配版本%
+    ht条:@{
+        name::%ht称%
+        address::%ht址%
+        title::%ht题%
+        author:%ht作%
+        version::%ht版%
+        desc:%ht述%
+        icon:%ht图%
+        adapt:%ht适%
+        docs:true
+    }
+    ht包:$JSON设置 %ht包% %ht称% %ht条%$
+    ht增+:1
+    // 写入缓存时保留旧 updated，全部完成后再写当前时间戳，避免半截缓存被当成新索引。
+    ht旧更:0
+    如果:%ht旧文%!=
+        ht更验:$!JSON解析 %ht旧文% updated$
+        如果:%报错%==
+            ht旧更:[%ht更验%?:0]
+        如果尾
+    如果尾
+    ht新文:@{
+        version:1
+        updated:%ht旧更%
+        packages:%ht包%
+    }
+    $写文件 private/库索引.json %ht新文%$
+    ht旧文:%ht新文%
+    ht快:$云端列表生成 %ht新文% true$
+    $推送云端更新 %ht快%$
+结束
+如果:%ht增%>0
+    ht今:$当前时间戳$
+    ht新文2:@{
+        version:1
+        updated:%ht今%
+        packages:%ht包%
+    }
+    $写文件 private/库索引.json %ht新文2%$
+    ht旧文:%ht新文2%
+如果尾
 $全局变量 云端库刷新中 0$
+ht完:$云端列表生成 %ht旧文% false$
+$推送云端完成 %ht完$
 
 // 限时取：带总超时的 GET，返回 {ok, status, body}。
 // ok=false 表示网络层失败（连不上 / 超时），status=0；ok=true 但 status!=200 说明拿到的是 HTTP 错误页。

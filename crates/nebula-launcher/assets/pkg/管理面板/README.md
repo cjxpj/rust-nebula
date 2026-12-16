@@ -2,7 +2,7 @@
 
 提供 `/nebula` 控制面板页面、前端静态资源、面板 WebSocket 与文档接口；扩展库的 `管理面板/` 拆成 `页面/`（定义左侧菜单与打开的页面）和 `配置/`（面板事件处理配置）两个子文件夹，页面由库管理自动扫描并加进左侧菜单。
 
-- 版本：4.1.8
+- 版本：4.1.9
 - 地址：`github.com/cjxpj/rust-nebula/管理面板`
 
 ## 引入
@@ -79,7 +79,7 @@ NebulaFreeString(d);
 
 ## 库管理
 
-「库管理」把**本地库**（`pkg/*/main.n`）与**云端库**（主仓根 `pkg-index.json` 总目录缓存在 `private/库索引.json`，每个云库指向各自独立仓库 `github.com/cjxpj/nebula-<ASCII 短名>`，如 `nebula-ffmpeg` / `nebula-ai`）合成一张列表：
+「库管理」把**本地库**（`pkg/*/main.n`）与**云端库**（主仓根 `pkg-list.json` 总目录是仓库地址数组，后台按顺序逐个读取各仓库根目录 `nebula.ini`，每加载完一个就追加显示并写入 `private/库索引.json` 缓存；云库各自独立仓库 `github.com/cjxpj/nebula-<ASCII 短名>`，如 `nebula-ffmpeg` / `nebula-ai`）合成一张列表：
 
 - 顶部概览显示本地已安装 / 云端可选 / 需关注三项统计；「显示云端库」默认勾选，取消后只显示本地库。
 - 工具栏支持按名称 / 目录名 / 描述搜索，以及「全部 / 已安装 / 可下载 / 自启动」四档筛选；列表按每页 12 / 24 / 48 / 96 分页，切换条件回到第一页。「安装库」按钮在「显示云端库」左侧：弹窗填写 GitHub / Gitee 仓库链接或 owner/repo（可加 `#分支`）。

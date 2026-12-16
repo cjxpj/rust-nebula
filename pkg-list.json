@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "packages": [
+    "github.com/cjxpj/nebula-ai",
+    "github.com/cjxpj/nebula-discord",
+    "github.com/cjxpj/nebula-ffmpeg",
+    "github.com/cjxpj/nebula-Ngrok",
+    "github.com/cjxpj/nebula-openai",
+    "github.com/cjxpj/nebula-P2P",
+    "github.com/cjxpj/nebula-qq",
+    "github.com/cjxpj/nebula-secluded",
+    "github.com/cjxpj/nebula-yunhu",
+    "github.com/cjxpj/nebula-turtle",
+    "github.com/cjxpj/nebula-text-art",
+    "github.com/cjxpj/nebula-feishu"
+  ]
+}

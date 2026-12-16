@@ -22,12 +22,30 @@ fn load_doc(file_name: &str) -> Result<ConfigDoc, crate::error::EngineError> {
 
 pub fn register() {
     reg("读配置", 3, false, |d| {
-        if d.inputs.len() < 2 {
-            return Err(err("参数不足：$读配置 文件 节点 [默认值]$"));
+        if d.inputs.len() < 1 {
+            return Err(err("参数不足：$读配置 文件 [节点] [默认值]$"));
         }
         let doc = load_doc(&d.inputs.string(1))?;
         let node = d.inputs.string(2);
+        if node.trim().is_empty() {
+            return Ok(doc.root.to_value());
+        }
         let default_val = d.inputs.string_default(3, "");
+        Ok(Value::Str(doc.effective_text(&node, &default_val)))
+    });
+
+    reg("读配置文本", 4, false, |d| {
+        if d.inputs.len() < 2 {
+            return Err(err("参数不足：$读配置文本 文本 格式 [节点] [默认值]$"));
+        }
+        let text = d.inputs.string(1);
+        let kind = config::kind_from_name(&d.inputs.string(2)).map_err(|e| err(e))?;
+        let doc = ConfigDoc::from_text(kind, &text).map_err(|e| err(e))?;
+        let node = d.inputs.string(3);
+        if node.trim().is_empty() {
+            return Ok(doc.root.to_value());
+        }
+        let default_val = d.inputs.string_default(4, "");
         Ok(Value::Str(doc.effective_text(&node, &default_val)))
     });
 

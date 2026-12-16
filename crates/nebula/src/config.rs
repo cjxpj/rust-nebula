@@ -140,13 +140,39 @@ impl ConfigDoc {
         })
     }
 
+    /// 由配置文本构造文档（不读文件，`格式` 为 yaml / ini）。
+    pub fn from_text(kind: ConfigKind, raw: &str) -> Result<ConfigDoc, String> {
+        if raw.len() as u64 > MAX_CONFIG_BYTES {
+            return Err(format!("配置文本过大（上限 {} 字节）", MAX_CONFIG_BYTES));
+        }
+        let root = match kind {
+            ConfigKind::Yaml => parse_yaml(raw),
+            ConfigKind::Ini => root_from_ini(&parse_ini(raw)),
+        };
+        Ok(ConfigDoc {
+            path: PathBuf::new(),
+            kind,
+            raw: raw.to_string(),
+            root,
+        })
+    }
+
     pub fn get_node(&self, node: &str) -> Option<&Node> {
+        if node.trim().is_empty() {
+            return Some(&self.root);
+        }
         match self.kind {
             ConfigKind::Yaml => get_yaml_path(&self.root, &split_dot(node)),
             ConfigKind::Ini => {
                 let (section, key) = split_ini_node(node);
                 match &self.root {
-                    Node::Map(m) => m.get(&section).and_then(|s| s.as_map_get(&key)),
+                    Node::Map(m) => {
+                        if section.is_empty() {
+                            m.get(&key)
+                        } else {
+                            m.get(&section).and_then(|s| s.as_map_get(&key))
+                        }
+                    }
                     _ => None,
                 }
             }
@@ -173,6 +199,15 @@ impl ConfigDoc {
             Node::Map(m) => m.keys().cloned().collect(),
             _ => Vec::new(),
         }
+    }
+}
+
+/// 按格式名选择配置解析方式（yaml / yml / ini，大小写不敏感）。
+pub fn kind_from_name(name: &str) -> Result<ConfigKind, String> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "yaml" | "yml" => Ok(ConfigKind::Yaml),
+        "ini" => Ok(ConfigKind::Ini),
+        other => Err(format!("不支持的配置格式：{other}（可用 yaml / ini）")),
     }
 }
 
@@ -629,19 +664,40 @@ pub(crate) type IniMap = IndexMap<String, IndexMap<String, Node>>;
 pub(crate) fn parse_ini(text: &str) -> IniMap {
     let mut map: IniMap = IndexMap::new();
     let mut section = String::new();
+    let mut last_key: Option<String> = None;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for raw in text.split('\n') {
-        let line = raw.strip_suffix('\r').unwrap_or(raw).trim();
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        let line = raw.trim();
         if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
             section = line[1..line.len() - 1].trim().to_string();
+            last_key = None;
             continue;
         }
+        // 缩进且不含 `=` 的行是上一个键的续行（描述可写多行）。
+        if raw.starts_with([' ', '\t']) && !line.contains('=') {
+            if let Some(key) = &last_key {
+                if let Some(Node::Str(value)) = map
+                    .get_mut(&section)
+                    .and_then(|sec| sec.get_mut(key))
+                {
+                    if !value.is_empty() {
+                        value.push('\n');
+                    }
+                    value.push_str(line);
+                    continue;
+                }
+            }
+        }
         if let Some((k, v)) = line.split_once('=').or_else(|| line.split_once(':')) {
+            let key = k.trim().to_string();
             map.entry(section.clone())
                 .or_default()
-                .insert(k.trim().to_string(), Node::Str(v.trim().to_string()));
+                .insert(key.clone(), Node::Str(v.trim().to_string()));
+            last_key = Some(key);
         }
     }
     map
@@ -1555,6 +1611,23 @@ mod tests {
         };
         assert_eq!(second["name"], Node::Str("b".into()));
         assert_eq!(second["port"], Node::Int(8081));
+    }
+
+    #[test]
+    fn ini_text_supports_continuation_and_sectionless_keys() {
+        let doc = ConfigDoc::from_text(
+            ConfigKind::Ini,
+            "\u{feff}名称 = QQ 官方机器人\n描述 = 第一行\n     第二行\n     第三行\n作者 = cjxpj\n\n[QQ]\n启用 = true\n",
+        )
+        .expect("ini 文本应能解析");
+        assert_eq!(doc.effective_text("名称", ""), "QQ 官方机器人");
+        assert_eq!(doc.effective_text("描述", ""), "第一行\n第二行\n第三行");
+        assert_eq!(doc.effective_text("作者", ""), "cjxpj");
+        assert_eq!(doc.effective_text("缺失", "默认"), "默认");
+        assert_eq!(doc.effective_text("QQ.启用", ""), "true");
+        assert!(kind_from_name("yaml").is_ok());
+        assert!(kind_from_name("ini").is_ok());
+        assert!(kind_from_name("json").is_err());
     }
 
     #[test]

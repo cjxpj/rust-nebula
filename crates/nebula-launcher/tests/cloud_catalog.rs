@@ -30,6 +30,16 @@ fn temp_app(tag: &str) -> PathBuf {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("private")).unwrap();
+    // 写一份刚更新的空缓存，避免用例触发后台云端刷新（不依赖外网）。
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    std::fs::write(
+        dir.join("private").join("库索引.json"),
+        format!(r#"{{"version":1,"updated":{now},"packages":{{}}}}"#),
+    )
+    .unwrap();
     dir
 }
 
@@ -59,19 +69,23 @@ fn cloud_catalog_lists_repo_libs_and_builtin_is_exact() {
     let libs = catalog["libs"]
         .as_array()
         .unwrap_or_else(|| panic!("清单缺 libs：{catalog}"));
-    // 云库清单来自主仓总目录：地址必须与主仓 pkg-index.json 的条目一致（中文库用 ASCII 短名）。
+    // 云库清单来自主仓总目录：packages 是仓库地址数组，条目的 source 必须是数组里的地址。
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let catalog_text = std::fs::read_to_string(repo.join("pkg-index.json")).expect("读取 pkg-index.json");
-    let catalog: Json = serde_json::from_str(&catalog_text).expect("pkg-index.json 不是合法 JSON");
+    let catalog_text = std::fs::read_to_string(repo.join("pkg-list.json")).expect("读取 pkg-list.json");
+    let catalog: Json = serde_json::from_str(&catalog_text).expect("pkg-list.json 不是合法 JSON");
+    let addresses: Vec<&str> = catalog["packages"]
+        .as_array()
+        .unwrap_or_else(|| panic!("pkg-list.json 的 packages 应是仓库地址数组：{catalog}"))
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert_eq!(addresses.len(), 12, "总目录应列出 12 个云库仓库：{catalog}");
     for item in libs {
         let name = item["name"].as_str().unwrap_or("");
-        let expected = catalog["packages"][name]["address"]
-            .as_str()
-            .unwrap_or_else(|| panic!("pkg-index.json 缺少库 {name}"));
-        assert_eq!(
-            item["source"],
-            Json::String(expected.to_string()),
-            "{name} 的安装地址不对：{item}"
+        let source = item["source"].as_str().unwrap_or("");
+        assert!(
+            addresses.iter().any(|a| a.trim_end_matches('/') == source.trim_end_matches('/')),
+            "{name} 的安装地址不在总目录里：{item}"
         );
         assert!(
             item["docs"].is_boolean(),
@@ -193,6 +207,67 @@ fn library_docs_read_from_pkg_dir() {
     let _ = std::fs::remove_dir_all(&app);
 }
 
+/// 读取 nebula.ini 的单个字段（缩进行并入上一字段）。
+fn ini_value(text: &str, key: &str) -> String {
+    let mut out = String::new();
+    let mut collecting = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if raw.starts_with([' ', '\t']) {
+            if collecting {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(line);
+            }
+            continue;
+        }
+        collecting = false;
+        if let Some((k, v)) = line.split_once('=') {
+            if k.trim() == key {
+                out = v.trim().to_string();
+                collecting = true;
+            }
+        }
+    }
+    out
+}
+
+/// 按 cloud-pkg 各库的 nebula.ini 生成本机索引缓存里的 packages 对象。
+fn cloud_packages_map(repo: &std::path::Path) -> Json {
+    let mut map = serde_json::Map::new();
+    let root = repo.join("cloud-pkg");
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
+        .expect("读取 cloud-pkg")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    for dir in dirs {
+        let ini = std::fs::read_to_string(dir.join("nebula.ini")).expect("读取云库 nebula.ini");
+        let title = ini_value(&ini, "名称");
+        let name: String = title.chars().filter(|c| !c.is_whitespace()).collect();
+        let docs = dir.join("文档库").is_dir() || dir.join("文档.md").is_file();
+        map.insert(
+            name,
+            serde_json::json!({
+                "address": ini_value(&ini, "地址").trim_end_matches('/'),
+                "title": title,
+                "author": ini_value(&ini, "作者"),
+                "version": ini_value(&ini, "版本"),
+                "desc": ini_value(&ini, "描述"),
+                "icon": ini_value(&ini, "图标"),
+                "adapt": ini_value(&ini, "适配版本"),
+                "docs": docs,
+            }),
+        );
+    }
+    Json::Object(map)
+}
+
 /// private/库索引.json 驱动云库列表：条目字段、图标 raw 地址、docs 布尔与损坏缓存兜底。
 #[test]
 fn cloud_index_cache_drives_panel_catalog() {
@@ -202,10 +277,7 @@ fn cloud_index_cache_drives_panel_catalog() {
     nebula::layout::set_program_dir(&assets.to_string_lossy());
 
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let catalog: Json = serde_json::from_str(
-        &std::fs::read_to_string(repo.join("pkg-index.json")).expect("读取 pkg-index.json"),
-    )
-    .expect("pkg-index.json 不是合法 JSON");
+    let packages = cloud_packages_map(&repo);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -213,7 +285,7 @@ fn cloud_index_cache_drives_panel_catalog() {
     let index = serde_json::json!({
         "version": 1,
         "updated": now,
-        "packages": catalog["packages"],
+        "packages": packages,
     });
     let base = std::env::temp_dir().join(format!(
         "nebula_cloud_index_{}_{}",
@@ -227,7 +299,7 @@ fn cloud_index_cache_drives_panel_catalog() {
     )
     .unwrap();
     // 损坏缓存兜底用例不依赖外网：把同步刷新地址指到不可达的本机端口。
-    std::env::set_var("NEBULA_PKG_INDEX_URL", "http://127.0.0.1:1/pkg-index.json");
+    std::env::set_var("NEBULA_PKG_LIST_URL", "http://127.0.0.1:1/pkg-list.json");
     let old_app = nebula::layout::app_dir();
     nebula::layout::set_app_dir_force(&base.to_string_lossy());
 
@@ -243,7 +315,7 @@ fn cloud_index_cache_drives_panel_catalog() {
 
     let list = call(&ws, "网络库列表");
     let libs = list["libs"].as_array().expect("清单缺 libs");
-    assert_eq!(libs.len(), 12, "应列出 pkg-index.json 的 12 个库：{list}");
+    assert_eq!(libs.len(), 12, "应列出 pkg-list.json 的 12 个库：{list}");
     let ai = libs
         .iter()
         .find(|x| x["name"] == "AI协作")
@@ -265,36 +337,72 @@ fn cloud_index_cache_drives_panel_catalog() {
     let broken = call(&ws, "网络库列表");
     assert_eq!(broken["libs"].as_array().map(|a| a.len()), Some(0), "{broken}");
 
-    std::env::remove_var("NEBULA_PKG_INDEX_URL");
+    std::env::remove_var("NEBULA_PKG_LIST_URL");
     nebula::layout::set_app_dir_force(&old_app);
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// 本机只响应一次的 HTTP 服务：用于为面板总目录拉取提供离线可复现的远端响应。
-fn serve_once(body: String) -> (String, std::thread::JoinHandle<()>) {
+/// 本机 HTTP 服务：同时提供总目录（地址数组）与仓库根 nebula.ini，{PORT} 会替换成本机端口。
+fn serve_index_with_manifest(
+    catalog_template: String,
+    manifest_template: String,
+) -> (
+    String,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    std::thread::JoinHandle<()>,
+) {
     use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("绑定本地测试端口失败");
     let addr = listener.local_addr().unwrap();
+    let port = addr.port().to_string();
+    let catalog_body = catalog_template.replace("{PORT}", &port);
+    let manifest_body = manifest_template.replace("{PORT}", &port);
+    listener.set_nonblocking(true).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop2 = stop.clone();
     let handle = std::thread::spawn(move || {
-        if let Ok((mut stream, _)) = listener.accept() {
-            let mut buf = [0u8; 4096];
-            let _ = stream.read(&mut buf);
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            let _ = stream.write_all(resp.as_bytes());
-            let _ = stream.flush();
+        while !stop2.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("");
+                    let body = if path.contains("pkg-list.json") {
+                        &catalog_body
+                    } else {
+                        &manifest_body
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
         }
     });
     (
-        format!("http://127.0.0.1:{}/pkg-index.json", addr.port()),
+        format!("http://127.0.0.1:{}/pkg-list.json", addr.port()),
+        stop,
         handle,
     )
 }
 
-/// 启动预下载只补录了本地库（updated=0）时，面板首次列表必须同步拉取完整云库总目录。
+/// 启动预下载只补录了本地库（updated=0）时，面板先返回现有缓存并后台逐个仓库刷新，完成后缓存合并完整列表。
 #[test]
 fn partial_preflight_index_syncs_full_catalog() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -302,17 +410,11 @@ fn partial_preflight_index_syncs_full_catalog() {
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
     nebula::layout::set_program_dir(&assets.to_string_lossy());
 
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let catalog: Json = serde_json::from_str(
-        &std::fs::read_to_string(repo.join("pkg-index.json")).expect("读取 pkg-index.json"),
-    )
-    .expect("pkg-index.json 不是合法 JSON");
-    let full = serde_json::json!({
-        "version": 1,
-        "packages": catalog["packages"],
-    });
-    let (url, handle) = serve_once(full.to_string());
-    std::env::set_var("NEBULA_PKG_INDEX_URL", &url);
+    let catalog_tpl =
+        r#"{"version":1,"packages":["127.0.0.1:{PORT}/nebula-demo"]}"#.to_string();
+    let manifest_tpl = "名称 = 云端演示\n作者 = test\n地址 = 127.0.0.1:{PORT}/nebula-demo\n版本 = 1.0.0\n适配版本 = 6\n".to_string();
+    let (url, stop, handle) = serve_index_with_manifest(catalog_tpl, manifest_tpl);
+    std::env::set_var("NEBULA_PKG_LIST_URL", &url);
 
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -351,27 +453,61 @@ fn partial_preflight_index_syncs_full_catalog() {
         .join("main.n");
     let ws = nebula::NebulaDic::from_file(&ws_path.to_string_lossy()).expect("加载 WS 词库失败");
 
-    // 只调用一次列表：必须由这一次调用完成「同步拉取 → 合并本地补录 → 返回完整列表」。
-    let list = call(&ws, "网络库列表");
-    let libs = list["libs"].as_array().expect("清单缺 libs");
-    let names: Vec<&str> = libs.iter().filter_map(|x| x["name"].as_str()).collect();
-    assert_eq!(libs.len(), 13, "应合并 12 个云库与本地补录条目：{list}");
-    assert!(names.contains(&"AI协作"), "应包含云库 AI协作：{names:?}");
-    assert!(names.contains(&"管理面板"), "应保留本地补录：{names:?}");
+    // 首次调用立即返回现有缓存并启动后台刷新，不阻塞等待全部仓库。
+    let first = call(&ws, "网络库列表");
+    assert_eq!(first["refreshing"], Json::Bool(true), "应标记后台刷新中：{first}");
+    let first_libs = first["libs"].as_array().expect("清单缺 libs");
+    let first_names: Vec<&str> = first_libs.iter().filter_map(|x| x["name"].as_str()).collect();
+    assert_eq!(first_libs.len(), 1, "应先返回已有本地补录：{first}");
+    assert!(first_names.contains(&"管理面板"), "应含本地补录：{first_names:?}");
 
-    let saved: Json = serde_json::from_str(
-        &std::fs::read_to_string(base.join("private").join("库索引.json")).unwrap(),
-    )
-    .unwrap();
+    // 后台逐个读取仓库 nebula.ini 并写回缓存，完成后 updated 时间戳与全部条目齐全。
+    let index_path = base.join("private").join("库索引.json");
+    let mut saved = Json::Null;
+    for _ in 0..200 {
+        if let Ok(text) = std::fs::read_to_string(&index_path) {
+            if let Ok(v) = serde_json::from_str::<Json>(&text) {
+                if v["updated"].as_u64().unwrap_or(0) > 0
+                    && v["packages"]["云端演示"].is_object()
+                {
+                    saved = v;
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     assert!(
         saved["updated"].as_u64().unwrap_or(0) > 0,
-        "同步拉取后 updated 应写入时间戳：{saved}"
+        "后台刷新完成后 updated 应写入时间戳：{saved}"
     );
-    assert!(saved["packages"]["AI协作"].is_object(), "{saved}");
+    assert!(saved["packages"]["云端演示"].is_object(), "{saved}");
     assert!(saved["packages"]["管理面板"].is_object(), "{saved}");
 
-    std::env::remove_var("NEBULA_PKG_INDEX_URL");
+    let list = call(&ws, "网络库列表");
+    assert_eq!(list["refreshing"], Json::Bool(false), "刷新结束后应清掉标记：{list}");
+    let libs = list["libs"].as_array().expect("清单缺 libs");
+    let names: Vec<&str> = libs.iter().filter_map(|x| x["name"].as_str()).collect();
+    assert_eq!(libs.len(), 2, "应合并 1 个云库与本地补录条目：{list}");
+    assert!(names.contains(&"云端演示"), "应包含云库 云端演示：{names:?}");
+    assert!(names.contains(&"管理面板"), "应保留本地补录：{names:?}");
+    let cloud = libs
+        .iter()
+        .find(|x| x["name"] == "云端演示")
+        .unwrap_or_else(|| panic!("缺云端演示：{list}"));
+    assert_eq!(cloud["version"], Json::String("1.0.0".into()), "{cloud}");
+    assert_eq!(
+        cloud["source"],
+        Json::String(
+            url.replace("/pkg-list.json", "/nebula-demo")
+                .replace("http://", "")
+        ),
+        "{cloud}"
+    );
+
+    std::env::remove_var("NEBULA_PKG_LIST_URL");
     nebula::layout::set_app_dir_force(&old_app);
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = handle.join();
     let _ = std::fs::remove_dir_all(&base);
 }

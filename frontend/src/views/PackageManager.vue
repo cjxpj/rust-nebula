@@ -274,7 +274,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted, nextTick, inject } from 'vue'
-import { apiPost } from '@/api.js'
+import { apiPost, onPush } from '@/api.js'
 import {
   Refresh,
   Loading,
@@ -610,28 +610,60 @@ async function load() {
 }
 
 // 云端库独立加载：失败只影响云端区，本地库照常可用。
-// 连续刷新时用请求序号丢弃过期响应，避免旧结果盖掉新结果。
+// 连续刷新时用请求序号丢弃过期响应；后台刷新每加载完一个仓库会推送 pkg_cloud_update。
 let cloudReqId = 0
+let cloudPushSeq = 0
+let offCloudPush = null
+
+function onCloudPush(msg) {
+  if (!msg || typeof msg !== 'object') return
+  if (msg.type !== 'pkg_cloud_update' && msg.type !== 'pkg_cloud_done') return
+  let data = msg.data || {}
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data) } catch { data = {} }
+  }
+  const list = Array.isArray(data.libs) ? data.libs : []
+  cloudPushSeq++
+  cloudLibs.value = list
+  writeCloudCache(list)
+  if (msg.type === 'pkg_cloud_done') {
+    cloudLoading.value = false
+    if (!list.length) {
+      ElMessage.warning('云端库列表获取失败，请检查网络后重试')
+    }
+    nextTick(() => measureDescriptions())
+  } else {
+    cloudLoading.value = true
+  }
+}
+
 async function loadCloudLibs() {
   const id = ++cloudReqId
+  const seq = cloudPushSeq
   // 已有本地缓存时直接展示，不占位加载；请求在后台刷新即可。
   if (!cloudLibs.value.length) cloudLoading.value = true
   try {
-    // 云端索引要访问 GitHub，最慢可能几十秒；不重试，避免多轮超时叠加。
+    // 云端索引要访问 GitHub，慢或限流时先返回缓存，随后由服务端逐个仓库推送更新。
     const c = await apiPost({ type: 'pkg_catalog' }, { timeout: 90000, noRetry: true })
     if (id !== cloudReqId) return
-    const list = Array.isArray(c?.libs) ? c.libs : []
-    cloudLibs.value = list
-    writeCloudCache(list)
+    // 请求期间已收到推送时，以推送的新快照为准，避免旧响应把新条目盖掉。
+    if (seq === cloudPushSeq) {
+      const list = Array.isArray(c?.libs) ? c.libs : []
+      if (list.length || !cloudLibs.value.length) {
+        cloudLibs.value = list
+        writeCloudCache(list)
+      }
+    }
+    cloudLoading.value = !!c?.refreshing
   } catch (e) {
     if (id !== cloudReqId) return
     // 老版面板词库没有 pkg_catalog，云端库区留空即可，不影响本地库管理。
     console.error('加载云端库列表失败:', e)
     // 保留上次缓存，只提示刷新失败，避免网络抖动把已有列表清空。
     if (!cloudLibs.value.length) ElMessage.warning('云端库列表获取失败，请检查网络后重试')
+    cloudLoading.value = false
   } finally {
     if (id === cloudReqId) {
-      cloudLoading.value = false
       await nextTick()
       measureDescriptions()
     }
@@ -840,7 +872,7 @@ async function installCloud(lib) {
   }
   cloudInstalling.value = { ...cloudInstalling.value, [lib.name]: true }
   try {
-    // 云库来源地址来自主仓 pkg-index.json 总目录（各自独立仓库）；装库接口会调 install 子命令。
+    // 云库来源地址来自主仓 pkg-list.json 总目录（各自独立仓库）；装库接口会调 install 子命令。
     const d = await apiPost(
       { type: 'pkg_install', data: { source: lib.source } },
       { timeout: 180000, noRetry: true }
@@ -968,6 +1000,7 @@ function onResize() {
 }
 
 onMounted(() => {
+  offCloudPush = onPush(onCloudPush)
   load()
   // 页面打开时先同步一次队列：可能有上一页发起的任务还在跑。
   // 定时器先开起来，首次同步失败也会继续重试，不会把页面卡在旧状态。
@@ -977,6 +1010,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  if (offCloudPush) offCloudPush()
+  offCloudPush = null
   stopTaskTimer()
   loadMoreObserver?.disconnect()
   loadMoreObserver = null

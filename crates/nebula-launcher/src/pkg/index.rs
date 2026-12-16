@@ -5,11 +5,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::pkg::manifest::{is_safe_segment, read_manifest};
+use crate::pkg::manifest::{is_safe_segment, parse_ini, read_manifest};
 
 /// 主仓根部的云库总目录地址（库名 → 独立仓库地址与展示元信息）。
 pub const PUBLIC_INDEX_URL: &str =
-    "https://raw.githubusercontent.com/cjxpj/rust-nebula/main/pkg-index.json";
+    "https://raw.githubusercontent.com/cjxpj/rust-nebula/main/pkg-list.json";
 /// 索引缓存默认有效时长（秒）：过期后启动器 / 面板会尝试拉取最新总目录。
 pub const INDEX_TTL_SECS: u64 = 1800;
 /// GitHub 加速镜像前缀（与启动词库的更新地址一致）。
@@ -128,8 +128,17 @@ pub fn fetch_remote(url: &str, timeout: Duration) -> Result<PackageIndex, String
     Err(errors.join("；"))
 }
 
-/// 从单个地址拉取主仓总目录。
-fn fetch_remote_once(url: &str, timeout: Duration) -> Result<PackageIndex, String> {
+/// 主仓总目录的原始格式：`packages` 是云库仓库地址数组。
+#[derive(Debug, Clone, Default, Deserialize)]
+struct RemoteCatalog {
+    #[serde(default = "default_schema")]
+    version: u32,
+    #[serde(default)]
+    packages: Vec<String>,
+}
+
+/// 发起一次 GET 并取回正文；非 200 或读取失败返回错误。
+fn http_get(url: &str, timeout: Duration) -> Result<String, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(8))
         .timeout_read(timeout)
@@ -138,19 +147,133 @@ fn fetch_remote_once(url: &str, timeout: Duration) -> Result<PackageIndex, Strin
     let resp = agent
         .get(url)
         .call()
-        .map_err(|e| format!("拉取库索引失败（{url}）：{e}"))?;
+        .map_err(|e| format!("请求失败（{url}）：{e}"))?;
     if resp.status() != 200 {
-        return Err(format!("拉取库索引失败（{url}）：HTTP {}", resp.status()));
+        return Err(format!("HTTP {}（{url}）", resp.status()));
     }
-    let text = resp
-        .into_string()
-        .map_err(|e| format!("读取库索引失败（{url}）：{e}"))?;
-    let idx: PackageIndex =
-        serde_json::from_str(&text).map_err(|e| format!("库索引不是有效 JSON（{url}）：{e}"))?;
-    if idx.packages.is_empty() {
+    resp.into_string()
+        .map_err(|e| format!("读取正文失败（{url}）：{e}"))
+}
+
+/// 仓库地址对应的原始文件地址候选：main / master 各自直连与 ghproxy 镜像。
+fn raw_candidates(address: &str, file: &str) -> Vec<String> {
+    let addr = address.trim().trim_end_matches('/');
+    let stripped = addr
+        .strip_prefix("https://")
+        .or_else(|| addr.strip_prefix("http://"))
+        .unwrap_or(addr);
+    let Some(path) = stripped.strip_prefix("github.com/") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for branch in ["main", "master"] {
+        let raw = format!("https://raw.githubusercontent.com/{path}/{branch}/{file}");
+        let mirrored = mirror_url(&raw);
+        out.push(raw);
+        if let Some(m) = mirrored {
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// 拉取云库仓库根目录的 `nebula.ini`；main / master 与镜像都取不到时返回 None。
+fn fetch_manifest(address: &str, timeout: Duration) -> Option<String> {
+    for url in raw_candidates(address, "nebula.ini") {
+        if let Ok(text) = http_get(&url, timeout) {
+            if !text.trim().is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
+/// 由仓库地址与 `nebula.ini` 文本生成（库名, 索引条目）；无清单返回 None。
+/// 库名取清单 `名称` 并去掉空白（与 pkg 目录名约定一致），缺省用仓库短名。
+fn entry_from_manifest(address: &str, manifest_text: Option<&str>) -> Option<(String, IndexEntry)> {
+    let address = address.trim().trim_end_matches('/').to_string();
+    if address.is_empty() {
+        return None;
+    }
+    let text = manifest_text?;
+    let m = parse_ini(text);
+    let pick = |k: &str| m.get(k).map(|s| s.trim().to_string()).unwrap_or_default();
+    let raw_title = pick("名称");
+    let short = address.rsplit('/').next().unwrap_or("");
+    let stripped: String = raw_title.chars().filter(|c| !c.is_whitespace()).collect();
+    let name = if stripped.is_empty() {
+        short.to_string()
+    } else {
+        stripped
+    };
+    if !is_safe_segment(&name) {
+        return None;
+    }
+    let title = if raw_title.is_empty() {
+        name.clone()
+    } else {
+        raw_title
+    };
+    let entry = IndexEntry {
+        address,
+        title,
+        author: pick("作者"),
+        version: pick("版本"),
+        desc: pick("描述"),
+        icon: pick("图标"),
+        adapt: pick("适配版本"),
+        docs: true,
+    };
+    Some((name, entry))
+}
+
+/// 解析主仓总目录 JSON；`packages` 必须是仓库地址数组。
+fn parse_remote_catalog(text: &str, url: &str) -> Result<RemoteCatalog, String> {
+    serde_json::from_str::<RemoteCatalog>(text)
+        .map_err(|e| format!("库索引不是有效 JSON（{url}）：{e}"))
+}
+
+/// 从单个地址拉取主仓总目录：先取地址数组，再并发取各仓库的 nebula.ini 组装条目。
+fn fetch_remote_once(url: &str, timeout: Duration) -> Result<PackageIndex, String> {
+    let text = http_get(url, timeout).map_err(|e| format!("拉取库索引失败：{e}"))?;
+    let remote = parse_remote_catalog(&text, url)?;
+    let addresses: Vec<String> = remote
+        .packages
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if addresses.is_empty() {
         return Err(format!("库索引内容为空（{url}）"));
     }
-    Ok(idx)
+    let fetched: Vec<Option<(String, IndexEntry)>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = addresses
+            .into_iter()
+            .map(|addr| {
+                scope.spawn(move || {
+                    let text = fetch_manifest(&addr, timeout);
+                    entry_from_manifest(&addr, text.as_deref())
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().ok().flatten())
+            .collect()
+    });
+    let mut packages = BTreeMap::new();
+    for (name, entry) in fetched.into_iter().flatten() {
+        packages.insert(name, entry);
+    }
+    if packages.is_empty() {
+        return Err(format!("库索引未取到任何仓库清单（{url}）"));
+    }
+    Ok(PackageIndex {
+        version: remote.version.max(nebula::pkg_index::INDEX_SCHEMA),
+        updated: 0,
+        packages,
+    })
 }
 
 /// 合并远端总目录到本机索引：远端覆盖同名条目，保留只在本地补录的条目。
@@ -337,6 +460,43 @@ mod tests {
         );
         assert_eq!(mirror_url("https://gitee.com/a/b/x"), None);
         assert_eq!(mirror_url("http://127.0.0.1:8080/x"), None);
+    }
+
+    #[test]
+    fn remote_catalog_is_address_array() {
+        let remote = parse_remote_catalog(
+            r#"{"version":1,"packages":["github.com/cjxpj/nebula-ai","github.com/cjxpj/nebula-ffmpeg"]}"#,
+            "test",
+        )
+        .unwrap();
+        assert_eq!(remote.packages.len(), 2);
+        assert_eq!(remote.packages[0], "github.com/cjxpj/nebula-ai");
+        assert!(parse_remote_catalog(r#"{"version":1,"packages":{"AI协作":{}}}"#, "test").is_err());
+    }
+
+    #[test]
+    fn entry_comes_from_repo_manifest() {
+        let ini = "名称 = QQ 官方机器人\n作者 = cjxpj\n地址 = github.com/cjxpj/nebula-qq\n版本 = 3.2.1\n描述 = 第一行\n     第二行\n图标 = 资源/图标.svg\n适配版本 = 6\n";
+        let (name, entry) =
+            entry_from_manifest("github.com/cjxpj/nebula-qq/", Some(ini)).unwrap();
+        assert_eq!(name, "QQ官方机器人");
+        assert_eq!(entry.address, "github.com/cjxpj/nebula-qq");
+        assert_eq!(entry.title, "QQ 官方机器人");
+        assert_eq!(entry.version, "3.2.1");
+        assert_eq!(entry.desc, "第一行\n第二行");
+        assert_eq!(entry.icon, "资源/图标.svg");
+        assert_eq!(entry.adapt, "6");
+        assert!(entry.docs);
+        assert!(entry_from_manifest("github.com/cjxpj/nebula-ai", None).is_none());
+    }
+
+    #[test]
+    fn raw_candidates_cover_main_master_and_mirror() {
+        let urls = raw_candidates("github.com/cjxpj/nebula-ai", "nebula.ini");
+        assert_eq!(urls[0], "https://raw.githubusercontent.com/cjxpj/nebula-ai/main/nebula.ini");
+        assert!(urls.iter().any(|u| u.starts_with("https://ghproxy.net/https://raw.githubusercontent.com/cjxpj/nebula-ai/main/nebula.ini")));
+        assert!(urls.iter().any(|u| u.contains("/master/nebula.ini")));
+        assert!(raw_candidates("gitee.com/a/b", "nebula.ini").is_empty());
     }
 
     #[test]
