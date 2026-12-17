@@ -277,6 +277,28 @@ wl有参:$JSON判断 %请求数据%$
 如果尾
 $云端库索引 %wl强%$
 
+// 云端缓存需刷：缓存缺失、从未拉取过总目录（updated=0）或超过 30 分钟需要刷新。
+[函数]云端缓存需刷 文
+如果:%文%==
+    true
+    返回
+如果尾
+qx验:$!JSON解析 %文% updated$
+如果:%报错%!=
+    true
+    返回
+如果尾
+如果:%qx验%==0
+    true
+    返回
+如果尾
+qx今:$当前时间戳$
+如果:$计算 %qx今% - %qx验%$>=1800
+    true
+    返回
+如果尾
+false
+
 // 云端刷新进行中：全局刷新标记未超过 2 分钟视为后台任务仍在跑。
 [函数]云端刷新进行中
 jz始:$全局变量 云端库刷新中$
@@ -354,12 +376,16 @@ _:$WS广播 /nebula %帧%$
 }
 _:$WS广播 /nebula %帧%$
 
-// 云端库索引：读取 private/库索引.json 缓存并返回完整面板列表；只有手动刷新（强=true）
-// 才启动后台任务逐个仓库同步（每拉到一个就广播更新列表），普通打开页面只读缓存不联网。
+// 云端库索引：读取 private/库索引.json 缓存并返回完整面板列表；手动刷新（强=true）或缓存缺失 /
+// 从未同步 / 已过期时启动后台任务逐个仓库同步（每拉到一个就广播更新列表）。
 [函数]云端库索引 强
 zsy文:$读文件 private/库索引.json$
+zsy需:$云端缓存需刷 %zsy文%$
+如果:%强%==true
+    zsy需:true
+如果尾
 zsy刷:$云端刷新进行中$
-如果:%强%==true&&%zsy刷%!=true
+如果:%zsy需%==true&&%zsy刷%!=true
     zsy今:$当前时间戳$
     $全局变量 云端库刷新中 %zsy今%$
     zsy刷:true
@@ -367,19 +393,58 @@ zsy刷:$云端刷新进行中$
 如果尾
 $云端列表生成 %zsy文% %zsy刷%$
 
-// 仓库清单取：按仓库地址拉取仓库根 nebula.ini，main 取不到时回退 master（直连取自带镜像回退）。
+// 仓库清单取：按仓库地址拉取仓库根 nebula.ini；GitHub 仓库依次尝试镜像 HEAD、
+// contents 接口与 raw main / master，单次请求超时压到 5 秒避免镜像慢时长时间卡住。
 [函数]仓库清单取 cq址
+cq段:$分割 / %cq址%$
+cq数:$JSON长度 %cq段%$
+如果:%cq数%>=3&&%cq段.0%==github.com
+    cq主:$JSON解析 %cq段% 1$
+    cq库:$JSON解析 %cq段% 2$
+    cq头:https://gh-proxy.com/https://raw.githubusercontent.com/%cq主%/%cq库%/HEAD/nebula.ini
+    cq头响:$限时取 %cq头% 5$
+    如果:%cq头响.ok%==true&&%cq头响.status%==200&&%cq头响.body%!=
+        %cq头响.body%
+        返回
+    如果尾
+    cq接口:https://api.github.com/repos/%cq主%/%cq库%/contents/nebula.ini
+    cq体:$限时取 %cq接口% 5$
+    如果:%cq体.ok%==true&&%cq体.status%==200&&%cq体.body%!=
+        cq编:$!JSON解析 %cq体.body% encoding$
+        cq容:$!JSON解析 %cq体.body% content$
+        如果:%cq编%==base64&&%cq容%!=
+            cq串:$替换 %cq容% "\n" ""$
+            cq解:$!B64解码 %cq串$
+            如果:%报错%==&&%cq解%!=
+                %cq解%
+                返回
+            如果尾
+        如果尾
+    如果尾
+    cq原基:https://raw.githubusercontent.com/%cq主%/%cq库%/
+    cq主响:$限时取 %cq原基%main/nebula.ini 5$
+    如果:%cq主响.ok%==true&&%cq主响.status%==200&&%cq主响.body%!=
+        %cq主响.body%
+        返回
+    如果尾
+    cq从响:$限时取 %cq原基%master/nebula.ini 5$
+    如果:%cq从响.ok%==true&&%cq从响.status%==200&&%cq从响.body%!=
+        %cq从响.body%
+        返回
+    如果尾
+    返回
+如果尾
 cq基:$替换 %cq址% github.com/ https://raw.githubusercontent.com/$
 cq前:$截取 %cq基% 0 4$
 如果:%cq前%!=http
     cq基:http://%cq基%
 如果尾
-cq文:$直连取 %cq基%/main/nebula.ini 12$
+cq文:$直连取 %cq基%/main/nebula.ini 8$
 如果:%cq文%!=
     %cq文%
     返回
 如果尾
-$直连取 %cq基%/master/nebula.ini 12$
+$直连取 %cq基%/master/nebula.ini 8$
 
 // 清单入表：任务体内按序号从地址表取出仓库地址并拉取仓库根 nebula.ini，清单文本写入共享字典。
 [函数]清单入表 ib表 ib键 ib址表
@@ -537,8 +602,8 @@ lq新文:@{
 $写文件 private/库索引.json %lq新文%$
 $索引列表 %lq新文%$
 
-// 后台刷新云端库：按总目录仓库地址数组逐个拉取各仓库 nebula.ini，每完成一个就合并进
-// private/库索引.json 并广播最新云端列表；全部结束后写 updated 时间戳并广播完成帧。
+// 后台刷新云端库：并发拉取总目录里各仓库的 nebula.ini，再逐个合并进 private/库索引.json
+// 并广播最新云端列表；全部结束后写 updated 时间戳并广播完成帧。
 [函数]后台刷新云端库
 ht总文:$云端总目录文本$
 ht远:[]
@@ -559,9 +624,28 @@ ht包:{}
         ht包:%ht旧包%
     如果尾
 如果尾
+// 并发拉取各仓库清单：任务只拿序号与共享字典，避免把地址正文带进任务体。
+ht表:$创建字典$
+ht地表:$创建字典$
+ht任列:[]
+遍历:hti,ht址=%ht远%
+    ht键文:%hti%
+    _:$字典写 %ht地表% %ht键文% %ht址%$
+    异步=ht任:$清单入表 %ht表% %ht键文% %ht地表%$
+    ht任列+::%ht任%
+结束
+遍历:htx,htx项=%ht任列%
+    ht任:%htx项%
+    _:$ht任.执行$
+结束
+遍历:htx,htx项=%ht任列%
+    ht任:%htx项%
+    _:$ht任.等待 20000$
+结束
 ht增:0
 遍历:hti,ht址=%ht远%
-    ht文:$仓库清单取 %ht址%$
+    ht键:%hti%
+    ht文:$字典读 %ht表% %ht键%$
     如果:%ht文%==
         >跳过
     如果尾
@@ -661,31 +745,32 @@ $!访.发送$
 响.body::%体%
 %响%
 
-// 镜像地址：GitHub 官方地址转成 ghproxy.net 加速地址，非 GitHub 地址返回空串。
+// 镜像地址：GitHub 官方地址转成 gh-proxy.com 加速地址，非 GitHub 地址返回空串。
 [函数]镜像地址 原址
 ja址:$去除左右 %原址%$
 ja原:https://raw.githubusercontent.com/
 如果:$查找字 %ja址% %ja原%$==0
-    https://ghproxy.net/%ja址%
+    https://gh-proxy.com/%ja址%
     返回
 如果尾
 ja源:https://github.com/
 如果:$查找字 %ja址% %ja源%$==0
-    https://ghproxy.net/%ja址%
+    https://gh-proxy.com/%ja址%
 
-// 直连取：云端请求先发往官方地址，失败时回退 ghproxy.net 镜像加速，只接受 200 且非空正文。
+// 直连取：云端请求先走 gh-proxy.com 镜像加速，失败时回退官方直连，只接受 200 且非空正文。
 // 秒 是单次请求超时；云端仓库树的响应较大，调用方要给更长的值。
 [函数]直连取 原址 秒
-zl响:$限时取 %原址% %秒%$
-如果:%zl响.ok%==true&&%zl响.status%==200&&%zl响.body%!=
-    %zl响.body%
-    返回
-如果尾
 zl镜:$镜像地址 %原址%$
 如果:%zl镜%!=
     zl响:$限时取 %zl镜% %秒%$
     如果:%zl响.ok%==true&&%zl响.status%==200&&%zl响.body%!=
         %zl响.body%
+        返回
+    如果尾
+如果尾
+zl响:$限时取 %原址% %秒%$
+如果:%zl响.ok%==true&&%zl响.status%==200&&%zl响.body%!=
+    %zl响.body%
 
 // 索引条目转面板列表：packages 对象（库名 → 仓库地址与元信息）转成 {"libs":[...]}。
 [函数]索引列表 ix文
@@ -708,7 +793,7 @@ ix列:[]
     ix图址:
     如果:%ix图%!=
         ix基:$替换 %ix址% github.com/ https://raw.githubusercontent.com/$
-        ix图址:https://ghproxy.net/%ix基%/main/%ix图%
+        ix图址:https://gh-proxy.com/%ix基%/main/%ix图%
     如果尾
     // 云端插件文档随管理面板库分发在 文档/插件/<库名>/ 下，有该目录才标记可看文档。
     ix档:$存在文件夹 %库目录%/文档/插件/%ix名%$

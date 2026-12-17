@@ -206,7 +206,7 @@ $写审计配置 panel.password.reset 面板$
 [函数]取背景
 原:$db_读 panel bg$
 如果:!$JSON判断 %原%$
-    {"light":{"type":"","data":""},"dark":{"type":"","data":""}}
+    {"light":{"type":"","data":"","opacity":100},"dark":{"type":"","data":"","opacity":100}}
     返回
 如果尾
 %原%

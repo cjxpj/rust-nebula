@@ -1,7 +1,7 @@
 <template>
-  <div class="background" :style="{ '--bg-image': bgImage, backgroundColor: bgColor || 'var(--el-bg-color)' }"></div>
+  <div class="background" :style="{ '--bg-image': bgImage, '--bg-opacity': bgOpacity, backgroundColor: bgColor || 'var(--el-bg-color)' }"></div>
   <ElConfigProvider>
-    <div class="layout" :class="{ 'vsc-dark': isDarkMode, 'is-mobile': isMobile }">
+    <div class="layout" :class="{ 'vsc-dark': isDarkMode, 'is-mobile': isMobile, 'has-bg': !!bgImage }">
       <header v-if="isMobile && activePage !== 'file-manager'" class="vsc-topbar">
         <button class="vsc-icon-btn" title="打开菜单" @click="mobileMenuOpen = true">
           <ElIcon><Menu /></ElIcon>
@@ -847,6 +847,7 @@ const pendingExpandedDirs = new Set(savedExpandedDirList)
 let lastExpandedDirs = savedExpandedDirList
 
 const bgImage = ref('')
+const bgOpacity = ref(1)
 const bgColor = ref('')
 const bgBlobUrl = ref(null)
 const bgConfig = ref({
@@ -891,6 +892,8 @@ async function applyBgForTheme() {
   } else {
     bgColor.value = ''
   }
+  const rawOpacity = item && item.opacity !== undefined && item.opacity !== null && item.opacity !== '' ? Number(item.opacity) : 100
+  bgOpacity.value = Number.isFinite(rawOpacity) ? Math.min(1, Math.max(0, rawOpacity / 100)) : 1
 }
 
 async function loadBg() {
@@ -3353,7 +3356,7 @@ onUnmounted(() => {
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
-  opacity: 0.5;
+  opacity: var(--bg-opacity, 1);
 }
 
 /* ===== VS Code 外观变量 ===== */
@@ -3398,6 +3401,27 @@ onUnmounted(() => {
   --vsc-border: #2c2f35;
   --vsc-tab-bg: #17191a;
   --vsc-hover: rgba(255, 255, 255, 0.06);
+}
+
+/* 配置了自定义背景图时，各面板底色改为半透明，让背景图铺满整个屏幕 */
+.layout.has-bg {
+  --vsc-titlebar-bg: rgba(221, 221, 221, 0.68);
+  --vsc-activity-bg: rgba(243, 243, 243, 0.68);
+  --vsc-sidebar-bg: rgba(243, 243, 243, 0.68);
+  --vsc-tab-bg: rgba(236, 236, 236, 0.68);
+  --vsc-editor-bg: rgba(255, 255, 255, 0.68);
+}
+
+.layout.vsc-dark.has-bg {
+  --vsc-titlebar-bg: rgba(34, 36, 39, 0.68);
+  --vsc-activity-bg: rgba(23, 25, 26, 0.68);
+  --vsc-sidebar-bg: rgba(30, 32, 36, 0.68);
+  --vsc-tab-bg: rgba(23, 25, 26, 0.68);
+  --vsc-editor-bg: rgba(26, 27, 29, 0.68);
+}
+
+.layout.has-bg .vsc-editor-body {
+  background: var(--vsc-editor-bg);
 }
 
 /* ===== 图标按钮 ===== */

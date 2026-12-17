@@ -223,8 +223,8 @@ const refreshBg = inject('refreshBg', () => {})
 
 const bgMode = ref('unified')
 const bgThemes = ref({
-  light: { type: 'none', url: '', localBase64: '', color: '' },
-  dark: { type: 'none', url: '', localBase64: '', color: '' },
+  light: { type: 'none', url: '', localBase64: '', color: '', opacity: 100 },
+  dark: { type: 'none', url: '', localBase64: '', color: '', opacity: 100 },
 })
 const bgFileInput = ref(null)
 const bgLoading = ref(false)
@@ -241,12 +241,14 @@ function setBgMode(mode) {
   bgMode.value = mode
 }
 
-// 单个主题配置项 -> 后台存储项 { type, data, color }
+// 单个主题配置项 -> 后台存储项 { type, data, color, opacity }
 function toBgItem(t) {
+  const opacity = Number(t && t.opacity)
+  const normalized = Number.isFinite(opacity) ? Math.min(100, Math.max(0, opacity)) : 100
   if (!t || t.type === 'none') {
-    return { type: '', data: '', color: (t && t.color) || '' }
+    return { type: '', data: '', color: (t && t.color) || '', opacity: normalized }
   }
-  return { type: t.type, data: t.type === 'url' ? t.url : t.localBase64, color: '' }
+  return { type: t.type, data: t.type === 'url' ? t.url : t.localBase64, color: '', opacity: normalized }
 }
 
 // 监听 HomeView 传入的 bgConfig，同步到本地状态
@@ -255,6 +257,11 @@ function syncBgFromConfig() {
   for (const key of ['light', 'dark']) {
     const item = data[key] || {}
     const target = bgThemes.value[key]
+    const opacity = Number(item.opacity)
+    target.opacity =
+      item.opacity !== undefined && item.opacity !== null && item.opacity !== '' && Number.isFinite(opacity)
+        ? Math.min(100, Math.max(0, opacity))
+        : 100
     target.color = item.color || ''
     if (item.type) {
       target.type = item.type
@@ -325,7 +332,7 @@ async function resetBg() {
       data: { light: { type: '', data: '' }, dark: { type: '', data: '' } },
     })
     for (const key of ['light', 'dark']) {
-      bgThemes.value[key] = { type: 'none', url: '', localBase64: '', color: '' }
+      bgThemes.value[key] = { type: 'none', url: '', localBase64: '', color: '', opacity: 100 }
     }
     refreshBg()
     ElMessage.success('已恢复默认背景图，立即生效')
@@ -636,6 +643,16 @@ onMounted(() => {
             />
           </ElFormItem>
 
+          <ElFormItem v-if="curBg.type !== 'none'" label="不透明度">
+            <div class="bg-opacity-wrap">
+              <ElSlider v-model="curBg.opacity" :min="0" :max="100" :step="1" />
+              <span class="bg-opacity-value">{{ curBg.opacity }}%</span>
+            </div>
+            <div class="form-hint">
+              控制背景图的不透明度，数值越小背景越淡，0% 为完全透明
+            </div>
+          </ElFormItem>
+
           <ElFormItem>
             <div class="form-actions">
               <ElButton type="primary" @click="saveBg">
@@ -809,6 +826,25 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.bg-opacity-wrap {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bg-opacity-wrap :deep(.el-slider) {
+  flex: 1;
+}
+
+.bg-opacity-value {
+  width: 44px;
+  text-align: right;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .bg-preview-tag {

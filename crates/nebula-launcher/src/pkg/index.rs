@@ -13,9 +13,9 @@ pub const PUBLIC_INDEX_URL: &str =
 /// 索引缓存默认有效时长（秒）：过期后启动器 / 面板会尝试拉取最新总目录。
 pub const INDEX_TTL_SECS: u64 = 1800;
 /// GitHub 加速镜像前缀（与启动词库的更新地址一致）。
-pub const MIRROR_PREFIX: &str = "https://ghproxy.net/";
+pub const MIRROR_PREFIX: &str = "https://gh-proxy.com/";
 
-/// 把 GitHub 官方地址换成 ghproxy.net 镜像地址；非 GitHub 地址返回 None。
+/// 把 GitHub 官方地址换成 gh-proxy.com 镜像地址；非 GitHub 地址返回 None。
 pub fn mirror_url(url: &str) -> Option<String> {
     let url = url.trim();
     (url.starts_with("https://raw.githubusercontent.com/")
@@ -111,19 +111,19 @@ pub fn is_fresh(index: &PackageIndex) -> bool {
     now_secs().saturating_sub(index.updated) < INDEX_TTL_SECS
 }
 
-/// 拉取主仓总目录：先直连官方地址，失败时回退 ghproxy.net 镜像。
+/// 拉取主仓总目录：先走 gh-proxy.com 镜像，失败时回退官方直连。
 /// 校验 JSON 结构后返回，空包列表视为无效响应。
 pub fn fetch_remote(url: &str, timeout: Duration) -> Result<PackageIndex, String> {
     let mut errors = Vec::new();
-    match fetch_remote_once(url, timeout) {
-        Ok(idx) => return Ok(idx),
-        Err(e) => errors.push(e),
-    }
     if let Some(mirror) = mirror_url(url) {
         match fetch_remote_once(&mirror, timeout) {
             Ok(idx) => return Ok(idx),
             Err(e) => errors.push(e),
         }
+    }
+    match fetch_remote_once(url, timeout) {
+        Ok(idx) => return Ok(idx),
+        Err(e) => errors.push(e),
     }
     Err(errors.join("；"))
 }
@@ -155,7 +155,7 @@ fn http_get(url: &str, timeout: Duration) -> Result<String, String> {
         .map_err(|e| format!("读取正文失败（{url}）：{e}"))
 }
 
-/// 仓库地址对应的原始文件地址候选：main / master 各自直连与 ghproxy 镜像。
+/// 仓库地址对应的原始文件地址候选：main / master 各自镜像优先与直连回退。
 fn raw_candidates(address: &str, file: &str) -> Vec<String> {
     let addr = address.trim().trim_end_matches('/');
     let stripped = addr
@@ -168,11 +168,10 @@ fn raw_candidates(address: &str, file: &str) -> Vec<String> {
     let mut out = Vec::new();
     for branch in ["main", "master"] {
         let raw = format!("https://raw.githubusercontent.com/{path}/{branch}/{file}");
-        let mirrored = mirror_url(&raw);
-        out.push(raw);
-        if let Some(m) = mirrored {
+        if let Some(m) = mirror_url(&raw) {
             out.push(m);
         }
+        out.push(raw);
     }
     out
 }
@@ -452,11 +451,11 @@ mod tests {
     fn mirror_url_prefixes_github_only() {
         assert_eq!(
             mirror_url("https://raw.githubusercontent.com/a/b/main/x.json").as_deref(),
-            Some("https://ghproxy.net/https://raw.githubusercontent.com/a/b/main/x.json")
+            Some("https://gh-proxy.com/https://raw.githubusercontent.com/a/b/main/x.json")
         );
         assert_eq!(
             mirror_url("https://github.com/a/b/archive/HEAD.zip").as_deref(),
-            Some("https://ghproxy.net/https://github.com/a/b/archive/HEAD.zip")
+            Some("https://gh-proxy.com/https://github.com/a/b/archive/HEAD.zip")
         );
         assert_eq!(mirror_url("https://gitee.com/a/b/x"), None);
         assert_eq!(mirror_url("http://127.0.0.1:8080/x"), None);
@@ -493,8 +492,11 @@ mod tests {
     #[test]
     fn raw_candidates_cover_main_master_and_mirror() {
         let urls = raw_candidates("github.com/cjxpj/nebula-ai", "nebula.ini");
-        assert_eq!(urls[0], "https://raw.githubusercontent.com/cjxpj/nebula-ai/main/nebula.ini");
-        assert!(urls.iter().any(|u| u.starts_with("https://ghproxy.net/https://raw.githubusercontent.com/cjxpj/nebula-ai/main/nebula.ini")));
+        assert_eq!(
+            urls[0],
+            "https://gh-proxy.com/https://raw.githubusercontent.com/cjxpj/nebula-ai/main/nebula.ini"
+        );
+        assert!(urls.iter().any(|u| u == "https://raw.githubusercontent.com/cjxpj/nebula-ai/main/nebula.ini"));
         assert!(urls.iter().any(|u| u.contains("/master/nebula.ini")));
         assert!(raw_candidates("gitee.com/a/b", "nebula.ini").is_empty());
     }

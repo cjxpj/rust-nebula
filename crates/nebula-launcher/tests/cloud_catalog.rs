@@ -316,7 +316,7 @@ fn cloud_index_cache_drives_panel_catalog() {
     assert_eq!(
         ai["icon"],
         Json::String(
-            "https://ghproxy.net/https://raw.githubusercontent.com/cjxpj/nebula-ai/main/资源/图标.svg"
+            "https://gh-proxy.com/https://raw.githubusercontent.com/cjxpj/nebula-ai/main/资源/图标.svg"
                 .into()
         ),
         "图标地址应走 ghproxy 镜像按独立仓库地址生成：{ai}"
@@ -495,6 +495,89 @@ fn partial_preflight_index_syncs_full_catalog() {
                 .replace("http://", "")
         ),
         "{cloud}"
+    );
+
+    std::env::remove_var("NEBULA_PKG_LIST_URL");
+    nebula::layout::set_app_dir_force(&old_app);
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// 缓存只有本地补录（updated=0）时，普通打开（未传 refresh）也自动后台刷新，可下载列表恢复完整。
+#[test]
+fn stale_cache_auto_refreshes_catalog() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    nebula::init();
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    nebula::layout::set_program_dir(&assets.to_string_lossy());
+
+    let catalog_tpl =
+        r#"{"version":1,"packages":["127.0.0.1:{PORT}/nebula-demo"]}"#.to_string();
+    let manifest_tpl = "名称 = 云端演示\n作者 = test\n地址 = 127.0.0.1:{PORT}/nebula-demo\n版本 = 1.0.0\n适配版本 = 6\n".to_string();
+    let (url, stop, handle) = serve_index_with_manifest(catalog_tpl, manifest_tpl);
+    std::env::set_var("NEBULA_PKG_LIST_URL", &url);
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let base = std::env::temp_dir().join(format!(
+        "nebula_cloud_auto_{}_{stamp}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(base.join("private")).unwrap();
+    let partial = serde_json::json!({
+        "version": 1,
+        "updated": 0,
+        "packages": {
+            "管理面板": {
+                "address": "github.com/cjxpj/rust-nebula/管理面板",
+                "title": "管理面板",
+                "version": "4.0.1"
+            }
+        }
+    });
+    std::fs::write(
+        base.join("private").join("库索引.json"),
+        serde_json::to_vec(&partial).unwrap(),
+    )
+    .unwrap();
+
+    let old_app = nebula::layout::app_dir();
+    nebula::layout::set_app_dir_force(&base.to_string_lossy());
+    let panel = assets.join("pkg").join("管理面板").join("main.n");
+    let d = nebula::NebulaDic::from_file(&panel.to_string_lossy()).expect("加载 管理面板 失败");
+    nebula::runner::dic_run(&d, "main");
+    let ws_path = assets
+        .join("pkg")
+        .join("管理面板")
+        .join("WS")
+        .join("main.n");
+    let ws = nebula::NebulaDic::from_file(&ws_path.to_string_lossy()).expect("加载 WS 词库失败");
+
+    // 不传 refresh 也要识别到缓存过期并启动后台刷新。
+    let first = call(&ws, "网络库列表");
+    assert_eq!(first["refreshing"], Json::Bool(true), "普通打开应自动后台刷新：{first}");
+
+    let index_path = base.join("private").join("库索引.json");
+    let mut saved = Json::Null;
+    for _ in 0..200 {
+        if let Ok(text) = std::fs::read_to_string(&index_path) {
+            if let Ok(v) = serde_json::from_str::<Json>(&text) {
+                if v["updated"].as_u64().unwrap_or(0) > 0
+                    && v["packages"]["云端演示"].is_object()
+                {
+                    saved = v;
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        saved["packages"]["云端演示"].is_object(),
+        "后台刷新应补齐云端库：{saved}"
     );
 
     std::env::remove_var("NEBULA_PKG_LIST_URL");

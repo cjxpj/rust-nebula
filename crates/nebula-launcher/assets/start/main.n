@@ -59,13 +59,13 @@ WebUI：%地%\r
 结束
 %资%
 
-// 更新地址：把 Release 资源拼成 ghproxy.net 加速下载链接，未知平台返回空串。
+// 更新地址：把 Release 资源拼成 gh-proxy.com 加速下载链接，未知平台返回空串。
 [函数]更新地址 标签
 资:$更新资源$
 如果:%资%==
     返回
 如果尾
-链:https://ghproxy.net/https://github.com/cjxpj/rust-nebula/releases/download/%标签%/%资%
+链:https://gh-proxy.com/https://github.com/cjxpj/rust-nebula/releases/download/%标签%/%资%
 %链%
 
 // 检测更新：调用 GitHub 最新 Release，当前版本落后时返回提示文本（由 #: 自动打印）。

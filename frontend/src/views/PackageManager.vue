@@ -23,10 +23,6 @@
             <ElIcon><Search /></ElIcon>
           </template>
         </ElInput>
-        <label class="cloud-toggle">
-          <ElSwitch v-model="showCloud" size="small" />
-          <span>显示云端插件</span>
-        </label>
         <ElBadge
           :value="activeTasks.length"
           :hidden="!activeTasks.length"
@@ -35,6 +31,10 @@
         >
           <ElButton :icon="Download" @click="queueVisible = true">下载队列</ElButton>
         </ElBadge>
+        <label class="cloud-toggle">
+          <ElSwitch v-model="showCloud" size="small" />
+          <span>显示云端插件</span>
+        </label>
         <ElButton
           :icon="Refresh"
           circle
@@ -106,13 +106,10 @@
                 <h3 class="lib-name" :title="lib.title || lib.name">{{ lib.title || lib.name }}</h3>
                 <span v-if="lib.version" class="lib-version">v{{ lib.version }}</span>
                 <div
-                  v-if="lib.local || lib.cloud || lib.builtin || lib.warn || (lib.local && lib.autoUpdate)"
+                  v-if="lib.local || lib.builtin || lib.warn || (lib.local && lib.autoUpdate)"
                   class="lib-badges"
                 >
                   <span v-if="lib.local" class="pill pill-success">已安装</span>
-                  <span v-if="lib.cloud && !lib.local" class="pill pill-warning" :title="lib.source">
-                    云端
-                  </span>
                   <span v-if="lib.builtin" class="pill pill-info">内置</span>
                   <span
                     v-if="lib.local && lib.autoUpdate"
@@ -161,16 +158,6 @@
             <div class="lib-side" @click.stop>
               <div class="lib-side-top">
                 <ElButton
-                  v-if="lib.cloud"
-                  size="small"
-                  :type="lib.local ? 'default' : 'primary'"
-                  :icon="Download"
-                  :loading="!!cloudInstalling[lib.name]"
-                  @click="installCloud(lib)"
-                >
-                  {{ lib.local ? '重新下载' : '下载' }}
-                </ElButton>
-                <ElButton
                   v-if="lib.local && !lib.builtin"
                   text
                   circle
@@ -209,6 +196,16 @@
                   />
                   <span>自启动</span>
                 </div>
+                <ElButton
+                  v-if="lib.cloud"
+                  size="small"
+                  :type="lib.local ? 'default' : 'primary'"
+                  :icon="Download"
+                  :loading="!!cloudInstalling[lib.name]"
+                  @click="installCloud(lib)"
+                >
+                  {{ lib.local ? '重新下载' : '下载' }}
+                </ElButton>
               </div>
             </div>
           </article>
@@ -425,7 +422,7 @@ function normSource(v) {
     .toLowerCase()
 }
 
-// 本地库 + 云端库合并：同名或同仓库地址视为同一个库（卡片取本地清单，再挂上云端标签与下载地址），
+// 本地库 + 云端库合并：同名或同仓库地址视为同一个库（卡片取本地清单，再挂上下载地址），
 // 云端独有的库补在后面，等用户点「下载」。
 const mergedLibs = computed(() => {
   const builtinNames = new Set(
@@ -1502,7 +1499,8 @@ onUnmounted(() => {
   margin-left: 0;
 }
 
-.lib-side-top :deep(.el-button:not(.is-circle)) {
+.lib-side-top :deep(.el-button:not(.is-circle)),
+.lib-side-bottom :deep(.el-button:not(.is-circle)) {
   border-radius: 9px;
 }
 

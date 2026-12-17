@@ -995,13 +995,13 @@ fn download_repo(
     }
     let raw = staging.join("repo");
     let urls = github_repo_urls(repo);
-    // 直连失败时回退 ghproxy.net 镜像加速（与启动词库更新地址一致）。
+    // 镜像加速优先，失败时回退直连（与启动词库更新地址一致）。
     let mut candidates: Vec<String> = Vec::new();
     for url in &urls {
-        candidates.push(url.clone());
         if let Some(mirror) = crate::pkg::index::mirror_url(url) {
             candidates.push(mirror);
         }
+        candidates.push(url.clone());
     }
 
     let mut errors: Vec<String> = Vec::new();
