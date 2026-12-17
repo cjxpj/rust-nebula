@@ -788,6 +788,10 @@ fn dic_ws_panel_basic_protocol() {
         sys["mem"]["total"].as_i64().unwrap_or(0) > 0,
         "系统状态缺内存：{sys}"
     );
+    assert!(
+        sys["start_ts"].as_i64().unwrap_or(0) > 0,
+        "系统状态缺启动时间戳：{sys}"
+    );
     assert_eq!(
         c.call("get_update_status", json!({}))["status"],
         json!("idle")

@@ -221,6 +221,9 @@ fn run() -> Result<i32, String> {
 
     // 统一从内嵌资源释放 / 同步 pkg/ 与 start/ 到运行目录；原生库仍在启动器同目录。
     let native = extract_embedded(&runpath, &exe_dir)?;
+    // debug 调试运行（开发构建）自动把仓库根 cloud-pkg/ 下的全部云库覆盖到运行目录 pkg/。
+    #[cfg(debug_assertions)]
+    sync_cloud_libs(&runpath);
     // NEBULA_PATH 写原生库完整路径；没有内嵌库时用启动器同目录的约定路径（文件存在才写）。
     let dll = native.unwrap_or_else(|| exe_dir.join(NATIVE_LIB_NAME));
     register_launcher_path(&dll);
@@ -359,6 +362,163 @@ fn extract_embedded(dir: &Path, native_dir: &Path) -> Result<Option<PathBuf>, St
     }
 
     extract_native(&entries, native_dir)
+}
+
+/// debug 调试运行（开发构建）把仓库根 `cloud-pkg/` 下的全部云库整体覆盖到 `pkg/`。
+#[cfg(debug_assertions)]
+fn sync_cloud_libs(runpath: &Path) {
+    let cloud_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("cloud-pkg");
+    if !cloud_root.is_dir() {
+        return;
+    }
+    let pkg_root = runpath.join("pkg");
+    if let Err(e) = fs::create_dir_all(&pkg_root) {
+        println!("[启动器] 创建 pkg 目录失败：{e}");
+        return;
+    }
+    let mut libs: Vec<PathBuf> = match fs::read_dir(&cloud_root) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.is_dir() && p.join("nebula.ini").is_file())
+            .collect(),
+        Err(e) => {
+            println!("[启动器] 读取云库目录失败：{e}");
+            return;
+        }
+    };
+    libs.sort();
+    let mut synced = 0usize;
+    for src in libs {
+        let Some(folder) = src.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+            continue;
+        };
+        let dst = pkg_root.join(&folder);
+        // 同一地址但文件夹名不同的旧库（如 `QQ 官方机器人`）先清掉，避免留下重复库。
+        if let Some(addr) = manifest_address(&src) {
+            remove_stale_same_address(&pkg_root, &addr, &folder);
+        }
+        if let Err(e) = replace_dir(&src, &dst) {
+            println!("[启动器] 同步云库 {folder} 失败：{e}");
+            continue;
+        }
+        synced += 1;
+    }
+    if synced > 0 {
+        println!("[启动器] 已同步 {synced} 个云库到 {}", pkg_root.display());
+    }
+}
+
+/// 读取库目录 `nebula.ini` 里的 `地址` 字段。
+#[cfg(debug_assertions)]
+fn manifest_address(dir: &Path) -> Option<String> {
+    let text = fs::read_to_string(dir.join("nebula.ini")).ok()?;
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        let key = key.trim().trim_start_matches('\u{feff}');
+        (key == "地址").then(|| value.trim().to_string())
+    })
+}
+
+/// 删除 `pkg/` 下与给定地址相同但文件夹名不同的旧库目录。
+#[cfg(debug_assertions)]
+fn remove_stale_same_address(pkg_root: &Path, address: &str, keep: &str) {
+    let Ok(entries) = fs::read_dir(pkg_root) else {
+        return;
+    };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if !path.is_dir() || entry.file_name().to_string_lossy() == keep {
+            continue;
+        }
+        if manifest_address(&path).as_deref() != Some(address) {
+            continue;
+        }
+        if let Err(e) = remove_tree(&path) {
+            println!(
+                "[启动器] 删除旧云库 {} 失败：{e}",
+                entry.file_name().to_string_lossy()
+            );
+        }
+    }
+}
+
+/// 递归删除目录。Windows 上 `std::fs::remove_dir_all` 可能中途报 `DirectoryNotEmpty` 并留下半删目录，
+/// 这里逐项删除并清掉只读属性，失败时把具体路径带出去。
+#[cfg(debug_assertions)]
+fn remove_tree(path: &Path) -> std::io::Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if meta.file_type().is_dir() {
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            let child = entry.path();
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if is_dir {
+                remove_tree(&child)?;
+            } else {
+                remove_file_force(&child)?;
+            }
+        }
+        fs::remove_dir(path)
+    } else {
+        remove_file_force(path)
+    }
+}
+
+#[cfg(debug_assertions)]
+fn remove_file_force(path: &Path) -> std::io::Result<()> {
+    if let Err(first) = fs::remove_file(path) {
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            if meta.permissions().readonly() {
+                let mut perms = meta.permissions();
+                perms.set_readonly(false);
+                let _ = fs::set_permissions(path, perms);
+            }
+        }
+        if path.exists() {
+            fs::remove_file(path)?;
+        } else {
+            return Err(first);
+        }
+    }
+    Ok(())
+}
+
+/// 用源目录整体覆盖目标目录（先删旧目录再复制，不复制 `.git`）。
+#[cfg(debug_assertions)]
+fn replace_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    if dst.exists() {
+        remove_tree(dst).map_err(|e| format!("删除旧目录失败：{e}"))?;
+    }
+    copy_dir(src, dst)
+}
+
+/// 递归复制目录内容。
+#[cfg(debug_assertions)]
+fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("创建目录失败：{e}"))?;
+    let entries = fs::read_dir(src).map_err(|e| format!("读取目录失败：{e}"))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_name() == ".git" {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let ty = entry.file_type().map_err(|e| e.to_string())?;
+        if ty.is_dir() {
+            copy_dir(&from, &to)?;
+        } else if ty.is_file() {
+            fs::copy(&from, &to).map_err(|e| format!("复制 {} 失败：{e}", from.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// 释放内嵌原生库（`native/nebula.dll`）到启动器同目录，返回主库完整路径。

@@ -263,6 +263,7 @@ const status = ref({
   cpu_temp: 0,
   app_mount: '',
   run_time: 0,
+  start_ts: 0,
 })
 
 const cpu = computed(() => status.value.cpu)
@@ -271,21 +272,21 @@ const disk = computed(() => status.value.disk)
 const diskIo = computed(() => status.value.disk_io)
 const host = computed(() => status.value.host)
 const runTime = ref(0)
-let runTimeBase = 0
-let runTimeBaseAt = 0
+let runTimeStartTs = 0
 let runTimeTimer = null
 
+// 按服务端启动时刻每秒本地推算，不随轮询快照重置基准，秒数严格逐秒递增
 function tickRunTime() {
-  const key = intervalKey.value
-  if (key === 'ultra' || key === 'high') return
-  if (!runTimeBaseAt) return
-  runTime.value = runTimeBase + Math.floor((Date.now() - runTimeBaseAt) / 1000)
+  if (!runTimeStartTs) return
+  runTime.value = Math.max(0, Math.floor(Date.now() / 1000) - runTimeStartTs)
 }
 
-function setRunTime(seconds) {
-  runTimeBase = Math.floor(Number(seconds) || 0)
-  runTimeBaseAt = Date.now()
-  runTime.value = runTimeBase
+// 启动时刻来自服务端 start_ts；服务重启后该值变化，据此重新锚定
+function setRunTime(startTs) {
+  const n = Number(startTs) || 0
+  if (!n) return
+  runTimeStartTs = Math.floor(n)
+  tickRunTime()
 }
 const cpuTemp = computed(() => status.value.cpu_temp || 0)
 const appMount = computed(() => status.value.app_mount || '')
@@ -364,7 +365,7 @@ async function loadStatus() {
     if (data && data.cpu) {
       status.value = data
       lastUpdate.value = new Date().toLocaleTimeString()
-      setRunTime(data.run_time)
+      setRunTime(data.start_ts)
     }
   } catch (e) {
     console.error('获取系统状态失败:', e)

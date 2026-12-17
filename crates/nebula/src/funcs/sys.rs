@@ -9,6 +9,19 @@ use std::time::Instant;
 use crate::funcs::reg;
 use crate::value::Value;
 
+#[cfg(not(target_arch = "wasm32"))]
+static START: OnceLock<Instant> = OnceLock::new();
+#[cfg(not(target_arch = "wasm32"))]
+static START_TS: OnceLock<i64> = OnceLock::new();
+
+/// 记录引擎启动锚点：由 `crate::init` 调用，运行时长与启动时间戳从这里起算。
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn mark_start() {
+    START.get_or_init(Instant::now);
+    let secs = now_secs();
+    START_TS.get_or_init(|| secs);
+}
+
 pub fn register() {
     // SHA256：返回小写十六进制。文件锁口令哈希沿用这套算法，换算法会让旧锁打不开。
     reg("SHA256", 1, false, |d| {
@@ -146,8 +159,9 @@ fn now_secs() -> i64 {
 #[cfg(not(target_arch = "wasm32"))]
 fn collect_sys_status() -> serde_json::Value {
     use serde_json::json;
-    static START: OnceLock<Instant> = OnceLock::new();
     let start = START.get_or_init(Instant::now);
+    let start_ts = *START_TS.get_or_init(now_secs);
+    let run_time = start.elapsed().as_secs() as i64;
 
     let mut sys = sysinfo::System::new();
     sys.refresh_cpu_usage();
@@ -229,7 +243,8 @@ fn collect_sys_status() -> serde_json::Value {
         "overall_load": round1(0.5 * cpu_percent + 0.3 * mem_percent),
         "cpu_temp": 0,
         "app_mount": crate::layout::app_dir_path().to_string_lossy(),
-        "run_time": start.elapsed().as_secs() as i64,
+        "run_time": run_time,
+        "start_ts": start_ts,
         "time": now_secs(),
     })
 }

@@ -194,6 +194,7 @@ path=?
 intents=?
 gateway=?
 api=?
+proxy=?
 heartbeat=?
 debug=?
 remark=?

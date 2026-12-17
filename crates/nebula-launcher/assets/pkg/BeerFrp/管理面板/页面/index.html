@@ -1,51 +1,52 @@
 <style>
   *{box-sizing:border-box}
-  body{margin:0;padding:20px 24px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--nb-fg);background:var(--nb-bg-page)}
-  .card{max-width:760px;padding:20px 24px;background:var(--nb-bg);border:1px solid var(--nb-border);border-radius:10px}
-  h3{margin:0 0 18px;font-size:16px;font-weight:600}
-  .field{display:flex;gap:12px;margin-bottom:14px;align-items:flex-start}
-  .field>label{width:110px;padding-top:6px;text-align:right;color:var(--nb-fg-regular);flex-shrink:0}
-  .ctrl{flex:1;min-width:0}
-  input{width:100%;padding:8px 10px;border:1px solid var(--nb-border);border-radius:6px;background:var(--nb-bg-overlay);color:var(--nb-fg);font:inherit;outline:none}
+  html,body{height:100%}
+  body{margin:0;padding:24px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--nb-fg)}
+  .page{width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column}
+  .top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
+  .badge{display:inline-flex;align-items:center;padding:3px 12px;border-radius:999px;font-size:12px;line-height:1.6;background:rgba(128,128,128,.2);color:var(--nb-fg-regular)}
+  .badge.on{background:rgba(103,194,58,.18);color:var(--nb-success)}
+  .switch{position:relative;display:inline-block;width:44px;height:24px;flex-shrink:0;cursor:pointer}
+  .switch input{opacity:0;width:0;height:0;position:absolute}
+  .slider{position:absolute;inset:0;border-radius:24px;background:rgba(128,128,128,.35);transition:background .2s}
+  .slider::before{content:"";position:absolute;left:2px;top:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s}
+  .switch input:checked+.slider{background:var(--nb-accent)}
+  .switch input:checked+.slider::before{transform:translateX(20px)}
+  .field{margin-bottom:18px}
+  .field>label{display:block;margin-bottom:8px;font-size:14px;color:var(--nb-fg-regular)}
+  input{width:100%;padding:10px 14px;border:1px solid var(--nb-border);border-radius:6px;background:var(--nb-fill);color:var(--nb-fg);font-family:inherit;font-size:14px;line-height:1.5;outline:none;transition:border-color .15s}
   input:focus{border-color:var(--nb-accent)}
-  .hint{margin-top:4px;font-size:12px;color:var(--nb-muted)}
-  .btn{padding:7px 14px;border:1px solid var(--nb-border);border-radius:6px;background:var(--nb-bg);color:var(--nb-fg);font:inherit;cursor:pointer}
-  .btn.primary{border-color:var(--nb-accent);background:var(--nb-accent);color:#fff}
+  input::placeholder{color:var(--nb-muted)}
+  input[readonly]{cursor:default}
+  .err{display:block;margin:-6px 0 12px;font-size:12px;color:var(--nb-danger)}
+  .err:empty{display:none}
+  .actions{display:flex;justify-content:flex-end;margin-top:2px}
+  .btn{padding:8px 16px;border:1px solid var(--nb-accent);border-radius:6px;background:var(--nb-accent);color:#fff;font-family:inherit;font-size:14px;line-height:1.5;cursor:pointer;transition:opacity .15s}
+  .btn:hover:not(:disabled){opacity:.88}
   .btn:disabled{opacity:.55;cursor:not-allowed}
-  .actions{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
-  .badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;background:var(--nb-fill);color:var(--nb-muted)}
-  .badge.on{background:rgba(103,194,58,.15);color:var(--nb-success)}
-  .url{margin-left:8px;font-size:12px;color:var(--nb-accent);word-break:break-all}
-  .err{margin-left:8px;font-size:12px;color:var(--nb-danger)}
-  .sw{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
-  .toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);padding:8px 16px;border-radius:6px;background:var(--nb-bg-overlay);border:1px solid var(--nb-border);box-shadow:0 4px 16px rgba(0,0,0,.15);z-index:99;display:none;max-width:90%}
+  .toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);padding:8px 16px;border-radius:6px;background:var(--nb-bg-overlay);border:1px solid var(--nb-border);color:var(--nb-fg);box-shadow:0 4px 16px rgba(0,0,0,.25);z-index:99;display:none;max-width:90%;font-size:13px}
   .toast.err{color:var(--nb-danger)}
-  @media(max-width:700px){.field{flex-direction:column;gap:4px}.field>label{width:auto;padding-top:0;text-align:left}}
+  @media(max-width:640px){body{padding:16px}}
 </style>
-<div class="card">
-  <h3>BeerFrp</h3>
-  <div class="field">
-    <label>启用 BeerFrp</label>
-    <div class="ctrl"><label class="sw"><input id="open" type="checkbox" style="width:auto"> 开启隧道</label></div>
+<div class="page">
+  <div class="top">
+    <span id="state" class="badge">未运行</span>
+    <label class="switch" title="启用">
+      <input id="open" type="checkbox">
+      <span class="slider"></span>
+    </label>
   </div>
   <div class="field">
-    <label>密钥</label>
-    <div class="ctrl">
-      <input id="token" type="password" placeholder="BeerWebFrp 服务端令牌的 secret" autocomplete="off">
-      <div class="hint">服务端固定 wss://frp.cjxpj.com/api/ws，本地目标固定为核心服务器；密钥留空为匿名连接（公网地址随机，每次重连变化）</div>
-    </div>
+    <label for="token">密钥</label>
+    <input id="token" type="password" placeholder="服务端令牌的 secret" autocomplete="off">
   </div>
   <div class="field">
-    <label>连接状态</label>
-    <div class="ctrl">
-      <span id="state" class="badge">未连接</span>
-      <span id="url" class="url"></span>
-      <span id="error" class="err"></span>
-    </div>
+    <label for="address">公网地址</label>
+    <input id="address" type="text" readonly placeholder="连接后自动分配">
   </div>
+  <span id="error" class="err"></span>
   <div class="actions">
-    <button id="restart" class="btn" type="button">重连</button>
-    <button id="save" class="btn primary" type="button">保存配置</button>
+    <button id="save" class="btn" type="button">保存配置</button>
   </div>
 </div>
 <div id="toast" class="toast"></div>
@@ -70,9 +71,9 @@
     }
     const on = Boolean(data.connected)
     const st = $('state')
-    st.textContent = on ? '已连接' : '未连接'
+    st.textContent = on ? '运行中' : '未运行'
     st.className = 'badge' + (on ? ' on' : '')
-    $('url').textContent = data.address || ''
+    $('address').value = data.address || ''
     $('error').textContent = data.lastError || ''
   }
   let loading = false
@@ -93,7 +94,7 @@
     btn.disabled = true
     try {
       await api({ type: 'frp_save', data: { open: $('open').checked, token: $('token').value } }, { noRetry: true })
-      toast('BeerFrp 配置已保存')
+      toast('配置已保存')
       await load(true)
     } catch (e) {
       toast(e?.message || '保存失败', true)
@@ -101,20 +102,7 @@
       btn.disabled = false
     }
   }
-  $('restart').onclick = async () => {
-    const btn = $('restart')
-    btn.disabled = true
-    try {
-      await api({ type: 'frp_restart' }, { noRetry: true })
-      toast('已触发重连')
-      await load(false)
-    } catch (e) {
-      toast(e?.message || '重连失败', true)
-    } finally {
-      btn.disabled = false
-    }
-  }
   await load(true)
-  setInterval(() => { if (!$('save').disabled && !$('restart').disabled) load(false) }, 3000)
+  setInterval(() => { if (!$('save').disabled) load(false) }, 3000)
 })()
 </script>

@@ -229,6 +229,8 @@ pub(crate) fn release_builtin_lib(dir: &std::path::Path) -> std::io::Result<()> 
 /// 注册内置字典函数（幂等）。宿主在直接使用词库执行 API（如 CLI）前应先调用； Engine::new 会自动调用。
 pub fn init() {
     INIT.call_once(|| {
+        #[cfg(not(target_arch = "wasm32"))]
+        funcs::sys::mark_start();
         funcs::register_all();
         #[cfg(not(target_arch = "wasm32"))]
         {

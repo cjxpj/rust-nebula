@@ -684,6 +684,8 @@ import {
   UploadFilled,
   VideoPlay,
   Cpu,
+  Timer,
+  Promotion,
 } from '@element-plus/icons-vue'
 import { apiPost, onPush } from '@/api.js'
 import { uploadFileTo } from '@/fileUpload.js'
@@ -2802,6 +2804,8 @@ const ICONS = {
   Files,
   VideoPlay,
   Cpu,
+  Timer,
+  Promotion,
   Robot: RobotIcon,
 }
 function iconOf(name) {

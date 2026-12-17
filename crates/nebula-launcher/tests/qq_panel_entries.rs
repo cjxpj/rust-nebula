@@ -301,5 +301,46 @@ fn qq_panel_entries_return_json() {
     let groups = v["sections"][0]["groups"].as_array().unwrap();
     assert!(groups.iter().all(|g| g["enabled"] == true), "一键启用后仍有群关闭：{list}");
 
+    // 手动添加群：新增群默认启用，重复添加报错。
+    panel_dic.val.root().set(
+        "接口数据",
+        nebula::Value::Str(r#"{"section":"QQ","group":"group_c"}"#.into()),
+    );
+    let added = nebula::runner::call_func(&panel_dic, "群添加", &[]);
+    let v = parse("群添加", &added);
+    assert_eq!(v["status"], "ok", "添加群失败：{added}");
+    let list = call_entry(&panel, "群列表");
+    let v = parse("群列表", &list);
+    let groups = v["sections"][0]["groups"].as_array().unwrap();
+    assert!(
+        groups.iter().any(|g| g["id"] == "group_c" && g["enabled"] == true),
+        "手动添加的群应出现在列表中：{list}"
+    );
+    let dup = nebula::runner::call_func(&panel_dic, "群添加", &[]);
+    let v = parse("群添加", &dup);
+    assert_eq!(v["status"], "error", "重复添加群应报错：{dup}");
+
+    // 删除群：从列表和群开关表中移除。
+    panel_dic.val.root().set(
+        "接口数据",
+        nebula::Value::Str(r#"{"section":"QQ","group":"group_a"}"#.into()),
+    );
+    let deleted = nebula::runner::call_func(&panel_dic, "群删除", &[]);
+    let v = parse("群删除", &deleted);
+    assert_eq!(v["status"], "ok", "删除群失败：{deleted}");
+    let list = call_entry(&panel, "群列表");
+    let v = parse("群列表", &list);
+    let groups = v["sections"][0]["groups"].as_array().unwrap();
+    assert!(
+        groups.iter().all(|g| g["id"] != "group_a") && groups.len() == 2,
+        "删除后群列表不对：{list}"
+    );
+
+    // 面板事件总线：库初始化后 qq_group_list 必须有监听者并返回群列表（不能落到「未知的接口类型」）。
+    let outs = nebula::runtime_bus::emit("qq_group_list", &serde_json::json!({}));
+    assert_eq!(outs.len(), 1, "qq_group_list 应已注册面板事件：{outs:?}");
+    let groups = outs[0]["sections"][0]["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 2, "事件总线返回的群列表不对：{}", outs[0]);
+
     let _ = fs::remove_dir_all(&base);
 }
