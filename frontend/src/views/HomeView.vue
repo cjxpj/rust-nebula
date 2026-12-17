@@ -3364,7 +3364,7 @@ onUnmounted(() => {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: var(--vsc-editor-bg);
+  background: transparent;
   color: var(--vsc-editor-fg);
   --vsc-titlebar-bg: #dddddd;
   --vsc-titlebar-fg: #333333;
@@ -4063,7 +4063,7 @@ onUnmounted(() => {
   min-height: 0;
   display: flex;
   flex-direction: row;
-  background: var(--vsc-editor-bg);
+  background: transparent;
   overflow: hidden;
 }
 
@@ -4270,7 +4270,7 @@ onUnmounted(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--vsc-editor-bg);
+  background: transparent;
 }
 
 .vsc-editor-groups.is-split .vsc-editor-group {
@@ -4379,9 +4379,4 @@ onUnmounted(() => {
   padding: 8px 12px;
 }
 
-@media (min-width: 769px) {
-  .background {
-    display: none;
-  }
-}
 </style>

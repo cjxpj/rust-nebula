@@ -100,6 +100,14 @@ fn escaped_brackets_are_literal() {
 }
 
 #[test]
+fn runtime_backslash_brackets_are_preserved() {
+    // 变量值里的 `\[` / `\]`（如 JSON 文本里的 `\\[`）不能被当源码转义还原。
+    let src = "\n[f]main\n源::{\"c\":\"a\\\\[b\\\\]\"}\n甲:%源%\n%甲%\n";
+    let out = run(src, "main");
+    assert_eq!(out.trim(), r#"{"c":"a\\[b\\]"}"#, "输出={out:?}");
+}
+
+#[test]
 fn regex_args_keep_backslash_brackets() {
     // 实参里的 `\[` / `\]` 是正则转义，不能被还原成字符类：`\[abc\]` 只匹配字面 `[abc]`。
     let out = run(

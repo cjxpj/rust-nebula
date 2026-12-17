@@ -28,7 +28,7 @@ $写文件 %面主%/private/面板/sdk.json %面文%$
 // 「设置」分组的内置菜单：必须最先登记 —— 后面的数据库 / 密码初始化一旦抛错会中断本函数，
 // 菜单就全丢了（面板左侧只剩各库自带的管理面板菜单项）。
 $加面板分组项 opui-panel 面板配置 设置 2 Setting$
-$加面板分组项 package-manager 库管理 设置 3 Box$
+$加面板分组项 package-manager 插件 设置 3 Grid$
 $加面板分组项 sys-status 系统状态 设置 8 Odometer$
 $加面板分组项 doc-view 查看文档 设置 9 Document$
 $加面板分组项 rt-terminal 在线终端 设置 10 Files$

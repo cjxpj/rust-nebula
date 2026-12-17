@@ -1,14 +1,32 @@
 <template>
   <div class="package-manager">
-    <!-- 搜索与筛选 -->
-    <section class="pm-toolbar">
-      <ElInput v-model="keyword" class="search-input" placeholder="搜索库名称或描述…" clearable>
-        <template #prefix>
-          <ElIcon><Search /></ElIcon>
-        </template>
-      </ElInput>
-      <ElSegmented v-model="category" :options="categories" class="category-seg" />
-      <div class="toolbar-right">
+    <!-- 筛选、搜索与操作 -->
+    <section class="pm-controls">
+      <div class="pm-tabs" role="tablist" aria-label="插件分类">
+        <button
+          v-for="tab in categoryTabs"
+          :key="tab.value"
+          type="button"
+          class="pm-tab"
+          :class="{ 'is-active': category === tab.value }"
+          role="tab"
+          :aria-selected="category === tab.value"
+          @click="category = tab.value"
+        >
+          <span>{{ tab.label }}</span>
+          <span class="pm-tab-count">{{ tab.count }}</span>
+        </button>
+      </div>
+      <div class="pm-controls-right">
+        <ElInput v-model="keyword" class="search-input" placeholder="搜索插件名称、目录或描述…" clearable>
+          <template #prefix>
+            <ElIcon><Search /></ElIcon>
+          </template>
+        </ElInput>
+        <label class="cloud-toggle">
+          <ElSwitch v-model="showCloud" size="small" />
+          <span>显示云端插件</span>
+        </label>
         <ElBadge
           :value="activeTasks.length"
           :hidden="!activeTasks.length"
@@ -17,149 +35,135 @@
         >
           <ElButton :icon="Download" @click="queueVisible = true">下载队列</ElButton>
         </ElBadge>
-        <ElButton :icon="Download" @click="installVisible = true">安装库</ElButton>
-        <ElCheckbox v-model="showCloud">显示云端库</ElCheckbox>
-        <ElButton :icon="Refresh" :loading="loading" @click="load">刷新列表</ElButton>
+        <ElButton
+          :icon="Refresh"
+          circle
+          :loading="loading"
+          title="刷新列表"
+          aria-label="刷新列表"
+          @click="refresh"
+        />
+        <ElButton type="primary" :icon="Plus" @click="installVisible = true">安装插件</ElButton>
       </div>
     </section>
 
-    <!-- 库列表 -->
+    <!-- 插件列表 -->
     <section class="pm-content">
-      <div v-if="loading && !libs.length" class="state-panel">
-        <ElIcon class="is-loading" :size="28"><Loading /></ElIcon>
-        <span>正在加载库列表…</span>
+      <div v-if="loading && !libs.length" class="lib-list">
+        <div v-for="n in 6" :key="n" class="sk-row">
+          <span class="sk-block sk-avatar"></span>
+          <div class="sk-lines">
+            <span class="sk-block sk-line w30"></span>
+            <span class="sk-block sk-line w60"></span>
+            <span class="sk-block sk-line w45"></span>
+          </div>
+          <span class="sk-block sk-pill"></span>
+        </div>
       </div>
       <div
         v-else-if="!filteredLibs.length && cloudLoading && category === 'downloadable'"
         class="state-panel"
       >
-        <ElIcon class="is-loading" :size="28"><Loading /></ElIcon>
-        <span>正在加载云端库…</span>
+        <div class="state-icon">
+          <ElIcon class="is-loading" :size="26"><Loading /></ElIcon>
+        </div>
+        <div class="state-text">
+          <strong>正在加载云端插件…</strong>
+          <span>正在从云端索引读取插件清单</span>
+        </div>
       </div>
       <div v-else-if="!filteredLibs.length" class="state-panel">
-        <ElIcon :size="30"><Box /></ElIcon>
+        <div class="state-icon">
+          <ElIcon :size="28"><Box /></ElIcon>
+        </div>
         <div class="state-text">
           <strong>{{ emptyTitle }}</strong>
           <span>{{ emptyHint }}</span>
         </div>
-        <ElButton v-if="hasFilter" link type="primary" @click="clearFilters">清除筛选</ElButton>
+        <ElButton v-if="hasFilter" type="primary" plain @click="clearFilters">清除筛选</ElButton>
       </div>
       <template v-else>
-        <div class="lib-grid">
+        <div class="lib-list">
           <article
             v-for="lib in visibleLibs"
             :key="lib.name"
-            class="lib-card"
+            class="lib-row"
+            :class="{ 'is-cloud': !lib.local }"
           >
-            <div class="lib-card-top">
-              <div class="lib-avatar" :class="`tone-${toneOf(lib.name)}`">
-                <img
-                  v-if="lib.icon"
-                  :src="lib.icon"
-                  class="lib-avatar-img"
-                  :alt="lib.title || lib.name"
-                  @error="lib.icon = ''"
-                />
-                <template v-else>{{ iconChar(lib) }}</template>
-              </div>
-              <div class="lib-heading">
-                <h3 class="lib-name">{{ lib.title || lib.name }}</h3>
-                <span v-if="lib.author" class="lib-author">{{ lib.author }}</span>
-              </div>
-              <div class="lib-card-side">
-                <ElCheckbox
-                  v-if="lib.local && lib.autoStartDeclared"
-                  class="autostart-check"
-                  :model-value="!!lib.autoStart"
-                  :disabled="autoStartBusy === lib.name"
-                  title="下次启动应用时自动引入并执行该库"
-                  @click.stop
-                  @change="(val) => setAutoStart(lib, val)"
+            <div class="lib-avatar" :class="[`tone-${toneOf(lib.name)}`, { 'has-img': !!lib.icon }]">
+              <img
+                v-if="lib.icon"
+                :src="lib.icon"
+                class="lib-avatar-img"
+                :alt="lib.title || lib.name"
+                @error="lib.icon = ''"
+              />
+              <template v-else>{{ iconChar(lib) }}</template>
+            </div>
+
+            <div class="lib-main">
+              <div class="lib-title-row">
+                <h3 class="lib-name" :title="lib.title || lib.name">{{ lib.title || lib.name }}</h3>
+                <span v-if="lib.version" class="lib-version">v{{ lib.version }}</span>
+                <div
+                  v-if="lib.local || lib.cloud || lib.builtin || lib.warn || (lib.local && lib.autoUpdate)"
+                  class="lib-badges"
                 >
-                  自启动
-                </ElCheckbox>
-                <div class="lib-tags">
-                  <ElTag v-if="lib.local" size="small" type="success" effect="plain">已安装</ElTag>
-                  <ElTag
+                  <span v-if="lib.local" class="pill pill-success">已安装</span>
+                  <span v-if="lib.cloud && !lib.local" class="pill pill-warning" :title="lib.source">
+                    云端
+                  </span>
+                  <span v-if="lib.builtin" class="pill pill-info">内置</span>
+                  <span
                     v-if="lib.local && lib.autoUpdate"
-                    size="small"
-                    type="primary"
-                    effect="plain"
+                    class="pill pill-primary"
                     title="nebula.ini 已开启启动自动检测更新"
                   >
                     自动更新
-                  </ElTag>
-                  <ElTag v-if="lib.builtin" size="small" type="info" effect="plain">内置</ElTag>
-                  <ElTag
-                    v-if="lib.cloud"
-                    size="small"
-                    type="warning"
-                    effect="plain"
-                    :title="lib.source"
-                  >
-                    云端
-                  </ElTag>
-                  <ElTag
-                    v-if="lib.warn"
-                    size="small"
-                    type="danger"
-                    effect="plain"
-                    :title="lib.warn"
-                  >
-                    适配警告
-                  </ElTag>
+                  </span>
+                  <span v-if="lib.warn" class="pill pill-danger" :title="lib.warn">适配警告</span>
                 </div>
               </div>
-            </div>
 
-            <p
-              :ref="(el) => setDescEl(lib.name, el)"
-              class="lib-desc"
-              :class="{ expanded: isExpanded(lib.name), collapsible: overflowing[lib.name] }"
-              :title="lib.desc || '暂无描述'"
-              @click.stop="toggleDesc(lib.name)"
-            >
-              {{ lib.desc || '暂无描述' }}
-            </p>
-            <p v-if="lib.warn" class="lib-warn">{{ lib.warn }}</p>
-            <button
-              v-if="overflowing[lib.name]"
-              type="button"
-              class="lib-desc-toggle"
-              @click.stop="toggleDesc(lib.name)"
-            >
-              {{ isExpanded(lib.name) ? '收起' : '展开' }}
-            </button>
-
-            <div class="lib-card-meta">
-              <span v-if="lib.version" class="meta-item">v{{ lib.version }}</span>
-              <code class="meta-item lib-dir">{{ lib.name }}</code>
-              <span v-if="lib.local" class="meta-item">{{ fmtSize(lib.size) }}</span>
-              <span v-if="lib.count" class="meta-item">{{ lib.count }} 个文件</span>
-              <span v-if="lib.updated" class="meta-item" :title="`更新时间：${fmtTime(lib.updated)}`">
-                {{ fmtTime(lib.updated) }}
-              </span>
-            </div>
-
-            <div class="lib-card-foot" @click.stop>
-              <div class="foot-left">
-                <ElButton
-                  link
-                  size="small"
-                  :icon="Document"
-                  :disabled="!lib.docs"
-                  :title="lib.docs ? '查看该库的文档' : '该库没有文档'"
-                  @click="openDocs(lib)"
-                >
-                  文档
-                </ElButton>
+              <div class="lib-sub">
+                <span v-if="lib.author" class="lib-author">{{ lib.author }}</span>
+                <span v-if="lib.author" class="lib-sep">/</span>
+                <code class="lib-dir" :title="lib.name">{{ lib.name }}</code>
+                <template v-if="lib.local || lib.count || lib.updated">
+                  <span v-if="lib.local" class="meta-chip">{{ fmtSize(lib.size) }}</span>
+                  <span v-if="lib.count" class="meta-chip">{{ lib.count }} 个文件</span>
+                  <span v-if="lib.updated" class="meta-chip" :title="`更新时间：${fmtTime(lib.updated)}`">
+                    {{ fmtTime(lib.updated) }}
+                  </span>
+                </template>
               </div>
-              <div class="foot-ops">
+
+              <p
+                :ref="(el) => setDescEl(lib.name, el)"
+                class="lib-desc"
+                :class="{ expanded: isExpanded(lib.name), collapsible: overflowing[lib.name] }"
+                :title="lib.desc || '暂无描述'"
+                @click.stop="toggleDesc(lib.name)"
+              >
+                {{ lib.desc || '暂无描述' }}
+              </p>
+              <p v-if="lib.warn" class="lib-warn">{{ lib.warn }}</p>
+              <button
+                v-if="overflowing[lib.name]"
+                type="button"
+                class="lib-desc-toggle"
+                @click.stop="toggleDesc(lib.name)"
+              >
+                {{ isExpanded(lib.name) ? '收起' : '展开' }}
+              </button>
+            </div>
+
+            <div class="lib-side" @click.stop>
+              <div class="lib-side-top">
                 <ElButton
                   v-if="lib.cloud"
-                  link
                   size="small"
-                  type="primary"
+                  :type="lib.local ? 'default' : 'primary'"
                   :icon="Download"
                   :loading="!!cloudInstalling[lib.name]"
                   @click="installCloud(lib)"
@@ -168,19 +172,47 @@
                 </ElButton>
                 <ElButton
                   v-if="lib.local && !lib.builtin"
-                  link
+                  text
+                  circle
                   size="small"
                   type="danger"
                   :icon="Delete"
                   :loading="removing === lib.name"
+                  title="删除插件"
+                  aria-label="删除插件"
                   @click="remove(lib.name)"
+                />
+              </div>
+              <div class="lib-side-bottom">
+                <ElButton
+                  link
+                  size="small"
+                  :icon="Document"
+                  :disabled="!lib.docs"
+                  :title="lib.docs ? '查看该插件的文档' : '该插件没有文档'"
+                  @click="openDocs(lib)"
                 >
-                  删除
+                  文档
                 </ElButton>
+                <div
+                  v-if="lib.local && lib.autoStartDeclared"
+                  class="autostart"
+                  title="下次启动应用时自动引入并执行该插件"
+                >
+                  <ElSwitch
+                    size="small"
+                    :model-value="!!lib.autoStart"
+                    :loading="autoStartBusy === lib.name"
+                    :disabled="autoStartBusy === lib.name"
+                    @click.stop
+                    @change="(val) => setAutoStart(lib, val)"
+                  />
+                  <span>自启动</span>
+                </div>
               </div>
             </div>
           </article>
-          <!-- 懒加载哨兵：进入视口后追加下一批卡片 -->
+          <!-- 懒加载哨兵：进入视口后追加下一批行 -->
           <div
             v-if="hasMore"
             ref="loadMoreEl"
@@ -197,8 +229,17 @@
     <!-- 下载队列抽屉：展示未完成的装库任务，支持暂停 / 继续 / 取消 -->
     <ElDrawer v-model="queueVisible" :size="queueDrawerSize" class="queue-drawer">
       <template #header>
-        <span class="detail-drawer-title">下载队列</span>
-        <span v-if="activeTasks.length" class="queue-count">{{ activeTasks.length }} 个任务</span>
+        <div class="queue-drawer-head">
+          <div class="queue-drawer-mark">
+            <ElIcon :size="17"><Download /></ElIcon>
+          </div>
+          <div class="queue-drawer-titles">
+            <strong class="detail-drawer-title">下载队列</strong>
+            <span v-if="activeTasks.length" class="queue-count">
+              {{ activeTasks.length }} 个任务进行中
+            </span>
+          </div>
+        </div>
       </template>
       <div v-if="activeTasks.length" class="queue-list">
         <div v-for="task in activeTasks" :key="task.id" class="queue-item">
@@ -241,32 +282,50 @@
         </div>
       </div>
       <div v-else class="queue-empty">
-        <ElIcon :size="30"><Download /></ElIcon>
+        <div class="state-icon">
+          <ElIcon :size="26"><Download /></ElIcon>
+        </div>
         <span>暂无下载任务</span>
       </div>
     </ElDrawer>
 
     <!-- 仓库安装 -->
-    <ElDialog v-model="installVisible" title="从仓库安装" width="480px" class="install-dialog">
+    <ElDialog v-model="installVisible" width="520px" class="install-dialog" align-center>
+      <template #header>
+        <div class="dialog-head">
+          <div class="dialog-mark">
+            <ElIcon :size="19"><Link /></ElIcon>
+          </div>
+          <div class="dialog-head-text">
+            <strong>从仓库安装插件</strong>
+            <span>填写仓库链接或 owner/repo，安装完成后会自动启动</span>
+          </div>
+        </div>
+      </template>
       <div class="install-body">
-        <p class="install-tip">
-          填写 GitHub / Gitee 仓库链接或 owner/repo，可加 #分支 指定版本。
-        </p>
         <ElInput
           v-model="source"
           placeholder="GitHub / Gitee 链接或 owner/repo，如 cjxpj/rust-nebula（可加 #分支）"
           :disabled="installing"
           clearable
+          size="large"
           @keyup.enter="install"
         >
           <template #prefix>
             <ElIcon><Link /></ElIcon>
           </template>
         </ElInput>
+        <div class="install-tip-card">
+          <ElIcon :size="16"><InfoFilled /></ElIcon>
+          <p>
+            支持 GitHub / Gitee 仓库链接或 <code>owner/repo</code>，加 <code>#分支</code>
+            可指定版本；安装会依次进入下载队列并自动启动该插件。
+          </p>
+        </div>
       </div>
       <template #footer>
         <ElButton :disabled="installing" @click="installVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="installing" @click="install">安装库</ElButton>
+        <ElButton type="primary" :loading="installing" @click="install">安装插件</ElButton>
       </template>
     </ElDialog>
   </div>
@@ -284,6 +343,8 @@ import {
   Search,
   Delete,
   Link,
+  Plus,
+  InfoFilled,
   VideoPause,
   VideoPlay,
   Close,
@@ -331,16 +392,11 @@ const showCloud = ref(true)
 const keyword = ref('')
 // 分类筛选默认查看已安装，并记住上次切换结果，刷新后沿用。
 const CATEGORY_KEY = 'nebula_pkg_category'
-const categories = [
-  { label: '全部', value: 'all' },
-  { label: '已安装', value: 'installed' },
-  { label: '可下载', value: 'downloadable' },
-  { label: '自启动', value: 'autostart' },
-]
+const CATEGORY_VALUES = ['all', 'installed', 'downloadable', 'autostart']
 function readCategory() {
   try {
     const v = localStorage.getItem(CATEGORY_KEY)
-    return categories.some((c) => c.value === v) ? v : 'installed'
+    return CATEGORY_VALUES.includes(v) ? v : 'installed'
   } catch {
     return 'installed'
   }
@@ -430,19 +486,43 @@ const mergedLibs = computed(() => {
   return [...rows, ...extra]
 })
 
-// 先按「显示云端库 / 分类」筛，再按关键词过滤名称、目录名与描述。
-const filteredLibs = computed(() => {
+// 按「显示云端 / 关键词」过滤后的基础列表；分类标签的数量也基于它统计。
+const searchedLibs = computed(() => {
   let list = showCloud.value ? mergedLibs.value : mergedLibs.value.filter((lib) => lib.local)
-  if (category.value === 'installed') list = list.filter((lib) => lib.local)
-  else if (category.value === 'downloadable') list = list.filter((lib) => lib.cloud && !lib.local)
-  else if (category.value === 'autostart') list = list.filter((lib) => lib.local && lib.autoStart)
-
   const kw = keyword.value.trim().toLowerCase()
   if (kw) {
     list = list.filter((lib) =>
       [lib.name, lib.title, lib.desc].some((v) => String(v || '').toLowerCase().includes(kw))
     )
   }
+  return list
+})
+
+// 分类标签与各自数量：全部 / 已安装 / 可下载 / 自启动。
+const categoryTabs = computed(() => {
+  const base = searchedLibs.value
+  return [
+    { label: '全部', value: 'all', count: base.length },
+    { label: '已安装', value: 'installed', count: base.filter((lib) => lib.local).length },
+    {
+      label: '可下载',
+      value: 'downloadable',
+      count: base.filter((lib) => lib.cloud && !lib.local).length,
+    },
+    {
+      label: '自启动',
+      value: 'autostart',
+      count: base.filter((lib) => lib.local && lib.autoStart).length,
+    },
+  ]
+})
+
+// 在基础列表上按当前分类过滤。
+const filteredLibs = computed(() => {
+  const list = searchedLibs.value
+  if (category.value === 'installed') return list.filter((lib) => lib.local)
+  if (category.value === 'downloadable') return list.filter((lib) => lib.cloud && !lib.local)
+  if (category.value === 'autostart') return list.filter((lib) => lib.local && lib.autoStart)
   return list
 })
 
@@ -503,19 +583,21 @@ const hasFilter = computed(
 )
 
 const emptyTitle = computed(() => {
-  if (keyword.value.trim()) return '没有找到匹配的库'
-  if (category.value === 'downloadable') return '没有可下载的云端库'
-  if (category.value === 'autostart') return '没有启用自启动的库'
-  if (!showCloud.value) return '本地没有库'
-  return '还没有可用库'
+  if (keyword.value.trim()) return '没有找到匹配的插件'
+  if (category.value === 'downloadable') return '没有可下载的云端插件'
+  if (category.value === 'autostart') return '没有启用自启动的插件'
+  if (!showCloud.value) return '本地没有插件'
+  return '还没有可用插件'
 })
 
 const emptyHint = computed(() => {
   if (keyword.value.trim()) return '换个关键词，或清除筛选条件再看看'
-  if (category.value === 'downloadable') return '所有云端库都已下载到本地'
-  if (category.value === 'autostart') return '在本地库卡片上勾选「自启动」即可启用'
-  if (!showCloud.value) return '勾选「显示云端库」看看能下载什么'
-  return '可以从仓库安装一个库，或稍后刷新列表'
+  if (category.value === 'downloadable') {
+    return cloudLibs.value.length ? '所有云端插件都已下载到本地' : '点击右上角刷新按钮从云端同步插件索引'
+  }
+  if (category.value === 'autostart') return '在本地插件卡片上勾选「自启动」即可启用'
+  if (!showCloud.value) return '勾选「显示云端插件」看看能下载什么'
+  return '可以从仓库安装一个插件，或稍后刷新列表'
 })
 
 function clearFilters() {
@@ -591,22 +673,27 @@ function openDocs(lib) {
 }
 
 // 本地库优先：pkg_list 一返回就结束整页 loading，云端库改为后台异步加载。
-// 云端索引要访问 GitHub，慢或限流时不能把本地库一起堵在加载态里。
-async function load() {
+// 打开页面只读本地缓存，不联网；只有手动刷新才让服务端同步云端索引。
+async function load(opts = {}) {
   loading.value = true
   try {
     const d = await apiPost({ type: 'pkg_list' })
     libs.value = Array.isArray(d?.libs) ? d.libs : []
   } catch (e) {
-    console.error('加载库列表失败:', e)
-    ElMessage.error('加载库列表失败：' + (e?.message || e))
+    console.error('加载插件列表失败:', e)
+    ElMessage.error('加载插件列表失败：' + (e?.message || e))
     libs.value = []
   } finally {
     loading.value = false
   }
   await nextTick()
   measureDescriptions()
-  loadCloudLibs()
+  loadCloudLibs(!!opts.refreshCloud)
+}
+
+// 刷新按钮：重读本地列表，并强制服务端重新同步云端插件索引。
+function refresh() {
+  load({ refreshCloud: true })
 }
 
 // 云端库独立加载：失败只影响云端区，本地库照常可用。
@@ -629,7 +716,7 @@ function onCloudPush(msg) {
   if (msg.type === 'pkg_cloud_done') {
     cloudLoading.value = false
     if (!list.length) {
-      ElMessage.warning('云端库列表获取失败，请检查网络后重试')
+      ElMessage.warning('云端插件列表获取失败，请检查网络后重试')
     }
     nextTick(() => measureDescriptions())
   } else {
@@ -637,14 +724,17 @@ function onCloudPush(msg) {
   }
 }
 
-async function loadCloudLibs() {
+async function loadCloudLibs(refresh = false) {
   const id = ++cloudReqId
   const seq = cloudPushSeq
-  // 已有本地缓存时直接展示，不占位加载；请求在后台刷新即可。
-  if (!cloudLibs.value.length) cloudLoading.value = true
+  // 已有本地缓存时直接展示，不占位加载；只有手动刷新才需要等云端同步。
+  if (refresh || !cloudLibs.value.length) cloudLoading.value = refresh
   try {
-    // 云端索引要访问 GitHub，慢或限流时先返回缓存，随后由服务端逐个仓库推送更新。
-    const c = await apiPost({ type: 'pkg_catalog' }, { timeout: 90000, noRetry: true })
+    // refresh=true 时服务端才后台联网同步云端索引并逐个仓库推送；普通打开只返回本地缓存。
+    const c = await apiPost(
+      { type: 'pkg_catalog', data: { refresh: !!refresh } },
+      { timeout: 90000, noRetry: true }
+    )
     if (id !== cloudReqId) return
     // 请求期间已收到推送时，以推送的新快照为准，避免旧响应把新条目盖掉。
     if (seq === cloudPushSeq) {
@@ -658,9 +748,9 @@ async function loadCloudLibs() {
   } catch (e) {
     if (id !== cloudReqId) return
     // 老版面板词库没有 pkg_catalog，云端库区留空即可，不影响本地库管理。
-    console.error('加载云端库列表失败:', e)
+    console.error('加载云端插件列表失败:', e)
     // 保留上次缓存，只提示刷新失败，避免网络抖动把已有列表清空。
-    if (!cloudLibs.value.length) ElMessage.warning('云端库列表获取失败，请检查网络后重试')
+    if (!cloudLibs.value.length) ElMessage.warning('云端插件列表获取失败，请检查网络后重试')
     cloudLoading.value = false
   } finally {
     if (id === cloudReqId) {
@@ -827,7 +917,7 @@ async function install() {
   }
   try {
     await ElMessageBox.confirm(
-      '安装完成后会自动启动该库：预加载并执行初始化，可能立即注册路由 / 面板事件。',
+      '安装完成后会自动启动该插件：预加载并执行初始化，可能立即注册路由 / 面板事件。',
       '安装并自启动',
       { type: 'warning', confirmButtonText: '安装并启动', cancelButtonText: '取消' }
     )
@@ -863,7 +953,7 @@ async function install() {
 async function installCloud(lib) {
   try {
     await ElMessageBox.confirm(
-      `下载「${lib.title || lib.name}」后会自动启动该库：预加载并执行初始化，可能立即注册路由 / 面板事件。`,
+      `下载「${lib.title || lib.name}」后会自动启动该插件：预加载并执行初始化，可能立即注册路由 / 面板事件。`,
       '下载并自启动',
       { type: 'warning', confirmButtonText: '下载并启动', cancelButtonText: '取消' }
     )
@@ -969,7 +1059,7 @@ async function setAutoStart(lib, enabled) {
 
 async function remove(name) {
   try {
-    await ElMessageBox.confirm(`确定删除库「${name}」？该库目录将被整包移除。`, '删除确认', {
+    await ElMessageBox.confirm(`确定删除插件「${name}」？该插件目录将被整包移除。`, '删除确认', {
       type: 'warning',
     })
   } catch {
@@ -1021,186 +1111,184 @@ onUnmounted(() => {
 
 <style scoped>
 .package-manager {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   width: 100%;
-  padding: 28px 32px 40px;
+  padding: 24px 32px 40px;
   box-sizing: border-box;
 }
 
-/* 搜索与筛选 */
-.pm-toolbar {
+/* 筛选、搜索与操作 */
+.pm-controls {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
-  margin-bottom: 16px;
-}
-
-.search-input {
-  width: 280px;
-  flex-shrink: 0;
-}
-
-.category-seg {
-  flex-shrink: 0;
-}
-
-.toolbar-right {
-  display: flex;
   align-items: center;
-  gap: 14px;
-  margin-left: auto;
-  flex-shrink: 0;
+  justify-content: space-between;
 }
 
-/* 下载队列 */
-.queue-drawer :deep(.el-drawer__header) {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 0;
-  padding: 18px 20px 12px;
+.pm-tabs {
+  display: inline-flex;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px;
+  overflow-x: auto;
+  background: var(--el-fill-color-light);
+  border-radius: 12px;
 }
 
-.queue-drawer :deep(.el-drawer__body) {
-  padding: 12px 20px 20px;
-}
-
-.queue-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 72px 24px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
-
-.queue-count {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--el-text-color-secondary);
-}
-
-.queue-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.queue-item {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 10px 12px;
-  background: var(--el-fill-color-lighter);
-  border-radius: 10px;
-}
-
-.queue-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
+.pm-tab {
+  display: inline-flex;
   gap: 6px;
-}
-
-.queue-line {
-  display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.queue-name {
-  overflow: hidden;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--el-text-color-regular);
   font-size: 13px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-  text-overflow: ellipsis;
+  font-weight: 500;
   white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    box-shadow 0.15s;
 }
 
-.queue-meta {
-  font-size: 12px;
+.pm-tab:hover {
+  color: var(--el-text-color-primary);
+}
+
+.pm-tab.is-active {
+  background: var(--el-bg-color-overlay);
+  color: var(--el-color-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+.pm-tab-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--el-text-color-secondary) 15%, transparent);
   color: var(--el-text-color-secondary);
+  font-size: 11px;
+  line-height: 17px;
+  text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
-.queue-ops {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
+.pm-tab.is-active .pm-tab-count {
+  background: color-mix(in srgb, var(--el-color-primary) 14%, transparent);
+  color: var(--el-color-primary);
 }
 
-.queue-ops :deep(.el-button + .el-button) {
-  margin-left: 0;
-}
-
-/* 库卡片 */
-.lib-grid {
+.pm-controls-right {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-around;
-  align-items: stretch;
-  gap: 16px;
+  gap: 12px;
+  align-items: center;
 }
 
-.lib-load-more {
-  flex: 1 0 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.pm-controls-right :deep(.el-button:not(.is-circle)) {
+  border-radius: 10px;
+}
+
+.search-input {
+  width: 260px;
+}
+
+.search-input :deep(.el-input__wrapper) {
+  border-radius: 10px;
+}
+
+.cloud-toggle {
+  display: inline-flex;
   gap: 8px;
-  padding: 16px;
+  align-items: center;
   color: var(--el-text-color-secondary);
   font-size: 12px;
-  user-select: none;
+  white-space: nowrap;
   cursor: pointer;
+  user-select: none;
 }
 
-.lib-card {
+/* 插件列表：一行一个 */
+.lib-list {
   display: flex;
   flex-direction: column;
-  flex: 0 0 auto;
-  width: 320px;
-  max-width: 100%;
-  gap: 12px;
-  min-height: 210px;
-  padding: 18px;
+  gap: 10px;
+}
+
+.lib-row {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 16px 18px;
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color-light);
   border-radius: 14px;
+  animation: row-in 0.22s cubic-bezier(0.2, 0.7, 0.3, 1);
   transition:
     border-color 0.2s,
     box-shadow 0.2s;
 }
 
-.lib-card:hover {
-  border-color: var(--el-border-color-dark);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.lib-card-top {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+.lib-row.is-cloud {
+  background: color-mix(in srgb, var(--el-fill-color-lighter) 50%, var(--el-bg-color));
+}
+
+.lib-row:hover {
+  border-color: color-mix(in srgb, var(--el-color-primary) 42%, var(--el-border-color));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
 }
 
 .lib-avatar {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
-  width: 42px;
-  height: 42px;
+  width: 50px;
+  height: 50px;
   overflow: hidden;
-  border-radius: 10px;
-  background: color-mix(in srgb, currentColor 14%, transparent);
-  font-size: 19px;
+  border-radius: 14px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, currentColor 18%, transparent),
+    color-mix(in srgb, currentColor 8%, transparent)
+  );
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
+  font-size: 21px;
   font-weight: 650;
   line-height: 1;
   user-select: none;
+}
+
+.lib-avatar.has-img {
+  padding: 5px;
+  background: var(--el-fill-color-light);
+  box-shadow: inset 0 0 0 1px var(--el-border-color-lighter);
+  box-sizing: border-box;
+}
+
+.lib-avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 9px;
+  object-fit: contain;
 }
 
 .tone-primary {
@@ -1223,12 +1311,20 @@ onUnmounted(() => {
   color: var(--el-color-info);
 }
 
-.lib-heading {
+.lib-main {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
   flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.lib-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+  min-width: 0;
 }
 
 .lib-name {
@@ -1241,57 +1337,113 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.lib-dir {
-  overflow: hidden;
-  font-family: 'Menlo', 'Monaco', 'Consolas', 'Courier New', monospace;
+.lib-version {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
+  color: var(--el-color-primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.pill-success {
+  background: color-mix(in srgb, var(--el-color-success) 14%, transparent);
+  color: var(--el-color-success);
+}
+
+.pill-warning {
+  background: color-mix(in srgb, var(--el-color-warning) 14%, transparent);
+  color: var(--el-color-warning);
+}
+
+.pill-info {
+  background: color-mix(in srgb, var(--el-color-info) 14%, transparent);
+  color: var(--el-color-info);
+}
+
+.pill-primary {
+  background: color-mix(in srgb, var(--el-color-primary) 14%, transparent);
+  color: var(--el-color-primary);
+}
+
+.pill-danger {
+  background: color-mix(in srgb, var(--el-color-danger) 14%, transparent);
+  color: var(--el-color-danger);
+}
+
+.lib-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  align-items: center;
+  min-width: 0;
   font-size: 12px;
   color: var(--el-text-color-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .lib-author {
   overflow: hidden;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.lib-card-side {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
+.lib-sep {
   flex-shrink: 0;
+  color: var(--el-border-color-dark);
 }
 
-.lib-tags {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 4px;
-  max-width: 120px;
+.lib-dir {
+  overflow: hidden;
+  font-family: 'Menlo', 'Monaco', 'Consolas', 'Courier New', monospace;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+.meta-chip {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 .lib-desc {
   display: -webkit-box;
-  flex: 1;
   margin: 0;
   overflow: hidden;
   font-size: 13px;
   line-height: 1.6;
   color: var(--el-text-color-regular);
   white-space: pre-line;
-  word-break: break-all;
+  word-break: break-word;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-
-.lib-avatar-img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+  -webkit-line-clamp: 2;
 }
 
 .lib-desc.collapsible {
@@ -1305,7 +1457,7 @@ onUnmounted(() => {
 }
 
 .lib-warn {
-  margin: -4px 0 0;
+  margin: -2px 0 0;
   font-size: 12px;
   line-height: 1.5;
   color: var(--el-color-danger);
@@ -1313,7 +1465,7 @@ onUnmounted(() => {
 
 .lib-desc-toggle {
   align-self: flex-start;
-  margin-top: -6px;
+  margin-top: -3px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1326,92 +1478,335 @@ onUnmounted(() => {
   opacity: 0.8;
 }
 
-.lib-card-meta {
+.lib-side {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-shrink: 0;
+  flex-direction: column;
   gap: 8px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.meta-item + .meta-item::before {
-  content: '·';
-  margin-right: 8px;
-  color: var(--el-border-color-dark);
-}
-
-.lib-card-foot {
-  display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--el-border-color-lighter);
+  min-height: 100%;
+  padding-left: 4px;
 }
 
-.foot-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.autostart-check {
-  height: auto;
-}
-
-.foot-ops {
+.lib-side-top,
+.lib-side-bottom {
   display: flex;
   flex-wrap: wrap;
+  gap: 6px 10px;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px 10px;
 }
 
-.foot-ops :deep(.el-button + .el-button),
-.lib-card-foot :deep(.el-button + .el-button) {
+.lib-side :deep(.el-button + .el-button) {
   margin-left: 0;
 }
 
+.lib-side-top :deep(.el-button:not(.is-circle)) {
+  border-radius: 9px;
+}
+
+.autostart {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.lib-load-more {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  user-select: none;
+  cursor: pointer;
+}
+
+/* 加载骨架 */
+.sk-row {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 16px 18px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 14px;
+}
+
+.sk-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sk-block {
+  display: block;
+  border-radius: 6px;
+  background: var(--el-fill-color);
+  animation: sk-pulse 1.4s ease-in-out infinite;
+}
+
+.sk-avatar {
+  flex-shrink: 0;
+  width: 50px;
+  height: 50px;
+  border-radius: 14px;
+}
+
+.sk-line {
+  width: 100%;
+  height: 10px;
+}
+
+.sk-line.w30 {
+  width: 30%;
+}
+
+.sk-line.w60 {
+  width: 60%;
+}
+
+.sk-line.w45 {
+  width: 45%;
+}
+
+.sk-pill {
+  flex-shrink: 0;
+  width: 72px;
+  height: 28px;
+  border-radius: 9px;
+}
+
+@keyframes sk-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* 空状态 */
 .state-panel {
   display: flex;
   flex-direction: column;
+  gap: 14px;
   align-items: center;
   justify-content: center;
-  gap: 12px;
   padding: 72px 24px;
-  color: var(--el-text-color-secondary);
   background: var(--el-bg-color);
   border: 1px dashed var(--el-border-color);
-  border-radius: 12px;
+  border-radius: 14px;
+  color: var(--el-text-color-secondary);
+}
+
+.state-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
 }
 
 .state-text {
   display: flex;
   flex-direction: column;
-  align-items: center;
   gap: 4px;
+  align-items: center;
   text-align: center;
 }
 
 .state-text strong {
-  font-size: 14px;
-  color: var(--el-text-color-regular);
+  font-size: 15px;
+  color: var(--el-text-color-primary);
 }
 
 .state-text span {
   font-size: 12px;
+  line-height: 1.6;
+}
+
+/* 下载队列 */
+.queue-drawer :deep(.el-drawer__header) {
+  margin-bottom: 0;
+  padding: 16px 20px 12px;
+}
+
+.queue-drawer :deep(.el-drawer__body) {
+  padding: 12px 20px 20px;
+}
+
+.queue-drawer-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+
+.queue-drawer-mark {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--el-color-primary) 13%, transparent);
+  color: var(--el-color-primary);
+}
+
+.queue-drawer-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
 
 .detail-drawer-title {
   font-size: 15px;
   font-weight: 600;
+  line-height: 1.4;
+  color: var(--el-text-color-primary);
+}
+
+.queue-count {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+}
+
+.queue-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  padding: 72px 24px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.queue-item {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 12px 14px;
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-extra-light);
+  border-radius: 12px;
+}
+
+.queue-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.queue-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.queue-name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-main :deep(.el-progress-bar__outer) {
+  background: var(--el-fill-color-dark);
+}
+
+.queue-meta {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.queue-ops {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  align-items: center;
+}
+
+.queue-ops :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 /* 安装弹窗 */
 .install-dialog {
   max-width: 92vw;
+}
+
+.install-dialog :deep(.el-dialog__header) {
+  padding-bottom: 12px;
+  margin-right: 0;
+}
+
+.install-dialog :deep(.el-dialog__body) {
+  padding-top: 4px;
+}
+
+.dialog-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding-right: 28px;
+}
+
+.dialog-mark {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--el-color-primary) 13%, transparent);
+  color: var(--el-color-primary);
+}
+
+.dialog-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dialog-head-text strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.dialog-head-text span {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .install-body {
@@ -1420,20 +1815,48 @@ onUnmounted(() => {
   gap: 12px;
 }
 
-.install-tip {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--el-text-color-regular);
+.install-body :deep(.el-input__wrapper) {
+  border-radius: 10px;
 }
 
-@media (max-width: 900px) {
-  .pm-toolbar {
-    flex-wrap: wrap;
+.install-tip-card {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  background: var(--el-fill-color-light);
+  border-radius: 10px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.install-tip-card .el-icon {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--el-color-primary);
+}
+
+.install-tip-card p {
+  margin: 0;
+}
+
+.install-tip-card code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--el-fill-color);
+  font-family: 'Menlo', 'Monaco', 'Consolas', monospace;
+  font-size: 11px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lib-row {
+    animation: none;
+    transition: none;
   }
 
-  .toolbar-right {
-    margin-left: 0;
+  .sk-block {
+    animation: none;
   }
 }
 
@@ -1442,13 +1865,31 @@ onUnmounted(() => {
     padding: 20px 16px 32px;
   }
 
-  .search-input {
+  .pm-controls-right {
     width: 100%;
   }
 
-  .lib-card-foot {
-    flex-direction: column;
-    align-items: flex-start;
+  .search-input {
+    flex: 1 1 180px;
+    width: auto;
+  }
+
+  .lib-row {
+    flex-wrap: wrap;
+  }
+
+  .lib-side {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 0;
+    padding: 10px 0 0;
+    border-top: 1px solid var(--el-border-color-lighter);
+  }
+
+  .lib-side-bottom {
+    justify-content: flex-start;
   }
 
   .queue-item {
@@ -1465,6 +1906,14 @@ onUnmounted(() => {
 @media (max-width: 480px) {
   .package-manager {
     padding: 16px 12px 24px;
+  }
+
+  .pm-tabs {
+    width: 100%;
+  }
+
+  .cloud-toggle {
+    width: 100%;
   }
 }
 </style>

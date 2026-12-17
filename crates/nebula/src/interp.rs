@@ -1583,7 +1583,7 @@ pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
         return Value::Str(raw);
     }
     if is_plain_text(text) {
-        return Value::Str(text.to_string());
+        return Value::Str(unescape_brackets(text));
     }
     let expanded = expand_brackets(ctx, text);
     let text = expanded.as_str();
@@ -1597,10 +1597,11 @@ pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
             Ok(other) => (any_to_string(&other), false),
             Err(e) => (e.message, false),
         },
+        // 只还原源码字面量里的 `\[` / `\]`，变量与函数返回值原样保留（JSON 里的 `\\[` 不能被吃成 `\[`）。
         |s| match val_text(
             &ctx.val.scope,
             Some(&ctx.val.root()),
-            &Value::Str(s.to_string()),
+            &Value::Str(unescape_brackets(s)),
         ) {
             Value::Str(st) => (st, false),
             other => {
@@ -1620,7 +1621,7 @@ pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
         return Value::Str(raw);
     }
     if is_plain_text(text) {
-        return Value::Str(text.to_string());
+        return Value::Str(unescape_brackets(text));
     }
     let expanded = expand_brackets(ctx, text);
     let text = expanded.as_str();
@@ -1641,7 +1642,7 @@ pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
         |s| match val_text(
             &ctx.val.scope,
             Some(&ctx.val.root()),
-            &Value::Str(s.to_string()),
+            &Value::Str(unescape_brackets(s)),
         ) {
             Value::Str(st) => (st, false),
             other => {
@@ -1673,7 +1674,7 @@ fn runs_val_typed(
         return (String::new(), false);
     }
     if is_plain_text(text) {
-        return (text.to_string(), false);
+        return (unescape_brackets(text), false);
     }
     let expanded = expand_brackets(ctx, text);
     let text = expanded.as_str();
@@ -1694,7 +1695,7 @@ fn runs_val_typed(
         |s| match val_text(
             &ctx.val.scope,
             Some(&ctx.val.root()),
-            &Value::Str(s.to_string()),
+            &Value::Str(unescape_brackets(s)),
         ) {
             Value::Str(st) => (st, false),
             other => {
@@ -4067,7 +4068,7 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
     }
     let (rt, stop) = runs_val_typed(ctx, &value, prefix, decl, ty);
     if !stop && !ctx.stop() {
-        put_var_typed(ctx, decl, prefix, Value::Str(unescape_brackets(&rt)), ty);
+        put_var_typed(ctx, decl, prefix, Value::Str(rt), ty);
     }
 }
 
@@ -5366,7 +5367,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     }
 
     if text.starts_with("https://") || text.starts_with("http://") {
-        let res = unescape_brackets(&any_to_string(&runs(ctx, text)));
+        let res = any_to_string(&runs(ctx, text));
         if ctx.stop() {
             return String::new();
         }
@@ -5614,7 +5615,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             }
         }
         if vp.is_empty() {
-            let res = unescape_brackets(&any_to_string(&runs(ctx, text)));
+            let res = any_to_string(&runs(ctx, text));
             if ctx.stop() {
                 return String::new();
             }
@@ -5678,7 +5679,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     }
     let text = unescape_text(text);
     let v = runs(ctx, &text);
-    let res = unescape_brackets(&any_to_string(&v));
+    let res = any_to_string(&v);
     if !res.is_empty() {
         if let Value::Bytes(b) = &v {
             ctx.sys.set_last_out_bytes(res.clone(), b.clone());

@@ -268,31 +268,14 @@ $延迟 3000$
 结束
 $全局变量 库自动更新中 0$
 
-// 网络库列表：返回本地缓存的云端库列表以及是否正在后台刷新。
-[函数]网络库列表
-$云端库索引$
-
-// 云端缓存需刷：缓存缺失、从未拉取过总目录（updated=0）或超过 30 分钟需要刷新。
-[函数]云端缓存需刷 文
-如果:%文%==
-    true
-    返回
+// 网络库列表：只读取本地缓存的云端库列表；请求 refresh=true（手动刷新按钮）时才后台联网同步。
+[函数]网络库列表 请求数据
+wl强:false
+wl有参:$JSON判断 %请求数据%$
+如果:%wl有参%==true&&%请求数据.refresh%==true
+    wl强:true
 如果尾
-qx验:$!JSON解析 %文% updated$
-如果:%报错%!=
-    true
-    返回
-如果尾
-如果:%qx验%==0
-    true
-    返回
-如果尾
-qx今:$当前时间戳$
-如果:$计算 %qx今% - %qx验%$>=1800
-    true
-    返回
-如果尾
-false
+$云端库索引 %wl强%$
 
 // 云端刷新进行中：全局刷新标记未超过 2 分钟视为后台任务仍在跑。
 [函数]云端刷新进行中
@@ -371,13 +354,12 @@ _:$WS广播 /nebula %帧%$
 }
 _:$WS广播 /nebula %帧%$
 
-// 云端库索引：读取 private/库索引.json 缓存并返回完整面板列表；缓存缺失或过期时立即返回
-// 现有缓存，同时启动后台任务逐个仓库刷新（每拉到一个就广播更新列表）。
-[函数]云端库索引
+// 云端库索引：读取 private/库索引.json 缓存并返回完整面板列表；只有手动刷新（强=true）
+// 才启动后台任务逐个仓库同步（每拉到一个就广播更新列表），普通打开页面只读缓存不联网。
+[函数]云端库索引 强
 zsy文:$读文件 private/库索引.json$
-zsy需:$云端缓存需刷 %zsy文%$
 zsy刷:$云端刷新进行中$
-如果:%zsy需%==true&&%zsy刷%!=true
+如果:%强%==true&&%zsy刷%!=true
     zsy今:$当前时间戳$
     $全局变量 云端库刷新中 %zsy今%$
     zsy刷:true
@@ -509,6 +491,7 @@ lq址列:[]
     lq述:%lq单.描述%
     lq图:%lq单.图标%
     lq适:%lq单.适配版本%
+    lq档:$存在文件夹 %库目录%/文档/插件/%lq称%$
     lq条:@{
         name::%lq称%
         address::%lq址2%
@@ -518,7 +501,7 @@ lq址列:[]
         desc::%lq述%
         icon::%lq图%
         adapt::%lq适%
-        docs:true
+        docs:%lq档%
     }
     lq新包:$JSON设置 %lq新包% %lq称% %lq条%$
     lq址列+::%lq址2%
@@ -602,6 +585,7 @@ ht增:0
     ht述:%ht单.描述%
     ht图:%ht单.图标%
     ht适:%ht单.适配版本%
+    ht档:$存在文件夹 %库目录%/文档/插件/%ht称%$
     ht条:@{
         name::%ht称%
         address::%ht址%
@@ -611,7 +595,7 @@ ht增:0
         desc:%ht述%
         icon:%ht图%
         adapt:%ht适%
-        docs:true
+        docs:%ht档%
     }
     ht包:$JSON设置 %ht包% %ht称% %ht条%$
     ht增+:1
@@ -703,28 +687,6 @@ zl镜:$镜像地址 %原址%$
     如果:%zl响.ok%==true&&%zl响.status%==200&&%zl响.body%!=
         %zl响.body%
 
-// 仓库树校验：只有解析出非空 tree 数组才算取到；接口返回的 200 错误页 / HTML 一律不算。
-[函数]仓库树有效 文
-如果:%文%==
-    false
-    返回
-如果尾
-树:$!JSON解析 %文% tree$
-如果:%报错%!=
-    false
-    返回
-如果尾
-如果:!$JSON判断 %树%$
-    false
-    返回
-如果尾
-数:$JSON长度 %树%$
-如果:%数%==0
-    false
-    返回
-如果尾
-true
-
 // 索引条目转面板列表：packages 对象（库名 → 仓库地址与元信息）转成 {"libs":[...]}。
 [函数]索引列表 ix文
 ix包:$!JSON解析 %ix文% packages$
@@ -748,10 +710,8 @@ ix列:[]
         ix基:$替换 %ix址% github.com/ https://raw.githubusercontent.com/$
         ix图址:https://ghproxy.net/%ix基%/main/%ix图%
     如果尾
-    ix档:%ix项.docs%
-    如果:%ix档%!=true
-        ix档:false
-    如果尾
+    // 云端插件文档随管理面板库分发在 文档/插件/<库名>/ 下，有该目录才标记可看文档。
+    ix档:$存在文件夹 %库目录%/文档/插件/%ix名%$
     ix题:%ix项.title%
     如果:%ix题%==
         ix题:%ix名%
@@ -772,134 +732,6 @@ ix列:[]
 @{
     libs:%ix列%
 }
-
-// 云端文档列表：按索引里的仓库地址取该库的 GitHub 文件树，挑出 文档库/*.md（总览.md 排第一）。
-// 返回 [{path,title,rev,remote}]，path 与本地库文档统一成 扩展库/<库>/<文件>.md。
-[函数]云端文档列表 yd名
-yd索:$云端库索引$
-yd全:$!JSON解析 %yd索% libs$
-如果:%报错%!=
-    []
-    返回
-如果尾
-如果:!$JSON判断 %yd全%$
-    []
-    返回
-如果尾
-yd址:
-遍历:yd序,yd项=%yd全%
-    如果:%yd项.name%==%yd名%
-        yd址:%yd项.source%
-    如果尾
-结束
-如果:%yd址%==
-    []
-    返回
-如果尾
-yd段:$分割 / %yd址%$
-yd段长:$JSON长度 %yd段%$
-如果:%yd段长%<3
-    []
-    返回
-如果尾
-yd主:$JSON解析 %yd段% 1$
-yd库:$JSON解析 %yd段% 2$
-yd树址:https://api.github.com/repos/%yd主%/%yd库%/git/trees/main?recursive=1
-yd树文:$限时取 %yd树址% 12$
-yd如:$仓库树有效 %yd树文.body%$
-如果:%yd如%!=true
-    yd树址:https://api.github.com/repos/%yd主%/%yd库%/git/trees/master?recursive=1
-    yd树文:$限时取 %yd树址% 12$
-如果尾
-yd树:$!JSON解析 %yd树文.body% tree$
-如果:%报错%!=
-    []
-    返回
-如果尾
-如果:!$JSON判断 %yd树%$
-    []
-    返回
-如果尾
-yd长:$JSON长度 %yd树%$
-yd总:
-yd列:[]
-ydi:0
-条件循环:%ydi%<%yd长%
-    yd原:$JSON解析 %yd树% %ydi%$
-    ydi+:1
-    yd路:%yd原.path%
-    yd首段:$分割 / %yd路%$
-    yd首数:$JSON长度 %yd首段%$
-    如果:%yd首数%>=2&&%yd首段.0%==文档库
-        yd文:$JSON解析 %yd首段% [%yd首数%-1]$
-        yd低:$小写字母 %yd文%$
-        yd尾:$文件后缀 %yd低%$
-        如果:%yd尾%==.md
-            yd题:$替换 %yd文% .md ""$
-            yd基:https://raw.githubusercontent.com/%yd主%/%yd库%/main/%yd路%
-            yd条:@{
-                path::扩展库/%yd名%/%yd文%
-                title::%yd题%
-                rev:%yd原.sha%
-                remote:%yd基%
-            }
-            如果:%yd文%==总览.md
-                yd总:%yd条%
-            否则
-                yd列+:%yd条%
-            如果尾
-        如果尾
-    如果尾
-结束
-yd果:[]
-如果:%yd总%!=
-    yd果+:%yd总%
-如果尾
-遍历:ydl序,ydl项=%yd列%
-    yd果+:%ydl项%
-结束
-%yd果%
-
-// 云端文档取：先走 raw CDN（不限流、无需自定义头）；raw 不通时改用 contents 接口 JSON 里的 base64 正文。
-[函数]云端文档取 wq地址
-wq文:$直连取 %wq地址% 15$
-如果:%wq文%!=
-    %wq文%
-    返回
-如果尾
-wq址:$替换 %wq地址% https://raw.githubusercontent.com/ https://api.github.com/repos/$
-wq址:$替换 %wq址% /main/ /contents/$
-wq体:$直连取 %wq址% 15$
-如果:%wq体%==
-    返回
-如果尾
-wq编:$!JSON解析 %wq体% encoding$
-如果:%报错%!=
-    返回
-如果尾
-如果:%wq编%!=base64
-    返回
-如果尾
-wq字:$!JSON解析 %wq体% content$
-如果:%报错%!=
-    返回
-如果尾
-wq字:$替换 %wq字% "\n" ""$
-wq解:$!B64解码 %wq字%$
-如果:%报错%!=
-    返回
-如果尾
-%wq解%
-
-// 云端文档查找：按 扩展库/<库>/<文件>.md 在云端文档列表里取条目（没有返回空文本）。
-[函数]云端文档查找 c名 c路
-c档:$云端文档列表 %c名%$
-如果:!$JSON判断 %c档%$
-    c档:[]
-如果尾
-遍历:c序,c项=%c档%
-    如果:%c项.path%==%c路%
-        返回 %c项%
 
 // 统计目录：递归汇总 .n 数量与全部文件字节数。
 [函数]统计目录 路

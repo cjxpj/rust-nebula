@@ -256,6 +256,11 @@ fn docs_registry_injects_library_docs_and_watches_updates() {
         !paths.iter().any(|p| p.starts_with("扩展库/")),
         "库文档不应出现在公共文档列表：{list}"
     );
+    // 云端插件库文档随管理面板库分发在 文档/插件/ 下，属于公共文档树。
+    assert!(
+        paths.iter().any(|p| p.starts_with("插件/")),
+        "云端插件库文档应出现在公共文档列表：{list}"
+    );
     assert!(
         !paths.iter().any(|p| p.starts_with("skills/")),
         "AI 技能不应出现在面板文档列表：{list}"

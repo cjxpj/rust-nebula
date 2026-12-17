@@ -11,6 +11,9 @@ static RUNTIME_INFO: Mutex<Option<String>> = Mutex::new(None);
 #[no_mangle]
 pub extern "C" fn NebulaRun(cfg_json: *const std::os::raw::c_char) -> *mut std::os::raw::c_char {
     crate::ffi::guard(|| {
+        // Android 不走启动器 main，需要在这里建立 stdout 捕获管道，
+        // 否则 $打印 / $日志 / 启动横幅不会进入控制台环形缓冲，面板「在线终端」无日志。
+        crate::console::start_stdout_capture();
         if STARTED.load(Ordering::SeqCst) {
             if let Some(info) = RUNTIME_INFO.lock().ok().and_then(|g| g.clone()) {
                 return info;

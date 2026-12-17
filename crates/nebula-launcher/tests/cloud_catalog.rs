@@ -164,33 +164,25 @@ fn library_docs_read_from_pkg_dir() {
     let html = one["content"].as_str().unwrap_or("");
     assert!(!html.is_empty(), "应能读到库文档正文：{one}");
 
-    // 没装到 pkg 的云端库也能列文档、读正文（统一从 GitHub 现拉，无网络时跳过）。
+    // 没装到 pkg 的云端库也能列文档、读正文：直接从库内 文档/插件/<库名>/ 读取，不联网。
+    let cloud_docs = call_with(&ws, "文档列表", r#"{"lib":"海龟绘图"}"#);
+    let cloud_list = cloud_docs["list"].as_array().expect("云端文档列表缺 list");
+    assert_eq!(
+        cloud_list.first().map(|x| x["path"].clone()),
+        Some(Json::String("扩展库/海龟绘图/总览.md".into())),
+        "云端库总览.md 应排第一：{cloud_docs}"
+    );
+    let cloud_one = call_with(
+        &ws,
+        "文档获取",
+        r#"{"doc":"扩展库/海龟绘图/总览.md"}"#,
+    );
+    assert!(
+        !cloud_one["content"].as_str().unwrap_or("").is_empty(),
+        "应能读到未下载云端库的文档正文：{cloud_one}"
+    );
+
     let catalog = call(&ws, "网络库列表");
-    let has_cloud = catalog["libs"]
-        .as_array()
-        .map(|a| a.iter().any(|x| x["name"] == "海龟绘图"))
-        .unwrap_or(false);
-    if has_cloud {
-        let cloud_docs = call_with(&ws, "文档列表", r#"{"lib":"海龟绘图"}"#);
-        let cloud_list = cloud_docs["list"].as_array().expect("云端文档列表缺 list");
-        // 独立仓库尚未创建 / 无网络时文档列表为空，此时跳过正文断言。
-        if !cloud_list.is_empty() {
-            assert_eq!(
-                cloud_list.first().map(|x| x["path"].clone()),
-                Some(Json::String("扩展库/海龟绘图/总览.md".into())),
-                "云端库总览.md 应排第一：{cloud_docs}"
-            );
-            let cloud_one = call_with(
-                &ws,
-                "文档获取",
-                r#"{"doc":"扩展库/海龟绘图/总览.md"}"#,
-            );
-            assert!(
-                !cloud_one["content"].as_str().unwrap_or("").is_empty(),
-                "应能读到未下载云端库的文档正文：{cloud_one}"
-            );
-        }
-    }
 
     // 非法库名不返回任何文档，不能靠 ../ 越过 pkg 目录。
     let bad = call_with(&ws, "文档列表", r#"{"lib":"../管理面板"}"#);
@@ -453,8 +445,8 @@ fn partial_preflight_index_syncs_full_catalog() {
         .join("main.n");
     let ws = nebula::NebulaDic::from_file(&ws_path.to_string_lossy()).expect("加载 WS 词库失败");
 
-    // 首次调用立即返回现有缓存并启动后台刷新，不阻塞等待全部仓库。
-    let first = call(&ws, "网络库列表");
+    // 手动刷新时立即返回现有缓存并启动后台刷新，不阻塞等待全部仓库。
+    let first = call_with(&ws, "网络库列表", r#"{"refresh":true}"#);
     assert_eq!(first["refreshing"], Json::Bool(true), "应标记后台刷新中：{first}");
     let first_libs = first["libs"].as_array().expect("清单缺 libs");
     let first_names: Vec<&str> = first_libs.iter().filter_map(|x| x["name"].as_str()).collect();

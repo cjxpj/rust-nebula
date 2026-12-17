@@ -209,7 +209,7 @@ sk0:$JSON解析 %请求数据% 参数0$
     如果是:pkg_list
         $库列表$
     如果是:pkg_catalog
-        $网络库列表$
+        $网络库列表 %请求数据%$
     如果是:pkg_install
         $装库 %请求数据%$
     如果是:pkg_task_list

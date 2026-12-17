@@ -866,6 +866,18 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(got["content"], json!(raw));
     assert_eq!(got["warnings"], json!([]));
 
+    // 正文里的 `\[` / `\]`（正则等）经 WS 保存不能被转义处理吃掉反斜杠
+    let regex_src = "\n[f]main\n图:\\[img\\]\n";
+    assert_eq!(
+        c.call(
+            "dic_save_content",
+            json!({ "path": "private/edit.n", "content": regex_src, "format": false })
+        )["status"],
+        json!("ok")
+    );
+    let got = c.call("dic_get_content", json!({ "path": "private/edit.n" }));
+    assert_eq!(got["content"], json!(regex_src));
+
     // 不传 format：按原文写盘，不再默认格式化
     let saved = c.call(
         "dic_save_content",
