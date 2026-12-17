@@ -565,12 +565,10 @@
                   <template v-for="t in paneTabsOf(pane, 'output')" :key="'o:' + t.tabId">
                     <div v-show="pane.active === paneTabKey(t)" class="vsc-output-host">
                       <RunOutputPanel
-                        v-if="paneOutputProps(t)"
                         v-bind="paneOutputProps(t)"
-                        @run="f5Shortcut(paneOutputProps(t)?.path || '')"
+                        @run="f5Shortcut(paneOutputProps(t).path || '')"
                         @update:tab="(v) => setPaneOutputTab(t, v)"
                       />
-                      <div v-else class="vsc-pane-missing">输出标签已关闭</div>
                     </div>
                   </template>
                 </div>
@@ -1412,14 +1410,19 @@ function updateTabsAfterPathChange(oldPath, newPath) {
   // 拆分窗格里的同名标签也要跟着改路径，否则重命名后窗格指向旧文件
   for (const pane of splitPanes.value) {
     for (const t of pane.tabs) {
-      if (t.kind === 'page' || t.kind === 'output') continue
+      if (t.kind === 'page') continue
       let next = null
       if (t.path === oldPath) next = newPath
       else if (t.path.startsWith(oldPath + '/')) next = newPath + t.path.slice(oldPath.length)
       if (!next) continue
       const oldKey = paneTabKey(t)
       t.path = next
-      t.name = next.split('/').pop() || next
+      if (t.kind === 'output') {
+        t.name = '输出 · ' + (next.split('/').pop() || next)
+        t.tabId = 'output:' + next
+      } else {
+        t.name = next.split('/').pop() || next
+      }
       if (pane.active === oldKey) pane.active = paneTabKey(t)
     }
   }
@@ -2033,28 +2036,45 @@ function paneTitle(pane) {
   return t ? paneTabTitle(t) : '编辑器'
 }
 
-// 输出标签：只记住来源标签 id，内容跟着顶部那个标签实时更新；
-// 标签被关掉时返回 null，由模板显示占位而不是报错
+// 输出标签：顶部同名标签还开着时共用它的数据，关掉后窗格用自己保存的快照继续显示
 function paneOutputTabOf(t) {
   const tab = tabById(t.tabId)
   return tab && tab.type === 'output' ? tab : null
 }
 
+// 把来源输出标签的数据抄进所有引用它的窗格标签
+function syncPaneOutputTabs(tab) {
+  if (!tab || tab.type !== 'output') return
+  for (const pane of splitPanes.value) {
+    for (const t of pane.tabs) {
+      if (t.kind !== 'output' || t.tabId !== tab.id) continue
+      t.path = tab.path || ''
+      t.name = tab.name || t.name
+      t.output = tab.output
+      t.segments = Array.isArray(tab.segments) ? tab.segments.slice() : []
+      t.problems = Array.isArray(tab.problems) ? tab.problems.map((p) => ({ ...p })) : []
+      t.session = tab.session
+      t.line = tab.line
+      t.outputTab = tab.outputTab || 'output'
+    }
+  }
+}
+
 function paneOutputProps(t) {
-  const tab = paneOutputTabOf(t)
-  if (!tab) return null
+  const tab = paneOutputTabOf(t) || t
   return {
-    tab: tab.outputTab,
+    tab: tab.outputTab || 'output',
     path: tab.path,
-    output: tab.output,
+    output: tab.output || '',
     segments: tab.segments || [],
-    problems: tab.problems,
-    session: tab.session,
-    line: tab.line,
+    problems: tab.problems || [],
+    session: tab.session || 'idle',
+    line: tab.line || 0,
   }
 }
 
 function setPaneOutputTab(t, value) {
+  t.outputTab = value
   const tab = paneOutputTabOf(t)
   if (tab) tab.outputTab = value
 }
@@ -2093,6 +2113,12 @@ function tabToPaneTab(tab) {
     name: tab.name || '输出',
     dirty: false,
     tabId: tab.id,
+    output: tab.output || '',
+    segments: Array.isArray(tab.segments) ? tab.segments.slice() : [],
+    problems: Array.isArray(tab.problems) ? tab.problems.map((p) => ({ ...p })) : [],
+    session: tab.session || 'idle',
+    line: tab.line || 0,
+    outputTab: tab.outputTab || 'output',
   }
 }
 
@@ -2277,6 +2303,7 @@ function openOutputTab(payload) {
   tab.name = tempDicTitleByRunPath(path)
     ? '输出 · ' + tempDicTitleByRunPath(path)
     : '输出 · ' + (path.split('/').pop() || '运行结果')
+  syncPaneOutputTabs(tab)
   activateTab(id)
 }
 
@@ -2292,6 +2319,17 @@ watch(
       tab.problems = ideDebug.problems.slice()
       tab.session = ideDebug.session
       tab.line = ideDebug.line
+      syncPaneOutputTabs(tab)
+    }
+    for (const pane of splitPanes.value) {
+      for (const t of pane.tabs) {
+        if (t.kind !== 'output' || !t.path || t.path !== ideDebug.path) continue
+        t.output = ideDebug.output
+        t.segments = Array.isArray(ideDebug.segments) ? ideDebug.segments.slice() : []
+        t.problems = ideDebug.problems.slice()
+        t.session = ideDebug.session
+        t.line = ideDebug.line
+      }
     }
   },
   { deep: true },
@@ -2537,6 +2575,8 @@ async function closeTab(id) {
       return
     }
   }
+  // 关掉顶部输出标签前先把内容存进窗格快照，拆分窗格继续显示
+  if (tab.type === 'output') syncPaneOutputTabs(tab)
   openTabs.value.splice(idx, 1)
   if (activeTabId.value !== id) return
   const next = openTabs.value[idx] || openTabs.value[idx - 1]
@@ -3128,6 +3168,7 @@ function switchPage(page) {
 }
 
 provide('navigate', openPage)
+provide('openFile', openFile)
 
 // ===== 工作区状态：跟随标签 / 拆分 / 模式变化写入 localStorage =====
 // 还开着的临时词库：顶部标签、拆分窗格、当前页与 URL 都算，关闭后不再留源码
@@ -4195,16 +4236,6 @@ onUnmounted(() => {
   inset: 0;
   display: flex;
   flex-direction: column;
-}
-
-/* 输出标签被关掉后，引用它的拆分窗格只剩占位提示 */
-.vsc-pane-missing {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
 }
 
 /* 编辑组：每个组有自己的顶部标签栏和编辑区，拆分时左右并排 */

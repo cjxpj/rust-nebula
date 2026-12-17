@@ -2,7 +2,7 @@
 
 提供 `/nebula` 控制面板页面、前端静态资源、面板 WebSocket 与文档接口；扩展库的 `管理面板/` 拆成 `页面/`（定义左侧菜单与打开的页面）和 `配置/`（面板事件处理配置）两个子文件夹，页面由库管理自动扫描并加进左侧菜单。
 
-- 版本：4.3.34
+- 版本：4.3.36
 - 地址：`github.com/cjxpj/rust-nebula/管理面板`
 
 ## 引入
@@ -152,6 +152,7 @@ pkg/BeerFrp/
 - 面板接口：`window.nebula.apiPost({ type, data })`，与面板前端同一套请求（`file_read` / `get_sys_status` 等都能用），服务端照常按登录态鉴权。
 - 主题订阅：`window.nebula.dark` 读当前值，`window.nebula.onTheme(fn)` 订阅变化、返回取消函数。
 - 沙箱跳转：`window.nebula.openSandbox(inst, platform)` 打开面板内置「机器人测试」页并注入实例（`platform` 为 `qq` / `feishu` / `yunhu` / `secluded` / `discord` / `napcat`）。
+- 打开文件标签：`window.nebula.openFile(path)` 在面板顶部打开（或激活）对应文件标签，`path` 相对数据目录（如 `private/bot/qq/dic/dic.n`），成功返回 `true`、失败返回 `false`。
 - 脚本若早于桥接挂载就执行，先 `await window.__nebulaReady` 再取 `window.nebula`。
 
 页面跑在 `sandbox="allow-scripts allow-same-origin …"` 的 iframe 里：脚本可执行，样式与面板互相隔离。**但 `allow-same-origin` 意味着注入的 HTML 实际拥有面板内代码执行权限**（能调同源接口、能碰父页面），只应注入可信内容——它和词库本身同级，别放来路不明的 HTML。

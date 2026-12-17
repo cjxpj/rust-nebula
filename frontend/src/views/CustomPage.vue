@@ -44,6 +44,7 @@ const props = defineProps({
 
 const isDarkMode = inject('isDarkMode', ref(true))
 const navigate = inject('navigate', null)
+const openFile = inject('openFile', null)
 
 const frameRef = ref(null)
 const loading = ref(false)
@@ -192,6 +193,18 @@ function onFrameLoad() {
           if (navigate) navigate('bot-sandbox')
         } catch (e) {
           console.error('打开沙箱失败:', e)
+        }
+      },
+      // 在面板顶部打开（或激活）文件标签，路径相对数据目录
+      openFile(path) {
+        const p = String(path || '').trim()
+        if (!p || !openFile) return false
+        try {
+          openFile(p)
+          return true
+        } catch (e) {
+          console.error('打开文件标签失败:', e)
+          return false
         }
       },
       // 页面想画自己的深浅色分支时读这个
