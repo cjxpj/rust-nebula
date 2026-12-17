@@ -1777,13 +1777,6 @@ const dbTabs = computed(() => openTabs.value.filter((t) => t.type === 'db'))
 // 运行输出标签：由编辑区底部调试面板拖到标签栏生成
 const outputTabs = computed(() => openTabs.value.filter((t) => t.type === 'output'))
 
-// 有输出标签就说明这个文件的输出已经在标签页里：运行 / 调试只更新标签，底部面板不再弹出
-watch(
-  () => outputTabs.value.map((t) => t.path).filter(Boolean),
-  (paths) => setOutputTabPaths(paths),
-  { immediate: true },
-)
-
 const activeTabIsFile = computed(() => tabById(activeTabId.value)?.type === 'file')
 
 // 文件 / 数据库 / 运行输出标签都占满整个编辑区，页面标签才是内嵌视图
@@ -1933,6 +1926,19 @@ const splitPanes = ref(
 )
 // 主编辑组的宽度权重（拆分时可拖动调整，所有组按权重分配宽度）
 const mainSize = ref(Number(savedWorkspace.mainSize) > 0 ? Number(savedWorkspace.mainSize) : 1)
+
+// 有输出标签（顶部或拆分窗格）就说明这个文件的输出已经在标签页里：
+// 运行 / 调试只更新标签，底部面板不再弹出
+watch(
+  () => [
+    ...outputTabs.value.map((t) => t.path),
+    ...splitPanes.value.flatMap((p) =>
+      p.tabs.filter((t) => t.kind === 'output').map((t) => t.path),
+    ),
+  ].filter(Boolean),
+  (paths) => setOutputTabPaths(paths),
+  { immediate: true },
+)
 
 const activeFilePath = computed(() => tabById(activeTabId.value)?.path || '')
 // 临时词库是页面标签，但运行行为与词库文件一致
