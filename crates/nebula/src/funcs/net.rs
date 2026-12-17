@@ -197,6 +197,11 @@ fn proxy_for(mode: &ProxyMode, target: &str) -> Result<Option<(ureq::Proxy, Stri
     Ok(Some((proxy, raw)))
 }
 
+/// WebSocket 客户端隧道代理地址：沿用 `$访问$` 的全局代理与 `NO_PROXY` 规则。
+pub(crate) fn ws_proxy_raw(target: &str) -> Result<Option<String>> {
+    Ok(proxy_for(&ProxyMode::Inherit, target)?.map(|(_, raw)| raw))
+}
+
 fn build_agent(url: &str, timeout_secs: Option<u64>, no_redirect: bool) -> Result<ureq::Agent> {
     let mut total = Duration::from_secs(timeout_secs.unwrap_or(30).max(1));
     // 不越过本线程剩余的墙钟预算，避免执行已超时后还继续等满 30s。

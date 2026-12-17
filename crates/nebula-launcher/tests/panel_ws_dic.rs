@@ -236,6 +236,162 @@ fn warm_up_libs() {
     nebula::runner::call_func(&d, "db_删除文件", &["panel/password".to_string()]);
 }
 
+/// 启动只挂了面板 WS 的测试服务器。
+fn start_ws_server(port: u16, path: &str, dic_path: &str) {
+    let create = nebula::funcs::get_func("创建服务器").unwrap();
+    let mut inputs = nebula::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula::model::BuildValue::new()),
+        nebula::value::DicVal::new(),
+        nebula::inputs::Args {
+            list: vec![
+                nebula::Value::Str("创建服务器".into()),
+                nebula::Value::Str(format!("127.0.0.1:{port}")),
+            ],
+        },
+        std::sync::Arc::new(nebula::model::SingleValue::new()),
+    );
+    let srv = (create.func)(&mut inputs).expect("创建服务器失败");
+    let nebula::Value::Class(cls) = &srv else {
+        panic!("服务器应是对象");
+    };
+    let reg = cls.fn_map.get("注册WS").expect("缺少 注册WS 方法").clone();
+    let mut inputs = nebula::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula::model::BuildValue::new()),
+        nebula::value::DicVal::new(),
+        nebula::inputs::Args {
+            list: vec![
+                nebula::Value::Str("注册WS".into()),
+                nebula::Value::Str(path.into()),
+                nebula::Value::Str(dic_path.into()),
+            ],
+        },
+        std::sync::Arc::new(nebula::model::SingleValue::new()),
+    );
+    (reg)(&mut inputs).expect("注册WS 失败");
+    let start = cls.fn_map.get("启动").unwrap().clone();
+    let mut inputs = nebula::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula::model::BuildValue::new()),
+        nebula::value::DicVal::new(),
+        nebula::inputs::Args {
+            list: vec![nebula::Value::Str("启动".into())],
+        },
+        std::sync::Arc::new(nebula::model::SingleValue::new()),
+    );
+    (start)(&mut inputs).expect("启动失败");
+    std::thread::sleep(Duration::from_millis(200));
+}
+
+/// 访问防火墙启用时没有词库：自动生成默认词库并回填路径，已有词库不被覆盖。
+#[test]
+fn firewall_enable_generates_default_dic() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    nebula::init();
+    let (root, dic_path) = prepare_app_dir("firewall");
+    connect_db(&root);
+    warm_up_libs();
+
+    // 防火墙检查执行相对路径词库时按进程 cwd 读文件；测试里临时切到数据目录。
+    struct CwdGuard(PathBuf);
+    impl Drop for CwdGuard {
+        fn drop(&mut self) {
+            let _ = std::env::set_current_dir(&self.0);
+        }
+    }
+    let old_cwd = std::env::current_dir().unwrap();
+    let _cwd = CwdGuard(old_cwd);
+    std::env::set_current_dir(&root).unwrap();
+
+    let port = free_port();
+    start_ws_server(port, "/nebula-fw", &dic_path);
+    let mut c = TestClient::connect(port, "/nebula-fw");
+
+    let cfg = c.call("firewall_get_config", json!({}));
+    assert_eq!(cfg["enabled"], json!(false));
+    assert_eq!(cfg["dic_path"], json!(""));
+
+    // 关闭状态保存空路径不会生成任何词库。
+    let off = c.call(
+        "firewall_save_config",
+        json!({ "enabled": false, "dic_path": "" }),
+    );
+    assert_eq!(off["status"], json!("ok"));
+    assert_eq!(off["generated"], json!(false));
+    let default_dic = root.join("private/system/firewall.n");
+    assert!(!default_dic.exists(), "未启用不应生成默认词库");
+
+    // 启用且没有词库：生成默认放行词库，并回填默认路径。
+    let on = c.call(
+        "firewall_save_config",
+        json!({ "enabled": true, "dic_path": "" }),
+    );
+    assert_eq!(on["status"], json!("ok"));
+    assert_eq!(on["enabled"], json!(true));
+    assert_eq!(on["dic_path"], json!("private/system/firewall.n"));
+    assert_eq!(on["generated"], json!(true));
+    let text = fs::read_to_string(&default_dic).expect("默认防火墙词库未生成");
+    assert!(
+        text.contains("\n检查\n") && text.contains("放行"),
+        "默认词库应是放行模板：{text}"
+    );
+    let parsed = nebula::NebulaDic::from_text("firewall.n", &text);
+    let out = nebula::dic_run(&parsed, "检查");
+    assert!(
+        out.trim().is_empty() || out.trim() == "放行",
+        "默认词库检查触发词输出不对：{out}"
+    );
+
+    let cfg = c.call("firewall_get_config", json!({}));
+    assert_eq!(cfg["enabled"], json!(true));
+    assert_eq!(cfg["dic_path"], json!("private/system/firewall.n"));
+    // 默认词库放行：启用后请求仍能正常响应。
+    assert_eq!(c.call("ping", json!({}))["pong"], json!(true));
+
+    // 已有词库不覆盖。
+    let custom_allow = "\n// 自定义\n检查\n放行\n";
+    fs::write(&default_dic, custom_allow).unwrap();
+    let again = c.call(
+        "firewall_save_config",
+        json!({ "enabled": true, "dic_path": "" }),
+    );
+    assert_eq!(again["status"], json!("ok"));
+    assert_eq!(again["generated"], json!(false));
+    assert_eq!(
+        fs::read_to_string(&default_dic).unwrap(),
+        custom_allow,
+        "已有词库不应被默认模板覆盖"
+    );
+
+    // 词库拦截生效：返回非「放行」文本作为拦截原因。
+    fs::write(&default_dic, "\n检查\n禁止访问\n").unwrap();
+    let (_, denied) = c.request("ping", json!({}));
+    assert_eq!(denied["status"], json!("error"), "应被防火墙拦截：{denied}");
+    assert_eq!(denied["error"], json!("禁止访问"));
+    fs::write(&default_dic, custom_allow).unwrap();
+
+    // 启用时填了不存在的自定义路径：在该路径生成默认词库。
+    let custom = c.call(
+        "firewall_save_config",
+        json!({ "enabled": true, "dic_path": "private/system/custom-fw.n" }),
+    );
+    assert_eq!(custom["status"], json!("ok"));
+    assert_eq!(custom["dic_path"], json!("private/system/custom-fw.n"));
+    assert_eq!(custom["generated"], json!(true));
+    assert!(root.join("private/system/custom-fw.n").is_file());
+    assert_eq!(
+        c.call("firewall_get_config", json!({}))["dic_path"],
+        json!("private/system/custom-fw.n")
+    );
+    assert_eq!(c.call("ping", json!({}))["pong"], json!(true));
+
+    let off = c.call(
+        "firewall_save_config",
+        json!({ "enabled": false, "dic_path": "" }),
+    );
+    assert_eq!(off["status"], json!("ok"));
+    assert_eq!(off["generated"], json!(false));
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[test]
 fn dic_ws_panel_basic_protocol() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -348,7 +504,7 @@ fn dic_ws_panel_basic_protocol() {
     )
     .unwrap();
 
-    // 库文档不再注入面板公共文档树（库管理按 pkg/<库>/文档库/ 现读），
+    // 库文档不再注入面板公共文档树（库管理按 pkg/<库>/管理面板/文档/ 现读），
     // 这里验证仍然保留的两种外部登记方式：加文档（本地文件）/ 加文档内容（内存正文）。
     let srv_doc = root.join("注入").join("服务端.md");
     fs::create_dir_all(srv_doc.parent().unwrap()).unwrap();
@@ -577,18 +733,24 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(bad["status"], json!("error"), "非法文档路径应被拒绝：{bad}");
     assert_eq!(c.call("get_opui", json!({}))["doc_path"], json!("/manual"));
 
-    // 背景读写
-    assert_eq!(c.call("get_bg", json!({}))["light"]["type"], json!(""));
+    // 背景读写：电脑与手机各存一组明暗配置
+    assert_eq!(c.call("get_bg", json!({}))["desktop"]["light"]["type"], json!(""));
+    assert_eq!(c.call("get_bg", json!({}))["mobile"]["light"]["type"], json!(""));
     assert_eq!(
         c.call(
             "save_bg",
-            json!({ "light": {"type": "image", "data": "a.png"}, "dark": {"type": "", "data": ""} })
+            json!({
+                "desktop": {"light": {"type": "image", "data": "pc.png"}, "dark": {"type": "", "data": ""}},
+                "mobile": {"light": {"type": "image", "data": "phone.png"}, "dark": {"type": "", "data": ""}}
+            })
         )["status"],
         json!("ok")
     );
     let bg = c.call("get_bg", json!({}));
-    assert_eq!(bg["light"]["type"], json!("image"));
-    assert_eq!(bg["light"]["data"], json!("a.png"));
+    assert_eq!(bg["desktop"]["light"]["type"], json!("image"));
+    assert_eq!(bg["desktop"]["light"]["data"], json!("pc.png"));
+    assert_eq!(bg["mobile"]["light"]["type"], json!("image"));
+    assert_eq!(bg["mobile"]["light"]["data"], json!("phone.png"));
 
     // 词库调试配置：原样存取
     assert_eq!(c.call("get_dic_config", json!({})), json!({}));

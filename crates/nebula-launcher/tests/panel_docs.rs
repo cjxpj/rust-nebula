@@ -256,17 +256,17 @@ fn docs_registry_injects_library_docs_and_watches_updates() {
         !paths.iter().any(|p| p.starts_with("扩展库/")),
         "库文档不应出现在公共文档列表：{list}"
     );
-    // 云端插件库文档随管理面板库分发在 文档/插件/ 下，属于公共文档树。
+    // 库文档不再随管理面板分发，公共文档树里不应出现插件文档分组。
     assert!(
-        paths.iter().any(|p| p.starts_with("插件/")),
-        "云端插件库文档应出现在公共文档列表：{list}"
+        !paths.iter().any(|p| p.starts_with("插件/")),
+        "云端插件库文档不应出现在公共文档列表：{list}"
     );
     assert!(
         !paths.iter().any(|p| p.starts_with("skills/")),
         "AI 技能不应出现在面板文档列表：{list}"
     );
 
-    // 单库列表：按库现读 pkg/<库>/文档库/，不需要任何登记，总览.md 固定第一。
+    // 单库列表：按库现读 pkg/<库>/管理面板/文档/，不需要任何登记，总览.md 固定第一。
     let lib_raw = nebula::runner::call_func(
         &ws,
         "文档列表",

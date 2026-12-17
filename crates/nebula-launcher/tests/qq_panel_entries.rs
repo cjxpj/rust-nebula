@@ -159,5 +159,87 @@ fn qq_panel_entries_return_json() {
         "沙箱记录内容不对：{sandbox}"
     );
 
+    // 词库列表：账号词库目录与 dic 下的 .n 文件，默认全部启用。
+    let list = call_entry(&panel, "词库列表");
+    let v = parse("词库列表", &list);
+    let groups = v
+        .get("groups")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("词库列表缺 groups 数组：{list}"));
+    assert_eq!(groups[0].get("section").and_then(Value::as_str), Some("QQ"));
+    assert_eq!(
+        groups[0].get("dic").and_then(Value::as_str),
+        Some("private/bot/qq")
+    );
+    let files = groups[0]
+        .get("files")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("词库列表缺 files 数组：{list}"));
+    assert!(
+        files.iter().any(|f| f["name"] == "dic.n" && f["enabled"] == true),
+        "词库列表应包含启用的 dic.n：{list}"
+    );
+
+    // 关闭词库文件：落盘词库开关.json，列表变为关闭，沙箱遍历默认词库时跳过该文件。
+    let panel_dic =
+        nebula::NebulaDic::from_file(&panel.to_string_lossy()).expect("加载面板词库失败");
+    panel_dic.val.root().set(
+        "接口数据",
+        nebula::Value::Str(r#"{"section":"QQ","file":"dic.n","enabled":false}"#.into()),
+    );
+    let off = nebula::runner::call_func(&panel_dic, "词库开关", &[]);
+    let v = parse("词库开关", &off);
+    assert_eq!(v["status"], "ok", "关闭词库失败：{off}");
+    assert!(
+        app.join("private/bot/qq/词库开关.json").is_file(),
+        "词库开关应落盘到词库目录"
+    );
+
+    let list = call_entry(&panel, "词库列表");
+    let v = parse("词库列表", &list);
+    let files = v["groups"][0]["files"].as_array().unwrap();
+    assert!(
+        files.iter().any(|f| f["name"] == "dic.n" && f["enabled"] == false),
+        "关闭后词库列表应显示未启用：{list}"
+    );
+
+    let payload = r#"{"dic":"private/bot/qq","msg":"菜单","private":false,"group_id":"123","user_id":"456","images":[],"user":{"id":"456","name":"测试"}}"#;
+    let sandbox_dic =
+        nebula::NebulaDic::from_file(&panel.to_string_lossy()).expect("加载面板词库失败");
+    sandbox_dic
+        .val
+        .root()
+        .set("接口数据", nebula::Value::Str(payload.to_string()));
+    let sandbox = nebula::runner::call_func(&sandbox_dic, "沙箱", &[]);
+    let v = parse("沙箱", &sandbox);
+    let messages = v
+        .get("messages")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("沙箱缺 messages 数组：{sandbox}"));
+    assert!(
+        messages.is_empty(),
+        "关闭词库后沙箱不应再执行 dic.n：{sandbox}"
+    );
+
+    // 重新启用：沙箱恢复执行默认词库。
+    panel_dic.val.root().set(
+        "接口数据",
+        nebula::Value::Str(r#"{"section":"QQ","file":"dic.n","enabled":true}"#.into()),
+    );
+    let on = nebula::runner::call_func(&panel_dic, "词库开关", &[]);
+    let v = parse("词库开关", &on);
+    assert_eq!(v["status"], "ok", "启用词库失败：{on}");
+    sandbox_dic
+        .val
+        .root()
+        .set("接口数据", nebula::Value::Str(payload.to_string()));
+    let sandbox = nebula::runner::call_func(&sandbox_dic, "沙箱", &[]);
+    let v = parse("沙箱", &sandbox);
+    let messages = v["messages"].as_array().unwrap();
+    assert!(
+        !messages.is_empty(),
+        "重新启用词库后沙箱应恢复执行：{sandbox}"
+    );
+
     let _ = fs::remove_dir_all(&base);
 }

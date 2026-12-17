@@ -169,7 +169,7 @@ fn collect_n_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
         let p = e.path();
         let name = e.file_name().to_string_lossy().to_string();
         if p.is_dir() {
-            if matches!(name.as_str(), "文档库" | "资源") {
+            if matches!(name.as_str(), "管理面板" | "资源") {
                 continue;
             }
             collect_n_files(&p, out);

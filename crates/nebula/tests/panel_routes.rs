@@ -56,7 +56,7 @@ fn wait_ready(addr: &str) {
     panic!("服务器未就绪：{addr}");
 }
 
-fn get(addr: &str, path: &str) -> (u16, String) {
+fn get_full(addr: &str, path: &str) -> (u16, String, String) {
     let mut s = TcpStream::connect(addr).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let raw = format!("GET {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
@@ -71,7 +71,12 @@ fn get(addr: &str, path: &str) -> (u16, String) {
         .and_then(|l| l.split_whitespace().nth(1))
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    (status, body.to_string())
+    (status, head.to_string(), body.to_string())
+}
+
+fn get(addr: &str, path: &str) -> (u16, String) {
+    let (status, _, body) = get_full(addr, path);
+    (status, body)
 }
 
 /// `pkg/管理面板` 自己注册 `/nebula` 与 `/nebula/*`，直接直出库内 `public/`，
@@ -124,6 +129,18 @@ fn panel_serves_frontend_from_library() {
     std::fs::write(front.join("assets/app-abc.js.br"), "BR-BYTES").unwrap();
     std::fs::write(front.join("assets/media/sprites.svg"), "<svg/>").unwrap();
 
+    // 库自定义页面目录：页面里相对引用的 js/css 走 /nebula/page/<库名>/ 直出。
+    let page = pkg.join("自定义页/管理面板/页面");
+    std::fs::create_dir_all(page.join("assets")).unwrap();
+    std::fs::write(
+        page.join("index.html"),
+        "<!doctype html><link rel=\"stylesheet\" href=\"./assets/app.css\"><script src=\"./assets/app.js\"></script>\n",
+    )
+    .unwrap();
+    std::fs::write(page.join("assets/app.js"), "window.__ok=1\n").unwrap();
+    std::fs::write(page.join("assets/app.css"), ".ok{color:red}\n").unwrap();
+    std::fs::write(page.join(".secret"), "no").unwrap();
+
     let port = free_port();
     let start = app.join("start.n");
     // 面板 `[f]初始化` 要读面板配置（`$db_读 panel …`），与生产 start.n 一样先打开全局数据库再建服务器。
@@ -174,6 +191,31 @@ fn panel_serves_frontend_from_library() {
     let (status, body) = get(&addr, "/nebula/assets/media/sprites.svg");
     assert_eq!(status, 200, "子目录静态资源应直出：{body}");
     assert_eq!(body, "<svg/>");
+
+    // 库自定义页面目录：HTML / JS / CSS 各自带正确 Content-Type，点文件与穿越路径拒绝。
+    let page = "/nebula/page/%E8%87%AA%E5%AE%9A%E4%B9%89%E9%A1%B5";
+    let (status, head, body) = get_full(&addr, &format!("{page}/index.html"));
+    assert_eq!(status, 200, "库页面 HTML 应直出：{body}");
+    assert!(head.to_ascii_lowercase().contains("content-type: text/html"), "{head}");
+    assert!(body.contains("./assets/app.js"), "{body}");
+
+    let (status, head, body) = get_full(&addr, &format!("{page}/assets/app.js"));
+    assert_eq!(status, 200, "库页面 JS 应直出：{body}");
+    assert!(
+        head.to_ascii_lowercase().contains("content-type: text/javascript"),
+        "{head}"
+    );
+    assert_eq!(body, "window.__ok=1\n");
+
+    let (status, head, body) = get_full(&addr, &format!("{page}/assets/app.css"));
+    assert_eq!(status, 200, "库页面 CSS 应直出：{body}");
+    assert!(head.to_ascii_lowercase().contains("content-type: text/css"), "{head}");
+    assert_eq!(body, ".ok{color:red}\n");
+
+    let (status, _) = get(&addr, &format!("{page}/.secret"));
+    assert_eq!(status, 404, "库页面点文件应拒绝");
+    let (status, _) = get(&addr, &format!("{page}/../index.html"));
+    assert_eq!(status, 404, "库页面穿越路径应拒绝");
 
     for s in nebula::httpd::all() {
         s.close();

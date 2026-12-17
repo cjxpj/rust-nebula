@@ -1,6 +1,5 @@
 $引入 @/导航$
 $引入 @/审计$
-$引入 @/插件$
 $引入 @/数据结构$
 // 管理面板 WebSocket 端点（词库实现）。
 //
@@ -222,10 +221,6 @@ sk0:$JSON解析 %请求数据% 参数0$
         $删库 %请求数据%$
     如果是:pkg_set_autostart
         $设置自启动 %请求数据%$
-    如果是:vscode_plugin_info
-        $插件.信息$
-    如果是:vscode_plugin_download
-        $插件.下载$
     如果是:get_sys_status
         $系统状态$
     如果是:restart_server
@@ -310,8 +305,12 @@ sk0:$JSON解析 %请求数据% 参数0$
         $取飞书$
     如果是:save_feishu
         $存飞书 %请求数据%$
-    如果是:get_discord
-        $取Discord$
+    如果是:get_discord_list
+        $取Discord列表$
+    如果是:add_discord
+        $加Discord$
+    如果是:del_discord
+        $删Discord %请求数据%$
     如果是:save_discord
         $存Discord %请求数据%$
     如果是:get_secluded

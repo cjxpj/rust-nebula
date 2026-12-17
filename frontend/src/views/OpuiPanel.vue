@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, inject, watch } from 'vue'
-import { Refresh, Link, Upload, CircleClose, Connection, Sunny, Moon } from '@element-plus/icons-vue'
+import { Refresh, Link, Upload, CircleClose, Connection, Sunny, Moon, Monitor, Iphone } from '@element-plus/icons-vue'
 import { apiPost } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { setFormatOnSave } from '@/panelPrefs.js'
@@ -22,6 +22,7 @@ const savingOpui = ref(false)
 const loadFailed = ref(false)
 const hasQuickToken = ref(false)
 const hasPassword = ref(false)
+const activeTab = ref('opui')
 
 // ================= 初始化加载 OPUI =================
 async function loadConfig() {
@@ -218,27 +219,68 @@ async function resetRandomPassword() {
   }
 }
 
-const bgConfig = inject('bgConfig', ref({ light: { type: '', data: '' }, dark: { type: '', data: '' } }))
+const bgConfig = inject(
+  'bgConfig',
+  ref({
+    desktop: { light: { type: '', data: '' }, dark: { type: '', data: '' } },
+    mobile: { light: { type: '', data: '' }, dark: { type: '', data: '' } },
+  }),
+)
 const refreshBg = inject('refreshBg', () => {})
 
+const emptyBgItem = () => ({ type: 'none', url: '', localBase64: '', color: '', opacity: 100 })
+const emptyBgThemes = () => ({ light: emptyBgItem(), dark: emptyBgItem() })
+const cloneBgThemes = (themes) => ({
+  light: { ...themes.light },
+  dark: { ...themes.dark },
+})
+
+const bgDeviceMode = ref('unified')
 const bgMode = ref('unified')
 const bgThemes = ref({
-  light: { type: 'none', url: '', localBase64: '', color: '', opacity: 100 },
-  dark: { type: 'none', url: '', localBase64: '', color: '', opacity: 100 },
+  desktop: emptyBgThemes(),
+  mobile: emptyBgThemes(),
 })
+const bgDevicePicked = ref(false)
+const bgThemePicked = ref(false)
 const bgFileInput = ref(null)
 const bgLoading = ref(false)
 
+const unifiedDevice = computed(() => bgDeviceMode.value === 'unified')
 const unifiedBg = computed(() => bgMode.value === 'unified')
+const activeBgDevice = computed(() => (bgDeviceMode.value === 'mobile' ? 'mobile' : 'desktop'))
 const activeBgTheme = computed(() => (bgMode.value === 'dark' ? 'dark' : 'light'))
 
-const curBg = computed(() => bgThemes.value[activeBgTheme.value])
+const curBg = computed(() => bgThemes.value[activeBgDevice.value][activeBgTheme.value])
+const bgUnifyHint = computed(() => {
+  if (unifiedDevice.value && unifiedBg.value) return '已开启统一背景，配置将同时应用到电脑与手机的亮色与暗色'
+  if (unifiedDevice.value) return '设备已设为统一，保存时将同时应用到电脑与手机'
+  return '主题已设为统一，保存时将同时应用到亮色与暗色'
+})
+
+function setBgDevice(mode) {
+  if (mode === 'unified') {
+    const cloned = cloneBgThemes(bgThemes.value[activeBgDevice.value])
+    bgThemes.value.desktop = cloned
+    bgThemes.value.mobile = cloneBgThemes(cloned)
+  } else if (bgDeviceMode.value === 'unified') {
+    bgThemes.value[mode] = cloneBgThemes(bgThemes.value.desktop)
+  }
+  bgDeviceMode.value = mode
+  bgDevicePicked.value = true
+  syncThemeModeFromConfig()
+}
 
 function setBgMode(mode) {
   if (mode === 'unified') {
-    bgThemes.value.light = { ...bgThemes.value[activeBgTheme.value] }
+    const themes = bgThemes.value[activeBgDevice.value]
+    themes.light = { ...themes[activeBgTheme.value] }
+    if (unifiedDevice.value) {
+      bgThemes.value.mobile.light = { ...themes.light }
+    }
   }
   bgMode.value = mode
+  bgThemePicked.value = true
 }
 
 // 单个主题配置项 -> 后台存储项 { type, data, color, opacity }
@@ -251,33 +293,59 @@ function toBgItem(t) {
   return { type: t.type, data: t.type === 'url' ? t.url : t.localBase64, color: '', opacity: normalized }
 }
 
+// 后台存储项 { type, data, color, opacity } -> 本地编辑状态
+function fromBgItem(item) {
+  const opacity = Number(item && item.opacity)
+  const target = {
+    type: 'none',
+    url: '',
+    localBase64: '',
+    color: (item && item.color) || '',
+    opacity:
+      item && item.opacity !== undefined && item.opacity !== null && item.opacity !== '' && Number.isFinite(opacity)
+        ? Math.min(100, Math.max(0, opacity))
+        : 100,
+  }
+  if (item && item.type) {
+    target.type = item.type
+    if (item.type === 'url') {
+      target.url = item.data || ''
+    } else if (item.type === 'local') {
+      target.localBase64 = item.data || ''
+    }
+  }
+  return target
+}
+
+function isSameBgItem(a, b) {
+  return JSON.stringify(toBgItem(a)) === JSON.stringify(toBgItem(b))
+}
+
+// 未手动选择主题时，按当前设备明暗配置是否一致决定主题模式
+function syncThemeModeFromConfig() {
+  if (bgThemePicked.value) return
+  const themes = bgThemes.value[activeBgDevice.value]
+  bgMode.value = isSameBgItem(themes.light, themes.dark) ? 'unified' : 'light'
+}
+
 // 监听 HomeView 传入的 bgConfig，同步到本地状态
 function syncBgFromConfig() {
   const data = bgConfig.value || {}
-  for (const key of ['light', 'dark']) {
-    const item = data[key] || {}
-    const target = bgThemes.value[key]
-    const opacity = Number(item.opacity)
-    target.opacity =
-      item.opacity !== undefined && item.opacity !== null && item.opacity !== '' && Number.isFinite(opacity)
-        ? Math.min(100, Math.max(0, opacity))
-        : 100
-    target.color = item.color || ''
-    if (item.type) {
-      target.type = item.type
-      if (item.type === 'url') {
-        target.url = item.data || ''
-        target.localBase64 = ''
-      } else if (item.type === 'local') {
-        target.localBase64 = item.data || ''
-        target.url = ''
-      }
-    } else {
-      target.type = 'none'
-      target.url = ''
-      target.localBase64 = ''
+  for (const device of ['desktop', 'mobile']) {
+    const source = data[device] || {}
+    bgThemes.value[device] = {
+      light: fromBgItem(source.light || {}),
+      dark: fromBgItem(source.dark || {}),
     }
   }
+  const sameDevice =
+    isSameBgItem(bgThemes.value.desktop.light, bgThemes.value.mobile.light) &&
+    isSameBgItem(bgThemes.value.desktop.dark, bgThemes.value.mobile.dark)
+  if (!bgDevicePicked.value) {
+    const mobileViewport = window.innerWidth < 768
+    bgDeviceMode.value = sameDevice ? 'unified' : mobileViewport ? 'mobile' : 'desktop'
+  }
+  syncThemeModeFromConfig()
 }
 watch(bgConfig, syncBgFromConfig, { immediate: true })
 
@@ -293,6 +361,13 @@ const isUsingDefault = computed(() => {
   return !t.url && !t.localBase64 && !t.color
 })
 
+function bgThemePayload(device, applyThemeUnified) {
+  const themes = bgThemes.value[device]
+  const light = toBgItem(themes.light)
+  const dark = applyThemeUnified ? { ...light } : toBgItem(themes.dark)
+  return { light, dark }
+}
+
 async function saveBg() {
   bgLoading.value = true
   try {
@@ -305,14 +380,18 @@ async function saveBg() {
       ElMessage.warning('请选择本地图片')
       return
     }
+    let desktop
+    let mobile
+    if (unifiedDevice.value) {
+      desktop = bgThemePayload('desktop', unifiedBg.value)
+      mobile = { light: { ...desktop.light }, dark: { ...desktop.dark } }
+    } else {
+      desktop = bgThemePayload('desktop', activeBgDevice.value === 'desktop' && unifiedBg.value)
+      mobile = bgThemePayload('mobile', activeBgDevice.value === 'mobile' && unifiedBg.value)
+    }
     await apiPost({
       type: 'save_bg',
-      data: {
-        light: toBgItem(bgThemes.value.light),
-        dark: unifiedBg.value
-          ? { ...toBgItem(bgThemes.value.light) }
-          : toBgItem(bgThemes.value.dark),
-      },
+      data: { desktop, mobile },
     })
     refreshBg()
     ElMessage.success('背景图已保存，立即生效')
@@ -327,13 +406,19 @@ async function saveBg() {
 async function resetBg() {
   bgLoading.value = true
   try {
+    const emptyThemes = { light: { type: '', data: '' }, dark: { type: '', data: '' } }
     await apiPost({
       type: 'save_bg',
-      data: { light: { type: '', data: '' }, dark: { type: '', data: '' } },
+      data: { desktop: emptyThemes, mobile: emptyThemes },
     })
-    for (const key of ['light', 'dark']) {
-      bgThemes.value[key] = { type: 'none', url: '', localBase64: '', color: '', opacity: 100 }
+    bgThemes.value = {
+      desktop: emptyBgThemes(),
+      mobile: emptyBgThemes(),
     }
+    bgDeviceMode.value = 'unified'
+    bgMode.value = 'unified'
+    bgDevicePicked.value = false
+    bgThemePicked.value = false
     refreshBg()
     ElMessage.success('已恢复默认背景图，立即生效')
   } catch (e) {
@@ -385,11 +470,29 @@ onMounted(() => {
 
 <template>
   <div class="page">
-    <div class="sec-head">
-      <span class="sec-line sec-line-l"></span>
-      <h3 class="card-title">管理面板</h3>
-      <span class="sec-line sec-line-r"></span>
+    <div class="page-tabs" role="tablist" aria-label="面板配置">
+      <button
+        type="button"
+        class="page-tab"
+        :class="{ 'is-active': activeTab === 'opui' }"
+        role="tab"
+        :aria-selected="activeTab === 'opui'"
+        @click="activeTab = 'opui'"
+      >
+        管理面板
+      </button>
+      <button
+        type="button"
+        class="page-tab"
+        :class="{ 'is-active': activeTab === 'bg' }"
+        role="tab"
+        :aria-selected="activeTab === 'bg'"
+        @click="activeTab = 'bg'"
+      >
+        自定义背景图
+      </button>
     </div>
+    <div v-show="activeTab === 'opui'" class="tab-pane">
       <ElForm :model="opuiForm" v-loading="loading" :label-position="isMobile ? 'top' : 'right'">
         <ElFormItem label="启用管理面板">
           <ElSwitch
@@ -514,45 +617,74 @@ onMounted(() => {
           </div>
         </ElFormItem>
       </ElForm>
-
-    <div class="bg-header">
-      <span class="sec-line sec-line-l"></span>
-      <h3 class="card-title">自定义背景图</h3>
-      <div class="bg-head-right">
-        <span class="sec-line sec-line-r"></span>
-        <ElButton text @click="resetBg" :loading="bgLoading">恢复默认</ElButton>
-      </div>
     </div>
 
-      <div class="bg-mode-tabs">
-        <button
-          type="button"
-          :class="['bg-mode-btn', { active: bgMode === 'unified' }]"
-          @click="setBgMode('unified')"
-        >
-          <ElIcon><Connection /></ElIcon>
-          <span>统一</span>
-        </button>
-        <button
-          type="button"
-          :class="['bg-mode-btn', { active: bgMode === 'light' }]"
-          @click="setBgMode('light')"
-        >
-          <ElIcon><Sunny /></ElIcon>
-          <span>亮色</span>
-        </button>
-        <button
-          type="button"
-          :class="['bg-mode-btn', { active: bgMode === 'dark' }]"
-          @click="setBgMode('dark')"
-        >
-          <ElIcon><Moon /></ElIcon>
-          <span>暗色</span>
-        </button>
+    <div v-show="activeTab === 'bg'" class="tab-pane">
+      <div class="bg-toolbar">
+        <ElButton text @click="resetBg" :loading="bgLoading">恢复默认</ElButton>
       </div>
-      <div v-if="unifiedBg" class="bg-unify-hint">
+
+      <div class="bg-dim-row">
+        <span class="bg-dim-label">设备</span>
+        <div class="bg-mode-tabs">
+          <button
+            type="button"
+            :class="['bg-mode-btn', { active: bgDeviceMode === 'unified' }]"
+            @click="setBgDevice('unified')"
+          >
+            <ElIcon><Connection /></ElIcon>
+            <span>统一</span>
+          </button>
+          <button
+            type="button"
+            :class="['bg-mode-btn', { active: bgDeviceMode === 'desktop' }]"
+            @click="setBgDevice('desktop')"
+          >
+            <ElIcon><Monitor /></ElIcon>
+            <span>电脑</span>
+          </button>
+          <button
+            type="button"
+            :class="['bg-mode-btn', { active: bgDeviceMode === 'mobile' }]"
+            @click="setBgDevice('mobile')"
+          >
+            <ElIcon><Iphone /></ElIcon>
+            <span>手机</span>
+          </button>
+        </div>
+      </div>
+      <div class="bg-dim-row">
+        <span class="bg-dim-label">主题</span>
+        <div class="bg-mode-tabs">
+          <button
+            type="button"
+            :class="['bg-mode-btn', { active: bgMode === 'unified' }]"
+            @click="setBgMode('unified')"
+          >
+            <ElIcon><Connection /></ElIcon>
+            <span>统一</span>
+          </button>
+          <button
+            type="button"
+            :class="['bg-mode-btn', { active: bgMode === 'light' }]"
+            @click="setBgMode('light')"
+          >
+            <ElIcon><Sunny /></ElIcon>
+            <span>亮色</span>
+          </button>
+          <button
+            type="button"
+            :class="['bg-mode-btn', { active: bgMode === 'dark' }]"
+            @click="setBgMode('dark')"
+          >
+            <ElIcon><Moon /></ElIcon>
+            <span>暗色</span>
+          </button>
+        </div>
+      </div>
+      <div v-if="unifiedDevice || unifiedBg" class="bg-unify-hint">
         <ElIcon><Connection /></ElIcon>
-        <span>已开启统一背景，配置将同时应用到亮色与暗色</span>
+        <span>{{ bgUnifyHint }}</span>
       </div>
 
       <div class="bg-body">
@@ -662,6 +794,7 @@ onMounted(() => {
           </ElFormItem>
         </ElForm>
       </div>
+    </div>
   </div>
 </template>
 
@@ -670,48 +803,49 @@ onMounted(() => {
   width: 100%;
 }
 
-.sec-head,
-.bg-header {
-  display: flex;
+.page-tabs {
+  display: inline-flex;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px;
+  margin-bottom: 20px;
+  background: var(--el-fill-color-light);
+  border-radius: 12px;
+}
+
+.page-tab {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-}
-
-.sec-head {
-  margin: 0 0 16px;
-}
-
-.bg-header {
-  margin: 40px 0 20px;
-}
-
-.sec-line {
-  flex: 1;
-  height: 1px;
-  min-width: 24px;
-}
-
-.sec-line-l {
-  background: linear-gradient(90deg, transparent, var(--el-border-color));
-}
-
-.sec-line-r {
-  background: linear-gradient(90deg, var(--el-border-color), transparent);
-}
-
-.bg-head-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-}
-
-.card-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
+  justify-content: center;
+  padding: 7px 18px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--el-text-color-regular);
+  font-size: 14px;
+  font-weight: 500;
   white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    box-shadow 0.15s;
+}
+
+.page-tab:hover {
+  color: var(--el-text-color-primary);
+}
+
+.page-tab.is-active {
+  background: var(--el-bg-color-overlay);
+  color: var(--el-color-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+.bg-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
 }
 
 .form-actions {
@@ -738,15 +872,37 @@ onMounted(() => {
 }
 
 @media (max-width: 768px) {
+  .page-tabs {
+    display: flex;
+  }
+
+  .page-tab {
+    flex: 1;
+  }
+
   .form-actions :deep(.el-button) {
     width: 100%;
   }
 }
 
+.bg-dim-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.bg-dim-label {
+  flex: none;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+}
+
 .bg-mode-tabs {
+  flex: 1;
   display: flex;
   gap: 0;
-  margin-bottom: 16px;
   border: 1px solid var(--el-border-color);
   border-radius: 6px;
   overflow: hidden;

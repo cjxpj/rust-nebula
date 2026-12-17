@@ -1,5 +1,5 @@
 ﻿# 一键大版本更新：产品版本第二位 +1（补丁位归零）、引擎适配号 +1，
-# 全部库主版本 +1 并声明新适配版本，同步 README / 文档库总览 / 文档示例。
+# 全部库主版本 +1 并声明新适配版本，同步 README / 管理面板文档总览 / 文档示例。
 # 用法：
 #   ./build/major-version.ps1            自动升级第二位（如 0.9.0 -> 0.10.0）
 #   ./build/major-version.ps1 1.0.0      升级到指定产品版本
@@ -124,7 +124,7 @@ foreach ($lib in $libs) {
     }
     Write-Text $iniPath $iniText
 
-    foreach ($docRel in @("README.md", "文档库/总览.md")) {
+    foreach ($docRel in @("README.md", "管理面板/文档/总览.md")) {
         $docPath = Join-Path $lib.Dir $docRel
         if (-not (Test-Path -LiteralPath $docPath -PathType Leaf)) { continue }
         $original = Read-Text $docPath

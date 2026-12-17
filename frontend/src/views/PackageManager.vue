@@ -169,6 +169,20 @@
                   aria-label="删除插件"
                   @click="remove(lib.name)"
                 />
+                <div
+                  v-if="lib.local && lib.autoStartDeclared"
+                  class="autostart"
+                  title="自启动：下次启动应用时自动引入并执行该插件"
+                >
+                  <ElSwitch
+                    size="small"
+                    :model-value="!!lib.autoStart"
+                    :loading="autoStartBusy === lib.name"
+                    :disabled="autoStartBusy === lib.name"
+                    @click.stop
+                    @change="(val) => setAutoStart(lib, val)"
+                  />
+                </div>
               </div>
               <div class="lib-side-bottom">
                 <ElButton
@@ -181,21 +195,6 @@
                 >
                   文档
                 </ElButton>
-                <div
-                  v-if="lib.local && lib.autoStartDeclared"
-                  class="autostart"
-                  title="下次启动应用时自动引入并执行该插件"
-                >
-                  <ElSwitch
-                    size="small"
-                    :model-value="!!lib.autoStart"
-                    :loading="autoStartBusy === lib.name"
-                    :disabled="autoStartBusy === lib.name"
-                    @click.stop
-                    @change="(val) => setAutoStart(lib, val)"
-                  />
-                  <span>自启动</span>
-                </div>
                 <ElButton
                   v-if="lib.cloud"
                   size="small"
@@ -347,7 +346,7 @@ import {
   Close,
 } from '@element-plus/icons-vue'
 
-// 打开标签页：库文档随库下载到 pkg/<库>/文档库/，直接用面板的 doc-lib 标签读本地文档。
+// 打开标签页：库文档随库下载到 pkg/<库>/管理面板/文档/，直接用面板的 doc-lib 标签读本地文档。
 const navigate = inject('navigate', null)
 
 // 云端库列表本地缓存：打开面板先显示上次结果，后台再拉最新索引。
@@ -663,7 +662,7 @@ function fmtTime(ts) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-// 打开该库的文档：库文档随库一起下载到 pkg/<库>/文档库/，用面板的 doc-lib 标签页直接读本地文档。
+// 打开该库的文档：库文档随库一起下载到 pkg/<库>/管理面板/文档/，用面板的 doc-lib 标签页直接读本地文档。
 function openDocs(lib) {
   if (!lib.docs) return
   if (navigate) navigate('doc-lib:' + lib.name)

@@ -67,7 +67,7 @@ pub fn local_entry(name: &str, lib_dir: &Path) -> Option<serde_json::Value> {
             n
         }
     };
-    let docs = lib_dir.join("文档库").is_dir() || lib_dir.join("文档.md").is_file();
+    let docs = lib_dir.join("管理面板").join("文档").is_dir();
     Some(serde_json::json!({
         "name": name,
         "address": pick("地址").trim_end_matches('/').to_string(),

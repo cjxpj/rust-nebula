@@ -97,6 +97,19 @@ function isDarkNow() {
   return document.documentElement.classList.contains('dark')
 }
 
+// 库自定义页面目录对应的静态 URL 前缀：pkg/<库名>/管理面板/页面/... → /nebula/page/<库名>/。
+// 页面仍走 srcdoc 注入（保留主题与 window.nebula 桥），靠 <base> 让相对 js/css 资源落到页面目录。
+function pageBaseUrl(file) {
+  const path = String(file || '').replace(/\\/g, '/')
+  const m = /^pkg\/([^/]+)\/管理面板\/页面\//.exec(path)
+  if (!m) return ''
+  return `/nebula/page/${encodeURIComponent(m[1])}/`
+}
+
+function escapeAttr(v) {
+  return String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+}
+
 // srcdoc 只在页面内容变化时重建。
 function buildSrcdoc(inner) {
   const dark = isDarkNow()
@@ -104,13 +117,15 @@ function buildSrcdoc(inner) {
     .map(([k, val]) => `${k}:${val}`)
     .join(';')
   const css = `:root{color-scheme:${dark ? 'dark' : 'light'};${decl}}
-html,body{margin:0;padding:0;background:var(--nb-bg-page);color:var(--nb-fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.6}
+html,body{margin:0;padding:0;background:transparent!important;color:var(--nb-fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.6}
 a{color:var(--nb-accent)}`
   const themeStyle = `<style id="__nebula_theme">${css}</style>`
+  const baseHref = pageBaseUrl(props.htmlFile)
+  const base = baseHref ? `<base href="${escapeAttr(baseHref)}">` : ''
   // 早于面板挂载就执行的脚本拿不到 window.nebula：先给一个 Promise 占位，
   // onFrameLoad 时 resolve，脚本可以 await 它再调面板接口。
   const bridge = `<script>window.nebula=window.nebula||{};window.__nebulaReady=new Promise(function(r){window.__nebulaResolve=r});<\/script>`
-  const head = `<!DOCTYPE html><html data-theme="${dark ? 'dark' : 'light'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${themeStyle}${bridge}</head><body>`
+  const head = `<!DOCTYPE html><html data-theme="${dark ? 'dark' : 'light'}"><head><meta charset="utf-8">${base}<meta name="viewport" content="width=device-width,initial-scale=1">${themeStyle}${bridge}</head><body>`
   return head + inner + '</body></html>'
 }
 
@@ -265,7 +280,7 @@ onBeforeUnmount(() => {
   flex: 1;
   width: 100%;
   border: 0;
-  background: var(--el-bg-color-page);
+  background: transparent;
   display: block;
 }
 .cp-state {

@@ -6,7 +6,7 @@
 //
 // 用法（在 vscode-nebula/ 目录执行）：
 //   npm run package
-//   npm run package -- --out ../crates/nebula-launcher/assets/pkg/管理面板/vscode/n-language-0.3.18.vsix
+//   npm run package -- --out ../cloud-pkg/VSCode插件/vscode/n-language-0.4.0.vsix
 // 也可在仓库根执行：node vscode-nebula/tools/package.js [--out <路径>]
 
 const fs = require('fs');

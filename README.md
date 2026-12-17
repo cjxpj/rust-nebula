@@ -103,6 +103,7 @@ $引入 我的库$
 
 | 分类 | 覆盖内容 | 入口 |
 | --- | --- | --- |
+| 插件开发 | 词库库（插件）的目录约定、入口、自带文档与发布 | [词库库开发](crates/nebula-launcher/assets/pkg/管理面板/文档/插件开发/词库库开发.md) |
 | 扩展开发 | 动态库、独立进程扩展与 SDK 动态库 | [动态库](crates/nebula-launcher/assets/pkg/管理面板/文档/扩展开发/动态库.md) · [独立进程](crates/nebula-launcher/assets/pkg/管理面板/文档/扩展开发/独立进程.md) · [SDK动态库](crates/nebula-launcher/assets/pkg/管理面板/文档/扩展开发/SDK动态库.md) |
 
 - 形式语法：[nebula.ebnf](crates/nebula/docs/nebula.ebnf)

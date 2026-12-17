@@ -261,44 +261,17 @@
             </div>
           </div>
           <div v-else class="vsc-sidebar-list">
-            <template v-for="ent in sidebarItems" :key="ent.type === 'sub' ? ent.key : `i:${ent.id}`">
-              <!-- 子分组：菜单项带 parent 时聚合成的折叠项（如「对接机器人」下的四个 IM 适配器） -->
-              <template v-if="ent.type === 'sub'">
-                <button
-                  class="vsc-sidebar-item vsc-sidebar-sub-head"
-                  :class="{ 'sub-active': subHasActive(ent) }"
-                  :title="ent.title"
-                  @click="toggleSub(ent)"
-                >
-                  <ElIcon class="vsc-sub-caret" :class="{ open: isSubOpen(ent) }"><ArrowRight /></ElIcon>
-                  <ElIcon v-if="iconOf(ent.icon)"><component :is="iconOf(ent.icon)" /></ElIcon>
-                  <span class="vsc-sidebar-item-text">{{ ent.title }}</span>
-                </button>
-                <div v-if="isSubOpen(ent)" class="vsc-sidebar-sub">
-                  <button
-                    v-for="item in ent.children"
-                    :key="item.id"
-                    class="vsc-sidebar-item vsc-sidebar-item--sub"
-                    :class="{ active: activePage === item.id }"
-                    :title="item.title"
-                    @click="openPage(item.id)"
-                  >
-                    <ElIcon v-if="iconOf(item.icon)"><component :is="iconOf(item.icon)" /></ElIcon>
-                    <span class="vsc-sidebar-item-text">{{ item.title }}</span>
-                  </button>
-                </div>
-              </template>
-              <button
-                v-else
-                class="vsc-sidebar-item"
-                :class="{ active: activePage === ent.id }"
-                :title="ent.title"
-                @click="openPage(ent.id)"
-              >
-                <ElIcon v-if="iconOf(ent.icon)"><component :is="iconOf(ent.icon)" /></ElIcon>
-                <span class="vsc-sidebar-item-text">{{ ent.title }}</span>
-              </button>
-            </template>
+            <button
+              v-for="item in sidebarItems"
+              :key="`i:${item.id}`"
+              class="vsc-sidebar-item"
+              :class="{ active: activePage === item.id }"
+              :title="item.title"
+              @click="openPage(item.id)"
+            >
+              <ElIcon v-if="iconOf(item.icon)"><component :is="iconOf(item.icon)" /></ElIcon>
+              <span class="vsc-sidebar-item-text">{{ item.title }}</span>
+            </button>
             <div v-if="!sidebarItems.length" class="vsc-sidebar-empty">没有可显示的页面</div>
           </div>
         </aside>
@@ -637,22 +610,10 @@
                   <ElIcon v-if="iconOf(entry.group.icon)"><component :is="iconOf(entry.group.icon)" /></ElIcon>
                   <span>{{ entry.group.title }}</span>
                 </template>
-                <template v-for="child in entry.children" :key="child.type === 'sub' ? child.key : child.id">
-                  <ElSubMenu v-if="child.type === 'sub'" :index="child.key">
-                    <template #title>
-                      <ElIcon v-if="iconOf(child.icon)"><component :is="iconOf(child.icon)" /></ElIcon>
-                      <span>{{ child.title }}</span>
-                    </template>
-                    <ElMenuItem v-for="it in child.children" :key="it.id" :index="it.id">
-                      <ElIcon v-if="iconOf(it.icon)"><component :is="iconOf(it.icon)" /></ElIcon>
-                      <template #title>{{ it.title }}</template>
-                    </ElMenuItem>
-                  </ElSubMenu>
-                  <ElMenuItem v-else :index="child.id">
-                    <ElIcon v-if="iconOf(child.icon)"><component :is="iconOf(child.icon)" /></ElIcon>
-                    <template #title>{{ child.title }}</template>
-                  </ElMenuItem>
-                </template>
+                <ElMenuItem v-for="child in entry.children" :key="child.id" :index="child.id">
+                  <ElIcon v-if="iconOf(child.icon)"><component :is="iconOf(child.icon)" /></ElIcon>
+                  <template #title>{{ child.title }}</template>
+                </ElMenuItem>
               </ElSubMenu>
               <ElMenuItem v-else :index="entry.item.id">
                 <ElIcon v-if="iconOf(entry.item.icon)"><component :is="iconOf(entry.item.icon)" /></ElIcon>
@@ -755,6 +716,7 @@ import {
 } from '@/ideDebug.js'
 
 const DEFAULT_BG = ''
+const { isMobile } = useMobile()
 
 // ===== 数据库文件：不进文本编辑器，用数据库浏览器打开 =====
 // 资源管理器 / 拖拽 / 右键「打开」都汇到 openFile()，在那里分流，
@@ -850,10 +812,11 @@ const bgImage = ref('')
 const bgOpacity = ref(1)
 const bgColor = ref('')
 const bgBlobUrl = ref(null)
-const bgConfig = ref({
-  light: { type: '', data: '' },
-  dark: { type: '', data: '' },
+const emptyBgConfig = () => ({
+  desktop: { light: { type: '', data: '' }, dark: { type: '', data: '' } },
+  mobile: { light: { type: '', data: '' }, dark: { type: '', data: '' } },
 })
+const bgConfig = ref(emptyBgConfig())
 
 function revokeBgBlob() {
   if (bgBlobUrl.value) {
@@ -862,10 +825,11 @@ function revokeBgBlob() {
   }
 }
 
-// 按当前主题渲染背景图
+// 按当前设备与主题渲染背景图
 async function applyBgForTheme() {
   revokeBgBlob()
-  const item = isDarkMode.value ? bgConfig.value.dark : bgConfig.value.light
+  const device = bgConfig.value[isMobile.value ? 'mobile' : 'desktop'] || {}
+  const item = isDarkMode.value ? device.dark : device.light
   let loaded = false
   if (item && item.type && item.data) {
     if (item.type === 'local') {
@@ -896,13 +860,21 @@ async function applyBgForTheme() {
   bgOpacity.value = Number.isFinite(rawOpacity) ? Math.min(1, Math.max(0, rawOpacity / 100)) : 1
 }
 
+function normalizeBgThemes(themes) {
+  const source = themes || {}
+  return {
+    light: source.light || { type: '', data: '' },
+    dark: source.dark || { type: '', data: '' },
+  }
+}
+
 async function loadBg() {
   try {
     const data = await apiPost({ type: 'get_bg' })
     if (data) {
       bgConfig.value = {
-        light: data.light || { type: '', data: '' },
-        dark: data.dark || { type: '', data: '' },
+        desktop: normalizeBgThemes(data.desktop),
+        mobile: normalizeBgThemes(data.mobile),
       }
     }
   } catch (e) {
@@ -917,11 +889,10 @@ provide('refreshBg', loadBg)
 const isDarkMode = inject('isDarkMode')
 const toggleTheme = inject('toggleTheme')
 
-watch(isDarkMode, applyBgForTheme)
+watch([isDarkMode, isMobile], applyBgForTheme)
 
 const logout = inject('logout')
 
-const { isMobile } = useMobile()
 const mobileMenuOpen = ref(false)
 
 // 桌面：活动栏选中的分组 / 页面，以及侧栏折叠状态
@@ -1066,39 +1037,18 @@ const sidebarItems = computed(() => {
     return entry ? entry.children : []
   }
   return (pluginMenus.value.items || [])
-    .filter((it) => !it.group)
+    .filter((it) => !it.group && !String(it.parent || '').trim())
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
 })
 
-// 折叠子分组的展开状态：没手动点过时按「当前页在不在里面」决定，
-// 这样从别处（移动端菜单 / 文档跳转）进来时父项自动张开，不用再找一遍。
-const openSubs = reactive({})
-function isSubOpen(sub) {
-  if (sub.key in openSubs) return openSubs[sub.key]
-  return sub.children.some((c) => c.id === activePage.value)
-}
-function toggleSub(sub) {
-  openSubs[sub.key] = !isSubOpen(sub)
-}
-function subHasActive(sub) {
-  return sub.children.some((c) => c.id === activePage.value)
-}
-
-// 移动端抽屉：分组与子分组都得先张开，用户才能看到自己当前在哪个页面。
+// 移动端抽屉：分组得先张开，用户才能看到自己当前在哪个页面。
 // ElMenu 没有受控的 openeds，只能在每次打开抽屉时按当前页把祖先项 open 一遍。
 const mobileMenuRef = ref(null)
 const mobileOpeneds = computed(() => {
   const out = []
   for (const e of navEntries.value) {
     if (e.type !== 'group') continue
-    const inGroup = e.children.some((c) =>
-      c.type === 'sub' ? c.children.some((it) => it.id === activePage.value) : c.id === activePage.value,
-    )
-    if (!inGroup) continue
-    out.push(e.group.id)
-    for (const c of e.children) {
-      if (c.type === 'sub' && c.children.some((it) => it.id === activePage.value)) out.push(c.key)
-    }
+    if (e.children.some((it) => it.id === activePage.value)) out.push(e.group.id)
   }
   return out
 })
@@ -2887,66 +2837,69 @@ async function loadPluginMenus() {
   }
 }
 
-// 同一分组里带 parent 的菜单项聚成一个折叠子分组（例：「设置」→「对接机器人」→ QQ/云湖/飞书/Secluded）。
-// parent 直接用作文本与 key —— 菜单项 JSON 由各库手写，多一个 id 字段只会让登记更容易写错。
-// 子分组不单独登记图标，继承组内第一项的图标；排序取组内最小值，所以它出现在第一项原本的位置。
-function buildGroupChildren(items, groupId) {
-  const subs = new Map()
-  const out = []
-  for (const it of items) {
-    const parent = String(it.parent || '').trim()
-    if (!parent) {
-      out.push(it)
-      continue
-    }
-    let sub = subs.get(parent)
-    if (!sub) {
-      sub = {
-        type: 'sub',
-        key: `p:${groupId}:${parent}`,
-        title: parent,
-        icon: it.icon || '',
-        order: it.order ?? 0,
-        children: [],
-      }
-      subs.set(parent, sub)
-      out.push(sub)
-    }
-    sub.children.push(it)
-    sub.order = Math.min(sub.order, it.order ?? 0)
-  }
-  return out.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-}
-
+// 一级侧边栏条目：菜单项带 parent 时按 parent 名聚成独立的一级分组（如「对接机器人」），
+// 点击活动栏图标展开二级侧边栏；分组图标取组内首项图标、排序取组内最小值。
+// 未登记到 groups 的自定义 group 名同样生成一级分组，方便库通过 menu.json 自定义一级图标。
 const navEntries = computed(() => {
   const groups = pluginMenus.value.groups || []
   // AI 协作改为 SOLO 模式的左侧常驻面板，不再作为菜单/标签页入口
   const items = (pluginMenus.value.items || []).filter((it) => it.id !== 'ai-chat')
-  const entries = []
+  const groupMap = new Map()
   for (const g of groups) {
-    const own = items
-      .filter((it) => it.group === g.id)
-      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    groupMap.set(g.id, { id: g.id, title: g.title, icon: g.icon || '', order: g.order ?? 0, items: [], custom: false })
+  }
+  const parentMap = new Map()
+  for (const it of items) {
+    const order = it.order ?? 0
+    const parent = String(it.parent || '').trim()
+    if (parent) {
+      let pg = parentMap.get(parent)
+      if (!pg) {
+        pg = { id: `p:${parent}`, title: parent, icon: it.icon || '', order, items: [] }
+        parentMap.set(parent, pg)
+      } else if (order < pg.order) {
+        pg.order = order
+        if (it.icon) pg.icon = it.icon
+      }
+      pg.items.push(it)
+      continue
+    }
+    if (!it.group) continue
+    let g = groupMap.get(it.group)
+    if (!g) {
+      g = { id: it.group, title: it.group, icon: it.icon || '', order, items: [], custom: true }
+      groupMap.set(it.group, g)
+    } else if (g.custom && order < g.order) {
+      g.order = order
+      if (it.icon) g.icon = it.icon
+    }
+    g.items.push(it)
+  }
+  const entries = []
+  for (const g of [...groupMap.values(), ...parentMap.values()]) {
+    if (!g.items.length) continue
     entries.push({
       type: 'group',
       key: `g:${g.id}`,
-      order: g.order ?? 0,
-      group: g,
-      children: buildGroupChildren(own, g.id),
+      order: g.order,
+      group: { id: g.id, title: g.title, icon: g.icon, order: g.order },
+      children: g.items.slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
     })
   }
   for (const it of items) {
-    if (!it.group) entries.push({ type: 'item', key: `i:${it.id}`, order: it.order ?? 0, item: it })
+    if (!it.group && !String(it.parent || '').trim()) {
+      entries.push({ type: 'item', key: `i:${it.id}`, order: it.order ?? 0, item: it })
+    }
   }
-  return entries
-    .sort((a, b) => a.order - b.order)
-    .filter((e) => e.type !== 'group' || e.children.length > 0)
+  return entries.sort((a, b) => a.order - b.order)
 })
 
 const pageGroupMap = computed(() => {
   const m = {}
   for (const it of pluginMenus.value.items || []) {
-    if (it.group) m[it.id] = it.group
+    const parent = String(it.parent || '').trim()
+    if (parent) m[it.id] = `p:${parent}`
+    else if (it.group) m[it.id] = it.group
   }
   return m
 })
@@ -2999,7 +2952,6 @@ const pageLoaders = {
   'temp-dic': () => import('@/views/TempDicEditor.vue'),
   'ai-chat': () => import('@/views/AIChat.vue'),
   'opui-panel': () => import('@/views/OpuiPanel.vue'),
-  'vscode-plugin': () => import('@/views/VscodePlugin.vue'),
   'file-manager': () => import('@/views/FileManager.vue'),
   'package-manager': () => import('@/views/PackageManager.vue'),
   'doc-view': () => import('@/views/DocViewer.vue'),
@@ -3590,30 +3542,6 @@ onUnmounted(() => {
 .vsc-sidebar-item-text {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* 折叠子分组（如「对接机器人」）：箭头占一档，父项与子项各深一层（39 / 54 / 69 的文字起点） */
-.vsc-sidebar-sub-head {
-  padding-left: 12px;
-}
-
-.vsc-sidebar-item .vsc-sub-caret {
-  flex-shrink: 0;
-  font-size: 11px;
-  opacity: 0.6;
-  transition: transform 0.15s ease;
-}
-
-.vsc-sidebar-item .vsc-sub-caret.open {
-  transform: rotate(90deg);
-}
-
-.vsc-sidebar-sub-head.sub-active {
-  color: var(--vsc-accent, #4daafc);
-}
-
-.vsc-sidebar-sub .vsc-sidebar-item--sub {
-  padding-left: 46px;
 }
 
 .vsc-sidebar-empty {

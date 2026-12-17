@@ -299,13 +299,20 @@ async function loadFirewallConfig() {
 
 async function saveFirewallConfig() {
   try {
-    await apiPost({
+    const data = await apiPost({
       type: 'firewall_save_config',
       data: { enabled: firewallEnabled.value, dic_path: firewallDicPath.value },
     }, { noRetry: true })
-    ElMessage.success('防火墙配置已保存')
+    if (data && typeof data.dic_path === 'string') {
+      firewallDicPath.value = data.dic_path
+    }
+    if (data && data.generated === true) {
+      ElMessage.success('已启用访问防火墙，并已自动生成默认词库')
+    } else {
+      ElMessage.success('防火墙配置已保存')
+    }
   } catch (e) {
-    ElMessage.error('保存失败')
+    ElMessage.error(e && e.message ? e.message : '保存失败')
   }
 }
 

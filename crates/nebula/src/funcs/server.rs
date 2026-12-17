@@ -1937,6 +1937,115 @@ fn client_request(url: &str, headers: Option<&Value>) -> Result<tungstenite::htt
     Ok(req)
 }
 
+type WsClientSocket = WebSocket<MaybeTlsStream<std::net::TcpStream>>;
+
+/// 建立 WS 客户端连接：有全局代理时先走 HTTP CONNECT 隧道，再在其上做 TLS / WS 握手。
+fn ws_dial(
+    request: tungstenite::http::Request<()>,
+) -> Result<(WsClientSocket, tungstenite::handshake::client::Response)> {
+    let url = request.uri().to_string();
+    let proxy = super::net::ws_proxy_raw(&url)?;
+    let Some(proxy) = proxy else {
+        return tungstenite::connect(request)
+            .map_err(|e| EngineError::new(format!("WS连接：{}", e)));
+    };
+    let (host, port) = crate::sandbox::url_host_port(&url)
+        .ok_or_else(|| EngineError::new(format!("WS连接：无法解析地址 {}", url)))?;
+    let stream = ws_proxy_tunnel(&proxy, &host, port)?;
+    let _ = stream.set_nodelay(true);
+    let result = if url.starts_with("wss://") {
+        tungstenite::client_tls_with_config(request, stream, None, None)
+    } else {
+        tungstenite::client::client_with_config(request, MaybeTlsStream::Plain(stream), None)
+    };
+    result.map_err(|e| match e {
+        tungstenite::HandshakeError::Failure(f) => {
+            EngineError::new(format!("WS连接：{}", f))
+        }
+        tungstenite::HandshakeError::Interrupted(_) => {
+            EngineError::new("WS连接：握手被中断")
+        }
+    })
+}
+
+/// 通过 HTTP 代理的 CONNECT 方法建立到目标主机的 TCP 隧道。
+fn ws_proxy_tunnel(proxy_raw: &str, host: &str, port: u16) -> Result<std::net::TcpStream> {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    let raw = proxy_raw.trim();
+    let (scheme, rest) = match raw.find("://") {
+        Some(i) => (&raw[..i], &raw[i + 3..]),
+        None => ("http", raw),
+    };
+    if !scheme.eq_ignore_ascii_case("http") {
+        return Err(EngineError::new(format!(
+            "WS连接：不支持的代理协议 {}",
+            scheme
+        )));
+    }
+    let authority = rest.split('/').next().unwrap_or(rest);
+    let (userinfo, hostport) = match authority.rsplit_once('@') {
+        Some((u, h)) => (Some(u), h),
+        None => (None, authority),
+    };
+    let (proxy_host, proxy_port) = crate::sandbox::url_host_port(&format!("http://{}", hostport))
+        .ok_or_else(|| EngineError::new(format!("WS连接：代理地址无效 {}", proxy_raw)))?;
+    let mut stream = std::net::TcpStream::connect((proxy_host.as_str(), proxy_port))
+        .map_err(|e| EngineError::new(format!("WS连接：连接代理失败 {}", e)))?;
+    let target = if host.contains(':') {
+        format!("[{}]:{}", host, port)
+    } else {
+        format!("{}:{}", host, port)
+    };
+    let mut req = format!(
+        "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nProxy-Connection: Keep-Alive\r\n"
+    );
+    if let Some(u) = userinfo {
+        req.push_str(&format!(
+            "Proxy-Authorization: Basic {}\r\n",
+            crate::util::base64_encode(u.as_bytes())
+        ));
+    }
+    req.push_str("\r\n");
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| EngineError::new(format!("WS连接：代理握手失败 {}", e)))?;
+    let mut resp = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match stream.read(&mut byte) {
+            Ok(0) => {
+                return Err(EngineError::new("WS连接：代理提前关闭连接"));
+            }
+            Ok(_) => {
+                resp.push(byte[0]);
+                if resp.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+                if resp.len() > 16 * 1024 {
+                    return Err(EngineError::new("WS连接：代理响应头过长"));
+                }
+            }
+            Err(e) => return Err(EngineError::new(format!("WS连接：读取代理响应失败 {}", e))),
+        }
+    }
+    let text = String::from_utf8_lossy(&resp);
+    let status = text.lines().next().unwrap_or("");
+    let code = status.split_whitespace().nth(1).unwrap_or("");
+    if code != "200" {
+        return Err(EngineError::new(format!(
+            "WS连接：代理 CONNECT 被拒绝（{}）",
+            status.trim()
+        )));
+    }
+    let _ = stream.set_read_timeout(None);
+    let _ = stream.set_write_timeout(None);
+    Ok(stream)
+}
+
 /// WS连接 <地址> [自动重连] [心跳毫秒] [请求头JSON]：返回 WS 客户端对象（尚未连接）， 通过对象方法配置后再 启动：
 fn ws_connect(d: &mut DicInputs) -> Result<Value> {
     let addr = d.inputs.string(1);
@@ -2091,11 +2200,11 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                             return Err(e);
                         }
                     };
-                    let (mut socket, _resp) = match tungstenite::connect(req) {
+                    let (mut socket, _resp) = match ws_dial(req) {
                         Ok(v) => v,
                         Err(e) => {
                             inbox.close();
-                            return Err(EngineError::new(format!("WS连接：{}", e)));
+                            return Err(e);
                         }
                     };
                     set_ws_nonblocking(&socket);
@@ -2325,7 +2434,13 @@ fn ws_client_loop(
             Ok(m) => {
                 last_seen = now_ms();
                 if m.is_close() {
-                    run.private("断开连接");
+                    let detail = match &m {
+                        tungstenite::Message::Close(Some(cf)) => {
+                            format!("关闭码 {}：{}", u16::from(cf.code), cf.reason)
+                        }
+                        _ => String::new(),
+                    };
+                    run.private_text("断开连接", &detail);
                     return false;
                 }
                 if m.is_ping() || m.is_pong() {
@@ -2349,8 +2464,8 @@ fn ws_client_loop(
             Err(e) if is_read_timeout(&e) => {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            Err(_) => {
-                run.private("断开连接");
+            Err(e) => {
+                run.private_text("断开连接", &e.to_string());
                 return false;
             }
         }
@@ -2375,9 +2490,7 @@ fn ws_client_auto(
         if crate::cancel::is_cancelled() {
             return;
         }
-        match client_request(&url, Some(&headers)).and_then(|req| {
-            tungstenite::connect(req).map_err(|e| EngineError::new(format!("WS连接：{}", e)))
-        }) {
+        match client_request(&url, Some(&headers)).and_then(ws_dial) {
             Ok((mut socket, _resp)) => {
                 retry = 0;
                 set_ws_nonblocking(&socket);
@@ -2496,9 +2609,14 @@ impl WsClientRun {
 
     /// 连接事件：`事件` 取 `连接成功` / `断开连接` / `心跳` / `心跳间隔`，输出即回帧。
     fn private(&mut self, event: &str) -> String {
+        self.private_text(event, "")
+    }
+
+    /// 带说明文本的连接事件（如断开连接附带关闭码与原因）。
+    fn private_text(&mut self, event: &str, text: &str) -> String {
         match &self.entry {
             WsClientEntry::Func(_) => match self.func.as_ref() {
-                Some(h) => call_ws_func_event(h, event, "", "", &self.vars),
+                Some(h) => call_ws_func_event(h, event, text, "", &self.vars),
                 None => String::new(),
             },
             WsClientEntry::File(path) => {

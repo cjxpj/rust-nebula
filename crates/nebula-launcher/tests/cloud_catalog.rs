@@ -79,7 +79,7 @@ fn cloud_catalog_lists_repo_libs_and_builtin_is_exact() {
         .iter()
         .filter_map(|v| v.as_str())
         .collect();
-    assert_eq!(addresses.len(), 12, "总目录应列出 12 个云库仓库：{catalog}");
+    assert_eq!(addresses.len(), 14, "总目录应列出 14 个云库仓库：{catalog}");
     for item in libs {
         let name = item["name"].as_str().unwrap_or("");
         let source = item["source"].as_str().unwrap_or("");
@@ -114,7 +114,7 @@ fn cloud_catalog_lists_repo_libs_and_builtin_is_exact() {
     let _ = std::fs::remove_dir_all(&app);
 }
 
-/// 单库文档：库管理「查看文档」按 pkg/<库>/文档库/ 现读，不再依赖 面板文档库 登记。
+/// 单库文档：库管理「查看文档」按 pkg/<库>/管理面板/文档/ 现读，不再依赖 面板文档库 登记。
 #[test]
 fn library_docs_read_from_pkg_dir() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -136,7 +136,7 @@ fn library_docs_read_from_pkg_dir() {
         .join("main.n");
     let ws = nebula::NebulaDic::from_file(&ws_path.to_string_lossy()).expect("加载 WS 词库失败");
 
-    // 库列表带文档标记：管理面板 有 文档库/，初始化 库没有。
+    // 库列表带文档标记：管理面板 有 管理面板/文档/，初始化 库没有。
     let listed = call(&ws, "库列表");
     let libs = listed["libs"].as_array().expect("库列表缺 libs");
     let panel_item = libs
@@ -159,28 +159,15 @@ fn library_docs_read_from_pkg_dir() {
         "总览.md 应排第一：{docs}"
     );
 
-    // 正文读取仍走 文档定位：按路径解析到 pkg/管理面板/文档库/。
+    // 正文读取仍走 文档定位：按路径解析到 pkg/管理面板/管理面板/文档/。
     let one = call_with(&ws, "文档获取", r#"{"doc":"扩展库/管理面板/总览.md"}"#);
     let html = one["content"].as_str().unwrap_or("");
     assert!(!html.is_empty(), "应能读到库文档正文：{one}");
 
-    // 没装到 pkg 的云端库也能列文档、读正文：直接从库内 文档/插件/<库名>/ 读取，不联网。
+    // 未安装的云端库不再随面板分发文档：本地文档列表为空。
     let cloud_docs = call_with(&ws, "文档列表", r#"{"lib":"海龟绘图"}"#);
     let cloud_list = cloud_docs["list"].as_array().expect("云端文档列表缺 list");
-    assert_eq!(
-        cloud_list.first().map(|x| x["path"].clone()),
-        Some(Json::String("扩展库/海龟绘图/总览.md".into())),
-        "云端库总览.md 应排第一：{cloud_docs}"
-    );
-    let cloud_one = call_with(
-        &ws,
-        "文档获取",
-        r#"{"doc":"扩展库/海龟绘图/总览.md"}"#,
-    );
-    assert!(
-        !cloud_one["content"].as_str().unwrap_or("").is_empty(),
-        "应能读到未下载云端库的文档正文：{cloud_one}"
-    );
+    assert!(cloud_list.is_empty(), "未安装云端库不应列出本地文档：{cloud_docs}");
 
     let catalog = call(&ws, "网络库列表");
 
@@ -242,7 +229,7 @@ fn cloud_packages_map(repo: &std::path::Path) -> Json {
         let ini = std::fs::read_to_string(dir.join("nebula.ini")).expect("读取云库 nebula.ini");
         let title = ini_value(&ini, "名称");
         let name: String = title.chars().filter(|c| !c.is_whitespace()).collect();
-        let docs = dir.join("文档库").is_dir() || dir.join("文档.md").is_file();
+        let docs = dir.join("管理面板").join("文档").is_dir();
         map.insert(
             name,
             serde_json::json!({
@@ -307,7 +294,7 @@ fn cloud_index_cache_drives_panel_catalog() {
 
     let list = call(&ws, "网络库列表");
     let libs = list["libs"].as_array().expect("清单缺 libs");
-    assert_eq!(libs.len(), 12, "应列出 pkg-list.json 的 12 个库：{list}");
+    assert_eq!(libs.len(), 14, "应列出 pkg-list.json 的 14 个库：{list}");
     let ai = libs
         .iter()
         .find(|x| x["name"] == "AI协作")
@@ -321,7 +308,7 @@ fn cloud_index_cache_drives_panel_catalog() {
         ),
         "图标地址应走 ghproxy 镜像按独立仓库地址生成：{ai}"
     );
-    assert_eq!(ai["docs"], Json::Bool(true), "AI协作 应有文档：{ai}");
+    assert_eq!(ai["docs"], Json::Bool(false), "未安装的云库没有本地文档：{ai}");
     assert_eq!(ai["installed"], Json::Bool(false), "云库未装到 pkg：{ai}");
 
     // 损坏缓存不应让云库列表抛错：解析失败按空清单兜底。

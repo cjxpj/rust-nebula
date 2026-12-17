@@ -202,26 +202,26 @@ $db_写 panel password %哈%$
 $写审计配置 panel.password.reset 面板$
 @重置结果 "%码%"
 
-// 取背景：面板明暗背景图，缺省为空结构。
+// 取背景：面板电脑 / 手机各自的明暗背景图，缺省为空结构。
 [函数]取背景
 原:$db_读 panel bg$
 如果:!$JSON判断 %原%$
-    {"light":{"type":"","data":"","opacity":100},"dark":{"type":"","data":"","opacity":100}}
+    {"desktop":{"light":{"type":"","data":"","opacity":100},"dark":{"type":"","data":"","opacity":100}},"mobile":{"light":{"type":"","data":"","opacity":100},"dark":{"type":"","data":"","opacity":100}}}
     返回
 如果尾
 %原%
 
-// 存背景：只保留 light / dark。
+// 存背景：保留 desktop / mobile 两组明暗配置，手机缺省时沿用电脑。
 [函数]存背景 请求数据
-明:%请求数据.light%
-暗:%请求数据.dark%
-如果:%明%==
-    明:{"type":"","data":""}
+电:%请求数据.desktop%
+手:%请求数据.mobile%
+如果:%电%==
+    电:{"light":{"type":"","data":""},"dark":{"type":"","data":""}}
 如果尾
-如果:%暗%==
-    暗:{"type":"","data":""}
+如果:%手%==
+    手:%电%
 如果尾
-体:@背景设置 %明% %暗%
+体:@背景设置 %电% %手%
 $db_写 panel bg %体%$
 $成功$
 
@@ -313,61 +313,191 @@ $写配置 %配置目录%/飞书.yaml 调试打印 %调%$
 $写审计配置 panel.config.save 飞书$
 $成功$
 
-// 取 Discord
-[函数]取Discord
-开:$读配置 %配置目录%/discord.yaml 启用 false$
-词:$读配置 %配置目录%/discord.yaml 词库 private/bot/discord$
-方:$读配置 %配置目录%/discord.yaml 接入方式 ws$
-牌:$读配置 %配置目录%/discord.yaml 令牌$
-号:$读配置 %配置目录%/discord.yaml APPID$
-钥:$读配置 %配置目录%/discord.yaml 公钥$
-路:$读配置 %配置目录%/discord.yaml 回调路径 /discord/interactions$
-意:$读配置 %配置目录%/discord.yaml 网关意向 37377$
-关:$读配置 %配置目录%/discord.yaml 网关地址$
-接:$读配置 %配置目录%/discord.yaml 接口地址$
-调:$读配置 %配置目录%/discord.yaml 调试打印 false$
-@Discord配置 %开% "%词%" "%方%" "%牌%" "%号%" "%钥%" "%路%" "%意%" "%关%" "%接%" %调%
+// ---------------------------------------------------------------------------
+// Discord 实例（%配置目录%/discord.yaml 的 Discord / Discord2 / Discord3 …）
+// ---------------------------------------------------------------------------
 
-// 存 Discord
-[函数]存Discord 请求数据
-开:%请求数据.open%
-词:%请求数据.dic%
-方:%请求数据.mode%
-牌:%请求数据.token%
-号:%请求数据.appid%
-钥:%请求数据.publickey%
-路:%请求数据.path%
-意:%请求数据.intents%
-关:%请求数据.gateway%
-接:%请求数据.api%
-调:%请求数据.debug%
-如果:%开%==
-    开:false
+[函数]Discord节列表
+列:$!配置节 %配置目录%/discord.yaml Discord$
+如果:%报错%!=
+    []
+    返回
 如果尾
+判:$JSON判断 %列%$
+如果:%判%!=true
+    []
+    返回
+如果尾
+%列%
+
+// Discord 库入口：机器人回调（重载 / 停止 / 沙箱）都指向它。
+[函数]Discord库入口
+路:%库目录%/../discord机器人/main.n
+有:$存在文件 %路%$
+如果:%有%!=true
+    路:
+如果尾
+%路%
+
+[函数]Discord条目 节
+开:$读配置 %配置目录%/discord.yaml %节%.启用 false$
+词:$读配置 %配置目录%/discord.yaml %节%.词库$
+方:$读配置 %配置目录%/discord.yaml %节%.接入方式 ws$
+牌:$读配置 %配置目录%/discord.yaml %节%.令牌$
+号:$读配置 %配置目录%/discord.yaml %节%.APPID$
+钥:$读配置 %配置目录%/discord.yaml %节%.公钥$
+路:$读配置 %配置目录%/discord.yaml %节%.回调路径$
+意:$读配置 %配置目录%/discord.yaml %节%.网关意向 37377$
+关:$读配置 %配置目录%/discord.yaml %节%.网关地址$
+接:$读配置 %配置目录%/discord.yaml %节%.接口地址$
+隔:$读配置 %配置目录%/discord.yaml %节%.心跳间隔 41250$
+调:$读配置 %配置目录%/discord.yaml %节%.调试打印 false$
+注:$读配置 %配置目录%/discord.yaml %节%.备注$
+状:$取机器人状态 discord %节%$
+连:false
+名:
+图:
+错:
+如果:%状%!=
+    如果:%状.online%==true
+        连:true
+    如果尾
+    名:$JSON解析 %状% nickname$
+    图:$JSON解析 %状% avatar$
+    错:$JSON解析 %状% last_error$
+如果尾
+配:@Discord配置体 %开% "%词%" "%方%" "%牌%" "%号%" "%钥%" "%路%" "%意%" "%关%" "%接%" "%隔%" %调% "%注%" "%名%" "%图%" %连% "%错%"
+@Discord实例体 "%节%" %配%
+
+[函数]取Discord列表
+节列:$Discord节列表$
+果:[]
+遍历:i,节=%节列%
+    条:$Discord条目 %节%$
+    果+:%条%
+结束
+@Discord列表 %果%
+
+// 存 Discord：保存一个账号节并即时重载该账号。
+[函数]存Discord 请求数据
+节:$JSON解析 %请求数据% section$
+如果:%节%==
+    节:Discord
+如果尾
+配:$JSON解析 %请求数据% config$
+判:$JSON判断 %配%$
+如果:%判%!=true
+    配:{}
+如果尾
+原:$JSON解析 %配% open$
+开:false
+如果:%原%==true||%原%==1
+    开:true
+如果尾
+词:$JSON解析 %配% dic$
+方:$JSON解析 %配% mode$
 如果:%方%==
     方:ws
 如果尾
-如果:%路%==
-    路:/discord/interactions
-如果尾
+牌:$JSON解析 %配% token$
+号:$JSON解析 %配% appid$
+钥:$JSON解析 %配% publickey$
+路:$JSON解析 %配% path$
+意:$JSON解析 %配% intents$
 如果:%意%==
     意:37377
 如果尾
-如果:%调%==
-    调:false
+关:$JSON解析 %配% gateway$
+接:$JSON解析 %配% api$
+隔:$JSON解析 %配% heartbeat$
+如果:%隔%==
+    隔:41250
 如果尾
-$写配置 %配置目录%/discord.yaml 启用 %开%$
-$写配置 %配置目录%/discord.yaml 词库 %词%$
-$写配置 %配置目录%/discord.yaml 接入方式 %方%$
-$写配置 %配置目录%/discord.yaml 令牌 %牌%$
-$写配置 %配置目录%/discord.yaml APPID %号%$
-$写配置 %配置目录%/discord.yaml 公钥 %钥%$
-$写配置 %配置目录%/discord.yaml 回调路径 %路%$
-$写配置 %配置目录%/discord.yaml 网关意向 %意%$
-$写配置 %配置目录%/discord.yaml 网关地址 %关%$
-$写配置 %配置目录%/discord.yaml 接口地址 %接%$
-$写配置 %配置目录%/discord.yaml 调试打印 %调%$
-$写审计配置 panel.config.save Discord$
+原:$JSON解析 %配% debug$
+调:false
+如果:%原%==true||%原%==1
+    调:true
+如果尾
+$写配置 %配置目录%/discord.yaml %节%.启用 %开%$
+$写配置 %配置目录%/discord.yaml %节%.词库 %词%$
+$写配置 %配置目录%/discord.yaml %节%.接入方式 %方%$
+$写配置 %配置目录%/discord.yaml %节%.令牌 %牌%$
+$写配置 %配置目录%/discord.yaml %节%.APPID %号%$
+$写配置 %配置目录%/discord.yaml %节%.公钥 %钥%$
+$写配置 %配置目录%/discord.yaml %节%.回调路径 %路%$
+$写配置 %配置目录%/discord.yaml %节%.网关意向 %意%$
+$写配置 %配置目录%/discord.yaml %节%.网关地址 %关%$
+$写配置 %配置目录%/discord.yaml %节%.接口地址 %接%$
+$写配置 %配置目录%/discord.yaml %节%.心跳间隔 %隔%$
+$写配置 %配置目录%/discord.yaml %节%.调试打印 %调%$
+$写配置 %配置目录%/discord.yaml %节%.备注 %配.remark%$
+$写审计配置 panel.config.save %节%$
+// 让运行中的库按新配置实时启停这一节：首次添加账号时补登记再重载。
+重配:@重载配置{
+    section::%节%
+    open::%开%
+    dic::%词%
+    path::%路%
+}
+重:$重载机器人 discord %重配%$
+如果:%重%!=true
+    入:$Discord库入口$
+    如果:%入%!=
+        忽:$注册机器人 discord %节% %开% %入%$
+        忽:$重载机器人 discord %重配%$
+    如果尾
+如果尾
+$成功$
+
+// 加 Discord：在已有节名里找最大编号 +1（Discord 视为 1）。
+[函数]加Discord
+节列:$Discord节列表$
+串:,
+遍历:i,节=%节列%
+    串:%串%%节%,
+结束
+号:1
+循环:i=1~100
+    名:Discord%i%
+    如果:%i%==1
+        名:Discord
+    如果尾
+    位:$查找字 %串% ,%名%,$
+    如果:%位%>=0
+        号:[%i%+1]
+    如果尾
+结束
+节:Discord%号%
+如果:%号%==1
+    节:Discord
+如果尾
+词:private/bot/discord%号%
+如果:%号%==1
+    词:private/bot/discord
+如果尾
+$写配置 %配置目录%/discord.yaml %节%.启用 false$
+$写配置 %配置目录%/discord.yaml %节%.词库 %词%$
+$写配置 %配置目录%/discord.yaml %节%.接入方式 ws$
+$写配置 %配置目录%/discord.yaml %节%.网关意向 37377$
+$写配置 %配置目录%/discord.yaml %节%.心跳间隔 41250$
+$写配置 %配置目录%/discord.yaml %节%.调试打印 false$
+$写审计配置 panel.config.save %节%$
+@新Discord{
+    section::%节%
+}
+
+// 删 Discord：先断开并移除登记，再删配置节。
+[函数]删Discord 请求数据
+节:$JSON解析 %请求数据% section$
+如果:%节%==
+    返回 @错误{
+        error::section is empty
+    }
+如果尾
+机:new $机器人$
+忽:$机.移除 discord %节%$
+$删配置节 %配置目录%/discord.yaml %节%$
+$写审计配置 panel.config.delete %节%$
 $成功$
 
 // 取隔离（Secluded）

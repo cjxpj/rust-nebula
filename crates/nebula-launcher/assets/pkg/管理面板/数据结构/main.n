@@ -74,8 +74,8 @@ token=?
 password=?
 
 [JSON]背景设置
-light=?
-dark=?
+desktop=?
+mobile=?
 
 [JSON]更新结果
 status=文本:ok
@@ -179,7 +179,11 @@ appid=?
 secret=?
 debug=?
 
-[JSON]Discord配置
+[JSON]Discord实例体
+section=?
+config=?
+
+[JSON]Discord配置体
 open=?
 dic=?
 mode=?
@@ -190,7 +194,19 @@ path=?
 intents=?
 gateway=?
 api=?
+heartbeat=?
 debug=?
+remark=?
+bot_name=?
+bot_avatar=?
+connected=?
+last_error=?
+
+[JSON]Discord列表
+instances=?
+
+[JSON]新Discord
+section=?
 
 [JSON]隔离配置
 open=?
