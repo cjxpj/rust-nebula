@@ -42,7 +42,7 @@ fn follow_redirects_compat() -> bool {
 
 /// 代理选择：跟随全局设置 / 强制直连 / 本对象专用。
 #[derive(Clone, Debug, Default, PartialEq)]
-enum ProxyMode {
+pub(crate) enum ProxyMode {
     /// 跟随 `HTTP_PROXY` 全局变量 / 常量 / 环境变量（本机地址与 `NO_PROXY` 自动直连）。
     #[default]
     Inherit,
@@ -197,9 +197,20 @@ fn proxy_for(mode: &ProxyMode, target: &str) -> Result<Option<(ureq::Proxy, Stri
     Ok(Some((proxy, raw)))
 }
 
-/// WebSocket 客户端隧道代理地址：沿用 `$访问$` 的全局代理与 `NO_PROXY` 规则。
-pub(crate) fn ws_proxy_raw(target: &str) -> Result<Option<String>> {
-    Ok(proxy_for(&ProxyMode::Inherit, target)?.map(|(_, raw)| raw))
+/// 解析对象专用代理设置：空串或 `直连` / `off` 哨兵视为强制直连，其余校验为 HTTP(S) 代理。
+pub(crate) fn proxy_mode_from_raw(raw: &str) -> Result<ProxyMode> {
+    let raw = raw.trim();
+    if raw.is_empty() || proxy_off_sentinel(raw) {
+        return Ok(ProxyMode::Off);
+    }
+    parse_proxy(raw)?;
+    guard_proxy_addr(raw)?;
+    Ok(ProxyMode::Custom(raw.to_string()))
+}
+
+/// WebSocket 客户端隧道代理地址：按对象代理策略解析，跟随全局时沿用 `NO_PROXY` 规则。
+pub(crate) fn ws_proxy_raw(mode: &ProxyMode, target: &str) -> Result<Option<String>> {
+    Ok(proxy_for(mode, target)?.map(|(_, raw)| raw))
 }
 
 fn build_agent(url: &str, timeout_secs: Option<u64>, no_redirect: bool) -> Result<ureq::Agent> {
@@ -767,14 +778,8 @@ fn set_headers_fn(state: Arc<Mutex<AccessRequest>>) -> NasFunc {
 /// 只接受 http(s) 代理；设置时就校验，避免到发送时才报错。
 fn set_proxy_fn(state: Arc<Mutex<AccessRequest>>) -> NasFunc {
     Arc::new(move |d: &mut DicInputs| {
-        let raw = d.inputs.string(1).trim().to_string();
-        if raw.is_empty() || proxy_off_sentinel(&raw) {
-            state.lock().unwrap().proxy = ProxyMode::Off;
-            return Ok(Value::Str(String::new()));
-        }
-        parse_proxy(&raw)?;
-        guard_proxy_addr(&raw)?;
-        state.lock().unwrap().proxy = ProxyMode::Custom(raw);
+        let mode = proxy_mode_from_raw(&d.inputs.string(1))?;
+        state.lock().unwrap().proxy = mode;
         Ok(Value::Str(String::new()))
     })
 }
@@ -1395,5 +1400,16 @@ mod tests {
             ("::1".to_string(), Some(8080))
         );
         assert_eq!(split_host_port("host"), ("host".to_string(), None));
+    }
+
+    #[test]
+    fn proxy_mode_parses_custom_off_and_rejects_socks() {
+        assert_eq!(proxy_mode_from_raw("").unwrap(), ProxyMode::Off);
+        assert_eq!(proxy_mode_from_raw(" 直连 ").unwrap(), ProxyMode::Off);
+        assert_eq!(
+            proxy_mode_from_raw("http://127.0.0.1:7890").unwrap(),
+            ProxyMode::Custom("http://127.0.0.1:7890".to_string())
+        );
+        assert!(proxy_mode_from_raw("socks5://127.0.0.1:1080").is_err());
     }
 }

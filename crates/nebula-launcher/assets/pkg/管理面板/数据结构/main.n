@@ -205,6 +205,9 @@ last_error=?
 [JSON]Discord列表
 instances=?
 
+[JSON]Discord代理
+proxy=?
+
 [JSON]新Discord
 section=?
 

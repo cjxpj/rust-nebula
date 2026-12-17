@@ -201,6 +201,7 @@ pub fn register_builtins() -> Result<()> {
         register_builtin("database", PRIORITY_DATABASE, || {
             crate::funcs::db::close_all();
             crate::funcs::mongo::close_all();
+            crate::funcs::redis::close_all();
             Ok(())
         })?;
         register_builtin("executor-pool", PRIORITY_EXECUTOR_POOL, || {

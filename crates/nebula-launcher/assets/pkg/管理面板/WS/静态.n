@@ -29,7 +29,8 @@
 如果尾
 html:$读文件 %库目录%/public/index.html$
 html:$替换 %html% </head> <script>window.__NEBULA_DOCS__=1</script></head>$
-$设置头部 Content-Type text/html;charset=UTF-8$
+页面类型:text/html;charset=UTF-8
+$设置头部 Content-Type %页面类型%$
 $设置头部 Cache-Control no-cache$
 %html%
 
@@ -38,7 +39,8 @@ $设置头部 Cache-Control no-cache$
 面关:$全局变量 面板关闭$
 如果:%面关%==1
     $响应状态 404$
-    $设置头部 Content-Type text/html;charset=UTF-8$
+    错误页面类型:text/html;charset=UTF-8
+    $设置头部 Content-Type %错误页面类型%$
     返回 $执行网页词库文件 %网站根目录%/404.wn$
 如果尾
 路:%请求路径%
@@ -52,6 +54,22 @@ $设置头部 Cache-Control no-cache$
 如果尾
 如果:$取后字符 1 %尾%$==/
     尾+:index.html
+如果尾
+// 自定义背景图：/nebula/bg/<文件名> 直出数据目录 private/面板/背景 下的图片。
+如果:$取前字符 4 %尾%$==/bg/
+    bg名:$截取 %尾% 4$
+    如果:%bg名%==
+        $响应状态 404$
+        返回
+    如果尾
+    bg坏:$正则 [^A-Za-z0-9._-] %bg名%$
+    bg坏数:$JSON长度 %bg坏%$
+    如果:%bg坏数%>0
+        $响应状态 404$
+        返回
+    如果尾
+    $输出静态 %工作目录%/private/面板/背景/%bg名% 0$
+    返回
 如果尾
 // 库自定义页面目录：/nebula/page/<库名>/<文件> 直出 pkg/<库名>/管理面板/页面/<文件>，
 // 供页面用相对路径引用同目录的 js / css / 字体等资源（Vue 等预构建产物直接放这里）。

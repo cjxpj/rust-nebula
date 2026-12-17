@@ -211,6 +211,22 @@ $写审计配置 panel.password.reset 面板$
 如果尾
 %原%
 
+// 清理旧背景图：只保留新配置仍引用的文件，避免更换本地图片后残留。
+[函数]清理背景图 体
+录:%工作目录%/private/面板/背景
+有:$存在文件夹 %录%$
+如果:%有%!=true
+    返回
+如果尾
+列:$文件列表 %录%$
+如果:%列%==[]
+    返回
+如果尾
+遍历:i,项=%列%
+    引:$查找字 %体% /nebula/bg/%项%$
+    如果:%引%==-1
+        $删除文件 %录%/%项%$
+
 // 存背景：保留 desktop / mobile 两组明暗配置，手机缺省时沿用电脑。
 [函数]存背景 请求数据
 电:%请求数据.desktop%
@@ -223,6 +239,7 @@ $写审计配置 panel.password.reset 面板$
 如果尾
 体:@背景设置 %电% %手%
 $db_写 panel bg %体%$
+$清理背景图 %体%$
 $成功$
 
 // 取词库配置：编辑器标签的运行配置，存 data.db 键值 dic_debug/config。
@@ -378,6 +395,21 @@ $成功$
 结束
 @Discord列表 %果%
 
+// 取 Discord 全局代理：所有账号共用。
+[函数]取Discord代理
+代:$读配置 %配置目录%/discord.yaml 代理$
+@Discord代理 %代%
+
+// 存 Discord 全局代理并重载全部账号（网关长连接与 REST 请求共用）。
+[函数]存Discord代理 请求数据
+代:$JSON解析 %请求数据% proxy$
+代:$去除左右 %代%$
+$写配置 %配置目录%/discord.yaml 代理 %代%$
+$写审计配置 panel.config.save 代理$
+空:@{}
+忽:$重载机器人 discord %空%$
+$成功$
+
 // 存 Discord：保存一个账号节并即时重载该账号。
 [函数]存Discord 请求数据
 节:$JSON解析 %请求数据% section$
@@ -468,11 +500,9 @@ $成功$
     如果尾
 结束
 节:Discord%号%
-如果:%号%==1
-    节:Discord
-如果尾
 词:private/bot/discord%号%
 如果:%号%==1
+    节:Discord
     词:private/bot/discord
 如果尾
 $写配置 %配置目录%/discord.yaml %节%.启用 false$

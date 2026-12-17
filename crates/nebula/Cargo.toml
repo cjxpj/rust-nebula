@@ -119,6 +119,9 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # MongoDB（`创建mongodb` / `打开数据库 "mongodb"`）：同步 API 内部自带 tokio 运行时，
 # 内置函数保持同步；TLS 用纯 Rust 的 rustls，与项目其它网络能力一致。
 mongodb = { version = "3.2", default-features = false, features = ["sync", "rustls-tls", "dns-resolver", "compat-3-0-0"] }
+# Redis（`创建redis` / `打开数据库 "redis"`）：同步连接保持内置函数同步；
+# 关闭建连后的 CLIENT SETINFO 探测（兼容旧服务端）；TLS 同样走纯 Rust rustls。
+redis = { version = "0.32", default-features = false, features = ["acl", "streams", "geospatial", "script", "keep-alive", "disable-client-setinfo", "tls-rustls-webpki-roots"] }
 # 原生扩展加载（`.dll`/`.so`）
 libloading = "0.8"
 # Android 内置资源包解压（zstd 单归档）；只有 `full` 特性需要，见上方 features。

@@ -14,6 +14,7 @@
     "github.com/cjxpj/nebula-text-art",
     "github.com/cjxpj/nebula-feishu",
     "github.com/cjxpj/nebula-vscode",
-    "github.com/cjxpj/nebula-launch"
+    "github.com/cjxpj/nebula-launch",
+    "github.com/cjxpj/nebula-schedule"
   ]
 }

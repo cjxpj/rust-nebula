@@ -79,7 +79,7 @@ fn cloud_catalog_lists_repo_libs_and_builtin_is_exact() {
         .iter()
         .filter_map(|v| v.as_str())
         .collect();
-    assert_eq!(addresses.len(), 14, "总目录应列出 14 个云库仓库：{catalog}");
+    assert_eq!(addresses.len(), 15, "总目录应列出 15 个云库仓库：{catalog}");
     for item in libs {
         let name = item["name"].as_str().unwrap_or("");
         let source = item["source"].as_str().unwrap_or("");
@@ -294,7 +294,7 @@ fn cloud_index_cache_drives_panel_catalog() {
 
     let list = call(&ws, "网络库列表");
     let libs = list["libs"].as_array().expect("清单缺 libs");
-    assert_eq!(libs.len(), 14, "应列出 pkg-list.json 的 14 个库：{list}");
+    assert_eq!(libs.len(), 15, "应列出 pkg-list.json 的 15 个库：{list}");
     let ai = libs
         .iter()
         .find(|x| x["name"] == "AI协作")

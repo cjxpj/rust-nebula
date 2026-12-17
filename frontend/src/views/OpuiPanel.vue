@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, inject, watch } from 'vue'
 import { Refresh, Link, Upload, CircleClose, Connection, Sunny, Moon, Monitor, Iphone } from '@element-plus/icons-vue'
 import { apiPost } from '@/api.js'
+import { uploadFileTo } from '@/fileUpload.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { setFormatOnSave } from '@/panelPrefs.js'
 
@@ -228,7 +229,7 @@ const bgConfig = inject(
 )
 const refreshBg = inject('refreshBg', () => {})
 
-const emptyBgItem = () => ({ type: 'none', url: '', localBase64: '', color: '', opacity: 100 })
+const emptyBgItem = () => ({ type: 'none', url: '', localBase64: '', color: '', opacity: 100, pendingFile: null })
 const emptyBgThemes = () => ({ light: emptyBgItem(), dark: emptyBgItem() })
 const cloneBgThemes = (themes) => ({
   light: { ...themes.light },
@@ -300,6 +301,7 @@ function fromBgItem(item) {
     type: 'none',
     url: '',
     localBase64: '',
+    pendingFile: null,
     color: (item && item.color) || '',
     opacity:
       item && item.opacity !== undefined && item.opacity !== null && item.opacity !== '' && Number.isFinite(opacity)
@@ -356,6 +358,10 @@ const bgPreview = computed(() => {
   if (t.type === 'local' && t.localBase64) return t.localBase64
   return DEFAULT_BG
 })
+const bgPreviewOpacity = computed(() => {
+  const v = Number(curBg.value.opacity)
+  return Number.isFinite(v) ? Math.min(1, Math.max(0, v / 100)) : 1
+})
 const isUsingDefault = computed(() => {
   const t = curBg.value
   return !t.url && !t.localBase64 && !t.color
@@ -366,6 +372,40 @@ function bgThemePayload(device, applyThemeUnified) {
   const light = toBgItem(themes.light)
   const dark = applyThemeUnified ? { ...light } : toBgItem(themes.dark)
   return { light, dark }
+}
+
+// 本地背景图先上传到数据目录 private/面板/背景，配置里只保存 /nebula/bg/<文件名> 地址，
+// 避免把 base64 原图塞进 WS 消息与数据库（大图会超过消息上限）。
+async function uploadBgItem(item, uploaded) {
+  if (!item || item.type !== 'local' || !item.pendingFile) return
+  const file = item.pendingFile
+  let url = uploaded.get(file)
+  if (!url) {
+    const rawExt = (file.name.split('.').pop() || '').toLowerCase()
+    const ext = /^(png|jpe?g|gif|webp|bmp|avif)$/.test(rawExt) ? rawExt : 'png'
+    const name = `bg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+    const renamed = new File([file], name, { type: file.type || 'application/octet-stream' })
+    await uploadFileTo(renamed, 'private/面板/背景')
+    url = `/nebula/bg/${name}`
+    uploaded.set(file, url)
+  }
+  item.localBase64 = url
+  item.pendingFile = null
+}
+
+// 按当前保存范围上传待保存的本地背景图，统一下沉的配置只传一份。
+async function uploadPendingBgImages() {
+  const uploaded = new Map()
+  if (unifiedDevice.value) {
+    await uploadBgItem(bgThemes.value.desktop.light, uploaded)
+    if (!unifiedBg.value) await uploadBgItem(bgThemes.value.desktop.dark, uploaded)
+    return
+  }
+  for (const device of ['desktop', 'mobile']) {
+    const applyThemeUnified = activeBgDevice.value === device && unifiedBg.value
+    await uploadBgItem(bgThemes.value[device].light, uploaded)
+    if (!applyThemeUnified) await uploadBgItem(bgThemes.value[device].dark, uploaded)
+  }
 }
 
 async function saveBg() {
@@ -380,6 +420,7 @@ async function saveBg() {
       ElMessage.warning('请选择本地图片')
       return
     }
+    await uploadPendingBgImages()
     let desktop
     let mobile
     if (unifiedDevice.value) {
@@ -431,6 +472,7 @@ async function resetBg() {
 
 function handleFileUpload(event) {
   const file = event.target.files[0]
+  event.target.value = ''
   if (!file) return
 
   if (!file.type.startsWith('image/')) {
@@ -446,6 +488,7 @@ function handleFileUpload(event) {
   const reader = new FileReader()
   reader.onload = (e) => {
     curBg.value.localBase64 = e.target.result
+    curBg.value.pendingFile = file
   }
   reader.onerror = () => {
     ElMessage.error('图片读取失败')
@@ -705,6 +748,7 @@ onMounted(() => {
             :src="bgPreview"
             fit="cover"
             class="bg-preview-img"
+            :style="{ opacity: bgPreviewOpacity }"
           />
           <span v-if="isUsingDefault" class="bg-preview-tag">默认</span>
           <span v-else class="bg-preview-tag bg-preview-tag-custom">自定义</span>

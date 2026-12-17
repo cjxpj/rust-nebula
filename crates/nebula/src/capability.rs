@@ -508,6 +508,7 @@ fn net_resource(cap: Cap, func: &str, raw: &str) -> String {
     }
     let scheme = target.scheme.clone().unwrap_or_else(|| match func {
         "创建mysql" => "mysql".to_string(),
+        "创建redis" => "redis".to_string(),
         "创建mongodb" | "打开数据库" => "mongodb".to_string(),
         "腾讯接口" => "https".to_string(),
         _ => "http".to_string(),
@@ -516,6 +517,7 @@ fn net_resource(cap: Cap, func: &str, raw: &str) -> String {
         "https" | "wss" => 443,
         "mysql" => 3306,
         "mongodb" | "mongodb+srv" => 27017,
+        "redis" | "rediss" => 6379,
         _ => 80,
     });
     format!("{scheme}://{}:{port}", target.host)
@@ -930,14 +932,15 @@ pub fn guard_builtin(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
         return Ok(());
     }
     let mut mapped = false;
-    // MongoDB 的连接参数是 URI：`打开数据库 "mongodb" URI` 不按文件路径校验。
+    // MongoDB / Redis 的连接参数是地址：`打开数据库 "mongodb|redis" 地址` 不按文件路径校验。
     let mongo_uri = crate::sandbox::mongo_open_uri(name, inputs);
+    let redis_addr = crate::sandbox::redis_open_addr(name, inputs);
     if let Some(rule) = crate::sandbox::PATH_FUNCS
         .iter()
         .find(|rule| rule.0 == name)
     {
         mapped = true;
-        if mongo_uri.is_none() {
+        if mongo_uri.is_none() && redis_addr.is_none() {
             let cap = builtin_path_cap(name);
             for &i in rule.1.iter() {
                 // `@/` 按当前词库资源根展开后再做能力校验。
@@ -971,6 +974,21 @@ pub fn guard_builtin(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
             if !raw.is_empty() {
                 mapped = true;
                 check(Cap::NetOut, &net_resource(Cap::NetOut, name, raw), name)?;
+            }
+        } else if let Some(raw) = redis_addr.as_deref() {
+            let raw = raw.trim();
+            if !raw.is_empty() {
+                mapped = true;
+                let net_func = if name == "打开数据库" {
+                    "创建redis"
+                } else {
+                    name
+                };
+                check(
+                    Cap::NetOut,
+                    &net_resource(Cap::NetOut, net_func, raw),
+                    name,
+                )?;
             }
         }
     }

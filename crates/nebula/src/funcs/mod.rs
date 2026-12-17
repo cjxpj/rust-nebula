@@ -54,6 +54,8 @@ pub mod path;
 /// 二维码：只依赖 `qrcode`，wasm 下也注册（返回模块矩阵，不依赖图片编解码）。
 pub mod qr;
 pub mod rand;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod redis;
 pub mod regexp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod server;
@@ -195,6 +197,7 @@ pub fn register_all() {
         server::register();
         db::register();
         mongo::register();
+        redis::register();
         debugrun::register();
         debug_session::register();
         dns::register();

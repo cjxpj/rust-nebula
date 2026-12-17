@@ -175,11 +175,10 @@ sk0:$JSON解析 %请求数据% 参数0$
             如果尾
         结束
     如果尾
-    sk项:@{
+    sk新+:@{
         path::%sk0%
         content::%sk1%
     }
-    sk新+:%sk项%
     $全局变量 面板文档内容 %sk新%$
     $存文档表$
 否则
@@ -313,6 +312,10 @@ sk0:$JSON解析 %请求数据% 参数0$
         $删Discord %请求数据%$
     如果是:save_discord
         $存Discord %请求数据%$
+    如果是:get_discord_proxy
+        $取Discord代理$
+    如果是:save_discord_proxy
+        $存Discord代理 %请求数据%$
     如果是:get_secluded
         $取隔离$
     如果是:save_secluded

@@ -699,6 +699,8 @@ pub(crate) const NET_FUNCS: &[(&str, usize)] = &[
     ("创建mysql", 3),
     // MongoDB：连接地址是 URI，第 1 参按网络地址校验。
     ("创建mongodb", 1),
+    // Redis：地址（host[:port] 或 redis:// URI）按网络地址校验。
+    ("创建redis", 1),
     // 腾讯接口 的第 3 参是 host，.调用 时按该 host 发起 HTTPS 请求。
     ("腾讯接口", 3),
 ];
@@ -721,6 +723,7 @@ pub(crate) fn url_host_port(raw: &str) -> Option<(String, u16)> {
     let default_port = match scheme.to_ascii_lowercase().as_str() {
         "https" | "wss" => 443,
         "mongodb" | "mongodb+srv" => 27017,
+        "redis" | "rediss" => 6379,
         _ => 80,
     };
     if authority.starts_with('[') {
@@ -758,6 +761,22 @@ pub(crate) fn mongo_open_uri(name: &str, inputs: &crate::inputs::Args) -> Option
     if name == "打开数据库" {
         let kind = inputs.string(1).trim().to_ascii_lowercase();
         if kind == "mongodb" || kind == "mongo" {
+            return Some(inputs.string(2));
+        }
+    }
+    None
+}
+
+/// Redis 打开函数的连接地址：`创建redis 地址` 或 `打开数据库 "redis" 地址`。
+///
+/// 返回 Some 表示这个调用应按网络地址校验，而不是按文件路径。
+pub(crate) fn redis_open_addr(name: &str, inputs: &crate::inputs::Args) -> Option<String> {
+    if name == "创建redis" {
+        return Some(inputs.string(1));
+    }
+    if name == "打开数据库" {
+        let kind = inputs.string(1).trim().to_ascii_lowercase();
+        if kind == "redis" {
             return Some(inputs.string(2));
         }
     }
@@ -1230,8 +1249,9 @@ pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
         return Ok(());
     };
     let mongo_uri = mongo_open_uri(name, inputs);
-    // MongoDB 的「路径」参数实际是 URI，交给下面的网络校验。
-    if mongo_uri.is_none() {
+    let redis_addr = redis_open_addr(name, inputs);
+    // MongoDB / Redis 的「路径」参数实际是连接地址，交给下面的网络校验。
+    if mongo_uri.is_none() && redis_addr.is_none() {
         for &i in path_idxs.iter() {
             // `@/` 按当前词库资源根展开后再校验，避免被当成字面量相对路径拒绝。
             let expanded = crate::funcs::expand_at_path(&inputs.string(i));
@@ -1248,10 +1268,15 @@ pub fn guard_call(name: &str, inputs: &crate::inputs::Args) -> Result<()> {
             }
         }
     }
-    if let Some(raw) = mongo_uri.as_deref() {
+    if let Some(raw) = mongo_uri.as_deref().or(redis_addr.as_deref()) {
         let raw = raw.trim();
         if !raw.is_empty() {
-            if let Some((host, port)) = url_host_port(raw) {
+            let lookup = if !raw.contains("://") && mongo_uri.is_none() {
+                format!("redis://{raw}")
+            } else {
+                raw.to_string()
+            };
+            if let Some((host, port)) = url_host_port(&lookup) {
                 if !check_net(&host, port) {
                     return Err(EngineError::new(format!(
                         "沙箱模式禁止访问网络地址：{}",

@@ -241,5 +241,65 @@ fn qq_panel_entries_return_json() {
         "重新启用词库后沙箱应恢复执行：{sandbox}"
     );
 
+    // 群列表：记录到的群聊及启用状态，支持单个切换与一键启用 / 一键关闭。
+    fs::write(
+        app.join("private/bot/qq/群开关.json"),
+        r#"{"group_a":true,"group_b":true}"#,
+    )
+    .unwrap();
+    let list = call_entry(&panel, "群列表");
+    let v = parse("群列表", &list);
+    let sections = v
+        .get("sections")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("群列表缺 sections 数组：{list}"));
+    assert_eq!(sections[0]["section"], "QQ");
+    let groups = sections[0]["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 2, "群列表应包含两个群：{list}");
+    assert!(groups.iter().all(|g| g["enabled"] == true));
+
+    // 关闭单个群：只影响该群，其余群保持启用。
+    panel_dic.val.root().set(
+        "接口数据",
+        nebula::Value::Str(r#"{"section":"QQ","group":"group_a","enabled":false}"#.into()),
+    );
+    let off = nebula::runner::call_func(&panel_dic, "群开关", &[]);
+    let v = parse("群开关", &off);
+    assert_eq!(v["status"], "ok", "关闭群失败：{off}");
+    let list = call_entry(&panel, "群列表");
+    let v = parse("群列表", &list);
+    let groups = v["sections"][0]["groups"].as_array().unwrap();
+    assert!(
+        groups.iter().any(|g| g["id"] == "group_a" && g["enabled"] == false)
+            && groups.iter().any(|g| g["id"] == "group_b" && g["enabled"] == true),
+        "单个群开关状态不对：{list}"
+    );
+
+    // 一键关闭全部群。
+    panel_dic.val.root().set(
+        "接口数据",
+        nebula::Value::Str(r#"{"section":"QQ","enabled":false}"#.into()),
+    );
+    let off_all = nebula::runner::call_func(&panel_dic, "群开关全部", &[]);
+    let v = parse("群开关全部", &off_all);
+    assert_eq!(v["status"], "ok", "一键关闭全部群失败：{off_all}");
+    let list = call_entry(&panel, "群列表");
+    let v = parse("群列表", &list);
+    let groups = v["sections"][0]["groups"].as_array().unwrap();
+    assert!(groups.iter().all(|g| g["enabled"] == false), "一键关闭后仍有群启用：{list}");
+
+    // 一键启用全部群。
+    panel_dic.val.root().set(
+        "接口数据",
+        nebula::Value::Str(r#"{"section":"QQ","enabled":true}"#.into()),
+    );
+    let on_all = nebula::runner::call_func(&panel_dic, "群开关全部", &[]);
+    let v = parse("群开关全部", &on_all);
+    assert_eq!(v["status"], "ok", "一键启用全部群失败：{on_all}");
+    let list = call_entry(&panel, "群列表");
+    let v = parse("群列表", &list);
+    let groups = v["sections"][0]["groups"].as_array().unwrap();
+    assert!(groups.iter().all(|g| g["enabled"] == true), "一键启用后仍有群关闭：{list}");
+
     let _ = fs::remove_dir_all(&base);
 }

@@ -217,6 +217,22 @@ fn panel_serves_frontend_from_library() {
     let (status, _) = get(&addr, &format!("{page}/../index.html"));
     assert_eq!(status, 404, "库页面穿越路径应拒绝");
 
+    // 自定义背景图：/nebula/bg/<文件名> 直出数据目录 private/面板/背景 下的图片。
+    let bg_dir = app.join("private/面板/背景");
+    std::fs::create_dir_all(&bg_dir).unwrap();
+    std::fs::write(bg_dir.join("bg-test.png"), "PNG-DATA").unwrap();
+    let (status, head, body) = get_full(&addr, "/nebula/bg/bg-test.png");
+    assert_eq!(status, 200, "背景图应直出：{body}");
+    assert!(
+        head.to_ascii_lowercase().contains("content-type: image/png"),
+        "{head}"
+    );
+    assert_eq!(body, "PNG-DATA");
+    let (status, _) = get(&addr, "/nebula/bg/missing.png");
+    assert_eq!(status, 404, "缺失的背景图应返回 404");
+    let (status, _) = get(&addr, "/nebula/bg/..%2Fsecret.png");
+    assert_eq!(status, 404, "背景图路径穿越应拒绝");
+
     for s in nebula::httpd::all() {
         s.close();
     }

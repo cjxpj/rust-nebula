@@ -2024,9 +2024,11 @@ pub fn register() {
             open_sqlite_value(d, &raw, &fail)
         } else if kind == "mongodb" || kind == "mongo" {
             super::mongo::open(&raw, "", &fail)
+        } else if kind == "redis" {
+            super::redis::open(&raw, "", "", &fail)
         } else {
             Err(database_error(format!(
-                "不支持的数据库类型：{kind}（当前支持 sqlite、mongodb）"
+                "不支持的数据库类型：{kind}（当前支持 sqlite、mysql、mongodb、redis）"
             )))
         }
     });

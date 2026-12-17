@@ -752,6 +752,24 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(bg["mobile"]["light"]["type"], json!("image"));
     assert_eq!(bg["mobile"]["light"]["data"], json!("phone.png"));
 
+    // 本地背景图只存 /nebula/bg/<文件名> 地址；保存时清理不再引用的旧图片文件。
+    let bg_dir = root.join("private").join("面板").join("背景");
+    fs::create_dir_all(&bg_dir).unwrap();
+    fs::write(bg_dir.join("keep.png"), "KEEP").unwrap();
+    fs::write(bg_dir.join("old.png"), "OLD").unwrap();
+    assert_eq!(
+        c.call(
+            "save_bg",
+            json!({
+                "desktop": {"light": {"type": "local", "data": "/nebula/bg/keep.png"}, "dark": {"type": "", "data": ""}},
+                "mobile": {"light": {"type": "local", "data": "/nebula/bg/keep.png"}, "dark": {"type": "", "data": ""}}
+            })
+        )["status"],
+        json!("ok")
+    );
+    assert!(bg_dir.join("keep.png").exists(), "仍被引用的背景图不应被删除");
+    assert!(!bg_dir.join("old.png").exists(), "不再引用的旧背景图应被清理");
+
     // 词库调试配置：原样存取
     assert_eq!(c.call("get_dic_config", json!({})), json!({}));
     assert_eq!(

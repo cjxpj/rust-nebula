@@ -29,6 +29,8 @@ const DOC_DENY_STEMS: &[&str] = &[
     "数据库",
     "mongodb",
     "MongoDB",
+    "redis",
+    "Redis",
     "SQL",
     "终端",
     "Shell",

@@ -1939,12 +1939,13 @@ fn client_request(url: &str, headers: Option<&Value>) -> Result<tungstenite::htt
 
 type WsClientSocket = WebSocket<MaybeTlsStream<std::net::TcpStream>>;
 
-/// 建立 WS 客户端连接：有全局代理时先走 HTTP CONNECT 隧道，再在其上做 TLS / WS 握手。
+/// 建立 WS 客户端连接：按对象代理策略（专用 / 跟随全局 / 直连）先走 HTTP CONNECT 隧道，再在其上做 TLS / WS 握手。
 fn ws_dial(
     request: tungstenite::http::Request<()>,
+    proxy_mode: &super::net::ProxyMode,
 ) -> Result<(WsClientSocket, tungstenite::handshake::client::Response)> {
     let url = request.uri().to_string();
-    let proxy = super::net::ws_proxy_raw(&url)?;
+    let proxy = super::net::ws_proxy_raw(proxy_mode, &url)?;
     let Some(proxy) = proxy else {
         return tungstenite::connect(request)
             .map_err(|e| EngineError::new(format!("WS连接：{}", e)));
@@ -2083,6 +2084,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
         inject: HashMap::new(),
         proto_hb_ms: 0,
         proto_hb_timeout_ms: 0,
+        proxy: super::net::ProxyMode::Inherit,
     }));
     let rx_slot = Arc::new(Mutex::new(Some(rx)));
     let started = Arc::new(AtomicBool::new(false));
@@ -2151,6 +2153,27 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
     }
     {
         let cfg = cfg.clone();
+        fn_map.insert(
+            "设置代理".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let mode = super::net::proxy_mode_from_raw(&d.inputs.string(1))?;
+                cfg.lock().unwrap().proxy = mode;
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+    {
+        let cfg = cfg.clone();
+        fn_map.insert(
+            "清除代理".to_string(),
+            Arc::new(move |_d: &mut DicInputs| {
+                cfg.lock().unwrap().proxy = super::net::ProxyMode::Off;
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+    {
+        let cfg = cfg.clone();
         let tx = tx.clone();
         let stop = stop.clone();
         let inbox = inbox.clone();
@@ -2162,7 +2185,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                 if started.swap(true, Ordering::SeqCst) {
                     return Ok(Value::Str(String::new()));
                 }
-                let (url, auto, hb_ms, headers, entry, inject) = {
+                let (url, auto, hb_ms, headers, entry, inject, proxy) = {
                     let mut c = cfg.lock().unwrap();
                     let entry = c.entry.take().unwrap_or_else(WsClientEntry::default_file);
                     let inject = std::mem::take(&mut c.inject);
@@ -2173,6 +2196,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                         c.headers.clone(),
                         entry,
                         inject,
+                        c.proxy.clone(),
                     )
                 };
                 // 会话词库只按路径执行：默认模板由 `pkg/初始化` 加载，引擎不再自动释放。
@@ -2183,13 +2207,14 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                 let cancel_tokens = crate::cancel::tokens();
                 if auto {
                     let (tx2, stop2, inbox2) = (tx.clone(), stop.clone(), inbox.clone());
-                    let (e, inj, h) = (entry.clone(), inject_json.clone(), headers);
+                    let (e, inj, h, p) =
+                        (entry.clone(), inject_json.clone(), headers, proxy.clone());
                     let cfg2 = cfg.clone();
                     if let Some(rx) = rx {
                         let tokens = cancel_tokens.clone();
                         std::thread::spawn(move || {
                             let _cancel = crate::cancel::enter_tokens(tokens);
-                            ws_client_auto(url, e, rx, tx2, stop2, h, inbox2, inj, cfg2)
+                            ws_client_auto(url, e, rx, tx2, stop2, h, inbox2, inj, cfg2, p)
                         });
                     }
                 } else {
@@ -2200,7 +2225,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                             return Err(e);
                         }
                     };
-                    let (mut socket, _resp) = match ws_dial(req) {
+                    let (mut socket, _resp) = match ws_dial(req, &proxy) {
                         Ok(v) => v,
                         Err(e) => {
                             inbox.close();
@@ -2332,6 +2357,8 @@ struct WsClientCfg {
     proto_hb_ms: u64,
     /// 超过该毫秒收不到任何帧即判定为死链；0 随心跳关闭。
     proto_hb_timeout_ms: u64,
+    /// 代理策略：默认跟随全局，可用 `设置代理` 改成本连接专用或强制直连。
+    proxy: super::net::ProxyMode,
 }
 
 /// 把底层套接字切为非阻塞（MaybeTlsStream 为非穷尽枚举）。
@@ -2483,6 +2510,7 @@ fn ws_client_auto(
     inbox: Arc<WsInbox>,
     inject: String,
     cfg: Arc<Mutex<WsClientCfg>>,
+    proxy: super::net::ProxyMode,
 ) {
     let _close_guard = WsInboxCloseGuard(inbox.clone());
     let mut retry = 0u32;
@@ -2490,7 +2518,7 @@ fn ws_client_auto(
         if crate::cancel::is_cancelled() {
             return;
         }
-        match client_request(&url, Some(&headers)).and_then(ws_dial) {
+        match client_request(&url, Some(&headers)).and_then(|req| ws_dial(req, &proxy)) {
             Ok((mut socket, _resp)) => {
                 retry = 0;
                 set_ws_nonblocking(&socket);

@@ -296,8 +296,11 @@ fn collect_defined_names<'a>(lines: &[Line<'a>]) -> HashSet<&'a str> {
         let mut words = code.split_whitespace();
         let Some(first) = words.next() else { continue };
         let rest: Vec<&str> = words.collect();
-        // 函数头：`名 参数1 参数2`，参数可能带 `=默认值` 或类型标注。
-        let head = first.trim_start_matches('[');
+        // 函数头：`[函数]名 参数1 参数2`，参数可能带 `=默认值` 或类型标注。
+        let head = match first.rfind(']') {
+            Some(pos) => &first[pos + 1..],
+            None => first.trim_start_matches('['),
+        };
         if is_name_like(head) {
             for p in &rest {
                 let p = p.split(['=', ':']).next().unwrap_or(p).trim();
