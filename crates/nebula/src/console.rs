@@ -59,6 +59,7 @@ pub fn push_bytes(chunk: &[u8]) {
 
 /// 把管道尾巴（无换行结尾的残余）推入缓冲。转发线程读到 EOF 后调用，
 /// 避免末尾不带换行的输出（裸文本、`print!`）在面板里丢失。
+#[cfg(any(windows, unix))]
 fn flush_pending() {
     let Ok(mut p) = pending().lock() else { return };
     if p.is_empty() {

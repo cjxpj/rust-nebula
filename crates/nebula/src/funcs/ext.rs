@@ -87,6 +87,7 @@ fn app_sleep(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// 重启前等待在途连接结束的上限：面板重启以快速恢复为先，长下载 / 长连接直接中断。
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 const RESTART_DRAIN_MS: u64 = 3_000;
 
 /// 当前可执行文件路径；Linux 下程序文件被原地升级替换后，`/proc/self/exe` 会带
@@ -109,7 +110,7 @@ fn current_exe_path() -> Result<std::path::PathBuf> {
 
 /// 重启前停机：关闭监听并短暂排空、执行停机钩子（数据库 / 日志 / 锁），最后排空并还原
 /// stdout 捕获，保证新进程继承的是真实终端而不是本进程即将失效的捕获管道。
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn shutdown_before_restart() {
     use std::io::Write as _;
 

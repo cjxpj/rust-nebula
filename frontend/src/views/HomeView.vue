@@ -2985,6 +2985,7 @@ onUnmounted(() => {
 })
 
 import LoadPage from '@/views/Load.vue'
+import DocViewer from '@/views/DocViewer.vue'
 // 页面按需加载，但**不用** defineAsyncComponent：
 // 公网隧道下页面 chunk 要 2~3 秒才回来，这期间菜单等数据一到就会触发重渲染，
 // 等异步组件回填时锚点已经失效，Vue 会抛 nextSibling of null，整棵树被打断（表现为白屏）。
@@ -3004,7 +3005,7 @@ const pageLoaders = {
   'opui-panel': () => import('@/views/OpuiPanel.vue'),
   'file-manager': () => import('@/views/FileManager.vue'),
   'package-manager': () => import('@/views/PackageManager.vue'),
-  'doc-view': () => import('@/views/DocViewer.vue'),
+  'doc-view': () => Promise.resolve({ default: DocViewer }),
   'settings': () => import('@/views/Settings.vue'),
   // 词库注入的动态页面（带 url）
   __custom: () => import('@/views/CustomPage.vue'),

@@ -51,15 +51,11 @@ function main() {
       staged.push(dst);
     }
 
-    const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-    const args = ['--yes', '@vscode/vsce', 'package'];
-    if (out) {
-      args.push('--out', out);
-    }
-    const result = spawnSync(npx, args, {
+    const command = `npx --yes @vscode/vsce package${out ? ` --out "${out}"` : ''}`;
+    const result = spawnSync(command, {
       cwd: EXT_DIR,
       stdio: 'inherit',
-      shell: process.platform === 'win32',
+      shell: true,
     });
     if (result.error) {
       throw result.error;

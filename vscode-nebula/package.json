@@ -5,6 +5,11 @@
   "version": "0.4.0",
   "publisher": "nebula",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cjxpj/rust-nebula.git",
+    "directory": "vscode-nebula"
+  },
   "icon": "./icon.png",
   "engines": { "vscode": "^1.75.0" },
   "categories": ["Programming Languages", "Formatters", "Linters", "Debuggers"],

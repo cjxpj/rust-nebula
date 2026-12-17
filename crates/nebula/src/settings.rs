@@ -72,6 +72,7 @@ fn env_proxy() -> Option<String> {
 }
 
 /// 解析 Windows 系统代理字符串：兼容 `host:port` 与 `http=host:port;https=host:port` 两种写法。
+#[cfg(windows)]
 fn parse_windows_proxy(raw: &str) -> Option<String> {
     let text = raw.trim();
     if text.is_empty() {
