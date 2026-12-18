@@ -1,4 +1,4 @@
-﻿# 一键打包全部平台：管理面板前端 → Windows / Linux / WASM / Android 并行。
+﻿# 一键打包全部平台：管理面板前端 + VS Code 扩展 → Windows / Linux / WASM / Android 并行。
 #
 # 为什么现在能并行：每个平台脚本都会调用 common.ps1 的 Use-TargetDir 切到自己的
 # target/<平台> 目录，Cargo 的 build directory 锁按 target 根判定，分目录后互不排队；
@@ -8,14 +8,19 @@
 # 面板前端必须先串行构建完：win / linux 的 nebula-pack 与 android 的资源包都要内嵌
 # crates/nebula-launcher/assets/pkg/管理面板/public。
 #
+# VS Code 扩展不进 dist，也不作为 Release 产物：由 build/vscode.ps1 写入
+# cloud-pkg/VSCode插件/vscode/，由 VSCode插件 云库单独发布。
+#
 # 用法：
-#   ./build/all.ps1                 全量并行（含面板前端）
+#   ./build/all.ps1                 全量并行（含面板前端与 VS Code 扩展）
 #   ./build/all.ps1 -Clean          先清空 dist 再开始
 #   ./build/all.ps1 -SkipFrontend   跳过面板前端（前端没改时）
+#   ./build/all.ps1 -SkipVscode     跳过 VS Code 扩展（扩展没改时）
 #   ./build/all.ps1 -SkipAndroid    只打桌面三端
 param(
     [switch]$Clean,
     [switch]$SkipFrontend,
+    [switch]$SkipVscode,
     [switch]$SkipWindows,
     [switch]$SkipLinux,
     [switch]$SkipWasm,
@@ -86,7 +91,7 @@ if ($rc) {
 }
 
 if ($Clean) {
-    Step "0/5" "清空 dist"
+    Step "0/6" "清空 dist"
     if (Test-Path -LiteralPath "dist") {
         Get-ChildItem -LiteralPath "dist" -Force | ForEach-Object {
             Remove-Item -LiteralPath $_.FullName -Recurse -Force -Confirm:$false
@@ -95,7 +100,7 @@ if ($Clean) {
 }
 
 if (-not $SkipFrontend) {
-    Step "1/5" "管理面板前端 → pkg/管理面板/public"
+    Step "1/6" "管理面板前端 → pkg/管理面板/public"
     Push-Location "frontend"
     try {
         npm run build:panel
@@ -103,6 +108,12 @@ if (-not $SkipFrontend) {
     } finally {
         Pop-Location
     }
+}
+
+if (-not $SkipVscode) {
+    Step "2/6" "VS Code 扩展 → cloud-pkg/VSCode插件/vscode"
+    & "$PSScriptRoot/vscode.ps1"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 # 各平台互不依赖，前端构建完后一次性并行启动。
@@ -155,5 +166,12 @@ foreach ($a in $assets) {
     } else {
         Write-Host "缺少：$a" -ForegroundColor Yellow
     }
+}
+$vsix = Get-ChildItem "cloud-pkg/VSCode插件/vscode" -Filter *.vsix -File -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if ($vsix) {
+    Show-Output $vsix.FullName
+} else {
+    Write-Host "缺少：cloud-pkg/VSCode插件/vscode/*.vsix" -ForegroundColor Yellow
 }
 Write-Host ("总耗时 {0:N1} 分钟" -f $totalWatch.Elapsed.TotalMinutes) -ForegroundColor Cyan
