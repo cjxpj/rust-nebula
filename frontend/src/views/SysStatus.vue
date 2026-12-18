@@ -156,7 +156,7 @@
       :width="isMobile ? '92%' : 460"
     >
       <template v-if="updateInfo">
-        <div v-if="updateInfo.status === 'error'" class="update-error">
+        <div v-if="updateInfo.error" class="update-error">
           <ElAlert :title="updateInfo.error || '更新检测失败'" type="error" show-icon :closable="false" />
           <p v-if="updateInfo.current" style="margin-top: 12px; color: #909399;">你当前版本：{{ updateInfo.current }}</p>
         </div>
@@ -221,7 +221,7 @@
           type="primary"
           @click="doOnlineUpdate"
         >
-          在线更新
+          一键更新
         </ElButton>
         <ElButton v-if="isDownloading" type="warning" @click="pauseUpdate">暂停</ElButton>
         <ElButton v-if="isPaused" type="primary" @click="resumeUpdate">继续下载</ElButton>
@@ -247,7 +247,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { Refresh, ArrowDown, RefreshRight, RefreshLeft } from '@element-plus/icons-vue'
 import { useTransition } from '@vueuse/core'
-import { apiPost, onPush } from '@/api.js'
+import { apiPost, onPush, onWsStatusChange } from '@/api.js'
 import { useMobile } from '@/composables/useMobile.js'
 
 const { isMobile } = useMobile()
@@ -407,6 +407,7 @@ onMounted(() => {
   if (runTimeTimer) clearInterval(runTimeTimer)
   runTimeTimer = setInterval(tickRunTime, 1000)
   bindUpdatePush()
+  bindReloadAfterUpdate()
 })
 
 onUnmounted(() => {
@@ -416,6 +417,8 @@ onUnmounted(() => {
   stopUpdatePolling()
   if (unsubUpdatePush) unsubUpdatePush()
   unsubUpdatePush = null
+  if (unsubWsStatus) unsubWsStatus()
+  unsubWsStatus = null
 })
 
 const restarting = ref(false)
@@ -490,7 +493,7 @@ async function checkUpdate() {
     const data = await apiPost({ type: 'check_update' })
     updateInfo.value = data
     updateDialogVisible.value = true
-    if (data.status === 'error') {
+    if (data.error) {
       ElMessage.warning(data.error || '检测更新失败')
     } else {
       refreshUpdateStatus()
@@ -504,26 +507,20 @@ async function checkUpdate() {
 }
 
 async function doOnlineUpdate() {
+  if (downloadActive.value) return
   try {
-    await ElMessageBox.confirm(
-      '即将下载最新版本并自动重启，期间服务会短暂中断，确定继续？',
-      '在线更新',
-      { confirmButtonText: '确定更新', cancelButtonText: '取消', type: 'warning' }
-    )
     const resp = await apiPost({ type: 'online_update' })
-    if (resp?.data) updateProgress.value = resp.data
+    if (resp && resp.status) updateProgress.value = resp
   } catch (e) {
-    if (e !== 'cancel') {
-      console.error('在线更新失败:', e)
-      ElMessage.error('在线更新失败: ' + (e.message || '未知错误'))
-    }
+    console.error('在线更新失败:', e)
+    ElMessage.error('在线更新失败: ' + (e.message || '未知错误'))
   }
 }
 
 async function pauseUpdate() {
   try {
     const resp = await apiPost({ type: 'pause_update' })
-    if (resp?.data) updateProgress.value = resp.data
+    if (resp && resp.status) updateProgress.value = resp
   } catch (e) {
     ElMessage.error('暂停失败: ' + (e.message || '未知错误'))
   }
@@ -532,7 +529,7 @@ async function pauseUpdate() {
 async function resumeUpdate() {
   try {
     const resp = await apiPost({ type: 'resume_update' })
-    if (resp?.data) updateProgress.value = resp.data
+    if (resp && resp.status) updateProgress.value = resp
   } catch (e) {
     ElMessage.error('继续下载失败: ' + (e.message || '未知错误'))
   }
@@ -573,6 +570,19 @@ function bindUpdatePush() {
         error: data.error,
       }
     }
+  })
+}
+
+let unsubWsStatus = null
+function bindReloadAfterUpdate() {
+  if (unsubWsStatus) return
+  unsubWsStatus = onWsStatusChange((connected) => {
+    if (!connected) return
+    const st = updateProgress.value?.status
+    if (st !== 'installing' && st !== 'completed') return
+    updateDialogVisible.value = false
+    ElMessage.success('更新完成，正在加载新版本...')
+    setTimeout(() => location.reload(), 600)
   })
 }
 </script>

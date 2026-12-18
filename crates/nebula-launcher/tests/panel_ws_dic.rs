@@ -796,9 +796,16 @@ fn dic_ws_panel_basic_protocol() {
         c.call("get_update_status", json!({}))["status"],
         json!("idle")
     );
+    let upd = c.call("check_update", json!({}));
     assert_eq!(
-        c.call("check_update", json!({}))["has_update"],
-        json!(false)
+        upd["current"],
+        json!(nebula::VERSION),
+        "更新检查应带上当前版本：{upd}"
+    );
+    assert_eq!(
+        upd["has_update"],
+        json!(false),
+        "联机成功且同版本或离线失败都应标记无更新：{upd}"
     );
 
     // 文件管理：写入（含空格/换行）→ 读取 → 列表 → 建目录 → 改名 → 删除

@@ -1,6 +1,7 @@
 //! 把运行时自带的 `pkg/` 种子同步到程序目录：只同步平铺库。
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::pkg::manifest::{read_manifest, Manifest};
 
@@ -44,6 +45,200 @@ pub fn sync_packages(src: &Path, dst: &Path) -> Vec<String> {
         }
     }
     updated
+}
+
+/// 归一化仓库地址：去协议、`.git`、尾部斜杠并转小写，用于识别同仓库的旧副本。
+pub fn normalize_address(address: &str) -> String {
+    let s = address.trim();
+    let s = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+        .unwrap_or(s);
+    let s = s.strip_suffix(".git").unwrap_or(s);
+    s.trim_end_matches('/').to_ascii_lowercase()
+}
+
+fn tight(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn folder_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// 两个库目录是否是同一库的重复副本：文件夹名仅差空白，或同地址且清单名称仅差空白。
+fn is_duplicate_pair(a: &Path, a_manifest: &Manifest, b: &Path, b_manifest: &Manifest) -> bool {
+    let a_dir = tight(&folder_name(a));
+    let b_dir = tight(&folder_name(b));
+    if !a_dir.is_empty() && a_dir == b_dir {
+        return true;
+    }
+    let addr_a = normalize_address(&a_manifest.address);
+    if addr_a.is_empty() || addr_a != normalize_address(&b_manifest.address) {
+        return false;
+    }
+    let a_name = tight(&a_manifest.name);
+    !a_name.is_empty() && a_name == tight(&b_manifest.name)
+}
+
+struct DuplicateCandidate {
+    path: PathBuf,
+    folder: String,
+    manifest: Manifest,
+    canonical: bool,
+    mtime: Option<SystemTime>,
+}
+
+fn better_candidate(a: &DuplicateCandidate, b: &DuplicateCandidate) -> bool {
+    if a.canonical != b.canonical {
+        return a.canonical;
+    }
+    if a.manifest.version != b.manifest.version {
+        return crate::bundle::version_newer(&a.manifest.version, &b.manifest.version);
+    }
+    a.mtime > b.mtime
+}
+
+fn remove_tree_force(path: &Path) -> std::io::Result<()> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if meta.file_type().is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            let entry = entry?;
+            remove_tree_force(&entry.path())?;
+        }
+        std::fs::remove_dir(path)
+    } else {
+        if let Err(first) = std::fs::remove_file(path) {
+            if let Ok(meta) = std::fs::symlink_metadata(path) {
+                if meta.permissions().readonly() {
+                    let mut perms = meta.permissions();
+                    perms.set_readonly(false);
+                    let _ = std::fs::set_permissions(path, perms);
+                }
+            }
+            if path.exists() {
+                std::fs::remove_file(path)?;
+            } else {
+                return Err(first);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 找出 `keep_dir` 在 `pkg` 根下的重复旧副本（旧目录名带空白、旧安装残留等）。
+pub fn stale_duplicate_dirs(pkg_root: &Path, keep_dir: &Path) -> Vec<PathBuf> {
+    let Some(keep_manifest) = read_manifest(keep_dir) else {
+        return Vec::new();
+    };
+    let Ok(rd) = std::fs::read_dir(pkg_root) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let keep_name = folder_name(keep_dir);
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if entry.file_name().to_string_lossy() == keep_name {
+            continue;
+        }
+        let Ok(md) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !md.is_dir() || !path.join("main.n").is_file() {
+            continue;
+        }
+        let Some(manifest) = read_manifest(&path) else {
+            continue;
+        };
+        if is_duplicate_pair(keep_dir, &keep_manifest, &path, &manifest) {
+            out.push(path);
+        }
+    }
+    out
+}
+
+/// 清理 `pkg` 下同一库的重复副本，保留规范目录（优先无空白目录名 / 更高版本）；返回被删除目录名。
+pub fn cleanup_duplicate_libs(pkg_root: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(pkg_root) else {
+        return Vec::new();
+    };
+    let mut libs: Vec<DuplicateCandidate> = Vec::new();
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let Ok(md) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !md.is_dir() || !path.join("main.n").is_file() {
+            continue;
+        }
+        let Some(manifest) = read_manifest(&path) else {
+            continue;
+        };
+        let folder = folder_name(&path);
+        let canonical = folder == tight(&manifest.name);
+        libs.push(DuplicateCandidate {
+            path,
+            folder,
+            manifest,
+            canonical,
+            mtime: md.modified().ok(),
+        });
+    }
+    let n = libs.len();
+    let mut keep = vec![true; n];
+    let mut removed = Vec::new();
+    for i in 0..n {
+        if !keep[i] {
+            continue;
+        }
+        let mut best = i;
+        for j in (i + 1)..n {
+            if !keep[j] {
+                continue;
+            }
+            if !is_duplicate_pair(
+                &libs[i].path,
+                &libs[i].manifest,
+                &libs[j].path,
+                &libs[j].manifest,
+            ) {
+                continue;
+            }
+            if better_candidate(&libs[j], &libs[best]) {
+                best = j;
+            }
+        }
+        for j in (i + 1)..n {
+            if !keep[j] || j == best {
+                continue;
+            }
+            if !is_duplicate_pair(
+                &libs[i].path,
+                &libs[i].manifest,
+                &libs[j].path,
+                &libs[j].manifest,
+            ) {
+                continue;
+            }
+            if remove_tree_force(&libs[j].path).is_ok() {
+                keep[j] = false;
+                removed.push(libs[j].folder.clone());
+            }
+        }
+        if best != i {
+            if remove_tree_force(&libs[i].path).is_ok() {
+                keep[i] = false;
+                removed.push(libs[i].folder.clone());
+            }
+        }
+    }
+    removed
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -161,6 +356,38 @@ mod tests {
         let updated = sync_packages(&src, &dst);
         assert_eq!(updated, vec!["演示库"]);
         assert!(dst.join("演示库").join("main.n").is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 旧目录名带空格的副本会被清理，保留规范目录名（无空白）的新版本库。
+    #[test]
+    fn cleanup_removes_whitespace_duplicate() {
+        let base = temp_dir("dup");
+        let pkg = base.join("pkg");
+        let old = pkg.join("QQ 官方机器人");
+        let new = pkg.join("QQ官方机器人");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(
+            old.join("nebula.ini"),
+            "名称 = QQ 官方机器人\n版本 = 3.0.0\n地址 = github.com/cjxpj/nebula-qq\n",
+        )
+        .unwrap();
+        std::fs::write(old.join("main.n"), "\n[f]main\n").unwrap();
+        std::fs::write(
+            new.join("nebula.ini"),
+            "名称 = QQ 官方机器人\n版本 = 3.5.26\n地址 = github.com/cjxpj/nebula-qq\n",
+        )
+        .unwrap();
+        std::fs::write(new.join("main.n"), "\n[f]main\n").unwrap();
+
+        let removed = cleanup_duplicate_libs(&pkg);
+        assert_eq!(removed, vec!["QQ 官方机器人".to_string()]);
+        assert!(!old.exists());
+        assert!(new.exists());
+
+        // 同名副本已被清理后再次执行不产生变更。
+        assert!(cleanup_duplicate_libs(&pkg).is_empty());
         let _ = std::fs::remove_dir_all(&base);
     }
 

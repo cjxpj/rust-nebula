@@ -79,9 +79,15 @@ mobile=?
 
 [JSON]更新结果
 status=文本:ok
+error=?
 current=?
 latest=?
 has_update:false
+update:false
+big_update:false
+url=?
+down_url=?
+down_size:0
 notes=文本:
 
 [JSON]库项

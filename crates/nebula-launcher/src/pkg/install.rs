@@ -540,6 +540,12 @@ fn install_inner(
             .map_err(|e| format!("创建库目录失败（{}）：{e}", parent.display()))?;
     }
     move_dir(&src, &dest)?;
+    // 清理同库旧目录名残留（如带空格的旧副本），避免更新后出现两份重复库。
+    for stale in crate::pkg::sync::stale_duplicate_dirs(&opts.root, &dest) {
+        if let Err(e) = txn.stash(&stale) {
+            eprintln!("清理重复旧库 {} 失败：{e}", stale.display());
+        }
+    }
 
     let version = non_empty(&manifest.version).unwrap_or_else(|| prepared.version.clone());
 

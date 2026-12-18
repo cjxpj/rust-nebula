@@ -246,8 +246,14 @@ sk0:$JSON解析 %请求数据% 参数0$
         $存词库配置 %请求数据%$
     如果是:check_update
         $检查更新$
+    如果是:online_update
+        $开始在线更新$
+    如果是:pause_update
+        $暂停更新$
+    如果是:resume_update
+        $继续下载$
     如果是:get_update_status
-        {"status":"idle"}
+        $读更新状态$
     如果是:list_plugins
         $导航菜单$
     如果是:get_server_logs

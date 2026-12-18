@@ -2,7 +2,7 @@
 
 提供 `/nebula` 控制面板页面、前端静态资源、面板 WebSocket 与文档接口；扩展库的 `管理面板/` 拆成 `页面/`（定义左侧菜单与打开的页面）和 `配置/`（面板事件处理配置）两个子文件夹，页面由库管理自动扫描并加进左侧菜单。
 
-- 版本：4.3.45
+- 版本：4.3.48
 - 地址：`github.com/cjxpj/rust-nebula/管理面板`
 
 ## 引入
@@ -77,6 +77,14 @@ NebulaFreeString(d);
 - 访问防火墙存 `security/firewall`（`{"enabled":bool,"dic_path":"..."}`，路径相对数据目录）。启用后每次请求都执行该词库的 `检查` 触发词：返回空或「放行」通过，其他值即拦截原因。词库可读 `%IP%`（或 `%ip%`）/ `%路径%` / `%方法%`，词库文件不存在时放行（路径写错不锁死面板）。启用时没有词库（路径为空或文件不存在）会自动生成默认防火墙词库（默认 `private/system/firewall.n`，内容为放行模板），并在保存结果里回填 `dic_path` 与 `generated`。
 - 登录记录追加到 `private/system/面板登录.json`，只在口令校验时写入；登录本身有冷却（3 次 / 300 秒），记录增长很慢。
 - 在线连接存进程内临时值，断开即删除；300 秒没有请求的连接不再显示。
+
+### 在线更新
+
+「系统状态」页的检测更新走面板 WebSocket 的 `check_update` / `online_update` / `pause_update` / `resume_update` / `get_update_status`：
+
+- `check_update` 读取 GitHub 最新 Release（直连失败自动回退 gh-proxy 镜像），与 `%版本%` 比对；返回 `current` / `latest` / `update` / `has_update` / `url` / `down_url` / `down_size` / `notes` / `error`。按 `%系统%` 选安装包：Windows 取 `nebula.exe`，Linux 取 `nebula-linux-x64`，其它平台只给下载页链接。
+- `online_update` 一键开始：后台按 2MB 分块（Range）下载到 `private/update/update.tmp`，每块通过 `update_progress` 广播进度（`status` 依次为 `preparing` / `downloading` / `paused` / `completed` / `installing` / `failed`，附 `total` / `downloaded` / `percent` / `error`），支持 `pause_update` 暂停与 `resume_update` 继续（失败时为重试）。
+- 下载完成后校验文件大小再安装：Windows 把当前程序改名为 `<程序>.old` 后写入新程序，启动器下次启动时清理 `.old`；Linux / macOS 先 `chmod +x` 再原子替换可执行文件。安装完成后调用 `$重启$`，新版本启动后前端在连接恢复时自动刷新页面完成启用。
 
 ## 插件（原库管理）
 
@@ -183,6 +191,7 @@ pkg/管理面板/public/                  # 前端构建产物（/nebula 直接�
 | `WS/文件监视.n` | 目录变化回调：结构变化通过 `$WS广播$` 推送 `file_changed`（`paths`）刷新资源管理器，内容写入推送 `modified` 让已打开的编辑器按路径重载 |
 | `WS/库管理.n` | pkg 库列表、安装 / 删除、云端索引、词库简介 |
 | `WS/面板配置.n` | 面板开关 / 外观 / 词库配置、对接配置（云湖 / 飞书 / 隔离） |
+| `WS/更新.n` | 检查 GitHub Release 程序更新、分块下载进度广播、安装并重启启用 |
 | `WS/上传.n` | 大文件分块上传与续传 |
 | `WS/词库编辑.n` | 源码读写 / 预编译检查 / 格式化 / 函数清单 / 调试运行 |
 | `WS/文件锁.n` | 文件锁表与解锁 |

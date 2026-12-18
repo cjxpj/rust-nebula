@@ -64,56 +64,85 @@
         </div>
         <div class="doc-tree-scroll" :inert="leftCollapsed">
           <div v-for="g in orderedDocGroups" :key="g.name" class="doc-tree-group">
-            <div
+            <button
               v-if="g.name !== ROOT_GROUP"
+              type="button"
               class="doc-tree-group-head"
+              :class="{ open: isGroupOpen(g.name) }"
+              :aria-expanded="isGroupOpen(g.name)"
               @click="toggleGroup(g.name)"
             >
+              <span class="doc-tree-group-name">{{ g.name }}</span>
               <ElIcon class="doc-group-caret" :class="{ open: isGroupOpen(g.name) }">
                 <ArrowRight />
               </ElIcon>
-              <span class="doc-tree-group-name">{{ g.name }}</span>
-            </div>
-            <div v-show="g.name === ROOT_GROUP || isGroupOpen(g.name)">
+            </button>
+            <Transition
+              name="doc-collapse"
+              @enter="onCollapseEnter"
+              @after-enter="onCollapseAfterEnter"
+              @leave="onCollapseLeave"
+              @after-leave="onCollapseAfterLeave"
+            >
               <div
-                v-for="d in g.docs"
-                :key="d.path"
-                :class="['doc-tree-item', { active: d.path === currentPath }]"
-                :title="d.title"
-                @click="selectDoc(d.path)"
-              >
-                {{ docLabel(d) }}
-              </div>
-              <div
-                v-for="sg in g.subgroups"
-                :key="g.name + '/' + sg.name"
-                class="doc-tree-subgroup"
+                v-if="g.name === ROOT_GROUP || isGroupOpen(g.name)"
+                class="doc-tree-children"
+                :class="{ 'is-root': g.name === ROOT_GROUP }"
               >
                 <div
-                  class="doc-tree-group-head doc-tree-subgroup-head"
-                  @click="toggleGroup(g.name + '/' + sg.name)"
+                  v-for="d in g.docs"
+                  :key="d.path"
+                  :class="['doc-tree-item', { active: d.path === currentPath }]"
+                  :title="d.title"
+                  @click="selectDoc(d.path)"
                 >
-                  <ElIcon
-                    class="doc-group-caret"
-                    :class="{ open: isGroupOpen(g.name + '/' + sg.name) }"
-                  >
-                    <ArrowRight />
-                  </ElIcon>
-                  <span class="doc-tree-group-name">{{ sg.name }}</span>
+                  {{ docLabel(d) }}
                 </div>
-                <div v-show="isGroupOpen(g.name + '/' + sg.name)">
-                  <div
-                    v-for="d in sg.docs"
-                    :key="d.path"
-                    :class="['doc-tree-item', { active: d.path === currentPath }]"
-                    :title="d.title"
-                    @click="selectDoc(d.path)"
+                <div
+                  v-for="sg in g.subgroups"
+                  :key="g.name + '/' + sg.name"
+                  class="doc-tree-subgroup"
+                >
+                  <button
+                    type="button"
+                    class="doc-tree-group-head doc-tree-subgroup-head"
+                    :class="{ open: isGroupOpen(g.name + '/' + sg.name) }"
+                    :aria-expanded="isGroupOpen(g.name + '/' + sg.name)"
+                    @click="toggleGroup(g.name + '/' + sg.name)"
                   >
-                    {{ docLabel(d) }}
-                  </div>
+                    <span class="doc-tree-group-name">{{ sg.name }}</span>
+                    <ElIcon
+                      class="doc-group-caret"
+                      :class="{ open: isGroupOpen(g.name + '/' + sg.name) }"
+                    >
+                      <ArrowRight />
+                    </ElIcon>
+                  </button>
+                  <Transition
+                    name="doc-collapse"
+                    @enter="onCollapseEnter"
+                    @after-enter="onCollapseAfterEnter"
+                    @leave="onCollapseLeave"
+                    @after-leave="onCollapseAfterLeave"
+                  >
+                    <div
+                      v-if="isGroupOpen(g.name + '/' + sg.name)"
+                      class="doc-tree-children"
+                    >
+                      <div
+                        v-for="d in sg.docs"
+                        :key="d.path"
+                        :class="['doc-tree-item', { active: d.path === currentPath }]"
+                        :title="d.title"
+                        @click="selectDoc(d.path)"
+                      >
+                        {{ docLabel(d) }}
+                      </div>
+                    </div>
+                  </Transition>
                 </div>
               </div>
-            </div>
+            </Transition>
           </div>
         </div>
       </aside>
@@ -216,50 +245,83 @@
       <div ref="drawerBodyRef" class="drawer-body">
         <div v-show="showDocPane" class="drawer-tree">
           <div v-for="g in orderedDocGroups" :key="g.name" class="doc-tree-group">
-            <div v-if="g.name !== ROOT_GROUP" class="doc-tree-group-head" @click="toggleGroup(g.name)">
+            <button
+              v-if="g.name !== ROOT_GROUP"
+              type="button"
+              class="doc-tree-group-head"
+              :class="{ open: isGroupOpen(g.name) }"
+              :aria-expanded="isGroupOpen(g.name)"
+              @click="toggleGroup(g.name)"
+            >
+              <span class="doc-tree-group-name">{{ g.name }}</span>
               <ElIcon class="doc-group-caret" :class="{ open: isGroupOpen(g.name) }">
                 <ArrowRight />
               </ElIcon>
-              <span class="doc-tree-group-name">{{ g.name }}</span>
-            </div>
-            <div v-show="g.name === ROOT_GROUP || isGroupOpen(g.name)">
+            </button>
+            <Transition
+              name="doc-collapse"
+              @enter="onCollapseEnter"
+              @after-enter="onCollapseAfterEnter"
+              @leave="onCollapseLeave"
+              @after-leave="onCollapseAfterLeave"
+            >
               <div
-                v-for="d in g.docs"
-                :key="d.path"
-                :class="['doc-tree-item', { active: d.path === currentPath }]"
-                @click="onDrawerDocSelect(d.path)"
-              >
-                {{ docLabel(d) }}
-              </div>
-              <div
-                v-for="sg in g.subgroups"
-                :key="g.name + '/' + sg.name"
-                class="doc-tree-subgroup"
+                v-if="g.name === ROOT_GROUP || isGroupOpen(g.name)"
+                class="doc-tree-children"
+                :class="{ 'is-root': g.name === ROOT_GROUP }"
               >
                 <div
-                  class="doc-tree-group-head doc-tree-subgroup-head"
-                  @click="toggleGroup(g.name + '/' + sg.name)"
+                  v-for="d in g.docs"
+                  :key="d.path"
+                  :class="['doc-tree-item', { active: d.path === currentPath }]"
+                  @click="onDrawerDocSelect(d.path)"
                 >
-                  <ElIcon
-                    class="doc-group-caret"
-                    :class="{ open: isGroupOpen(g.name + '/' + sg.name) }"
-                  >
-                    <ArrowRight />
-                  </ElIcon>
-                  <span class="doc-tree-group-name">{{ sg.name }}</span>
+                  {{ docLabel(d) }}
                 </div>
-                <div v-show="isGroupOpen(g.name + '/' + sg.name)">
-                  <div
-                    v-for="d in sg.docs"
-                    :key="d.path"
-                    :class="['doc-tree-item', { active: d.path === currentPath }]"
-                    @click="onDrawerDocSelect(d.path)"
+                <div
+                  v-for="sg in g.subgroups"
+                  :key="g.name + '/' + sg.name"
+                  class="doc-tree-subgroup"
+                >
+                  <button
+                    type="button"
+                    class="doc-tree-group-head doc-tree-subgroup-head"
+                    :class="{ open: isGroupOpen(g.name + '/' + sg.name) }"
+                    :aria-expanded="isGroupOpen(g.name + '/' + sg.name)"
+                    @click="toggleGroup(g.name + '/' + sg.name)"
                   >
-                    {{ docLabel(d) }}
-                  </div>
+                    <span class="doc-tree-group-name">{{ sg.name }}</span>
+                    <ElIcon
+                      class="doc-group-caret"
+                      :class="{ open: isGroupOpen(g.name + '/' + sg.name) }"
+                    >
+                      <ArrowRight />
+                    </ElIcon>
+                  </button>
+                  <Transition
+                    name="doc-collapse"
+                    @enter="onCollapseEnter"
+                    @after-enter="onCollapseAfterEnter"
+                    @leave="onCollapseLeave"
+                    @after-leave="onCollapseAfterLeave"
+                  >
+                    <div
+                      v-if="isGroupOpen(g.name + '/' + sg.name)"
+                      class="doc-tree-children"
+                    >
+                      <div
+                        v-for="d in sg.docs"
+                        :key="d.path"
+                        :class="['doc-tree-item', { active: d.path === currentPath }]"
+                        @click="onDrawerDocSelect(d.path)"
+                      >
+                        {{ docLabel(d) }}
+                      </div>
+                    </div>
+                  </Transition>
                 </div>
               </div>
-            </div>
+            </Transition>
           </div>
         </div>
         <nav v-show="showTocPane" class="toc-drawer-nav">
@@ -1030,6 +1092,35 @@ function toggleGroup(name) {
   if (autoOpenedGroup === name) autoOpenedGroup = ''
 }
 
+// 折叠/展开：先固定到实际高度再过渡到目标高度，配合弹簧曲线做出回弹感
+function onCollapseEnter(el) {
+  el.style.height = '0px'
+  el.style.overflow = 'hidden'
+  el.getBoundingClientRect()
+  el.style.transition = 'height 0.34s cubic-bezier(0.34, 1.56, 0.64, 1)'
+  el.style.height = el.scrollHeight + 'px'
+}
+
+function onCollapseAfterEnter(el) {
+  el.style.height = ''
+  el.style.overflow = ''
+  el.style.transition = ''
+}
+
+function onCollapseLeave(el) {
+  el.style.height = el.scrollHeight + 'px'
+  el.style.overflow = 'hidden'
+  el.getBoundingClientRect()
+  el.style.transition = 'height 0.28s cubic-bezier(0.58, -0.28, 0.28, 1.15)'
+  el.style.height = '0px'
+}
+
+function onCollapseAfterLeave(el) {
+  el.style.height = ''
+  el.style.overflow = ''
+  el.style.transition = ''
+}
+
 // 自动展开当前文档所在的分组链（扩展库 → 库名），并收起上一次自动展开的那个。
 watch(activeDocGroup, (name) => {
   if (!name) return
@@ -1578,48 +1669,97 @@ onBeforeUnmount(() => {
 }
 
 .doc-tree-group + .doc-tree-group {
-  margin-top: 12px;
+  margin-top: 0;
 }
 
+/* 分组折叠栏：无卡片无边框，整行紧挨着平铺，悬停/展开用轻底色区分 */
 .doc-tree-group-head {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-bottom: 4px;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 7px 8px;
+  font: inherit;
+  text-align: left;
+  color: var(--el-text-color-regular, #606266);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
   cursor: pointer;
   user-select: none;
+  transition:
+    color 0.15s,
+    background 0.15s;
 }
 
-.doc-tree-group-head:hover .doc-tree-group-name {
+.doc-tree-group-head:hover {
+  color: var(--el-color-primary, #409eff);
+  background: var(--el-fill-color-light, #f5f7fa);
+}
+
+.doc-tree-group-head.open {
+  color: var(--el-color-primary, #409eff);
+}
+
+.doc-tree-group-head.open .doc-group-caret {
   color: var(--el-color-primary, #409eff);
 }
 
 .doc-tree-group-name {
-  font-size: 12px;
-  color: #909399;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
+/* 箭头开启/收起都带一点回弹 */
 .doc-group-caret {
   flex-shrink: 0;
-  font-size: 10px;
-  opacity: 0.6;
-  transition: transform 0.15s ease;
+  font-size: 11px;
+  opacity: 0.55;
+  transition:
+    transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 0.15s,
+    color 0.15s;
 }
 
 .doc-group-caret.open {
   transform: rotate(90deg);
+  opacity: 1;
 }
 
+/* 展开后的文档区：左侧竖线做树形引导 */
+.doc-tree-children {
+  margin: 2px 0 4px 12px;
+  padding-left: 8px;
+  border-left: 1px solid var(--el-border-color, #dcdfe6);
+}
+
+.doc-tree-children.is-root {
+  margin: 0;
+  padding-left: 0;
+  border-left: none;
+}
+
+/* 文档条目：选中态整行实心主题色胶囊 */
 .doc-tree-item {
   font-size: 13px;
-  color: #606266;
-  padding: 4px 8px;
-  border-radius: 3px;
+  color: var(--el-text-color-regular, #606266);
+  padding: 5px 8px;
+  border-radius: 6px;
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: color 0.15s, background 0.15s;
+  transition:
+    color 0.15s,
+    background 0.15s;
 }
 
 .doc-tree-item:hover {
@@ -1628,23 +1768,28 @@ onBeforeUnmount(() => {
 }
 
 .doc-tree-item.active {
-  color: var(--el-color-primary, #409eff);
-  background: var(--el-color-primary-light-9, #ecf5ff);
+  color: #fff;
+  background: var(--el-color-primary, #409eff);
   font-weight: 600;
 }
 
-/* 二级折叠栏：扩展库 → 每个库一栏 */
+/* 二级折叠栏：嵌套在分组内，标题更轻量 */
 .doc-tree-subgroup + .doc-tree-subgroup {
-  margin-top: 2px;
+  margin-top: 0;
 }
 
 .doc-tree-subgroup-head {
-  padding-left: 8px;
-  margin-bottom: 2px;
+  padding: 5px 8px;
 }
 
-.doc-tree-subgroup .doc-tree-item {
-  padding-left: 22px;
+.doc-tree-subgroup .doc-tree-group-name {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.doc-tree-subgroup .doc-tree-children {
+  margin-left: 10px;
+  padding-left: 6px;
 }
 
 .toc-sidebar {
@@ -1742,15 +1887,15 @@ onBeforeUnmount(() => {
 
 .drawer-tree .doc-tree-item {
   font-size: 14px;
-  padding: 6px 8px;
+  padding: 7px 10px;
+}
+
+.drawer-tree .doc-tree-group-head {
+  padding: 8px 10px;
 }
 
 .drawer-tree .doc-tree-subgroup-head {
-  padding-left: 8px;
-}
-
-.drawer-tree .doc-tree-subgroup .doc-tree-item {
-  padding-left: 26px;
+  padding: 6px 8px;
 }
 
 .toc-drawer-nav {

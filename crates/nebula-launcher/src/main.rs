@@ -170,11 +170,33 @@ fn print_help() {
     println!("--debug                      开启引擎调试日志");
 }
 
+/// 清理在线更新留下的旧程序文件（`<exe>.old`）：旧进程刚退出时文件可能仍被占用，后台重试几次。
+fn cleanup_old_exe() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut old = exe.into_os_string();
+    old.push(".old");
+    let old = PathBuf::from(old);
+    if !old.is_file() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for _ in 0..20 {
+            if std::fs::remove_file(&old).is_ok() || !old.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    });
+}
+
 fn run() -> Result<i32, String> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    cleanup_old_exe();
 
     // `nebula.exe install ...`：内置库管理器，子命令可直接写；`np` 前缀保留为兼容写法。
     let mut argv: Vec<String> = std::env::args().skip(1).collect();
@@ -360,6 +382,9 @@ fn extract_embedded(dir: &Path, native_dir: &Path) -> Result<Option<PathBuf>, St
     } else {
         sync_pkg(&entries, dir)?;
     }
+    for name in nebula_launcher::pkg::sync::cleanup_duplicate_libs(&dir.join("pkg")) {
+        println!("[启动器] 清理重复旧库：{name}");
+    }
 
     extract_native(&entries, native_dir)
 }
@@ -396,10 +421,6 @@ fn sync_cloud_libs(runpath: &Path) {
             continue;
         };
         let dst = pkg_root.join(&folder);
-        // 同一地址但文件夹名不同的旧库（如 `QQ 官方机器人`）先清掉，避免留下重复库。
-        if let Some(addr) = manifest_address(&src) {
-            remove_stale_same_address(&pkg_root, &addr, &folder);
-        }
         if let Err(e) = replace_dir(&src, &dst) {
             println!("[启动器] 同步云库 {folder} 失败：{e}");
             continue;
@@ -409,39 +430,8 @@ fn sync_cloud_libs(runpath: &Path) {
     if synced > 0 {
         println!("[启动器] 已同步 {synced} 个云库到 {}", pkg_root.display());
     }
-}
-
-/// 读取库目录 `nebula.ini` 里的 `地址` 字段。
-#[cfg(debug_assertions)]
-fn manifest_address(dir: &Path) -> Option<String> {
-    let text = fs::read_to_string(dir.join("nebula.ini")).ok()?;
-    text.lines().find_map(|line| {
-        let (key, value) = line.split_once('=')?;
-        let key = key.trim().trim_start_matches('\u{feff}');
-        (key == "地址").then(|| value.trim().to_string())
-    })
-}
-
-/// 删除 `pkg/` 下与给定地址相同但文件夹名不同的旧库目录。
-#[cfg(debug_assertions)]
-fn remove_stale_same_address(pkg_root: &Path, address: &str, keep: &str) {
-    let Ok(entries) = fs::read_dir(pkg_root) else {
-        return;
-    };
-    for entry in entries.filter_map(|e| e.ok()) {
-        let path = entry.path();
-        if !path.is_dir() || entry.file_name().to_string_lossy() == keep {
-            continue;
-        }
-        if manifest_address(&path).as_deref() != Some(address) {
-            continue;
-        }
-        if let Err(e) = remove_tree(&path) {
-            println!(
-                "[启动器] 删除旧云库 {} 失败：{e}",
-                entry.file_name().to_string_lossy()
-            );
-        }
+    for name in nebula_launcher::pkg::sync::cleanup_duplicate_libs(&pkg_root) {
+        println!("[启动器] 清理重复旧库：{name}");
     }
 }
 

@@ -1,0 +1,461 @@
+$引入 @/数据结构$
+
+// 更新检查失败：返回带错误信息、保留当前版本的结果。
+[函数]更新检查失败 当前 错误
+gx失:@更新结果
+gx失.status::ok
+gx失.error::%错误%
+gx失.current::%当前%
+gx失.latest::%当前%
+gx失.has_update:false
+gx失.update:false
+%gx失%
+
+// 读更新状态：没有记录时按空闲返回。
+[函数]读更新状态
+gx原:$全局变量 在线更新状态$
+gx判:$JSON判断 %gx原%$
+如果:%gx判%!=true
+    返回 @{
+        status::idle
+        total:0
+        downloaded:0
+        percent:0
+        error::
+    }
+如果尾
+gx态:$JSON解析 %gx原% status$
+如果:%gx态%==
+    返回 @{
+        status::idle
+        total:0
+        downloaded:0
+        percent:0
+        error::
+    }
+如果尾
+@{
+    status::%gx态%
+    total:%gx原.total%
+    downloaded:%gx原.downloaded%
+    percent:%gx原.percent%
+    error::%gx原.error%
+}
+
+// 写更新状态：保存进度并广播给所有面板连接。
+[函数]写更新状态 gx状
+$全局变量 在线更新状态 %gx状%$
+gx帧:@{
+    type::update_progress
+    data:@{
+        status::%gx状.status%
+        total:%gx状.total%
+        downloaded:%gx状.downloaded%
+        percent:%gx状.percent%
+        error::%gx状.error%
+    }
+}
+gx广播:$!WS广播 /nebula %gx帧%$
+
+// 更新失败收尾：记录失败原因并清掉未完成的临时文件。
+[函数]更新失败收尾 信息
+gx收状:$读更新状态$
+gx收状.status:failed
+gx收状.error:%信息%
+$写更新状态 %gx收状%$
+$删除文件 %工作目录%/private/update/update.tmp$
+
+// 检查更新：读取 GitHub 最新 Release，比对本机版本并选择当前平台安装包。
+[函数]检查更新
+gx本:%版本%
+gx接列:[
+    "https://api.github.com/repos/cjxpj/rust-nebula/releases/latest",
+    "https://gh-proxy.com/https://api.github.com/repos/cjxpj/rust-nebula/releases/latest"
+]
+gx体:
+gx得:false
+gx最后错:检测更新失败
+遍历:gxi,gx接=%gx接列%
+    如果:%gx得%==true
+        >跳过
+    如果尾
+    gx访:
+    gx发:false
+    gx发错:
+    try=gx发错:
+        gx访:$创建访问 %gx接%$
+        $gx访.设置超时 8$
+        $gx访.启用跳转$
+        gx头:{"User-Agent":"rust-nebula","Accept":"application/vnd.github+json"}
+        $gx访.设置头部 %gx头%$
+        $gx访.发送$
+        gx发:true
+    结束
+    如果:%gx发%!=true
+        gx最后错:%gx发错.信息%
+        >跳过
+    如果尾
+    gx信:$gx访.全部内容$
+    gx码:$JSON解析 %gx信% Res Status$
+    如果:%gx码%!=200
+        gx最后错:更新接口返回 HTTP %gx码%
+        >跳过
+    如果尾
+    gx取:false
+    gx取错:
+    try=gx取错:
+        gx体:$gx访.内容$
+        gx取:true
+    结束
+    如果:%gx取%!=true||%gx体%==
+        gx最后错:更新接口返回空内容
+        >跳过
+    如果尾
+    gx得:true
+结束
+如果:%gx得%!=true
+    gx空:@{}
+    $全局变量 在线更新目标 %gx空%$
+    返回 $更新检查失败 %gx本% "%gx最后错%"$
+如果尾
+gx标:
+gx产:[]
+gx页:
+gx笔:
+gx解错:
+try=gx解错:
+    gx标:$JSON解析 %gx体% tag_name$
+    gx产:$JSON解析 %gx体% assets$
+    gx页:$JSON解析 %gx体% html_url$
+    gx笔:$JSON解析 %gx体% body$
+结束
+如果:%gx解错%!=
+    返回 $更新检查失败 %gx本% "更新数据解析失败"$
+如果尾
+如果:%gx标%==
+    返回 $更新检查失败 %gx本% "更新接口缺少版本号"$
+如果尾
+如果:%gx笔%==null
+    gx笔:
+如果尾
+gx远:%gx标%
+gx首:$取前字符 1 %gx远%$
+如果:%gx首%==v||%gx首%==V
+    gx远:$截取 %gx远% 1$
+如果尾
+gx更:$比较最新版本号 "%gx本%" "%gx远%"$
+gx要:
+gx平:%系统%
+如果:%gx平%==windows
+    gx要:nebula.exe
+否则如果:%gx平%==linux
+    gx要:nebula-linux-x64
+如果尾
+gx下址:
+gx大小:0
+如果:%gx更%==true&&%gx要%!=
+    gx产判:$JSON判断 %gx产%$
+    如果:%gx产判%==true
+        遍历:gxa,gx项=%gx产%
+            如果:%gx项.name%==%gx要%
+                gx下址:%gx项.browser_download_url%
+                gx大小:$计算 %gx项.size% + 0$
+                >终止遍历
+            如果尾
+        结束
+    如果尾
+如果尾
+gx果:@更新结果
+gx果.status::ok
+gx果.current::%gx本%
+gx果.latest::%gx远%
+gx果.notes::%gx笔%
+gx果.big_update:false
+如果:%gx更%==true
+    gx果.has_update:true
+    gx果.update:true
+    gx果.url::%gx页%
+    如果:%gx下址%!=
+        gx果.down_url::%gx下址%
+        gx果.down_size:%gx大小%
+    如果尾
+否则
+    gx果.has_update:false
+    gx果.update:false
+如果尾
+gx空:@{}
+$全局变量 在线更新目标 %gx空%$
+如果:%gx更%==true&&%gx下址%!=
+    $全局变量 在线更新目标 %gx果%$
+如果尾
+%gx果%
+
+// 启动在线更新：初始化进度并在后台开始下载、安装、重启。
+[函数]启动在线更新
+gx标:$全局变量 在线更新目标$
+gx判:$JSON判断 %gx标%$
+如果:%gx判%!=true||%gx标.down_url%==
+    返回 @错误{
+        error::没有可用的更新下载地址，请先检测更新
+    }
+如果尾
+gx状:$读更新状态$
+gx态:%gx状.status%
+如果:%gx态%==preparing||%gx态%==downloading||%gx态%==paused||%gx态%==completed||%gx态%==installing
+    %gx状%
+    返回
+如果尾
+gx总:0
+gx总原:%gx标.down_size%
+如果:%gx总原%!=
+    gx总:$计算 %gx总原% + 0$
+如果尾
+$全局变量 在线更新暂停 0$
+gx新:@{
+    status::preparing
+    total:%gx总%
+    downloaded:0
+    percent:0
+    error::
+}
+$写更新状态 %gx新%$
+_#:$在线更新执行$
+%gx新%
+
+// 开始在线更新：WS 入口（在线更新）。
+[函数]开始在线更新
+$启动在线更新$
+
+// 暂停更新：下载中允许暂停，后台线程在下一块前停下。
+[函数]暂停更新
+gx状:$读更新状态$
+gx态:%gx状.status%
+如果:%gx态%==downloading||%gx态%==preparing
+    $全局变量 在线更新暂停 1$
+    gx状.status:paused
+    $写更新状态 %gx状%$
+如果尾
+%gx状%
+
+// 继续下载：暂停后恢复，失败后重新开始。
+[函数]继续下载
+gx状:$读更新状态$
+gx态:%gx状.status%
+匹配:%gx态%
+    如果是:failed
+        返回 $启动在线更新$
+    如果是:paused
+        $全局变量 在线更新暂停 0$
+        gx状.status:downloading
+        $写更新状态 %gx状%$
+结束
+%gx状%
+
+// 在线更新执行：分块下载新版本程序，校验大小后安装并重启启用。
+[函数]在线更新执行
+gx目标:$全局变量 在线更新目标$
+gx判:$JSON判断 %gx目标%$
+如果:%gx判%!=true||%gx目标.down_url%==
+    $更新失败收尾 "更新下载地址丢失"$
+    返回
+如果尾
+gx址:%gx目标.down_url%
+gx总:0
+gx总原:%gx目标.down_size%
+如果:%gx总原%!=
+    gx总:$计算 %gx总原% + 0$
+如果尾
+gx目录:%工作目录%/private/update
+gx临时:%gx目录%/update.tmp
+$创建文件夹 %gx目录%$
+$删除文件 %gx临时%$
+gx下址列:[]
+gx下址列+::%gx址%
+gx镜:$镜像地址 %gx址%$
+如果:%gx镜%!=
+    gx下址列+::%gx镜%
+如果尾
+gx失败:
+gx已:0
+gx块:2097152
+条件循环:%gx失败%==
+    gx暂:$全局变量 在线更新暂停$
+    如果:%gx暂%==1
+        gx态:$读更新状态$
+        如果:%gx态.status%!=paused
+            gx态.status:paused
+            $写更新状态 %gx态%$
+        如果尾
+        $延迟 200$
+        >跳过
+    如果尾
+    如果:%gx总%>0&&%gx已%>=%gx总%
+        >终止循环
+    如果尾
+    gx取块:%gx块%
+    如果:%gx总%>0
+        gx余:[%gx总%-%gx已%]
+        如果:%gx余%<%gx取块%
+            gx取块:%gx余%
+        如果尾
+    如果尾
+    gx止:[%gx已%+%gx取块%-1]
+    gx头:{"User-Agent":"rust-nebula","Range":"bytes=%gx已%-%gx止%"}
+    gx成:false
+    gx块错:
+    gx数据:
+    遍历:gxj,gx下址=%gx下址列%
+        如果:%gx成%==true
+            >跳过
+        如果尾
+        gx块访:
+        gx发:false
+        gx发错:
+        try=gx发错:
+            gx块访:$创建访问 %gx下址%$
+            $gx块访.设置超时 60$
+            $gx块访.启用跳转$
+            $gx块访.设置头部 %gx头%$
+            $gx块访.发送$
+            gx发:true
+        结束
+        如果:%gx发%!=true
+            gx块错:%gx发错.信息%
+            >跳过
+        如果尾
+        gx信:$gx块访.全部内容$
+        gx码:$JSON解析 %gx信% Res Status$
+        如果:%gx码%!=206&&%gx码%!=200
+            gx块错:HTTP %gx码%
+            >跳过
+        如果尾
+        如果:%gx码%==200&&%gx已%>0
+            gx块错:服务器不支持断点下载
+            >跳过
+        如果尾
+        gx数据:$gx块访.内容字节$
+        gx成:true
+    结束
+    如果:%gx成%!=true
+        gx失败:下载失败：%gx块错%
+        >终止循环
+    如果尾
+    gx长:$字节长度 %gx数据%$
+    如果:%gx长%==0
+        如果:%gx总%>0&&%gx已%<%gx总%
+            gx失败:下载中断：未收到数据
+        如果尾
+        >终止循环
+    如果尾
+    gx写错:
+    try=gx写错:
+        $追加字节 %gx临时% %gx数据%$
+    结束
+    如果:%gx写错%!=
+        gx失败:写入下载文件失败：%gx写错.信息%
+        >终止循环
+    如果尾
+    gx已:[%gx已%+%gx长%]
+    gx百:0
+    如果:%gx总%>0
+        gx百:$四舍五入 [%gx已%*100/%gx总%]$
+    如果尾
+    gx状态:$读更新状态$
+    gx状态.status:downloading
+    gx状态.total:%gx总%
+    gx状态.downloaded:%gx已%
+    gx状态.percent:%gx百%
+    gx状态.error:
+    $写更新状态 %gx状态%$
+    如果:%gx总%>0&&%gx已%>=%gx总%
+        >终止循环
+    如果尾
+    如果:%gx总%<=0&&%gx长%<%gx块%
+        gx总:%gx已%
+        >终止循环
+    如果尾
+结束
+如果:%gx失败%!=
+    $更新失败收尾 "%gx失败%"$
+    返回
+如果尾
+gx实际:$文件大小 %gx临时%$
+gx实际数:$计算 %gx实际% + 0$
+如果:%gx实际数%==
+    $更新失败收尾 "读取下载文件大小失败"$
+    返回
+如果尾
+如果:%gx总%>0&&%gx实际数%!=%gx总%
+    $更新失败收尾 "下载文件大小不一致（预期 %gx总%，实际 %gx实际数%）"$
+    返回
+如果尾
+gx总,gx已:%gx实际数%
+gx完:$读更新状态$
+gx完.status:completed
+gx完.total:%gx总%
+gx完.downloaded:%gx已%
+gx完.percent:100
+gx完.error:
+$写更新状态 %gx完%$
+$延迟 200$
+gx装:$读更新状态$
+gx装.status:installing
+$写更新状态 %gx装%$
+$延迟 400$
+$安装并重启更新 %gx临时%$
+
+// 安装并重启更新：用下载好的程序替换当前可执行文件，然后重启启用新版本。
+[函数]安装并重启更新 gx安临时
+gx安错:
+gx安程:$程序文件$
+gx安系:%系统%
+如果:%gx安系%==windows
+    gx安旧:%gx安程%.old
+    $删除文件 %gx安旧%$
+    gx安移:$重命名 %gx安程% %gx安旧%$
+    如果:%gx安移%!=true
+        gx安错:无法替换当前程序文件（程序目录可能没有写入权限，或文件被占用）
+    否则
+        gx安拷:$复制粘贴 %gx安临时% %gx安程%$
+        如果:%gx安拷%!=true
+            $!重命名 %gx安旧% %gx安程%$
+            gx安错:写入新版程序失败（程序目录可能没有写入权限）
+        如果尾
+    如果尾
+否则如果:%gx安系%==linux||%gx安系%==macos
+    gx安参:[]
+    gx安参+::+x
+    gx安参+::%gx安临时%
+    gx安权:false
+    gx安权错:
+    try=gx安权错:
+        gx安权果:$启动进程 chmod %gx安参%$
+        gx安权码:%gx安权果.退出码%
+        如果:%gx安权码%==0
+            gx安权:true
+        如果尾
+    结束
+    如果:%gx安权%!=true
+        gx安错:设置可执行权限失败
+    否则
+        gx安拷:$复制粘贴 %gx安临时% %gx安程%$
+        如果:%gx安拷%!=true
+            gx安错:写入新版程序失败（程序目录可能没有写入权限）
+        如果尾
+    如果尾
+否则
+    gx安错:当前平台不支持自动安装更新
+如果尾
+如果:%gx安错%!=
+    $更新失败收尾 "%gx安错%"$
+    返回
+如果尾
+$删除文件 %gx安临时%$
+$延迟 500$
+gx安重启错:
+try=gx安重启错:
+    $重启$
+结束
+如果:%gx安重启错%!=
+    $更新失败收尾 "重启失败：%gx安重启错.信息%"$
+如果尾

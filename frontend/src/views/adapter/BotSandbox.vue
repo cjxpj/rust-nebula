@@ -20,10 +20,33 @@ const PLATFORMS = {
   discord: { label: 'Discord', api: 'discord_sandbox_run', defaultDic: 'private/bot/discord', images: false, userLabel: '用户ID', groupLabel: '频道ID' },
 }
 const platform = computed(() => PLATFORMS[sandboxPlatform.value] || PLATFORMS.qq)
+function platformKey() {
+  return sandboxPlatform.value || 'qq'
+}
 // 词库配置可能指向具体文件（如云湖 …/dic.n）：文件列表仍从其所在目录取
 function dicRoot(dic) {
   const d = (dic || '').trim().replace(/^\/+|\/+$/g, '')
   return /\.(n|nv|wn)$/i.test(d) ? d.replace(/\/[^/]+$/, '') : d
+}
+function normalizeSection(v) {
+  return String(v ?? '').trim().replace(/^\/+|\/+$/g, '')
+}
+function sandboxAccountTag() {
+  const raw = `${platformKey()}_${sectionKey.value || 'default'}`
+  return raw.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '') || 'default'
+}
+function readStoredJson(key) {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+function writeStoredJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {  }
 }
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
@@ -41,17 +64,22 @@ const isDarkMode = inject('isDarkMode')
 
 const { isMobile } = useMobile()
 
+const sandboxAccount = ref('')
+const sandboxAccountFixed = ref(false)
 const sandboxBotForm = ref({ name: '', avatar: '', dic: '' })
 const sandboxBotDraft = ref({ name: '', avatar: '', dic: '' })
 const sandboxBotPopover = ref(false)
 const SANDBOX_BOT_KEY_PREFIX = 'qq_sandbox_bot_'
-// 各平台的机器人配置互不影响
-function sandboxBotKey() {
-  return SANDBOX_BOT_KEY_PREFIX + (sandboxPlatform.value || 'qq')
+const SANDBOX_LAST_KEY_PREFIX = 'qq_sandbox_last_'
+// 每个机器人一份配置：平台 + 机器人账号节（没有账号节时退回词库路径）
+function sandboxBotKey(account = sectionKey.value) {
+  return SANDBOX_BOT_KEY_PREFIX + platformKey() + '_' + (account || 'default')
 }
 
 const sectionKey = computed(() => {
-  const dic = (sandboxBotForm.value.dic || '').trim().replace(/^\/+|\/+$/g, '')
+  const account = normalizeSection(sandboxAccount.value)
+  if (account) return account
+  const dic = normalizeSection(sandboxBotForm.value.dic)
   return dic || 'default'
 })
 
@@ -71,10 +99,14 @@ function openSandboxBotPopover() {
   sandboxBotDraft.value = { ...sandboxBotForm.value }
 }
 
-// 载入上次自定义的机器人配置：注入实例 > localStorage > 默认
+// 载入上次自定义的机器人配置：注入实例 > localStorage（按机器人账号分开）> 默认
 function loadSandboxBot() {
   const injected = sandboxInject.value
+  const pid = platformKey()
   if (injected && (injected.dic || injected.bot_name || injected.remark)) {
+    const injectedSection = normalizeSection(injected.section)
+    sandboxAccount.value = injectedSection || normalizeSection(injected.dic) || pid
+    sandboxAccountFixed.value = !!injectedSection
     sandboxBotForm.value = {
       name: injected.bot_name || injected.remark || injected.appid || '',
       avatar: injected.bot_avatar || '',
@@ -85,27 +117,41 @@ function loadSandboxBot() {
     persistSandboxBot()
     return
   }
+  let account = ''
   try {
-    const raw = localStorage.getItem(sandboxBotKey())
-    if (raw) {
-      const saved = JSON.parse(raw)
-      sandboxBotForm.value = {
-        name: saved.name ?? '',
-        avatar: saved.avatar ?? '',
-        dic: saved.dic || platform.value.defaultDic,
-      }
-      sandboxBotDraft.value = { ...sandboxBotForm.value }
-      return
-    }
+    account = normalizeSection(localStorage.getItem(SANDBOX_LAST_KEY_PREFIX + pid))
   } catch {  }
+  let saved = account ? readStoredJson(sandboxBotKey(account)) : null
+  if (!saved) {
+    // 兼容旧版按平台保存的一份配置
+    saved = readStoredJson(SANDBOX_BOT_KEY_PREFIX + pid)
+    if (saved) account = normalizeSection(saved.section) || normalizeSection(saved.dic) || pid
+  }
+  if (saved) {
+    sandboxAccount.value = account || normalizeSection(saved.dic) || pid
+    sandboxAccountFixed.value = !!normalizeSection(saved.section)
+    sandboxBotForm.value = {
+      name: saved.name ?? '',
+      avatar: saved.avatar ?? '',
+      dic: saved.dic || platform.value.defaultDic,
+    }
+    sandboxBotDraft.value = { ...sandboxBotForm.value }
+    persistSandboxBot()
+    return
+  }
+  sandboxAccount.value = normalizeSection(platform.value.defaultDic) || pid
+  sandboxAccountFixed.value = false
   sandboxBotForm.value = { name: '', avatar: '', dic: platform.value.defaultDic }
   sandboxBotDraft.value = { ...sandboxBotForm.value }
 }
 
 // 仅持久化机器人配置（不触发重新加载）
 function persistSandboxBot() {
+  const account = sectionKey.value
+  sandboxAccount.value = account
+  writeStoredJson(sandboxBotKey(account), { ...sandboxBotForm.value, section: account })
   try {
-    localStorage.setItem(sandboxBotKey(), JSON.stringify(sandboxBotForm.value))
+    localStorage.setItem(SANDBOX_LAST_KEY_PREFIX + platformKey(), account)
   } catch {  }
 }
 
@@ -134,7 +180,7 @@ let sandboxAutoSaveTimer = null
 
 const sandboxMode = ref('group')
 const chatMessages = computed(() => chatLogs[sandboxMode.value] || [])
-const sandboxUserForm = ref({ name: '我', avatar: '', id: 'sandbox_user', group_id: 'sandbox_group' })
+const sandboxUserForm = ref({ name: '我', avatar: '', id: '', group_id: '' })
 const sandboxUserPopover = ref(false)
 const SANDBOX_USER_KEY_PREFIX = 'qq_sandbox_user_'
 
@@ -151,33 +197,48 @@ const sandboxBotName = computed(() => (sandboxBotForm.value.name || '').trim() |
 
 const sandboxBotAvatar = computed(() => (sandboxBotForm.value.avatar || '').trim())
 
+// 每个机器人独立的测试账号（用户 / 群）：避免多个机器人同时沙箱测试时共用同一测试身份
+function defaultSandboxUser() {
+  const tag = sandboxAccountTag()
+  return {
+    name: '我',
+    avatar: '',
+    id: 'sandbox_user_' + tag,
+    group_id: 'sandbox_group_' + tag,
+  }
+}
+
+function sandboxUserKey() {
+  return SANDBOX_USER_KEY_PREFIX + platformKey() + '_' + (sectionKey.value || 'default')
+}
+
+function legacySandboxUserKey() {
+  return SANDBOX_USER_KEY_PREFIX + (normalizeSection(sandboxBotForm.value.dic) || '')
+}
+
 function loadSandboxUser() {
-  const inst = sandboxInstance.value
-  const key = SANDBOX_USER_KEY_PREFIX + (inst?.section || '')
-  try {
-    const raw = localStorage.getItem(key)
-    if (raw) {
-      const saved = JSON.parse(raw)
-      sandboxUserForm.value = {
-        name: saved.name || '我',
-        avatar: saved.avatar || '',
-        id: saved.id || 'sandbox_user',
-        group_id: saved.group_id || 'sandbox_group',
-      }
-      sandboxMode.value = saved.mode === 'private' ? 'private' : 'group'
-      return
+  const def = defaultSandboxUser()
+  const saved = readStoredJson(sandboxUserKey()) || readStoredJson(legacySandboxUserKey())
+  if (saved && typeof saved === 'object') {
+    const legacyDefault = saved.id === 'sandbox_user' && saved.group_id === 'sandbox_group'
+    sandboxUserForm.value = {
+      name: saved.name || '我',
+      avatar: saved.avatar || '',
+      id: legacyDefault ? def.id : (saved.id || def.id),
+      group_id: legacyDefault ? def.group_id : (saved.group_id || def.group_id),
     }
-  } catch {  }
-  sandboxUserForm.value = { name: '我', avatar: '', id: 'sandbox_user', group_id: 'sandbox_group' }
+    sandboxMode.value = saved.mode === 'private' ? 'private' : 'group'
+    return
+  }
+  sandboxUserForm.value = def
   sandboxMode.value = 'group'
 }
 
 function saveSandboxUser() {
-  const inst = sandboxInstance.value
-  localStorage.setItem(SANDBOX_USER_KEY_PREFIX + (inst?.section || ''), JSON.stringify({
+  writeStoredJson(sandboxUserKey(), {
     ...sandboxUserForm.value,
     mode: sandboxMode.value,
-  }))
+  })
   sandboxUserPopover.value = false
   ElMessage.success('用户配置已保存')
 }
@@ -185,19 +246,16 @@ function saveSandboxUser() {
 const SANDBOX_CHAT_KEY_PREFIX = 'qq_sandbox_chat_'
 
 function sandboxChatKey(mode) {
-  const inst = sandboxInstance.value
-  return SANDBOX_CHAT_KEY_PREFIX + (inst?.section || '') + '_' + mode
+  return SANDBOX_CHAT_KEY_PREFIX + platformKey() + '_' + (sectionKey.value || 'default') + '_' + mode
+}
+
+function legacySandboxChatKey(mode) {
+  return SANDBOX_CHAT_KEY_PREFIX + (normalizeSection(sandboxBotForm.value.dic) || '') + '_' + mode
 }
 
 function loadSandboxChat(mode) {
-  try {
-    const raw = localStorage.getItem(sandboxChatKey(mode))
-    if (raw) {
-      const list = JSON.parse(raw)
-      if (Array.isArray(list)) return list
-    }
-  } catch {  }
-  return []
+  const list = readStoredJson(sandboxChatKey(mode)) ?? readStoredJson(legacySandboxChatKey(mode))
+  return Array.isArray(list) ? list : []
 }
 
 watch(chatLogs, () => {
@@ -229,10 +287,10 @@ async function clearSandboxChat() {
 watch(sandboxMode, () => {
   const inst = sandboxInstance.value
   if (!inst?.section) return
-  localStorage.setItem(SANDBOX_USER_KEY_PREFIX + inst.section, JSON.stringify({
+  writeStoredJson(sandboxUserKey(), {
     ...sandboxUserForm.value,
     mode: sandboxMode.value,
-  }))
+  })
 })
 
 watch(sandboxMode, () => {
@@ -575,6 +633,10 @@ function scheduleSandboxAutoSave() {
 }
 
 // ================= 沙箱编辑器状态持久化（文件 + 滚动 + 光标） =================
+function sandboxEditorKey(section = sectionKey.value) {
+  return SANDBOX_EDITOR_KEY_PREFIX + platformKey() + '_' + (section || 'default')
+}
+
 function saveSandboxEditorState(section) {
   if (!sandboxEditor) return
   const key = section || sandboxInstance.value?.section
@@ -586,16 +648,13 @@ function saveSandboxEditorState(section) {
     scrollLeft: sandboxEditor.getScrollLeft(),
     cursor: pos ? { lineNumber: pos.lineNumber, column: pos.column } : null,
   }
-  try { localStorage.setItem(SANDBOX_EDITOR_KEY_PREFIX + key, JSON.stringify(state)) } catch {  }
+  writeStoredJson(sandboxEditorKey(key), state)
 }
 
 function loadSandboxEditorState() {
   const section = sandboxInstance.value?.section
   if (!section) return null
-  try {
-    const raw = localStorage.getItem(SANDBOX_EDITOR_KEY_PREFIX + section)
-    return raw ? JSON.parse(raw) : null
-  } catch { return null }
+  return readStoredJson(sandboxEditorKey(section)) || readStoredJson(SANDBOX_EDITOR_KEY_PREFIX + section)
 }
 
 // 打开词库文件后，还原该文件上次的滚动/光标位置
@@ -647,16 +706,21 @@ function saveSandboxBot() {
     sandboxBotPopover.value = false
     return ElMessage.warning('请填写词库路径')
   }
-  const newKey = dic.replace(/^\/+|\/+$/g, '') || 'default'
-  const dicChanged = sectionKey.value !== newKey
+  const prevAccount = sectionKey.value
+  const prevDic = (sandboxBotForm.value.dic || '').trim()
+  const nextAccount = sandboxAccountFixed.value
+    ? normalizeSection(sandboxAccount.value)
+    : (normalizeSection(dic) || platformKey())
+  sandboxAccount.value = nextAccount
   sandboxBotForm.value = {
     name: (sandboxBotDraft.value.name || '').trim(),
     avatar: (sandboxBotDraft.value.avatar || '').trim(),
     dic,
   }
+  const changed = prevAccount !== sectionKey.value || prevDic !== dic
   persistSandboxBot()
   sandboxBotPopover.value = false
-  if (dicChanged) {
+  if (changed) {
     applySandbox()
   } else {
     ElMessage.success('机器人配置已保存')
@@ -818,6 +882,7 @@ async function sendChat() {
     const data = await apiPost({
       type: platform.value.api,
       data: {
+        section: inst.section,
         dic: inst.dic,
         dic_file: sandboxFile.value,
         msg,
@@ -853,6 +918,13 @@ async function sendChat() {
     scrollChatToBottom()
   }
 }
+
+// 页面已打开时又从其它机器人点「沙箱测试」：按新注入的机器人重新加载配置与词库
+watch(sandboxInject, (injected) => {
+  if (!injected || !(injected.dic || injected.bot_name || injected.remark)) return
+  loadSandboxBot()
+  applySandbox()
+})
 
 onMounted(async () => {
   window.addEventListener('click', closeContextMenu)
@@ -987,7 +1059,7 @@ onBeforeUnmount(() => {
                   <ElInput v-model="sandboxUserForm.group_id" size="small" placeholder="写入词库变量 群号" />
                 </div>
                 <div class="sandbox-user-actions">
-                  <ElButton size="small" @click="sandboxUserForm = { name: '我', avatar: '', id: 'sandbox_user', group_id: 'sandbox_group' }">
+                  <ElButton size="small" @click="sandboxUserForm = defaultSandboxUser()">
                     重置
                   </ElButton>
                   <ElButton type="primary" size="small" @click="saveSandboxUser">保存</ElButton>
