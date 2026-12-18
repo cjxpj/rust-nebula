@@ -299,7 +299,7 @@ fn regex_char_class_in_brackets_warns() {
 /// 正则触发词 `[1-6]` 与回调名 `[内部][1-6]` 是匹配规则，不触发算术方括号告警。
 #[test]
 fn regex_trigger_words_are_not_regex_warnings() {
-    let src = "\n[1-6]\n欢迎\n抽[1-6]\n中奖\n\n[内部][1-6]\n回调\n";
+    let src = "\n[1-6]\n欢迎\n\n抽[1-6]\n中奖\n\n[内部][1-6]\n回调\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
