@@ -5,188 +5,108 @@
 // SPDX-License-Identifier: MIT
 //! Nebula 语言引擎与 C ABI SDK：词法 → AST → 字节码 → VM，内置函数、HTTP/WS、
 //! 词库库运行环境，以及 [`sdk`] / [`ffi`] 暴露的公开语言 API。
+//!
+//! 源码按区域组织：`base`（基础原语）、`lang`（语言前端）、`runtime`（运行时核心）、
+//! `builtins`（内置函数）、`net`（网络与 Web）、`host`（宿主装配）、`security`（安全治理）、
+//! `data`（数据源）、`toolkit`（工具链与调试）、`extension`（扩展与隔离）、`api`（对外入口）。
 
 // ============================================================================
-// 语言前端：词法、语法、AST、编译、类型
+// 区域入口
 // ============================================================================
 
-pub mod ast;
-pub mod compile;
-pub mod compile_cache;
-pub(crate) mod decorator;
-pub mod decimal;
-pub mod diagnostic;
-pub mod error;
-pub mod expr;
-pub mod grammar;
-pub mod ir;
-pub mod layout;
-pub mod lower;
-pub mod model;
-pub mod parser;
-pub mod pattern;
-pub mod strict;
-pub mod syntax;
-pub mod types;
+pub mod api;
+pub mod base;
+pub mod builtins;
+pub mod data;
+pub mod extension;
+pub mod host;
+pub mod lang;
+pub mod net;
+pub mod runtime;
+pub mod security;
+pub mod toolkit;
 
 // ============================================================================
-// 预编译检测：NEB 静态检查、lint 规则、类型检查、文本修正与文档检查
+// 兼容导出：保持既有 `nebula::<模块>` 路径不变
 // ============================================================================
 
-pub mod precompile;
-pub use precompile::{fix, lint};
+pub use base::{cancel, config, error, memtrack, regex_util, util};
+pub use base::fs::atomic_fs;
 #[cfg(not(target_arch = "wasm32"))]
-pub use precompile::doccheck;
-pub(crate) use precompile::typecheck;
+pub use base::fs::{filelock, tempdir};
+pub use base::paths as layout;
 
-// ============================================================================
-// 运行时：值、解释器、VM、内置函数、引入与执行
-// ============================================================================
+pub use lang::{
+    ast, compile, cond, diagnostic, expr, grammar, ir, lower, parser, pattern, strict, syntax, types,
+};
+#[allow(unused_imports)]
+pub(crate) use lang::decorator;
 
-pub mod atomic_fs;
+pub use runtime::core::{decimal, inputs, model, value};
+pub use runtime::dict::{compile_cache, imports, pkg_index, runner};
+pub use runtime::exec::{defer, interp, vm};
+pub use runtime::num::count;
+pub use runtime::render::{output_segments, template};
+pub use runtime::state::{channel, pool, shared_state, task};
 #[cfg(not(target_arch = "wasm32"))]
-pub mod broadcast;
-pub mod cancel;
-pub mod channel;
+pub use runtime::dict::startup;
 #[cfg(not(target_arch = "wasm32"))]
-mod chunked;
-pub mod cond;
-pub mod console;
-pub mod count;
-pub mod defer;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod filelock;
-pub mod funcs;
-pub mod imports;
-pub mod inputs;
-pub mod interp;
+pub use runtime::state::{broadcast, runtime_bus};
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-pub mod jit;
-pub mod memtrack;
-pub mod output_segments;
-pub mod pkg_index;
-pub mod pool;
-pub mod regex_util;
-pub mod runner;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod runtime_bus;
-pub mod shared_state;
-pub mod task;
-pub mod template;
-pub mod util;
-pub mod value;
-pub mod vm;
-
-// ============================================================================
-// 宿主与网络：引擎外壳、HTTP/WS、配置、会话、数据源
-// ============================================================================
-
-pub mod config;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod engine;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod http_types;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod httpd;
-pub mod logger;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod multipart;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod mysql_pool;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod process;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod session;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod shutdown;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod startup;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod tempdir;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod tls;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod webdic;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod ws;
-
-// ============================================================================
-// 安全治理：能力策略、沙箱、配额、租户、扩展签名
-// ============================================================================
-
-pub mod capability;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod extsign;
-pub mod limits;
-pub mod quota;
-pub mod sandbox;
-pub mod tenant;
-
-// ============================================================================
-// 工具链：格式化、JSON Schema、LSP、覆盖率与编辑器设置
-// ============================================================================
-
-pub mod coverage;
-pub mod format;
-pub mod jsonschema;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod lsp;
-#[cfg(not(target_arch = "wasm32"))]
-mod lsp_index;
-pub mod settings;
-
-// ============================================================================
-// 调试：断点 / 单步 / 变量视图与词库文本调试
-// ============================================================================
-
-pub mod debug;
-pub use debug::vars as debug_vars;
-#[cfg(not(target_arch = "wasm32"))]
-pub use debug::dic as dic_debug;
-
-// ============================================================================
-// DAP：Debug Adapter Protocol 调试适配器
-// ============================================================================
+pub use runtime::exec::jit;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub mod dap;
+pub use net::http::http_types;
+#[cfg(not(target_arch = "wasm32"))]
+pub use net::http as httpd;
+#[cfg(not(target_arch = "wasm32"))]
+pub use net::http::{multipart, session, tls};
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(unused_imports)]
+pub(crate) use net::http::chunked;
+#[cfg(not(target_arch = "wasm32"))]
+pub use net::{webdic, ws};
 
-// ============================================================================
-// 扩展与进程：原生扩展宿主、执行器隔离 worker
-// ============================================================================
+pub use host::{console, logger, settings};
+#[cfg(not(target_arch = "wasm32"))]
+pub use host::{engine, process, shutdown};
 
-/// SQLite 连接池（内部实现，随 数据库 内置函数一起使用）。
+pub use security::{capability, limits, quota, sandbox, tenant};
 #[cfg(not(target_arch = "wasm32"))]
-#[doc(hidden)]
-pub mod db_pool;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod ext_host;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod extloader;
-/// 执行器子进程隔离 worker：独立进程加载并执行子词库（由父进程以隐藏参数启动）。
-#[cfg(not(target_arch = "wasm32"))]
-pub mod worker;
-/// 执行器隔离的父进程侧：启动 worker、收发 JSON、超时回收。
-#[cfg(not(target_arch = "wasm32"))]
-pub mod worker_client;
+pub use security::extsign;
 
-// ============================================================================
-// 公开入口：引擎 SDK、C ABI、运行器与测试辅助
-// ============================================================================
-
-// 统一运行时外壳：C ABI 与引擎 SDK。
+pub use data::jsonschema;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod ffi;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod sdk;
-/// 单元测试共享辅助（仅测试构建）。
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod test_support;
+pub use data::{db_pool, mysql_pool};
 
-// Fuzz 目标专用薄包装：只在 `fuzz-support` 特性下编译，不进入正常构建。
+pub use toolkit::{coverage, debug, format, precompile};
+#[cfg(not(target_arch = "wasm32"))]
+pub use toolkit::{dap, lsp};
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(unused_imports)]
+pub(crate) use toolkit::lsp::index as lsp_index;
+pub use toolkit::debug::vars as debug_vars;
+#[cfg(not(target_arch = "wasm32"))]
+pub use toolkit::debug::dic as dic_debug;
+pub use toolkit::precompile::{fix, lint};
+#[cfg(not(target_arch = "wasm32"))]
+pub use toolkit::precompile::doccheck;
+pub(crate) use toolkit::precompile::typecheck;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use extension::{ext_host, extloader, worker, worker_client};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use api::{ffi, sdk};
 #[cfg(feature = "fuzz-support")]
 #[doc(hidden)]
-pub mod fuzz_support;
+pub use api::fuzz_support;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[allow(unused_imports)]
+pub(crate) use api::test_support;
+
+/// 内置函数兼容入口：旧路径 `nebula::funcs` 继续可用。
+pub use builtins as funcs;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -230,8 +150,8 @@ pub(crate) fn release_builtin_lib(dir: &std::path::Path) -> std::io::Result<()> 
 pub fn init() {
     INIT.call_once(|| {
         #[cfg(not(target_arch = "wasm32"))]
-        funcs::sys::mark_start();
-        funcs::register_all();
+        builtins::sys::mark_start();
+        builtins::register_all();
         #[cfg(not(target_arch = "wasm32"))]
         {
             for f in LIB_ASSETS.files() {
@@ -250,72 +170,18 @@ pub fn init() {
 /// 从启动词库出发，沿 `$引入` 收集整棵依赖树的词库文件（全量预检用）。
 #[cfg(not(target_arch = "wasm32"))]
 pub fn dependency_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
-    lsp_index::dependency_files(root)
+    toolkit::lsp::index::dependency_files(root)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use funcs::server::register_object_method;
+pub use builtins::server::register_object_method;
 #[cfg(not(target_arch = "wasm32"))]
-pub use engine::{log_tag, log_tag_err, Engine, EngineConfig};
-pub use error::{EngineError, Result};
+pub use host::engine::{log_tag, log_tag_err, Engine, EngineConfig};
+pub use base::error::{EngineError, Result};
 #[cfg(not(target_arch = "wasm32"))]
-pub use http_types::{HttpHandler, HttpRequest, HttpResponse, RouteRegistry, WsHandler};
-pub use runner::{
+pub use net::http::http_types::{HttpHandler, HttpRequest, HttpResponse, RouteRegistry, WsHandler};
+pub use runtime::dict::runner::{
     dic_list_tests, dic_run, dic_run_script, dic_run_test, dic_run_timeout, NebulaDic, RunOutcome,
     TestOutcome,
 };
-pub use value::Value;
-
-// ============================================================================
-// 分类入口：按用途聚合模块路径；既有 `nebula::<模块>` 路径保持不变。
-// ============================================================================
-
-/// 语言前端入口：词法、语法、AST、编译、类型。
-pub mod lang {
-    pub use crate::{
-        ast, compile, compile_cache, decimal, diagnostic, error, expr, grammar, ir, layout, lower,
-        model, parser, pattern, strict, syntax, types,
-    };
-}
-
-/// 运行时入口：值、解释器、VM、内置函数、引入与执行。
-pub mod runtime {
-    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-    pub use crate::jit;
-    pub use crate::{
-        atomic_fs, cancel, channel, cond, count, funcs, imports, inputs, interp, memtrack,
-        output_segments, pool, regex_util, runner, shared_state, task, template, util, value, vm,
-    };
-    #[cfg(not(target_arch = "wasm32"))]
-    pub use crate::{broadcast, filelock, runtime_bus};
-}
-
-/// 宿主与网络入口：引擎外壳、HTTP/WS、配置、会话、数据源。
-pub mod host {
-    pub use crate::{config, logger};
-    #[cfg(not(target_arch = "wasm32"))]
-    pub use crate::{
-        engine, http_types, httpd, multipart, mysql_pool, process, session, shutdown, startup,
-        tempdir, tls, webdic, ws,
-    };
-}
-
-/// 安全治理入口：能力策略、沙箱、配额、租户、扩展签名。
-pub mod security {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub use crate::extsign;
-    pub use crate::{capability, limits, quota, sandbox, tenant};
-}
-
-/// 工具链入口：格式化、JSON Schema、LSP、覆盖率与编辑器设置。
-pub mod toolkit {
-    pub use crate::{coverage, format, jsonschema, settings};
-    #[cfg(not(target_arch = "wasm32"))]
-    pub use crate::lsp;
-}
-
-/// 扩展与进程入口：原生扩展宿主、执行器隔离 worker。
-pub mod extension {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub use crate::{db_pool, ext_host, extloader, worker, worker_client};
-}
+pub use runtime::core::value::Value;

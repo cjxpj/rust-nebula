@@ -1,0 +1,11 @@
+//! 内置函数模块组：io。
+
+#[allow(unused_imports)]
+pub(crate) use super::{err, reg, reg_void, truthy};
+
+pub mod file;
+pub mod path;
+pub mod zip;
+pub mod archive;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod watch;

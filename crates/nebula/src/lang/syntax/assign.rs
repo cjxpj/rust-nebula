@@ -1,0 +1,318 @@
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignOp {
+    Dec,
+    Inc,
+    /// `+::`：追加时值一律按纯文本存（不解析成 JSON 结构）。
+    IncRawText,
+    Mul,
+    Div,
+    RawText,
+    Value,
+    /// `:new $类名 参数...$`：实例化并赋给变量。
+    New,
+}
+
+impl AssignOp {
+    /// 内部操作码（`Instr` 序列化与 VM 快速路径使用；非源码语法）。
+    pub fn v_type(self) -> i8 {
+        match self {
+            AssignOp::Dec => 1,
+            AssignOp::Inc => 2,
+            AssignOp::IncRawText => 9,
+            AssignOp::RawText => 5,
+            AssignOp::Value => 6,
+            AssignOp::Mul => 7,
+            AssignOp::Div => 8,
+            AssignOp::New => 10,
+        }
+    }
+
+    /// 算子原文（用于诊断与文档）。
+    pub fn text(self) -> &'static str {
+        match self {
+            AssignOp::Dec => "-:",
+            AssignOp::Inc => "+:",
+            AssignOp::IncRawText => "+::",
+            AssignOp::Mul => "*:",
+            AssignOp::Div => "/:",
+            AssignOp::RawText => "::",
+            AssignOp::Value => ":",
+            AssignOp::New => ":new",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Decl {
+    #[default]
+    None,
+    Let,
+    Var,
+    Const,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assign {
+    pub key: String,
+    pub op: AssignOp,
+    pub value: String,
+    pub decl: Decl,
+    /// 声明式类型标注：`let 名=类型:值` 里的 `类型`；None 表示未标注。
+    pub ty: Option<String>,
+}
+
+impl Assign {
+    /// 兼容旧的 vType 编码。
+    pub fn v_type(&self) -> i8 {
+        self.op.v_type()
+    }
+}
+
+/// 拆分行首的声明关键字：let / var / const （关键字后须跟一个空格）。
+pub(super) fn split_decl(text: &str) -> (Decl, &str) {
+    for (kw, decl) in [
+        ("let ", Decl::Let),
+        ("var ", Decl::Var),
+        ("const ", Decl::Const),
+    ] {
+        if let Some(rest) = text.strip_prefix(kw) {
+            return (decl, rest);
+        }
+    }
+    (Decl::None, text)
+}
+
+/// JSON 点路径成员赋值 `变量.字段:值` / `变量.字段::值`：返回变量名、字段路径、值起始下标与是否按字符串存。
+///
+/// 字段名只接受字母 / 数字 / 下划线，避免把普通文本里的点号误当成赋值。
+/// `::` 对应 `$JSON设置文本`（值照常求值，只按字符串写入），`:` 对应 `$JSON设置`。
+pub fn json_member_write_path(text: &str) -> Option<(&str, Vec<&str>, usize, bool)> {
+    let colon = text.find(':')?;
+    if colon <= 1 {
+        return None;
+    }
+    let lhs = text[..colon].trim();
+    let dot = lhs.find('.')?;
+    let base = lhs[..dot].trim();
+    if base.is_empty() {
+        return None;
+    }
+    let mut path = Vec::new();
+    for seg in lhs[dot + 1..].split('.') {
+        let seg = seg.trim();
+        if seg.is_empty() || !seg.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        path.push(seg);
+    }
+    if path.is_empty() {
+        return None;
+    }
+    let str_ = text[colon..].starts_with("::");
+    let value_at = if str_ { colon + 2 } else { colon + 1 };
+    Some((base, path, value_at, str_))
+}
+
+/// JSON 点路径成员追加 `变量.字段+:值` / `变量.字段+::值`：
+/// 返回变量名、字段路径、值起始下标与是否按字符串存。
+///
+/// `+:` 把值追加进字段数组（字段不存在时新建数组），`+::` 强制按文本追加。
+pub fn json_member_append_path(text: &str) -> Option<(&str, Vec<&str>, usize, bool)> {
+    let inc = text.find("+:")?;
+    let lhs = text[..inc].trim();
+    let dot = lhs.find('.')?;
+    let base = lhs[..dot].trim();
+    if base.is_empty() {
+        return None;
+    }
+    let mut path = Vec::new();
+    for seg in lhs[dot + 1..].split('.') {
+        let seg = seg.trim();
+        if seg.is_empty() || !seg.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        path.push(seg);
+    }
+    if path.is_empty() {
+        return None;
+    }
+    let str_ = text[inc..].starts_with("+::");
+    let value_at = if str_ { inc + 3 } else { inc + 2 };
+    Some((base, path, value_at, str_))
+}
+
+/// 赋值行词法：变量名:值 / +:值 / +::值 / -:值 / *:值 / /:值 / ::值，以及声明式 let / var / const 前缀。
+pub fn lex_assign(text: &str) -> Option<Assign> {
+    if text.is_empty() {
+        return None;
+    }
+    let (decl, body) = split_decl(text);
+    // 声明式类型标注 `let 名=类型:值`：变量名在前，`=` 后是类型。
+    if let Some(a) = split_typed_decl(decl, body) {
+        return Some(a);
+    }
+    let mut i = scan_key_prefix_dyn(body, decl != Decl::None);
+    // 多值赋值 `a,b,c:…`：逗号后紧跟纯变量名时并入键名，其余情况保持原扫描结果。
+    if body.as_bytes().get(i) == Some(&b',') {
+        let mut j = i;
+        while body.as_bytes().get(j) == Some(&b',') {
+            let k = scan_key_prefix_dyn(&body[j + 1..], false);
+            if k == 0 {
+                j = i;
+                break;
+            }
+            j += 1 + k;
+        }
+        if j > i {
+            i = j;
+        }
+    }
+    if i >= body.len() {
+        return None;
+    }
+    if i > 32 {
+        return None;
+    }
+    let key = body[..i].to_string();
+    let rest = &body[i..];
+    let (op, value) = if let Some(v) = rest.strip_prefix("-:") {
+        (AssignOp::Dec, v)
+    } else if let Some(v) = rest.strip_prefix("+::") {
+        (AssignOp::IncRawText, v)
+    } else if let Some(v) = rest.strip_prefix("+:") {
+        (AssignOp::Inc, v)
+    } else if let Some(v) = rest.strip_prefix("*:") {
+        (AssignOp::Mul, v)
+    } else if let Some(v) = rest.strip_prefix("/:") {
+        (AssignOp::Div, v)
+    } else if let Some(v) = rest.strip_prefix("::") {
+        (AssignOp::RawText, v)
+    } else if let Some(v) = rest.strip_prefix(':') {
+        (AssignOp::Value, v)
+    } else {
+        return None;
+    };
+    // `变量:new $类名 参数...$`：实例化并赋给变量。
+    let (op, value) = match parse_new_assign_value(op, value) {
+        Some(v) => (AssignOp::New, v),
+        None => (op, value.to_string()),
+    };
+    // 多值赋值键必须是逗号分隔的纯变量名：右值整段 `$调用$` 时按 JSON 数组解构
+    // （`a,b,c:$函数$`），其余右值同值多赋（`a,b,c:0`）。
+    if key.contains(',') {
+        let keys_ok = key.split(',').all(|k| {
+            let k = k.trim();
+            !k.is_empty() && k.chars().all(|c| c.is_alphanumeric() || c == '_')
+        });
+        if op != AssignOp::Value || !keys_ok {
+            return None;
+        }
+    }
+    // 类型标注只作用于声明式的普通赋值；隐式赋值 `a:..."` 保持原语义。
+    Some(Assign {
+        key,
+        op,
+        value,
+        decl,
+        ty: None,
+    })
+}
+
+/// `.变量:值` 形式的库作用域赋值：剥掉前导点后按普通赋值解析（只认隐式赋值，不含成员路径）。
+pub fn lex_dot_assign(text: &str) -> Option<Assign> {
+    let body = text.strip_prefix('.')?;
+    let a = lex_assign(body)?;
+    if a.decl != Decl::None || a.ty.is_some() || !crate::runtime::core::value::is_static_var_name(&a.key) {
+        return None;
+    }
+    Some(a)
+}
+
+/// 识别 `new $类名 参数...$` 右值：返回整段 `$...$`（运行期按普通调用切分参数）。
+pub(super) fn parse_new_assign_value(op: AssignOp, value: &str) -> Option<String> {
+    if op != AssignOp::Value {
+        return None;
+    }
+    let rest = value.trim_start().strip_prefix("new")?;
+    if !rest.starts_with(' ') && !rest.starts_with('\t') {
+        return None;
+    }
+    let call = rest.trim();
+    if call.len() < 3 || !call.starts_with('$') {
+        return None;
+    }
+    // 必须恰好是一整段调用：实参不支持嵌套 `$...$`，闭合 `$` 必须在末尾。
+    if crate::runtime::exec::interp::find_call_close(call, 0) != Some(call.len() - 1) {
+        return None;
+    }
+    Some(call.to_string())
+}
+
+/// `open` 处的 `$` 是否是 `key:new $类名 参数...$` 的构造段开头。
+pub fn is_new_ctor_open(text: &str, open: usize) -> bool {
+    if text.as_bytes().get(open) != Some(&b'$') {
+        return false;
+    }
+    let before = &text[..open];
+    if !before.ends_with(' ') && !before.ends_with('\t') {
+        return false;
+    }
+    let Some(head) = before.trim_end().strip_suffix("new") else {
+        return false;
+    };
+    head.trim_end().ends_with(':')
+}
+
+/// `key:new $类名 参数...$` 里构造段开头 `$` 的字节下标；静态扫描用于跳过构造段。
+pub fn new_ctor_open(text: &str) -> Option<usize> {
+    let mut from = 0usize;
+    while let Some(rel) = text[from..].find('$') {
+        let pos = from + rel;
+        if is_new_ctor_open(text, pos) {
+            return Some(pos);
+        }
+        from = pos + 1;
+    }
+    None
+}
+
+/// 拆分声明式类型标注赋值：`文本`=`名称:内容` → 变量 `名称`、类型 `文本`、值 `内容`。
+///
+/// 只认第一个顶层 `=`：变量名在前，`=` 后是类型与值（用第一个顶层 `:` 分隔）。
+/// 省略声明关键字（`名=类型:值`）等价 `let 名=类型:值`；`=` 前不是纯变量名、
+/// 或 `=` 后解析不出类型（含 `@结构体` 引用）时返回 None，交回普通赋值解析。
+pub(super) fn split_typed_decl(decl: Decl, body: &str) -> Option<Assign> {
+    let (key, rest) = crate::runtime::core::inputs::split_once_top_level(body, '=')?;
+    let key = key.trim();
+    if key.is_empty() || scan_key_prefix_dyn(key, true) != key.len() {
+        return None;
+    }
+    let (ty, value) = match crate::runtime::core::inputs::split_once_top_level(rest, ':') {
+        Some((ty, value)) => (ty.trim(), value),
+        // 省略关键字时只认带值的 `名=类型:值`，避免把 `名=类型` 这类文本行吞成赋值。
+        None if decl == Decl::None => return None,
+        None => (rest.trim(), ""),
+    };
+    if ty.is_empty() || !crate::lang::types::is_type_expr(ty) {
+        return None;
+    }
+    // 动态键名（`let AT%n%=整数:值`）不做类型检查。
+    let ty = crate::runtime::core::value::is_static_var_name(key).then(|| ty.to_string());
+    Some(Assign {
+        key: key.to_string(),
+        op: AssignOp::Value,
+        value: value.to_string(),
+        decl: if decl == Decl::None { Decl::Let } else { decl },
+        ty,
+    })
+}
+
+/// 拆分赋值行；非赋值行算子为 `None`。
+pub fn val_text_test(text: &str) -> (Option<crate::lang::syntax::AssignOp>, String, String) {
+    match crate::lang::syntax::lex_assign(text) {
+        Some(a) => (Some(a.op), a.key, a.value),
+        None => (None, String::new(), String::new()),
+    }
+}

@@ -1,0 +1,597 @@
+//! 运行期值模型：Value / Val、作用域槽位与全局变量。
+
+use std::collections::{HashMap, HashSet};
+
+use std::hash::{BuildHasherDefault, Hasher};
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
+
+use indexmap::IndexMap;
+
+use crate::runtime::core::model::{ClassInstance, FuncBox};
+
+#[derive(Clone, Debug)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    /// 十进制定点数（`$十进制 ...$`），保留十进制精度。
+    Decimal(rust_decimal::Decimal),
+    Str(String),
+    Bytes(Arc<Vec<u8>>),
+    List(Arc<Vec<Value>>),
+    /// 参数组（元组）：变长参数 `...名称` 收集出的只读序列，JSON 视图等同数组。
+    Tuple(Arc<Vec<Value>>),
+    Map(Arc<IndexMap<String, Value>>),
+    Class(Arc<ClassInstance>),
+    Func(Arc<FuncBox>),
+    Ptr(Arc<PtrRef>),
+    Time(chrono::DateTime<chrono::Local>),
+    Error(Arc<ErrorValue>),
+    /// 后台任务对象（`异步=变量:语句` 创建），文本形态为 `任务#<id>`。
+    Task(Arc<crate::runtime::state::task::TaskHandle>),
+}
+
+/// 错误调用栈里的一帧：函数名 + 来源文件 + 出错行（外层在前）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StackFrame {
+    pub name: String,
+    pub path: String,
+    pub line: i64,
+}
+
+impl StackFrame {
+    /// 单帧展示文本：`函数 (文件:行)`；缺函数名时用「顶层」。
+    pub fn text(&self) -> String {
+        let name = if self.name.is_empty() {
+            "顶层"
+        } else {
+            self.name.as_str()
+        };
+        if self.path.is_empty() {
+            format!("{} (line:{})", name, self.line)
+        } else {
+            format!("{} ({}:{})", name, self.path, self.line)
+        }
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        let mut o = serde_json::Map::new();
+        o.insert(
+            "函数".to_string(),
+            serde_json::Value::String(self.name.clone()),
+        );
+        if !self.path.is_empty() {
+            o.insert(
+                "文件".to_string(),
+                serde_json::Value::String(self.path.clone()),
+            );
+        }
+        o.insert("行号".to_string(), serde_json::json!(self.line));
+        serde_json::Value::Object(o)
+    }
+
+    fn from_json(j: &serde_json::Value) -> Option<StackFrame> {
+        let o = j.as_object()?;
+        let text = |k: &str| {
+            o.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        Some(StackFrame {
+            name: text("函数"),
+            path: text("文件"),
+            line: o.get("行号").and_then(|v| v.as_i64()).unwrap_or(0),
+        })
+    }
+}
+
+/// 结构化错误值：try 变量 捕获到的对象，也用于 $抛出 的类型化错误。
+#[derive(Clone, Debug)]
+pub struct ErrorValue {
+    pub kind: String,
+    pub message: String,
+    pub location: String,
+    pub details: IndexMap<String, Value>,
+    /// 出错时的调用栈（外层在前，最深一帧的行号已被替换成出错行）。
+    pub stack: Vec<StackFrame>,
+    pub cause: Option<Arc<ErrorValue>>,
+}
+
+/// 类型化错误在 EngineError.message 里的私有前缀（不会显示给用户）。
+const ERROR_MARK: &str = "\u{1}NEBERR\u{1}";
+
+impl ErrorValue {
+    pub fn new(kind: impl Into<String>, message: impl Into<String>) -> ErrorValue {
+        ErrorValue {
+            kind: kind.into(),
+            message: message.into(),
+            location: String::new(),
+            details: IndexMap::new(),
+            stack: Vec::new(),
+            cause: None,
+        }
+    }
+
+    /// 调用栈文本：外层在前，每帧一行。
+    pub fn stack_text(&self) -> String {
+        self.stack
+            .iter()
+            .map(StackFrame::text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn stack_json(&self) -> Value {
+        Value::list(
+            self.stack
+                .iter()
+                .map(|f| {
+                    let mut m = IndexMap::new();
+                    m.insert("函数".to_string(), Value::Str(f.name.clone()));
+                    m.insert("文件".to_string(), Value::Str(f.path.clone()));
+                    m.insert("行号".to_string(), Value::Int(f.line));
+                    Value::map(m)
+                })
+                .collect(),
+        )
+    }
+
+    /// 面向用户的文本：运行时错误只显示信息，其它类型加「类型：」前缀。
+    pub fn text(&self) -> String {
+        let kind = self.kind.trim();
+        if kind.is_empty() || kind == "运行时" {
+            self.message.clone()
+        } else {
+            format!("{}：{}", kind, self.message)
+        }
+    }
+
+    /// 错误链文本，外层在前。
+    pub fn chain_text(&self) -> String {
+        let mut parts = vec![self.text()];
+        let mut cur = self.cause.as_deref();
+        while let Some(c) = cur {
+            parts.push(c.text());
+            cur = c.cause.as_deref();
+        }
+        parts.join(" <- ")
+    }
+
+    /// 按字段名取错误成员，供 %错误.信息% 使用。
+    pub fn field(&self, key: &str) -> Option<Value> {
+        match key {
+            "类型" | "类型名" => Some(Value::Str(self.kind.clone())),
+            "信息" | "消息" => Some(Value::Str(self.message.clone())),
+            "位置" => Some(Value::Str(self.location.clone())),
+            "详情" => Some(Value::map(self.details.clone())),
+            "堆栈" => Some(Value::Str(self.stack_text())),
+            "堆栈列表" => Some(self.stack_json()),
+            "原因" => Some(match &self.cause {
+                Some(c) => Value::Error(c.clone()),
+                None => Value::Null,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut o = serde_json::Map::new();
+        o.insert(
+            "类型".to_string(),
+            serde_json::Value::String(self.kind.clone()),
+        );
+        o.insert(
+            "信息".to_string(),
+            serde_json::Value::String(self.message.clone()),
+        );
+        if !self.location.is_empty() {
+            o.insert(
+                "位置".to_string(),
+                serde_json::Value::String(self.location.clone()),
+            );
+        }
+        if !self.details.is_empty() {
+            let mut d = serde_json::Map::new();
+            for (k, v) in &self.details {
+                d.insert(k.clone(), v.to_json());
+            }
+            o.insert("详情".to_string(), serde_json::Value::Object(d));
+        }
+        if !self.stack.is_empty() {
+            o.insert(
+                "堆栈".to_string(),
+                serde_json::Value::Array(self.stack.iter().map(StackFrame::to_json).collect()),
+            );
+        }
+        if let Some(c) = &self.cause {
+            o.insert("原因".to_string(), c.to_json());
+        }
+        serde_json::Value::Object(o)
+    }
+
+    fn from_json(j: &serde_json::Value) -> Option<ErrorValue> {
+        let o = j.as_object()?;
+        let text = |k: &str| {
+            o.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let mut details = IndexMap::new();
+        if let Some(d) = o.get("详情").and_then(|v| v.as_object()) {
+            for (k, v) in d {
+                details.insert(k.clone(), crate::runtime::core::value::convert::json_to_value(v));
+            }
+        }
+        let stack = o
+            .get("堆栈")
+            .and_then(|v| v.as_array())
+            .map(|items| items.iter().filter_map(StackFrame::from_json).collect())
+            .unwrap_or_default();
+        let cause = o.get("原因").and_then(ErrorValue::from_json).map(Arc::new);
+        Some(ErrorValue {
+            kind: text("类型"),
+            message: text("信息"),
+            location: text("位置"),
+            details,
+            stack,
+            cause,
+        })
+    }
+
+    /// 编码为可穿过 EngineError.message 的私有文本。
+    pub fn encode(&self) -> String {
+        format!(
+            "{}{}",
+            ERROR_MARK,
+            serde_json::to_string(&self.to_json()).unwrap_or_default()
+        )
+    }
+
+    pub fn decode(raw: &str) -> Option<ErrorValue> {
+        let body = raw.strip_prefix(ERROR_MARK)?;
+        let j: serde_json::Value = serde_json::from_str(body).ok()?;
+        ErrorValue::from_json(&j)
+    }
+}
+
+#[derive(Clone)]
+pub enum PtrRef {
+    Var {
+        val: Weak<Val>,
+        /// 静态槽 ID；动态键名（含 `%` 插值）为 None，按 `name` 定位。
+        id: Option<u32>,
+        name: String,
+    },
+    Func {
+        file: String,
+        trigger: String,
+        cache: Arc<Mutex<Option<(String, Arc<crate::runtime::core::model::BuildValue>)>>>,
+    },
+}
+
+impl std::fmt::Debug for PtrRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PtrRef::Var { name, .. } => write!(f, "PtrVar({name})"),
+            PtrRef::Func { file, trigger, .. } => write!(f, "PtrFunc({file}#{trigger})"),
+        }
+    }
+}
+
+impl PtrRef {
+    /// 读取指针目标的当前值：直接读目标帧自己的槽位，不再按名字重新解析作用域。
+    pub fn read_target(&self) -> Option<Value> {
+        match self {
+            PtrRef::Var { val, id, name } => {
+                let frame = val.upgrade()?;
+                match id {
+                    Some(id) => frame.get_own_id(*id),
+                    None => frame.get_own(name),
+                }
+            }
+            PtrRef::Func { .. } => None,
+        }
+    }
+
+    /// 写入指针目标：直接改目标帧自己的槽位；目标帧已释放时返回 false。
+    pub fn write_target(&self, value: Value) -> bool {
+        match self {
+            PtrRef::Var { val, id, name } => {
+                let Some(frame) = val.upgrade() else {
+                    return false;
+                };
+                match id {
+                    Some(id) => frame.set_base_id(*id, value),
+                    None => frame.set_base_local(name, value),
+                }
+                true
+            }
+            PtrRef::Func { .. } => false,
+        }
+    }
+
+    /// 按词库文件共享的函数指针编译缓存。
+    pub fn shared_cache(file: &str) -> Arc<Mutex<Option<(String, Arc<crate::runtime::core::model::BuildValue>)>>> {
+        static MAP: OnceLock<
+            Mutex<HashMap<String, Weak<Mutex<Option<(String, Arc<crate::runtime::core::model::BuildValue>)>>>>>,
+        > = OnceLock::new();
+        let key = file.replace('\\', "/");
+        let mut map = MAP
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = map.get(&key).and_then(|w| w.upgrade()) {
+            return c;
+        }
+        let c = Arc::new(Mutex::new(None));
+        map.insert(key, Arc::downgrade(&c));
+        c
+    }
+}
+
+impl Value {
+    pub fn map_empty() -> Value {
+        Value::Map(Arc::new(IndexMap::new()))
+    }
+    pub fn list(items: Vec<Value>) -> Value {
+        Value::List(Arc::new(items))
+    }
+    pub fn tuple(items: Vec<Value>) -> Value {
+        Value::Tuple(Arc::new(items))
+    }
+    pub fn map(items: IndexMap<String, Value>) -> Value {
+        Value::Map(Arc::new(items))
+    }
+    /// 序列（列表 / 参数组）的元素切片视图。
+    pub fn as_seq(&self) -> Option<&[Value]> {
+        match self {
+            Value::List(items) | Value::Tuple(items) => Some(items.as_slice()),
+            _ => None,
+        }
+    }
+    pub fn is_tuple(&self) -> bool {
+        matches!(self, Value::Tuple(_))
+    }
+    /// 值 → JSON（供插件/控制面板序列化；不依赖 serde derive）。
+    pub fn to_json(&self) -> serde_json::Value {
+        match self {
+            Value::Null => serde_json::Value::Null,
+            Value::Bool(b) => serde_json::Value::Bool(*b),
+            Value::Int(i) => serde_json::json!(*i),
+            Value::Float(f) => serde_json::json!(*f),
+            Value::Decimal(d) => crate::runtime::core::decimal::to_json(d),
+            Value::Str(s) => serde_json::Value::String(s.clone()),
+            Value::Bytes(b) => serde_json::Value::String(String::from_utf8_lossy(b).to_string()),
+            Value::Time(t) => serde_json::Value::String(t.format("%Y-%m-%d %H:%M:%S").to_string()),
+            Value::List(items) => {
+                serde_json::Value::Array(items.iter().map(|v| v.to_json()).collect())
+            }
+            Value::Tuple(items) => {
+                serde_json::Value::Array(items.iter().map(|v| v.to_json()).collect())
+            }
+            Value::Map(m) => {
+                let mut o = serde_json::Map::new();
+                for (k, v) in m.iter() {
+                    o.insert(k.clone(), v.to_json());
+                }
+                serde_json::Value::Object(o)
+            }
+            Value::Error(e) => e.to_json(),
+            Value::Class(_) | Value::Func(_) => serde_json::Value::String("[对象]".to_string()),
+            Value::Ptr(_) => serde_json::Value::String("[指针]".to_string()),
+            Value::Task(handle) => serde_json::Value::String(handle.display()),
+        }
+    }
+
+    pub fn is_null(&self) -> bool {
+        matches!(self, Value::Null)
+    }
+}
+
+impl Default for Value {
+    fn default() -> Self {
+        Value::Null
+    }
+}
+
+/// 解引用一个值：变量指针返回其目标的当前值；其它值返回 None。
+pub fn value_deref(v: &Value) -> Option<Value> {
+    match v {
+        Value::Ptr(p) => p.read_target(),
+        _ => None,
+    }
+}
+
+thread_local! {
+    /// 当前线程的会话级变量（WS 连接注入的 `ws` / `访问数据`）。
+    /// 库函数的调用帧父链只到库模块、走不到会话词库根，按名字读不到时回退到这里；
+    /// 一个连接一个线程，连接结束时清空。
+    static SESSION_SCOPE: std::cell::RefCell<Option<HashMap<String, Value>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 属性访问器：读块/写块正文（None 表示缺该块），写块附带源码行号。
+#[derive(Clone, Debug, Default)]
+pub struct PropAccessor {
+    pub read: Option<Vec<String>>,
+    pub write: Option<Vec<String>>,
+    pub write_lines: Vec<i64>,
+}
+
+pub struct Val {
+    fast: Mutex<FastVars>,
+    obj: Mutex<HashMap<String, Value>>,
+    objlock: Mutex<HashSet<String>>,
+    once: Mutex<HashSet<String>>,
+    class: Mutex<Option<Arc<HashMap<String, Arc<Val>>>>>,
+    class_set: AtomicBool,
+    self_class: Mutex<Option<Arc<crate::runtime::core::model::ClassInstance>>>,
+    class_name: Mutex<Option<String>>,
+    props: Mutex<Option<Arc<HashMap<String, PropAccessor>>>>,
+    statics: Mutex<Vec<String>>,
+    accessor_depth: AtomicUsize,
+    /// 词法作用域父帧。**弱引用**：父帧 → 子帧（`scopes` / `obj` / `class`）是强引用，
+    /// 子帧 → 父帧若也用 `Arc` 就形成环，实例根与库模块会互相续命、永不释放。
+    /// 正常查找时父帧一定被调用栈 / 实例表持有，`upgrade` 不会失败。
+    parent: Mutex<Option<Weak<Val>>>,
+    native: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
+    module: AtomicBool,
+    call_frame: AtomicBool,
+    /// 赋值专用外层帧（同 `parent`，弱引用）。
+    assign_parent: Mutex<Option<Weak<Val>>>,
+    scopes: Mutex<Vec<Arc<Val>>>,
+    has_scopes: AtomicBool,
+    /// 库名 → 库模块作用域：只供 `%库名.变量%` 显式读取，不参与裸名查找。
+    modules: Mutex<Option<Arc<Vec<(String, Arc<Val>)>>>>,
+    has_modules: AtomicBool,
+}
+
+impl Default for Val {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 深拷贝值：递归拷贝 map/slice/类实例成员变量；基本类型与只读对象保持引用。
+pub fn deep_copy(v: &Value) -> Value {
+    match v {
+        Value::List(l) => Value::list(l.iter().map(deep_copy).collect()),
+        Value::Map(m) => {
+            let mut nm = IndexMap::with_capacity(m.len());
+            for (k, val) in m.iter() {
+                nm.insert(k.clone(), deep_copy(val));
+            }
+            Value::map(nm)
+        }
+        Value::Class(c) => Value::Class(Arc::new(ClassInstance {
+            local_value: c.local_value.clone_deep(),
+            dic_funcs: c.dic_funcs.clone(),
+            fn_map: c.fn_map.clone(),
+        })),
+        _ => v.clone(),
+    }
+}
+
+// 宿主会话的变量覆盖层（线程局部）。
+//
+// 为什么需要它：`$世界.方法$` 的接收者在运行期是按名字查全局变量的。
+// 如果两个宿主会话注册了同名类，全局变量只会留下最后一个 —— 会话隔离
+// 就必须在这里再挡一层。作用域只在 `NebulaHostRun` 内部生效，退出即恢复，
+// 不写任何全局状态。
+thread_local! {
+    static HOST_VARS: std::cell::RefCell<Option<std::sync::Arc<std::collections::HashMap<String, Value>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Clone)]
+pub struct DicVal {
+    pub scope: Arc<Val>,
+}
+
+impl Default for DicVal {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DicVal {
+    pub fn new() -> DicVal {
+        DicVal { scope: Val::arc() }
+    }
+
+    /// 作用域基座：库内为模块作用域，普通词库为实例根帧。
+    pub fn root(&self) -> Arc<Val> {
+        self.scope.scope_base()
+    }
+
+    /// Get：沿作用域链读取；仍未命中回退进程级全局变量。
+    pub fn get(&self, key: &str) -> Option<Value> {
+        if let Some(rest) = key.strip_prefix('*') {
+            return self.get(rest).and_then(|v| value_deref(&v));
+        }
+        self.scope
+            .get_raw_inner(key)
+            .or_else(|| get_global_var(key))
+    }
+
+    /// 按静态槽 ID 读取（沿作用域链，全局变量兜底），语义同 [Self::get]。
+    pub fn get_id(&self, id: u32) -> Option<Value> {
+        self.scope
+            .get_raw_id(id)
+            .or_else(|| name_of_id(id).and_then(|name| get_global_var(&name)))
+    }
+
+    /// 整数快读：作用域链命中 Int 时直接返回；非 Int 返回 None 交回通用路径。
+    pub fn get_int_id(&self, id: u32) -> Option<i64> {
+        match self.scope.get_raw_id(id) {
+            Some(Value::Int(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// GetAll：整条作用域链合并（内层覆盖外层）。
+    pub fn get_all(&self) -> HashMap<String, Value> {
+        self.scope.get_all_chain()
+    }
+
+    /// GetInt64：沿作用域链读取。
+    pub fn get_int64(&self, key: &str) -> Option<i64> {
+        match self.get(key) {
+            Some(Value::Int(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    pub fn get_str(&self, key: &str) -> String {
+        match self.get(key) {
+            Some(Value::Str(s)) => s,
+            _ => String::new(),
+        }
+    }
+
+}
+
+pub mod convert;
+mod interner;
+mod scope;
+mod val;
+mod val_scope;
+#[allow(unused_imports)]
+use interner::Interner;
+#[allow(unused_imports)]
+use interner::interner;
+pub use interner::intern;
+pub use interner::lookup_id;
+pub use interner::name_of_id;
+#[allow(unused_imports)]
+use interner::U32Hasher;
+#[allow(unused_imports)]
+use interner::FastMap;
+#[allow(unused_imports)]
+use interner::FastSet;
+#[allow(unused_imports)]
+use interner::FastVars;
+pub use scope::set_session_scope;
+pub use scope::clear_session_scope;
+pub use scope::session_scope_var;
+#[allow(unused_imports)]
+use scope::session_scope_var_id;
+pub use scope::session_scope_snapshot;
+pub use scope::SessionScopeGuard;
+pub use scope::enter_session_scope;
+pub use scope::is_static_var_name;
+pub use scope::is_plain_render_name;
+pub use scope::global_var;
+#[allow(unused_imports)]
+use scope::tenant_global_key;
+#[allow(unused_imports)]
+use scope::HostVarsGuard;
+pub use scope::with_host_vars;
+pub use scope::get_global_var;
+pub use scope::set_global_var;

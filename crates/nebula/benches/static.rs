@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nebula::util::{serve_static_negotiated, StaticEncoding};
+use nebula::net::http::static_files::{serve_static_negotiated, StaticEncoding};
 
 struct TempPublic {
     dir: PathBuf,

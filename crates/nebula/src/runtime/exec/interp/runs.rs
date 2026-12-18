@@ -1,0 +1,274 @@
+use super::*;
+
+/// 显式 `返回 <字节值>` 暂存的字节；取走时顺带清掉自然结束用的末行字节记录。
+pub(super) fn take_explicit_bytes(sys: &SysState) -> Option<Arc<Vec<u8>>> {
+    let _ = sys.take_last_out_bytes();
+    sys.take_ret_bytes()
+}
+
+/// 函数自然结束时取回原始字节：仅当整个输出恰好是最后一行字节表达式的渲染结果。
+pub(super) fn take_out_bytes(sys: &SysState, res: &str) -> Option<Arc<Vec<u8>>> {
+    let (rendered, bytes) = sys.take_last_out_bytes()?;
+    if res == rendered {
+        Some(bytes)
+    } else {
+        None
+    }
+}
+
+pub fn runs(ctx: &ExecCtx, text: &str) -> Value {
+    if let Some(raw) = crate::lang::syntax::parse_raw_literal(text) {
+        return Value::Str(raw);
+    }
+    if is_plain_text(text) {
+        return Value::Str(unescape_brackets(text));
+    }
+    let expanded = expand_brackets(ctx, text);
+    let text = expanded.as_str();
+    let res_a: Rc<RefCell<Option<Value>>> = Rc::new(RefCell::new(None));
+    let res_a2 = res_a.clone();
+    let output = build_func_str(
+        text,
+        |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
+            Ok(Value::Str(s)) => (s, false),
+            Ok(Value::Null) => (String::new(), false),
+            Ok(other) => (any_to_string(&other), false),
+            Err(e) => (e.message, false),
+        },
+        // 只还原源码字面量里的 `\[` / `\]`，变量与函数返回值原样保留（JSON 里的 `\\[` 不能被吃成 `\[`）。
+        |s| match val_text(
+            &ctx.val.scope,
+            Some(&ctx.val.root()),
+            &Value::Str(unescape_brackets(s)),
+        ) {
+            Value::Str(st) => (st, false),
+            other => {
+                *res_a2.borrow_mut() = Some(other);
+                (String::new(), true)
+            }
+        },
+    );
+    if let Some(a) = res_a.borrow().clone() {
+        return a;
+    }
+    Value::Str(output)
+}
+
+pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
+    if let Some(raw) = crate::lang::syntax::parse_raw_literal(text) {
+        return Value::Str(raw);
+    }
+    if is_plain_text(text) {
+        return Value::Str(unescape_brackets(text));
+    }
+    let expanded = expand_brackets(ctx, text);
+    let text = expanded.as_str();
+    let res_a: Rc<RefCell<Option<Value>>> = Rc::new(RefCell::new(None));
+    let res_a1 = res_a.clone();
+    let res_a2 = res_a.clone();
+    let output = build_func_str(
+        text,
+        |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
+            Ok(Value::Null) => (String::new(), false),
+            Ok(Value::Str(s)) => (s, false),
+            Ok(other) => {
+                *res_a1.borrow_mut() = Some(other);
+                (String::new(), true)
+            }
+            Err(e) => (e.message, false),
+        },
+        |s| match val_text(
+            &ctx.val.scope,
+            Some(&ctx.val.root()),
+            &Value::Str(unescape_brackets(s)),
+        ) {
+            Value::Str(st) => (st, false),
+            other => {
+                *res_a2.borrow_mut() = Some(other);
+                (String::new(), true)
+            }
+        },
+    );
+    if let Some(a) = res_a.borrow().clone() {
+        return a;
+    }
+    Value::Str(output)
+}
+
+pub fn runs_val(ctx: &ExecCtx, text: &str, set_val: &str, decl: Decl) -> (String, bool) {
+    runs_val_typed(ctx, text, set_val, decl, None)
+}
+
+/// 同 [runs_val]，非文本结果写回时按类型标注校验。
+pub(super) fn runs_val_typed(
+    ctx: &ExecCtx,
+    text: &str,
+    set_val: &str,
+    decl: Decl,
+    ty: Option<&str>,
+) -> (String, bool) {
+    if let Some(raw) = crate::lang::syntax::parse_raw_literal(text) {
+        put_var_typed(ctx, decl, set_val, Value::Str(raw), ty);
+        return (String::new(), false);
+    }
+    if is_plain_text(text) {
+        return (unescape_brackets(text), false);
+    }
+    let expanded = expand_brackets(ctx, text);
+    let text = expanded.as_str();
+    let str_no = Rc::new(Cell::new(false));
+    let str_no1 = str_no.clone();
+    let str_no2 = str_no.clone();
+    let output = build_func_str(
+        text,
+        |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
+            Ok(Value::Str(s)) => (s, false),
+            Ok(other) => {
+                put_var_typed(ctx, decl, set_val, other, ty);
+                str_no1.set(true);
+                (String::new(), false)
+            }
+            Err(e) => (e.message, false),
+        },
+        |s| match val_text(
+            &ctx.val.scope,
+            Some(&ctx.val.root()),
+            &Value::Str(unescape_brackets(s)),
+        ) {
+            Value::Str(st) => (st, false),
+            other => {
+                str_no2.set(true);
+                put_var_typed(ctx, decl, set_val, other, ty);
+                (String::new(), true)
+            }
+        },
+    );
+    (output, str_no.get())
+}
+
+/// 当前执行源码文件：优先导入模块/函数体压栈的路径，退回主词库路径。
+pub(super) fn current_dic_path(ctx: &ExecCtx) -> String {
+    crate::toolkit::debug::current_source().unwrap_or_else(|| match ctx.val.root().get_raw("_词库路径_")
+    {
+        Some(Value::Str(s)) => s,
+        _ => String::new(),
+    })
+}
+
+/// 把异常交给调试器（命中异常过滤器时由解释器线程暂停）。
+pub(super) fn report_exception(ctx: &ExecCtx, ev: &Arc<ErrorValue>, text: &str, caught: bool) {
+    if !crate::toolkit::debug::attached() || text.is_empty() {
+        return;
+    }
+    let key = (Arc::as_ptr(ev) as usize, ev.kind.clone());
+    let fresh = LAST_REPORTED_EXC.with(|last| {
+        let mut slot = last.borrow_mut();
+        let fresh = slot.as_ref() != Some(&key);
+        if fresh {
+            *slot = Some(key);
+        }
+        fresh
+    });
+    if !fresh {
+        return;
+    }
+    let path = current_dic_path(ctx);
+    crate::toolkit::debug::on_exception_with(
+        &ev.kind,
+        text,
+        caught,
+        &path,
+        ctx.line(),
+        &ev.stack,
+        Some(&crate::debug_vars::CtxHost(ctx)),
+    );
+}
+
+/// 把错误文本转成结构化错误值；未带类型的普通错误归为「运行时」。
+pub(super) fn error_value_from_text(ctx: &ExecCtx, err: &str) -> Arc<ErrorValue> {
+    let mut ev = ErrorValue::decode(err).unwrap_or_else(|| ErrorValue::new("运行时", err));
+    if ev.location.is_empty() {
+        ev.location = format!("{}:{}", current_dic_path(ctx), ctx.line());
+    }
+    Arc::new(ev)
+}
+
+/// 构造可被 try 捕获的递归错误（NEB0055），带上限/当前层级/诊断码。
+pub(super) fn depth_error_value(ctx: &ExecCtx, limit: usize, depth: usize) -> Arc<ErrorValue> {
+    let mut ev = ErrorValue::new(
+        "递归",
+        format!("函数调用层级超过上限 {}（可能存在无限递归）", limit),
+    );
+    let to_i64 = |n: usize| Value::Int(n.min(i64::MAX as usize) as i64);
+    ev.details.insert("上限".to_string(), to_i64(limit));
+    ev.details.insert("当前".to_string(), to_i64(depth));
+    ev.details
+        .insert("诊断码".to_string(), Value::Str("NEB0055".to_string()));
+    if ev.location.is_empty() {
+        ev.location = format!("{}:{}", current_dic_path(ctx), ctx.line());
+    }
+    Arc::new(ev)
+}
+
+/// 返回值类型校验（泛型）：把已绑定的类型变量替换成实际类型再检查。
+pub(super) fn return_type_error_bind(
+    fname: &str,
+    res: &str,
+    ty: &crate::lang::types::Type,
+    bindings: &crate::lang::types::TypeBindings,
+) -> Option<String> {
+    crate::lang::types::check_return_text_with(fname, res, ty, bindings)
+        .err()
+        .map(|e| crate::lang::types::encode_error(&e))
+}
+
+pub(super) fn handle_func_error(ctx: &ExecCtx, name: &str, err: &str, capture_err: bool) -> String {
+    let ev = error_value_from_text(ctx, err);
+    handle_error_value(ctx, name, ev, capture_err)
+}
+
+pub(super) fn handle_error_value(ctx: &ExecCtx, name: &str, ev: Arc<ErrorValue>, capture_err: bool) -> String {
+    // $STOP$ 是静默终止信号，不是需要展示给用户的错误。
+    if ev.kind == "运行时" && ev.message == "STOP" {
+        ctx.val.scope.set("报错", Value::Str(String::new()));
+        ctx.set_stop(true);
+        return String::new();
+    }
+    // 只在最深处（还没有栈）时抓取快照；error 向上传播时不再覆盖。
+    let ev = if ev.stack.is_empty() {
+        let mut fixed = (*ev).clone();
+        fixed.stack = capture_stack(ctx);
+        Arc::new(fixed)
+    } else {
+        ev
+    };
+    let text = ev.text();
+    let caught = capture_err || ctx.in_try();
+    ctx.val.scope.set("报错", Value::Error(ev.clone()));
+    report_exception(ctx, &ev, &text, caught);
+    if capture_err {
+        ctx.set_stop(false);
+        return String::new();
+    }
+    ctx.set_stop(true);
+    if !text.is_empty() {
+        if ctx.in_try() {
+            return String::new();
+        }
+        ctx.output.clear();
+        let path = current_dic_path(ctx);
+        let mut shown = text.clone();
+        if crate::lang::strict::enabled() && !ev.stack.is_empty() {
+            shown.push_str("\n调用栈：\n");
+            shown.push_str(&ev.stack_text());
+        }
+        ctx.output.add(&format!(
+            "[{}]{}(line:{})：{}",
+            path,
+            name,
+            ctx.line(),
+            shown
+        ));
+    }
+    String::new()
+}

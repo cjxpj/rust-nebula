@@ -1,0 +1,766 @@
+use super::*;
+
+pub(super) static IMPORTED_LIBS: std::sync::OnceLock<std::sync::Mutex<Vec<(String, String)>>> =
+    std::sync::OnceLock::new();
+
+pub(super) fn imported_libs_slot() -> &'static std::sync::Mutex<Vec<(String, String)>> {
+    IMPORTED_LIBS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+/// 已引入的库（(库名, 入口词库绝对路径)，按首次引入顺序）。
+pub fn imported_libs() -> Vec<(String, String)> {
+    imported_libs_slot()
+        .lock()
+        .map(|v| v.clone())
+        .unwrap_or_default()
+}
+
+pub(super) fn record_imported_lib(name: &str, entry: &str) {
+    if let Ok(mut v) = imported_libs_slot().lock() {
+        if v.iter().any(|(n, _)| n == name) {
+            return;
+        }
+        v.push((name.to_string(), entry.to_string()));
+    }
+}
+
+/// 库入口带进来的生命周期词条改名：初始化 → 库初始化::<库名>、 头部代码（@头部）→ 库初始化::<库名>::中间件。
+pub(super) fn transform_lib_entry(pkg: &mut BuildValue, lib_name: &str) {
+    pkg.is_lib = true;
+    let Some(list) = pkg.dic_funcs.get_mut("函数") else {
+        return;
+    };
+    for e in list.iter_mut() {
+        let renamed = if e.trigger == crate::runtime::core::model::INIT_TRIGGER {
+            Some(format!("{}{}", crate::runtime::core::model::LIB_INIT_PREFIX, lib_name))
+        } else if e.trigger == crate::runtime::core::model::HEADER_TRIGGER {
+            Some(format!(
+                "{}{}{}",
+                crate::runtime::core::model::LIB_INIT_PREFIX,
+                lib_name,
+                crate::runtime::core::model::LIB_INIT_MIDDLEWARE_SUFFIX
+            ))
+        } else {
+            None
+        };
+        if let Some(trigger) = renamed {
+            let mut nd = (**e).clone();
+            nd.trigger = trigger;
+            *e = Arc::new(nd);
+        }
+    }
+}
+
+/// 给「库带来的全部词条」打上 owner = Some(库名)：遍历 dic_funcs 的所有类别 （函数 / 公开函数 / 内部 / 函数:类 / …）以及 class 下每个类的 dic_funcs（类方法）。
+pub fn mark_owner(v: &mut BuildValue, lib_name: &str) {
+    let owner: Arc<str> = Arc::from(lib_name);
+    let retag = |list: &mut Vec<Arc<BuildDic>>| {
+        for e in list.iter_mut() {
+            let mut nd = (**e).clone();
+            nd.owner = Some(owner.clone());
+            *e = Arc::new(nd);
+        }
+    };
+    for list in v.dic_funcs.values_mut() {
+        retag(list);
+    }
+    for class in v.class.values_mut() {
+        let mut funcs = (*class.dic_funcs).clone();
+        for list in funcs.values_mut() {
+            retag(list);
+        }
+        *class = Arc::new(DicClass {
+            local_value: class.local_value.clone(),
+            dic_funcs: Arc::new(funcs),
+            fn_map: class.fn_map.clone(),
+        });
+    }
+}
+
+/// 撞名编译告警：显式 $引入 <库名>$ 带入的私有全局函数（[函数]X，private 且 owner 非空）若与引入方自身（owner = None）的同名 函数 / 公开函数 冲突。
+pub fn lib_private_conflict_warnings(
+    dic_funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
+    file: &str,
+) -> Vec<BuildWarning> {
+    let mut own: HashSet<String> = HashSet::new();
+    for cat in ["函数", "公开函数"] {
+        if let Some(list) = dic_funcs.get(cat) {
+            for e in list {
+                if e.owner.is_none() {
+                    own.insert(e.trigger.clone());
+                }
+            }
+        }
+    }
+    let mut ws = Vec::new();
+    if let Some(list) = dic_funcs.get("函数") {
+        for e in list {
+            if !e.private {
+                continue;
+            }
+            let Some(owner) = e.owner.as_deref() else {
+                continue;
+            };
+            let n = e.trigger.clone();
+            if own.contains(&n) {
+                ws.push(BuildWarning::new(
+                    crate::lang::diagnostic::code::LIB_PRIVATE_CONFLICT,
+                    "warning",
+                    file,
+                    e.trigger_line,
+                    1,
+                    format!(
+                        "库 \"{}\" 的私有函数 {} 与本词库同名定义冲突：私有函数不外泄，`${}$` 命中的是本词库的定义",
+                        owner, n, n
+                    ),
+                ));
+            }
+        }
+    }
+    ws
+}
+
+/// 同文件重复定义告警：本文件里同名顶层 `[函数]` / `[公开函数]` 被定义了多次。
+///
+/// 运行期按注册顺序查函数表，只有先定义的那份会命中，后面的定义是死代码；
+/// 同一份源码被多条引入链带入时（行号相同）只算一次定义，不报。
+pub fn duplicate_function_warnings(
+    dic_funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
+    file: &str,
+) -> Vec<BuildWarning> {
+    let mut defs: Vec<&BuildDic> = Vec::new();
+    for cat in ["函数", "公开函数"] {
+        let Some(list) = dic_funcs.get(cat) else {
+            continue;
+        };
+        for e in list {
+            if e.source_path.as_ref() == file {
+                defs.push(e);
+            }
+        }
+    }
+    defs.sort_by_key(|e| e.trigger_line);
+    let mut first: HashMap<&str, i64> = HashMap::new();
+    let mut ws = Vec::new();
+    for e in defs {
+        match first.get(e.trigger.as_str()) {
+            Some(&line) if line != e.trigger_line => ws.push(BuildWarning::new(
+                crate::lang::diagnostic::code::DUPLICATE_FUNCTION,
+                "warning",
+                file,
+                e.trigger_line,
+                1,
+                format!(
+                    "函数 {} 重复定义：第 {} 行已定义过同名函数，运行期只命中先定义的那份，这里的定义不会生效",
+                    e.trigger, line
+                ),
+            )),
+            Some(_) => {}
+            None => {
+                first.insert(e.trigger.as_str(), e.trigger_line);
+            }
+        }
+    }
+    ws
+}
+
+pub struct ImportStack {
+    pub deps: HashMap<String, String>,
+    pub warnings: Vec<BuildWarning>,
+    pub errors: Vec<BuildWarning>,
+    pub(super) files: HashSet<String>,
+    pub(super) cur_file: String,
+    pub(super) import_depth: usize,
+    pub(super) private_rel: String,
+    pub(super) encrypted: bool,
+    /// 已检查过适配号的库（库名），避免同一库被多处引入时刷屏。
+    pub(super) checked_adapters: HashSet<String>,
+}
+
+pub struct LoadedImport {
+    pub is_dir: bool,
+    /// 目标是单个 `.n` 文件：等价于 `*` 引入，不绑定模块名，也不支持赋予值。
+    pub is_file: bool,
+    /// 被引入库的根目录（虚拟路径，如 `pkg/管理面板`）；解析失败时为空。
+    /// 引入方在自己库根内引入子包时据此判定「库内引用」，保持全平铺。
+    pub root: String,
+    pub value: BuildValue,
+    pub instance_name: String,
+}
+
+impl ImportStack {
+    /// 创建空的引入链；private_rel 为空时回退到私有目录名。
+    pub fn new(private_rel: &str) -> Self {
+        let private_rel = if private_rel.is_empty() {
+            PRIVATE_DIR_NAME.to_string()
+        } else {
+            to_slash(private_rel)
+        };
+        ImportStack {
+            deps: HashMap::new(),
+            warnings: Vec::new(),
+            errors: Vec::new(),
+            files: HashSet::new(),
+            cur_file: String::new(),
+            import_depth: 0,
+            private_rel,
+            encrypted: false,
+            checked_adapters: HashSet::new(),
+        }
+    }
+
+    /// 库根清单声明了 `适配版本` 时，与引擎当前适配号比对并给出警告。
+    pub(crate) fn check_library_adapter(&mut self, entry: &str, file: &str) {
+        let Some((root, owner, declared)) = lib_adapter_decl(entry) else {
+            return;
+        };
+        if !self.checked_adapters.insert(root) {
+            return;
+        }
+        if let Some(text) = adapter_mismatch_text(&owner, &declared, crate::LIB_ADAPTER_VERSION) {
+            self.warnings.push(BuildWarning::new(
+                crate::lang::diagnostic::code::LIB_ADAPTER_MISMATCH,
+                "warning",
+                file.to_string(),
+                0,
+                1,
+                &text,
+            ));
+        }
+    }
+
+    /// 当前编译层级。
+    pub fn import_depth(&self) -> usize {
+        self.import_depth
+    }
+
+    /// 设置当前正在编译的词库文件（诊断归属）。
+    pub fn set_cur_file(&mut self, f: &str) {
+        self.cur_file = f.to_string();
+    }
+
+    /// 解析一行引入（复用 parser 的实现）。
+    pub fn parse_import_line(line: &str) -> Option<(String, String)> {
+        crate::lang::parser::parse_import_line(line)
+    }
+
+    /// 将文件压入引入链；若该文件已在链上则返回 false（循环引入）。
+    pub fn push(&mut self, path: &str) -> bool {
+        if self.files.contains(path) {
+            return false;
+        }
+        self.files.insert(path.to_string());
+        true
+    }
+
+    /// 将文件从引入链弹出。
+    pub fn pop(&mut self, path: &str) {
+        self.files.remove(path);
+    }
+
+    /// 追加一条编译警告（黄色）。
+    pub fn add_warning(&mut self, code: &str, line: i64, text: &str) {
+        self.warnings.push(BuildWarning::new(
+            code,
+            "warning",
+            self.cur_file.clone(),
+            line,
+            1,
+            text,
+        ));
+    }
+
+    /// 追加一条编译错误（红色）。
+    pub fn add_error(&mut self, code: &str, line: i64, text: &str) {
+        let w = BuildWarning::new(code, "error", self.cur_file.clone(), line, 1, text);
+        self.warnings.push(w.clone());
+        self.errors.push(w);
+    }
+
+    /// 加载一个 $引入 目标（本地文件或目录），返回其合并包与是否目录。
+    pub fn load_import(
+        &mut self,
+        dic_path: &str,
+        target: &str,
+        f_header_name: &str,
+    ) -> Result<LoadedImport> {
+        let mut pkg = BuildValue::new();
+
+        if let Err(e) = validate_import_target(target) {
+            self.add_error(crate::lang::diagnostic::code::IMPORT_ERROR, 0, &e.message);
+            return Ok(LoadedImport {
+                is_dir: false,
+                is_file: false,
+                root: String::new(),
+                value: pkg,
+                instance_name: String::new(),
+            });
+        }
+
+        let trimmed = target.trim();
+        if trimmed.ends_with(".n") || trimmed.ends_with("/*") {
+            self.add_error(
+                crate::lang::diagnostic::code::IMPORT_ERROR,
+                0,
+                &format!(
+                    "不再支持单文件 / 目录通配引入：{}；库必须是含 main.n 的目录，lib/ 下的 .n 会自动并入",
+                    target
+                ),
+            );
+            return Ok(LoadedImport {
+                is_dir: false,
+                is_file: false,
+                root: String::new(),
+                value: pkg,
+                instance_name: String::new(),
+            });
+        }
+
+        let mut files_to_load: Vec<String> = Vec::new();
+        let mut lib_name: Option<String> = None;
+        let mut lib_entry: Option<String> = None;
+        let lib_root: String;
+        let resolved = if trimmed.starts_with("@/") {
+            resolve_at_import(dic_path, &self.private_rel, trimmed).map(|(_, entry)| (None, entry))
+        } else {
+            if trimmed.contains("://") {
+                Err(EngineError::new(format!(
+                    "不支持 URL 引入：{}；请先 install <来源> 安装到本地库",
+                    target
+                )))
+            } else {
+                resolve_pkg_library(trimmed).map(|(full, entry, is_pkg_lib)| {
+                    (is_pkg_lib.then_some(full), entry)
+                })
+            }
+        };
+        match resolved {
+            Ok((name, entry)) => {
+                if let Some(name) = name {
+                    lib_name = Some(name.clone());
+                    lib_entry = Some(entry.clone());
+                }
+                lib_root = entry_parent(&entry);
+                self.check_library_adapter(&entry, dic_path);
+                files_to_load.push(entry);
+            }
+            Err(e) => {
+                self.add_error(crate::lang::diagnostic::code::IMPORT_ERROR, 0, &e.message);
+                return Ok(LoadedImport {
+                    is_dir: false,
+                    is_file: false,
+                    root: String::new(),
+                    value: pkg,
+                    instance_name: String::new(),
+                });
+            }
+        }
+        // 词库包（库根或库内子包）按包语义并入同目录全部顶层 .n；
+        // 只有入口是 main.n 时才整包合并：显式引入库根某个散装 .n 时只合并那一个文件。
+        // `_` / `.` 开头的是独立执行入口（路由 / 面板 / 会话），不参与合并。
+        {
+            let dir = entry_parent(&files_to_load[0]);
+            if file_name_is_main(&files_to_load[0]) && is_package_dir(&dir) {
+                let entry = files_to_load[0].clone();
+                for f in package_entry_files(&dir) {
+                    if f != entry && !files_to_load.contains(&f) {
+                        files_to_load.push(f);
+                    }
+                }
+            }
+        }
+        let package_merge = files_to_load
+            .first()
+            .map(|f| file_name_is_main(f) && is_package_dir(&entry_parent(f)))
+            .unwrap_or(false);
+        if files_to_load.len() > MAX_IMPORT_FILE_COUNT {
+            self.add_warning(
+                crate::lang::diagnostic::code::IMPORT_WARNING,
+                0,
+                &format!(
+                    "目录引入文件数超过上限（{}），仅加载前 {} 个：{}",
+                    MAX_IMPORT_FILE_COUNT, MAX_IMPORT_FILE_COUNT, target
+                ),
+            );
+            files_to_load.truncate(MAX_IMPORT_FILE_COUNT);
+        }
+
+        for file_path in files_to_load {
+            if self.import_depth >= MAX_IMPORT_DEPTH {
+                self.add_warning(
+                    crate::lang::diagnostic::code::IMPORT_WARNING,
+                    0,
+                    &format!(
+                        "引入层数超过上限（{}），跳过：{}",
+                        MAX_IMPORT_DEPTH, file_path
+                    ),
+                );
+                continue;
+            }
+            if let Err(e) = ensure_within_private(&file_path, &self.private_rel) {
+                self.add_error(crate::lang::diagnostic::code::IMPORT_ERROR, 0, &e.message);
+                continue;
+            }
+            if !self.push(&file_path) {
+                self.add_warning(
+                    crate::lang::diagnostic::code::IMPORT_WARNING,
+                    0,
+                    &format!(
+                        "循环引入：{} 已在引入链中，跳过加载（由 {} 引入）",
+                        file_path, dic_path
+                    ),
+                );
+                continue;
+            }
+
+            let content = match read_dic_file_content(&file_path) {
+                Ok(c) => c,
+                Err(_) => {
+                    self.pop(&file_path);
+                    continue;
+                }
+            };
+            if content.encrypted {
+                self.encrypted = true;
+            }
+            self.deps
+                .insert(file_path.clone(), dic_hash_bytes(&content.raw));
+
+            self.import_depth += 1;
+            let mut z = crate::lang::parser::build_dic_with_stack(&file_path, &content.lines, self);
+            self.import_depth -= 1;
+            self.pop(&file_path);
+
+            if let Some(name) = &lib_name {
+                mark_owner(&mut z, name);
+            }
+            if package_merge {
+                merge_package_value(&mut pkg, z, f_header_name);
+            } else {
+                merge_import_value(&mut pkg, z, f_header_name);
+            }
+        }
+
+        if let Some(name) = lib_name {
+            transform_lib_entry(&mut pkg, &name);
+            if let Some(entry) = lib_entry {
+                record_imported_lib(&name, &import_target_abs(&entry).to_string_lossy());
+            }
+        }
+
+        Ok(LoadedImport {
+            is_dir: false,
+            is_file: false,
+            root: lib_root,
+            value: pkg,
+            instance_name: String::new(),
+        })
+    }
+
+    /// 读取并登记一个资源（//@资源 / //@一次性资源）： .n 自动编译并序列化为字节，否则按文本存入。
+    pub fn load_resource(
+        &mut self,
+        dic_path: &str,
+        name: &str,
+        rel: &str,
+        resources: &mut HashMap<String, Value>,
+        once: bool,
+    ) -> Result<()> {
+        let _ = once;
+        if let Err(e) = validate_import_target(rel) {
+            self.add_error(crate::lang::diagnostic::code::RESOURCE_LOAD_FAILED, 0, &e.message);
+            return Ok(());
+        }
+        let abs = resolve_import_path(dic_path, rel, &self.private_rel);
+        if let Err(e) = ensure_within_private(&abs, &self.private_rel) {
+            self.add_error(crate::lang::diagnostic::code::RESOURCE_LOAD_FAILED, 0, &e.message);
+            return Ok(());
+        }
+        if let Err(e) = check_import_file_size(&abs) {
+            self.add_error(crate::lang::diagnostic::code::RESOURCE_LOAD_FAILED, 0, &e.message);
+            return Ok(());
+        }
+        let data = match read_app_bytes(&abs) {
+            Some(d) => d,
+            None => {
+                self.add_error(
+                    crate::lang::diagnostic::code::RESOURCE_LOAD_FAILED,
+                    0,
+                    &format!("资源文件读取失败：{}", abs),
+                );
+                return Ok(());
+            }
+        };
+        if rel.ends_with(".n") {
+            match compile_dic_resource(&abs, &data, self) {
+                Some(b) => {
+                    resources.insert(name.to_string(), b);
+                }
+                None => {
+                    resources.insert(
+                        name.to_string(),
+                        Value::Str(String::from_utf8_lossy(&data).into_owned()),
+                    );
+                }
+            }
+        } else {
+            resources.insert(
+                name.to_string(),
+                Value::Str(String::from_utf8_lossy(&data).into_owned()),
+            );
+        }
+        self.deps.insert(abs, dic_hash_bytes(&data));
+        Ok(())
+    }
+}
+
+/// 运行期把一个 $引入 目标并入已编译的词库（供 创建执行.引入 使用）。
+pub fn import_into_build(bv: &mut BuildValue, dic_path: &str, target: &str) -> Result<()> {
+    let mut stack = ImportStack::new(&crate::base::paths::private_root_rel(dic_path));
+    let loaded = stack.load_import(dic_path, target, "")?;
+    if let Some(e) = stack.errors.first() {
+        return Err(EngineError::new(format!("引入失败：{}", e.text)));
+    }
+    let same_root = lib_root_of(dic_path)
+        .map(|root| crate::lang::parser::shared::same_library_root(&root, &loaded.root))
+        .unwrap_or(true);
+    let mut value = loaded.value;
+    // 结构体按库隔离：跨库运行期引入只保留 `[公开JSON]` 的字段元数据。
+    if !same_root {
+        let public = value.public_json.clone();
+        value.json_fields.retain(|k, _| public.contains_key(k));
+    }
+    merge_import_value(bv, value, "");
+    bv.func_index = std::sync::OnceLock::new();
+    bv.callable_names = std::sync::OnceLock::new();
+    bv.fold_env = std::sync::OnceLock::new();
+    Ok(())
+}
+
+/// 将一次被引入文件的编译结果合并进「包」。
+pub(super) fn merge_import_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) {
+    merge_import_value_opts(pkg, z, f_header_name, false);
+}
+
+/// 同目录词库包合并：同名类的方法按文件顺序累加（包内文件共享命名空间）。
+pub(super) fn merge_package_value(pkg: &mut BuildValue, z: BuildValue, f_header_name: &str) {
+    merge_import_value_opts(pkg, z, f_header_name, true);
+}
+
+pub(super) fn merge_import_value_opts(
+    pkg: &mut BuildValue,
+    z: BuildValue,
+    f_header_name: &str,
+    merge_classes: bool,
+) {
+    // 枚举声明是模块级事实，随引入一起合并，供 $枚举$ 校验变体与载荷。
+    for (name, decl) in z.enums.iter() {
+        pkg.enums
+            .entry(name.clone())
+            .or_insert_with(|| decl.clone());
+    }
+    // JSON 结构体字段元数据随引入合并，供 `@结构体名 参数...` 按位置填值。
+    for (name, fields) in z.json_fields.iter() {
+        pkg.json_fields
+            .entry(name.clone())
+            .or_insert_with(|| fields.clone());
+    }
+    // 结构体名集合含私有结构体：只用于阻止函数内隐式赋值覆盖模板常量。
+    pkg.json_names.extend(z.json_names.iter().cloned());
+    // [公开JSON] 常量正文随引入合并，完整库导入时由引入方并入头部供 `@名称` 复制。
+    for (name, body) in z.public_json.iter() {
+        pkg.public_json
+            .entry(name.clone())
+            .or_insert_with(|| body.clone());
+    }
+    for (k, v) in z.dic_funcs.iter() {
+        let entry = pkg.dic_funcs.entry(k.clone()).or_default();
+        if !f_header_name.is_empty() && (k == "函数" || k == "公开函数") {
+            for d in v {
+                let mut nd = (**d).clone();
+                nd.trigger = format!("{}.{}", f_header_name, nd.trigger);
+                entry.push(Arc::new(nd));
+            }
+        } else {
+            entry.extend(v.iter().cloned());
+        }
+    }
+    for (name, class) in z.class.iter() {
+        if !class.fn_map.is_empty() && class.dic_funcs.is_empty() {
+            continue;
+        }
+        if merge_classes {
+            if let Some(existing) = pkg.class.get(name) {
+                let mut funcs = (*existing.dic_funcs).clone();
+                for (k, list) in class.dic_funcs.iter() {
+                    let entry = funcs.entry(k.clone()).or_default();
+                    for item in list {
+                        // 同一方法（同名触发词）只保留先出现的定义，避免重复引入的类被追加多份。
+                        if !entry.iter().any(|e| e.trigger == item.trigger) {
+                            entry.push(item.clone());
+                        }
+                    }
+                }
+                let mut fn_map = (*existing.fn_map).clone();
+                for (k, f) in class.fn_map.iter() {
+                    fn_map.entry(k.clone()).or_insert_with(|| f.clone());
+                }
+                pkg.class.insert(
+                    name.clone(),
+                    Arc::new(DicClass {
+                        local_value: existing.local_value.clone(),
+                        dic_funcs: Arc::new(funcs),
+                        fn_map: Arc::new(fn_map),
+                    }),
+                );
+                for (k, f) in class.fn_map.iter() {
+                    pkg.my_func.entry(k.clone()).or_insert_with(|| f.clone());
+                }
+                continue;
+            }
+        }
+        pkg.class
+            .entry(name.clone())
+            .or_insert_with(|| class.clone());
+        for (k, f) in class.fn_map.iter() {
+            pkg.my_func.entry(k.clone()).or_insert_with(|| f.clone());
+        }
+    }
+    for (k, v) in z.my_func.iter() {
+        pkg.my_func.entry(k.clone()).or_insert_with(|| v.clone());
+    }
+    // 装饰器收集的函数指针列表随引入合并：引入方在自己的 `[f]初始化` 之后还原成函数值。
+    merge_deco_vars(&mut pkg.deco_vars, &z.deco_vars);
+    pkg.refresh_has_classes();
+    pkg.class_values = std::sync::OnceLock::new();
+}
+
+/// 合并装饰器收集的函数指针列表：同所属库、同变量名按出现顺序去重追加。
+pub(crate) fn merge_deco_vars(
+    dst: &mut Vec<(Option<String>, String, Vec<String>)>,
+    src: &[(Option<String>, String, Vec<String>)],
+) {
+    for (owner, name, funcs) in src {
+        match dst
+            .iter_mut()
+            .find(|(o, n, _)| o.as_deref() == owner.as_deref() && n.as_str() == name.as_str())
+        {
+            Some((_, _, list)) => {
+                for f in funcs {
+                    if !list.contains(f) {
+                        list.push(f.clone());
+                    }
+                }
+            }
+            None => dst.push((owner.clone(), name.clone(), funcs.clone())),
+        }
+    }
+}
+
+/// 把「启动文件夹」里的全部 .n 合并成单个启动包（目录包合并）。
+///
+/// 与 `$引入` 目录库不同：这里不是只认 `main.n` 单入口，而是把目录下每一份 `.n`
+/// 都视为同一启动词库的一部分自动并入——函数 / 类 / 枚举跨文件共享同一命名空间，
+/// 无需逐个 `$引入`（一个目录 = 一个包，目录下所有文件编译合并、作用域共享）。
+///
+/// 合并语义刻意与「库引入」相反：
+/// - **不**打 owner、**不**改 `[f]初始化` 名：所有文件的 `[f]初始化` 都并入主词库根作用域，
+///   按文件名排序逐个执行，变量跨文件可见。
+/// - 头部中间件按主词库唯一入口处理：`main.n` 的头部照常作为中间件执行；兄弟文件的头部
+///   并进同一列表但不额外改名（启动文件夹通常不用头部，如需多头部再单独扩展）。
+pub fn build_dic_from_dir(dir: &Path) -> Result<BuildValue> {
+    let main = dir.join("main.n");
+    if !main.is_file() {
+        return Err(EngineError::new(format!(
+            "启动文件夹缺少入口词库（main.n）：{}",
+            dir.display()
+        )));
+    }
+
+    // 包是扁平的：一个目录一份包，只收集顶层 .n，不递归子目录。
+    // `.` / `_` 开头的文件按约定跳过（用于放数据 / 独立入口，避免被并进包）。
+    let mut files: Vec<PathBuf> = Vec::new();
+    let rd = fs::read_dir(dir)
+        .map_err(|e| EngineError::new(format!("读取启动文件夹失败 {}：{}", dir.display(), e)))?;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name.starts_with('_') {
+            continue;
+        }
+        if p.is_file()
+            && p.extension()
+                .map(|e| e.eq_ignore_ascii_case("n"))
+                .unwrap_or(false)
+        {
+            files.push(p);
+        }
+    }
+    files.sort();
+
+    let mut pkg = BuildValue::new();
+    let mut stack = ImportStack::new(&crate::base::paths::private_root_rel(""));
+    let mut main_path = String::new();
+    let mut file_warnings: Vec<BuildWarning> = Vec::new();
+    for path in files {
+        let content = fs::read(&path)
+            .map_err(|e| EngineError::new(format!("读取启动词库失败 {}：{}", path.display(), e)))?;
+        let file_path = path.to_string_lossy().into_owned();
+        let lines = crate::base::util::split_lines(&content);
+        let z = crate::lang::parser::build_dic_with_stack(&file_path, &lines, &mut stack);
+        if path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase() == "main.n")
+            .unwrap_or(false)
+        {
+            main_path = file_path.clone();
+        }
+        stack.deps.insert(file_path, dic_hash_bytes(&content));
+        file_warnings.extend(z.warnings.iter().cloned());
+        merge_package_value(&mut pkg, z, "");
+    }
+
+    // 诊断与指纹随包带回（对齐 build_dic_opts 的组装：告警在前、错误在后）。
+    //
+    // 逐文件诊断必须留住：早先这里直接用 stack 覆盖 pkg.warnings，目录库（main.n +
+    // 其余 .n）在 `main.n` 里漏了结尾 `$`（NEB0004）之类的解析告警会全部丢失，
+    // 调用方（启动器 / 宿主）拿到空列表，作者只能靠肉眼发现。
+    // 另外 `build_dic_opts` 每编一个文件都会把「当时的 stack 诊断」抄进返回值，
+    // 多文件目录会重复，这里按「码 + 文件 + 行 + 文本」去重。
+    let mut w = file_warnings;
+    w.extend(stack.warnings.iter().cloned());
+    w.extend(stack.errors.iter().cloned());
+    let mut seen = HashSet::new();
+    w.retain(|x| seen.insert((x.code.clone(), x.file.clone(), x.line, x.text.clone())));
+    pkg.warnings = w;
+    pkg.deps = stack.deps.clone();
+    pkg.dir = main_path;
+    // 包合并时 merge_import_value 会跳过原生类快照，最后由整包统一补一次注入类
+    // （`new $事件$` / `new $面板$` 等），否则包内文件构造注入类会报「非Class」。
+    merge_injected_classes(&mut pkg.class);
+    pkg.refresh_has_classes();
+    Ok(pkg)
+}
+
+/// 将 .n 词库资源编译并序列化（简化 JSON 字节）。
+pub(super) fn compile_dic_resource(dic_path: &str, raw: &[u8], stack: &mut ImportStack) -> Option<Value> {
+    let mut lines = crate::base::util::split_lines(raw);
+    let mut raw2 = raw.to_vec();
+    let mut encrypted = false;
+    if lines.len() == 1 {
+        let key = dic_key();
+        if let Ok(plain) = decrypt_dic(&crate::base::util::remove_comments(&lines[0]), &key) {
+            lines = crate::base::util::split_lines(plain.as_bytes());
+            raw2 = plain.into_bytes();
+            encrypted = true;
+        }
+    }
+    if encrypted {
+        stack.encrypted = true;
+    }
+    let split = crate::lang::parser::build_dic_with_stack(dic_path, &lines, stack);
+    let _ = dic_hash_bytes(&raw2);
+    marshal_build_value(&split)
+        .ok()
+        .map(|b| Value::Bytes(Arc::new(b)))
+}
