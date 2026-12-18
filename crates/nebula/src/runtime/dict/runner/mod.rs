@@ -363,8 +363,10 @@ use init::flat_lib_entry;
 #[allow(unused_imports)]
 use init::lib_modules;
 pub use init::lib_name_of_path;
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(unused_imports)]
 use init::ext_loaded_libs;
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(unused_imports)]
 use init::extensions_allowed;
 #[allow(unused_imports)]

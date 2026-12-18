@@ -144,6 +144,7 @@ fn resolve_img_src(src: &str) -> String {
     if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:") {
         return src.to_string();
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if let Ok(data) = std::fs::read(crate::base::paths::app_dir_path().join(src)) {
         return to_data_uri(&data, crate::net::http::static_files::mime_type(src));
     }

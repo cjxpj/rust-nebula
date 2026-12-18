@@ -112,6 +112,7 @@ use indent::leaf_open;
 use expand::EndKind;
 #[allow(unused_imports)]
 use expand::end_block_header;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use expand::end_block_is_if;
 #[allow(unused_imports)]
 use expand::match_open_text;
