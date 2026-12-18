@@ -93,7 +93,8 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
         None => String::new(),
     };
     dv.scope.set("触发词", Value::Str(trigger.to_string()));
-    dv.scope.set("触发", Value::Str(mt));
+    dv.scope.set("触发", Value::Str(mt.clone()));
+    crate::runtime::exec::interp::run_trigger(trigger, &mt, &dv.scope);
     let ctx = ExecCtx {
         dic: data.clone(),
         val: dv,
