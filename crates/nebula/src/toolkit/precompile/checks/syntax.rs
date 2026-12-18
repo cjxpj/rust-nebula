@@ -298,13 +298,55 @@ pub(crate) fn looks_like_char_class(inner: &str) -> bool {
         && s.chars().any(|c| c.is_ascii_digit())
 }
 
+/// 词条首行（触发词 / 词条头）的源码下标集合。
+///
+/// 触发词按正则匹配、整行不参与 `[...]` 算术求值：`[1-6]` 这类正则触发词
+/// 与 `[内部][1-6]` 回调名不应被当成算术输出行。
+pub(crate) fn trigger_line_indices(lines: &[String]) -> HashSet<usize> {
+    let head_end =
+        crate::lang::syntax::first_blank_outside_block(lines).unwrap_or(lines.len());
+    let mut out = HashSet::new();
+    let mut tracker = crate::lang::syntax::BlockTracker::new();
+    let mut at_entry_start = head_end < lines.len();
+    for (i, raw) in lines.iter().enumerate() {
+        let t = raw.trim();
+        if i < head_end {
+            tracker.feed_with_next(raw, crate::lang::syntax::next_nonblank_line(lines, i + 1));
+            continue;
+        }
+        if t.is_empty() {
+            let next = crate::lang::syntax::next_code_line(lines, i + 1);
+            if next.is_some() && !tracker.is_open_at_blank(next) {
+                at_entry_start = true;
+                tracker = crate::lang::syntax::BlockTracker::new();
+            }
+            continue;
+        }
+        if t.starts_with("//") || t.starts_with("/*") {
+            continue;
+        }
+        if at_entry_start {
+            at_entry_start = false;
+            if !t.starts_with("@$") && !t.starts_with("[@") {
+                out.insert(i);
+            }
+        }
+        tracker.feed_with_next(raw, crate::lang::syntax::next_nonblank_line(lines, i + 1));
+    }
+    out
+}
+
 /// 正则字符类陷阱检查：[0-9] 这类内容会被 [...] 算术求值成 -9。
 pub(crate) fn check_regex_char_class(
     lines: &[String],
     dic_path: &str,
     warnings: &mut Vec<BuildWarning>,
 ) {
+    let trigger_lines = trigger_line_indices(lines);
     for_each_code_line(lines, |idx, raw| {
+        if trigger_lines.contains(&idx) {
+            return;
+        }
         let t = raw.trim();
         if !t.contains('[') {
             return;

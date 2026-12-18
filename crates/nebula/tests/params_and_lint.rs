@@ -296,6 +296,20 @@ fn regex_char_class_in_brackets_warns() {
     assert!(hits[0].text.contains("[0-9]"), "{}", hits[0].text);
 }
 
+/// 正则触发词 `[1-6]` 与回调名 `[内部][1-6]` 是匹配规则，不触发算术方括号告警。
+#[test]
+fn regex_trigger_words_are_not_regex_warnings() {
+    let src = "\n[1-6]\n欢迎\n抽[1-6]\n中奖\n\n[内部][1-6]\n回调\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0020")
+        .collect();
+    assert!(hits.is_empty(), "触发词不应告警：{:?}", hits);
+}
+
 /// 算术用法（[1+2]）与多值（[1,2]）不误报。
 #[test]
 fn arithmetic_brackets_are_not_regex_warnings() {
