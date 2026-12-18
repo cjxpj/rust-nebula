@@ -210,7 +210,7 @@
                   :loading="!!cloudInstalling[lib.name]"
                   @click="installCloud(lib)"
                 >
-                  {{ lib.local ? '更新' : '下载' }}
+                  {{ lib.hasUpdate ? '更新' : lib.local ? '重新下载' : '下载' }}
                 </ElButton>
               </div>
             </div>
@@ -994,7 +994,7 @@ async function install() {
 }
 
 async function installCloud(lib) {
-  const verb = lib.local ? '更新' : '下载'
+  const verb = lib.hasUpdate ? '更新' : lib.local ? '重新下载' : '下载'
   try {
     await ElMessageBox.confirm(
       `${verb}「${lib.title || lib.name}」后会自动启动该插件：预加载并执行初始化，可能立即注册路由 / 面板事件。`,
@@ -1016,7 +1016,7 @@ async function installCloud(lib) {
         title: lib.title || lib.name,
         libName: lib.name,
         cloud: true,
-        update: !!lib.local,
+        update: !!lib.hasUpdate,
         since: Date.now(),
       })
       // 先启动轮询：首次拉取失败也不会让卡片按钮一直转圈。

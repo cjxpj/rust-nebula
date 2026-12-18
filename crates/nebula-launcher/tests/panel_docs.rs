@@ -288,6 +288,23 @@ fn docs_registry_injects_library_docs_and_watches_updates() {
         !lib_paths.iter().any(|p| p.ends_with("/总览.md")),
         "库文档不再有总览.md：{lib_list}"
     );
+    // 单库文档按子目录折叠：子目录文档分组为目录名，根目录文档归根组「文档」。
+    let sub_group = lib_list["list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["path"] == serde_json::json!("扩展库/BeerFrp/面板事件/frp_status.md"))
+        .map(|x| x["group"].clone())
+        .unwrap_or_default();
+    assert_eq!(sub_group, serde_json::json!("面板事件"), "子目录文档分组不对：{lib_list}");
+    let root_group = lib_list["list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["path"] == serde_json::json!("扩展库/BeerFrp/配置.md"))
+        .map(|x| x["group"].clone())
+        .unwrap_or_default();
+    assert_eq!(root_group, serde_json::json!("文档"), "根目录文档应归根组：{lib_list}");
 
     // 注入项读取的是各自库目录里的文件，内容应可正常返回。
     let got = nebula::runner::call_func(

@@ -1050,10 +1050,16 @@ function docLabel(d) {
   return name.replace(/\.md$/, '').replace(/^\d+[-.]/, '')
 }
 
-// 单库模式下列表只有一个库，不再需要「扩展库 → 库名」两级折叠，直接归到根组平铺。
+// 单库模式下只去掉「扩展库 → 库名」这层仓库前缀，不把目录平铺：
+// 子目录（函数/、面板事件/ …）按目录名作为折叠分组，根目录文档归到根组「文档」。
 function scopeDocList(list) {
   if (!libScope.value) return list
-  return list.map((d) => ({ ...d, group: ROOT_GROUP }))
+  return list.map((d) => {
+    const parts = (d.path || '').split('/')
+    // 扩展库/<库>/<子目录>/<文件>.md → <子目录>；扩展库/<库>/<文件>.md → 根组
+    const group = parts.length >= 4 ? parts[2] : ROOT_GROUP
+    return { ...d, group }
+  })
 }
 
 async function fetchDocList(force = false) {
@@ -1076,8 +1082,8 @@ async function fetchDocList(force = false) {
 function applyDoc(entry) {
   currentPath.value = entry.path || ''
   currentTitle.value = entry.title || ''
-  // 单库标签页里不显示「扩展库/<库>」分组名，正文自带库名标题就够。
-  currentGroup.value = libScope.value ? ROOT_GROUP : entry.group || ''
+  // 单库标签页里分组取子目录名（函数 / 面板事件 …），根目录文档归根组。
+  currentGroup.value = entry.group || (libScope.value ? ROOT_GROUP : '')
   docHtml.value = entry.html
   loading.value = false
   const jump = pendingJump
@@ -1162,7 +1168,7 @@ async function refreshCurrentDoc() {
     if (!path && entry.path) setCachedDoc(entry.path, entry)
     currentPath.value = entry.path || ''
     currentTitle.value = entry.title || ''
-    currentGroup.value = libScope.value ? ROOT_GROUP : entry.group || ''
+    currentGroup.value = entry.group || (libScope.value ? ROOT_GROUP : '')
     error.value = ''
     docHtml.value = entry.html
     loading.value = false
