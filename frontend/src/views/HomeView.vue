@@ -423,7 +423,7 @@
               <div
                 id="main-content"
                 class="vsc-editor-body"
-                :class="{ 'vsc-editor-body--flush': activeTabIsEditor || activePage === 'file-manager' || isTempDicPage(activePage) || activePageIsCustom }"
+                :class="{ 'vsc-editor-body--flush': activeTabIsEditor || activePage === 'file-manager' || activePage === 'doc-view' || isTempDicPage(activePage) || activePageIsCustom }"
               >
                 <component :is="currentView" v-if="!activeTabIsEditor" v-bind="currentViewProps" />
 
@@ -3087,7 +3087,7 @@ function customPageProps(item) {
   return { url: item.url || '', html: item.html || '', htmlFile: item.htmlFile || '' }
 }
 
-// 自定义页面自带完整布局（iframe 铺满），编辑区的 16px 内边距会把页面框住，去掉它
+// 自定义页面自带完整布局（iframe 铺满）：走 flush，让页面直接撑满编辑区
 const activePageIsCustom = computed(() => !!findCustomPage(activePage.value))
 
 
@@ -4219,7 +4219,7 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px;
+  padding: 0;
   position: relative;
 }
 
@@ -4320,14 +4320,6 @@ onUnmounted(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.layout.is-mobile .vsc-editor-body {
-  padding: 12px;
-}
-
-.layout.is-mobile .vsc-editor-body--flush {
-  padding: 0;
 }
 
 /* ===== 移动端菜单抽屉 ===== */

@@ -350,7 +350,7 @@ onUnmounted(() => {
 
 <style scoped>
 .page {
-  padding: 4px 8px;
+  padding: 0;
 }
 
 .page-toolbar {
@@ -555,7 +555,7 @@ onUnmounted(() => {
 
 @media (max-width: 768px) {
   .page {
-    padding: 2px 4px;
+    padding: 0;
   }
 
   .page-title {

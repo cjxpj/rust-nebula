@@ -1160,7 +1160,7 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 16px;
   width: 100%;
-  padding: 24px 32px 40px;
+  padding: 0;
   box-sizing: border-box;
 }
 
@@ -1908,7 +1908,7 @@ onUnmounted(() => {
 
 @media (max-width: 768px) {
   .package-manager {
-    padding: 20px 16px 32px;
+    padding: 0;
   }
 
   .pm-controls-right {
@@ -1951,7 +1951,7 @@ onUnmounted(() => {
 
 @media (max-width: 480px) {
   .package-manager {
-    padding: 16px 12px 24px;
+    padding: 0;
   }
 
   .pm-tabs {

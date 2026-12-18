@@ -1,5 +1,5 @@
 <template>
-  <div class="doc-viewer">
+  <div class="doc-viewer" :class="{ 'is-flush': !publicMode }">
     <div class="search-bar">
       <div class="search-row">
         <ElInput
@@ -1269,6 +1269,11 @@ onBeforeUnmount(() => {
   flex-direction: column;
   overflow: hidden;
   box-sizing: border-box;
+}
+
+/* 面板内查看文档：贴边铺满，去掉页面四周留白 */
+.doc-viewer.is-flush {
+  padding: 0;
 }
 
 .search-bar {
