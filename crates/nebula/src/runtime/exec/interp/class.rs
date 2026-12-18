@@ -226,6 +226,7 @@ pub(super) fn invoke_class_entry(
     if let Some(cap) = crate::runtime::core::inputs::rule_max(cap_rule) {
         for i in method_args.len()..=cap {
             funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+            funcv.set(&format!("括号{}", i), Value::Str(String::new()));
         }
     }
     apply_named_params(ctx, cap_rule, &funcv);
@@ -341,6 +342,7 @@ pub(super) fn run_script_ctor(
     if let Some(cap) = crate::runtime::core::inputs::rule_max(cap_rule) {
         for i in (extra.len() + 1)..=cap {
             funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+            funcv.set(&format!("括号{}", i), Value::Str(String::new()));
         }
     }
     apply_named_params(ctx, cap_rule, &funcv);

@@ -92,3 +92,35 @@ fn error_capture_continues() {
     let out = run_main(src);
     assert!(out.contains("炸了"), "出错文案应写入 报错：{out}");
 }
+
+/// 普通函数与外部 call_func 调用的实参同时提供 %参数N% 与 %括号N%。
+#[test]
+fn function_and_call_args_fill_bracket_params() {
+    let src = "\n[函数]加 参数1 参数2\n%括号1%|%括号2%\n\n[f]main\n$加 3 4$";
+    assert_eq!(run_main(src), "3|4");
+
+    let d = NebulaDic::from_text(
+        "call_args.n",
+        "\n[函数]消息 参数1\n%参数0%|%参数1%|%括号0%|%括号1%|%触发词%\n",
+    );
+    let out = nebula::runner::call_func(&d, "消息", &["原文".to_string()]);
+    assert_eq!(out, "消息|原文|原文|原文|消息 原文");
+}
+
+/// 群事件触发词同样生成 %参数N% / %括号0% / %触发词%。
+#[test]
+fn event_trigger_fills_trigger_params() {
+    let d = NebulaDic::from_text(
+        "event_args.n",
+        "\n[群事件]成员禁言 \\d+\n%参数1%|%括号0%|%触发词%\n",
+    );
+    let out = nebula::runner::dic_run_event(&d, "群事件", "成员禁言 60");
+    assert_eq!(out, "60|成员禁言 60|成员禁言 60");
+}
+
+/// `$回调` 命中正则内部触发词时生成捕获组与空格参数变量。
+#[test]
+fn callback_fills_trigger_params() {
+    let src = "\n[内部]计算 (\\d+) (\\d+)\n%括号1%+%括号2%=%参数1%\n\n[f]main\n$回调 计算 2 3$";
+    assert_eq!(run_main(src), "2+3=2");
+}

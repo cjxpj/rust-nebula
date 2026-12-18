@@ -84,6 +84,10 @@ pub(super) fn run_func_box(
             if funcv.get_raw(&key).is_none() {
                 funcv.set(&key, Value::Str(String::new()));
             }
+            let brace = format!("括号{}", i);
+            if funcv.get_raw(&brace).is_none() {
+                funcv.set(&brace, Value::Str(String::new()));
+            }
         }
     }
     // 词条函数值（%函数@名%）属于定义它的库：执行帧沿用函数自身的 owner，

@@ -179,6 +179,7 @@ pub(super) fn apply_positional_args_values(ctx: &ExecCtx, values: &[Value], func
             other => other.clone(),
         };
         funcv.set(&format!("参数{}", i + 1), resolved.clone());
+        funcv.set(&format!("括号{}", i + 1), resolved.clone());
         out.push(resolved);
     }
     out

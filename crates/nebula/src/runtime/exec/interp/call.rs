@@ -480,10 +480,13 @@ pub(super) fn funcs_impl(
                         if need_params {
                             let id = crate::runtime::dict::runner::param_id(i + 1);
                             if id != 0 {
-                                funcv.set_id(id, v);
+                                funcv.set_id(id, v.clone());
                             } else {
-                                funcv.set(&format!("参数{}", i + 1), v);
+                                funcv.set(&format!("参数{}", i + 1), v.clone());
                             }
+                        }
+                        if need.paren0 {
+                            funcv.set(&format!("括号{}", i + 1), v);
                         }
                     }
                     if need_params && has_space {
@@ -515,6 +518,9 @@ pub(super) fn funcs_impl(
                                     funcv.set_id(id, Value::Str(String::new()));
                                 } else {
                                     funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+                                }
+                                if need.paren0 {
+                                    funcv.set(&format!("括号{}", i), Value::Str(String::new()));
                                 }
                             }
                         }
@@ -563,6 +569,16 @@ pub(super) fn funcs_impl(
                     if let Some(cap) = crate::runtime::core::inputs::rule_max(cap_rule) {
                         for i in args.list.len()..=cap {
                             funcv.set(&format!("参数{}", i), Value::Str(String::new()));
+                        }
+                    }
+                    if need.paren0 {
+                        for (i, value) in bound.iter().enumerate() {
+                            funcv.set(&format!("括号{}", i + 1), value.clone());
+                        }
+                        if let Some(cap) = crate::runtime::core::inputs::rule_max(cap_rule) {
+                            for i in bound.len() + 1..=cap {
+                                funcv.set(&format!("括号{}", i), Value::Str(String::new()));
+                            }
                         }
                     }
                     apply_named_params(ctx, cap_rule, &funcv);

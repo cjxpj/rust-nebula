@@ -165,7 +165,8 @@ pub fn register() {
             funcv.set_parent(Some(crate::runtime::dict::runner::lib_module(name)));
         }
         funcv.set("触发词", Value::Str(trigger.clone()));
-        funcv.set("触发", Value::Str(tstr));
+        funcv.set("触发", Value::Str(tstr.clone()));
+        crate::runtime::exec::interp::run_trigger(&trigger, &tstr, &funcv);
         let ctx = child_ctx(d.dic.clone(), d.v.root().clone(), funcv, owner);
         let out = crate::runtime::exec::interp::dic_run_line_boundary(&ctx, &text, &[]);
         Ok(Value::Str(out))
@@ -203,7 +204,8 @@ pub fn register() {
             };
         d.v.scope
             .set_raw("_触发词下标_", Value::Int(next_idx as i64));
-        d.v.scope.set("触发", Value::Str(mt));
+        d.v.scope.set("触发", Value::Str(mt.clone()));
+        crate::runtime::exec::interp::run_trigger(&trigger, &mt, &d.v.scope);
         let owner = list.get(next_idx).and_then(|e| e.owner.clone());
         let entry = list.get(next_idx).cloned();
         let ctx = child_ctx(data, d.v.root().clone(), d.v.scope.clone(), owner);

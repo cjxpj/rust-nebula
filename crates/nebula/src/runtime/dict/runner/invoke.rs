@@ -386,19 +386,26 @@ pub(super) fn call_entry_with_values_p(
         }
         frame.set_parent(Some(root));
     }
-    let (trigger_id, trigger_word_id, paren0_id, _param0_id) = reserved_call_ids();
+    let (trigger_id, trigger_word_id, paren0_id, param0_id) = reserved_call_ids();
     let name_val = Value::Str(func.to_string());
+    let args_joined = args
+        .iter()
+        .map(crate::runtime::core::value::convert::any_to_string)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let call_text = if args_joined.is_empty() {
+        func.to_string()
+    } else {
+        format!("{} {}", func, args_joined)
+    };
     frame.set_id(trigger_id, name_val.clone());
-    frame.set_id(trigger_word_id, name_val);
-    frame.set_id(
-        paren0_id,
-        Value::Str(
-            args.iter()
-                .map(crate::runtime::core::value::convert::any_to_string)
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
-    );
+    if param0_id != 0 {
+        frame.set_id(param0_id, name_val.clone());
+    } else {
+        frame.set("参数0", name_val.clone());
+    }
+    frame.set_id(trigger_word_id, Value::Str(call_text));
+    frame.set_id(paren0_id, Value::Str(args_joined));
     for (i, a) in args.iter().enumerate() {
         let id = param_id(i + 1);
         if id != 0 {
@@ -406,6 +413,7 @@ pub(super) fn call_entry_with_values_p(
         } else {
             frame.set(&format!("参数{}", i + 1), a.clone());
         }
+        frame.set(&format!("括号{}", i + 1), a.clone());
     }
     let cap_rule = if entry.param_rule.is_empty() {
         "0"
@@ -420,6 +428,7 @@ pub(super) fn call_entry_with_values_p(
             } else {
                 frame.set(&format!("参数{}", i), Value::Str(String::new()));
             }
+            frame.set(&format!("括号{}", i), Value::Str(String::new()));
         }
     }
     let spec = crate::runtime::core::inputs::parse_param_spec(cap_rule);
