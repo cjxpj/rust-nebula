@@ -270,6 +270,22 @@ fn function_pointer_respects_private_visibility() {
     assert_eq!(dic_run(&d2, "main"), "$回 9$");
 }
 
+/// 库内 `%函数@名%` 与匿名函数框交给高阶函数 / 回调执行时仍保留所属库，
+/// 能继续调用同库私有函数（WS 函数值回调走的也是这条路径）。
+#[test]
+fn function_value_callback_keeps_library_owner() {
+    write_lib(
+        "VisCb",
+        "\n[函数]私有工具 值\n来自私有%值%\n\n[公开函数]取\n回:%函数@私有工具%\n甲:$数组映射 [9] %回%$\n框:[函数]\n    $私有工具 %参数1%$\n结束\n乙:$数组映射 [9] %框%$\n%甲%|%乙%\n",
+    );
+    let d = NebulaDic::from_text("t.n", "*:$引入 VisCb$\n\n[f]main\n$取$\n");
+    let out = dic_run(&d, "main");
+    assert!(
+        out.contains("来自私有9") && !out.contains("$私有工具") && out.contains('|'),
+        "库内函数值回调应能调用同库私有函数，实际输出：{out:?}"
+    );
+}
+
 /// `//@注册 类.方法` 保持原函数可见性：`[函数]` 注册来的方法不被引入方调用。
 #[test]
 fn registered_static_keeps_private_visibility() {

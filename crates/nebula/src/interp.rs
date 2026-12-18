@@ -6077,7 +6077,9 @@ fn run_func_box(
             }
         }
     }
-    let child = ctx.child(funcv, false);
+    // 词条函数值（%函数@名%）属于定义它的库：执行帧沿用函数自身的 owner，
+    // 否则库内私有函数调用会因 caller_owner 不匹配而解析失败（WS 回调里整段变字面文本）。
+    let child = ctx.child_owned(funcv, false, f.owner.clone());
     let _dbg_src = crate::debug::enter_source(&f.source_path);
     let _source = crate::runner::enter_source_path(&f.source_path);
     let _dbg_frame = DebugFrameGuard::enter(&f.default);
@@ -6196,7 +6198,7 @@ fn make_func_box(
         params: header.params,
         ret_type,
         type_params: header.type_params,
-        owner: None,
+        owner: ctx.owner.clone(),
         source_path: Arc::<str>::from(""),
         captured,
         self_name: self_name.to_string(),

@@ -149,18 +149,22 @@ fn library_docs_read_from_pkg_dir() {
         assert_eq!(item["docs"], Json::Bool(false), "初始化 没有文档：{listed}");
     }
 
-    // 单库文档列表：总览.md 固定第一，路径统一成 扩展库/<库>/<文件>.md。
+    // 单库文档列表：路径统一成 扩展库/<库>/[<子目录>/]<文件>.md（方法按分类子目录，主题文档在根目录）。
     let docs = call_with(&ws, "文档列表", r#"{"lib":"管理面板"}"#);
     let list = docs["list"].as_array().expect("文档列表缺 list");
     assert!(!list.is_empty(), "管理面板 应列出文档：{docs}");
-    assert_eq!(
-        list[0]["path"],
-        Json::String("扩展库/管理面板/总览.md".into()),
-        "总览.md 应排第一：{docs}"
+    assert!(
+        list.iter()
+            .any(|d| d["path"] == Json::String("扩展库/管理面板/函数/加文档.md".into())),
+        "应列出子目录里的方法文档：{docs}"
+    );
+    assert!(
+        !list.iter().any(|d| d["path"].as_str().unwrap_or("").ends_with("/总览.md")),
+        "库文档不再有总览.md：{docs}"
     );
 
     // 正文读取仍走 文档定位：按路径解析到 pkg/管理面板/管理面板/文档/。
-    let one = call_with(&ws, "文档获取", r#"{"doc":"扩展库/管理面板/总览.md"}"#);
+    let one = call_with(&ws, "文档获取", r#"{"doc":"扩展库/管理面板/函数/加文档.md"}"#);
     let html = one["content"].as_str().unwrap_or("");
     assert!(!html.is_empty(), "应能读到库文档正文：{one}");
 

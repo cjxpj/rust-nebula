@@ -118,6 +118,13 @@
                   >
                     自动更新
                   </span>
+                  <span
+                    v-if="lib.hasUpdate"
+                    class="pill pill-warning"
+                    :title="`本地 v${lib.version || '?'}，云端 v${lib.cloudVersion}，点击「更新」升级`"
+                  >
+                    可更新 v{{ lib.cloudVersion }}
+                  </span>
                   <span v-if="lib.warn" class="pill pill-danger" :title="lib.warn">适配警告</span>
                 </div>
               </div>
@@ -198,12 +205,12 @@
                 <ElButton
                   v-if="lib.cloud"
                   size="small"
-                  :type="lib.local ? 'default' : 'primary'"
-                  :icon="Download"
+                  :type="!lib.local || lib.hasUpdate ? 'primary' : 'default'"
+                  :icon="lib.hasUpdate ? Refresh : Download"
                   :loading="!!cloudInstalling[lib.name]"
                   @click="installCloud(lib)"
                 >
-                  {{ lib.local ? '重新下载' : '下载' }}
+                  {{ lib.local ? '更新' : '下载' }}
                 </ElButton>
               </div>
             </div>
@@ -421,6 +428,35 @@ function normSource(v) {
     .toLowerCase()
 }
 
+// 版本号解析：与后端 $比较最新版本号$ 保持一致（忽略开头 v，按 . 分段取每段开头数字）。
+function parseVersion(v) {
+  const text = String(v || '')
+    .trim()
+    .replace(/^[vV]/, '')
+  if (!text) return null
+  let hasDigit = false
+  const parts = text.split('.').map((part) => {
+    const m = /^\d+/.exec(part)
+    if (m) hasDigit = true
+    return m ? Number(m[0]) : 0
+  })
+  return hasDigit ? parts : null
+}
+
+// 云端版本是否高于本地版本（缺失段按 0 比较，任一方无法解析时不提示更新）。
+function versionNewer(local, remote) {
+  const a = parseVersion(local)
+  const b = parseVersion(remote)
+  if (!a || !b) return false
+  const len = Math.max(a.length, b.length)
+  for (let i = 0; i < len; i++) {
+    const x = a[i] || 0
+    const y = b[i] || 0
+    if (x !== y) return y > x
+  }
+  return false
+}
+
 // 本地库 + 云端库合并：同名或同仓库地址视为同一个库（卡片取本地清单，再挂上下载地址），
 // 云端独有的库补在后面，等用户点「下载」。
 const mergedLibs = computed(() => {
@@ -431,6 +467,8 @@ const mergedLibs = computed(() => {
     ...lib,
     local: true,
     cloud: false,
+    cloudVersion: '',
+    hasUpdate: false,
     autoStart: !!lib.autoStart,
     docs: !!lib.docs,
   }))
@@ -453,7 +491,12 @@ const mergedLibs = computed(() => {
       if (!hit.desc) hit.desc = cloud.desc
       if (!hit.icon) hit.icon = cloud.icon
       if (!hit.author) hit.author = cloud.author
-      if (!hit.version) hit.version = cloud.version
+      // 本地与云端版本都在时比对：云端更高就标记「可更新」，版本落后时卡片与按钮都给出提示。
+      if (cloud.version) {
+        hit.cloudVersion = cloud.version
+        if (!hit.version) hit.version = cloud.version
+        else if (versionNewer(hit.version, cloud.version)) hit.hasUpdate = true
+      }
       if (!hit.docs) hit.docs = !!cloud.docs
       continue
     }
@@ -464,6 +507,8 @@ const mergedLibs = computed(() => {
       title: cloud.title,
       author: cloud.author,
       version: cloud.version,
+      cloudVersion: cloud.version || '',
+      hasUpdate: false,
       desc: cloud.desc,
       icon: cloud.icon || '',
       source: cloud.source,
@@ -842,9 +887,11 @@ function settlePending(task) {
     cloudInstalling.value = next
   }
   if (task.state === '已完成') {
-    ElMessage.success((info.cloud ? '已下载：' : '已安装：') + (info.title || task.name || ''))
+    const verb = info.update ? '已更新：' : info.cloud ? '已下载：' : '已安装：'
+    ElMessage.success(verb + (info.title || task.name || ''))
   } else if (task.state === '失败') {
-    ElMessage.error((info.cloud ? '下载失败：' : '安装失败：') + (task.err || task.state))
+    const verb = info.update ? '更新失败：' : info.cloud ? '下载失败：' : '安装失败：'
+    ElMessage.error(verb + (task.err || task.state))
   }
 }
 
@@ -947,11 +994,12 @@ async function install() {
 }
 
 async function installCloud(lib) {
+  const verb = lib.local ? '更新' : '下载'
   try {
     await ElMessageBox.confirm(
-      `下载「${lib.title || lib.name}」后会自动启动该插件：预加载并执行初始化，可能立即注册路由 / 面板事件。`,
-      '下载并自启动',
-      { type: 'warning', confirmButtonText: '下载并启动', cancelButtonText: '取消' }
+      `${verb}「${lib.title || lib.name}」后会自动启动该插件：预加载并执行初始化，可能立即注册路由 / 面板事件。`,
+      `${verb}并自启动`,
+      { type: 'warning', confirmButtonText: `${verb}并启动`, cancelButtonText: '取消' }
     )
   } catch {
     return
@@ -968,13 +1016,14 @@ async function installCloud(lib) {
         title: lib.title || lib.name,
         libName: lib.name,
         cloud: true,
+        update: !!lib.local,
         since: Date.now(),
       })
       // 先启动轮询：首次拉取失败也不会让卡片按钮一直转圈。
       startTaskTimer()
       await refreshTasks()
     } else {
-      ElMessage.success('已下载：' + (d?.installed || lib.title || lib.name))
+      ElMessage.success(`${verb}完成：` + (d?.installed || lib.title || lib.name))
       await load()
     }
   } catch (e) {
@@ -982,7 +1031,7 @@ async function installCloud(lib) {
     delete next[lib.name]
     cloudInstalling.value = next
     console.error('下载云端库失败:', e)
-    ElMessage.error('下载失败：' + (e?.message || e))
+    ElMessage.error(`${verb}失败：` + (e?.message || e))
   }
 }
 

@@ -1205,14 +1205,14 @@ watch(currentPath, () => {
 })
 
 // 单库标签页共用同一个 DocViewer 实例（切换标签只换 props），
-// 因此首屏与切库都走这里：重置阅读状态 → 拉该库目录 → 打开上次读的那篇或总览。
+// 因此首屏与切库都走这里：重置阅读状态 → 拉该库目录 → 打开上次读的那篇或第一篇。
 async function initViewer() {
   const saved = readViewState()
   const savedOpen = saved && saved.open && typeof saved.open === 'object' ? saved.open : {}
   let savedPath = saved && typeof saved.path === 'string' ? saved.path : ''
   await fetchDocList()
   if (libScope.value) {
-    // 保存的路径不属于这个库（或库刚下载、文档改了名）时回到第一篇（总览.md）。
+    // 保存的路径不属于这个库（或库刚下载、文档改了名）时回到第一篇。
     if (!docList.value.some((d) => d.path === savedPath)) {
       savedPath = docList.value[0]?.path || ''
     }

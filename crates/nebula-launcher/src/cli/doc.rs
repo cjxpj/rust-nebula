@@ -65,7 +65,7 @@ fn print_doc_help() {
     println!("      nebula doc --index [--json] [路径...]");
     println!("  不带 --check 只报告，退出码 0；--check 发现漂移退出 1；IO/参数错误退出 2。");
     println!("  路径默认 pkg/管理面板/文档/函数（目录只扫描直接子文件里的 .md）。");
-    println!("  --check 同时校验库版本文档（nebula.ini / README.md / 管理面板/文档/总览.md），源码仓库外自动跳过。");
+    println!("  --check 同时校验库版本文档（nebula.ini / README.md），源码仓库外自动跳过。");
     println!("  --check 还把文档内链接问题算作漂移：目标含空格（要写 %20）、锚点找不到同文件标题。");
     println!("  --index  输出函数名到文档文件/标题的映射，而不是漂移报告。");
 }

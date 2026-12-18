@@ -71,98 +71,10 @@ fn env_proxy() -> Option<String> {
     .find(|v| !v.is_empty())
 }
 
-/// 解析 Windows 系统代理字符串：兼容 `host:port` 与 `http=host:port;https=host:port` 两种写法。
-#[cfg(windows)]
-fn parse_windows_proxy(raw: &str) -> Option<String> {
-    let text = raw.trim();
-    if text.is_empty() {
-        return None;
-    }
-    let picked = if text.contains('=') {
-        let mut https = None;
-        let mut http = None;
-        for part in text.split(';') {
-            let Some((k, v)) = part.split_once('=') else {
-                continue;
-            };
-            let key = k.trim();
-            if key.eq_ignore_ascii_case("https") && https.is_none() {
-                https = Some(v.trim().to_string());
-            } else if key.eq_ignore_ascii_case("http") && http.is_none() {
-                http = Some(v.trim().to_string());
-            }
-        }
-        https.or(http).unwrap_or_default()
-    } else {
-        text.to_string()
-    };
-    let picked = picked.trim().trim_end_matches('/').to_string();
-    if picked.is_empty() {
-        return None;
-    }
-    if picked.contains("://") {
-        Some(picked)
-    } else {
-        Some(format!("http://{picked}"))
-    }
-}
-
-/// Windows 系统代理（IE 代理设置）：读取注册表 ProxyEnable / ProxyServer。
-#[cfg(windows)]
-fn system_proxy() -> Option<String> {
-    use windows_sys::Win32::System::Registry::{
-        RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
-    };
-
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    let subkey = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings");
-    let enable_name = wide("ProxyEnable");
-    let mut enable: u32 = 0;
-    let mut enable_size = std::mem::size_of::<u32>() as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            enable_name.as_ptr(),
-            RRF_RT_REG_DWORD,
-            std::ptr::null_mut(),
-            &mut enable as *mut u32 as *mut _,
-            &mut enable_size,
-        )
-    };
-    if status != 0 || enable == 0 {
-        return None;
-    }
-    let server_name = wide("ProxyServer");
-    let mut buf = vec![0u16; 512];
-    let mut size = (buf.len() * std::mem::size_of::<u16>()) as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            server_name.as_ptr(),
-            RRF_RT_REG_SZ,
-            std::ptr::null_mut(),
-            buf.as_mut_ptr() as *mut _,
-            &mut size,
-        )
-    };
-    if status != 0 {
-        return None;
-    }
-    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    parse_windows_proxy(&String::from_utf16_lossy(&buf[..len]))
-}
-
-#[cfg(not(windows))]
-fn system_proxy() -> Option<String> {
-    None
-}
-
-/// HTTP 客户端代理地址：全局变量优先，其次常量，最后环境变量与系统代理；空串视为未设置。
+/// HTTP 客户端代理地址：全局变量优先，其次常量，最后环境变量；空串视为未设置。
+///
+/// 不读取系统代理（Windows 注册表 ProxyEnable / ProxyServer）：系统代理开关只影响浏览器等应用，
+/// 星云仅在显式配置代理时才走代理。
 ///
 /// 返回 `直连` / `off` 这类哨兵值时表示显式关闭代理（不再回退到环境变量），
 /// 由调用方解释，见 `funcs::net::proxy_for`。
@@ -176,7 +88,6 @@ pub fn http_proxy() -> Option<String> {
                 .filter(|s| !s.is_empty())
         })
         .or_else(env_proxy)
-        .or_else(system_proxy)
 }
 
 /// 不走代理的主机：全局变量 → 常量 → 环境变量；逗号 / 分号 / 竖线 / 换行分隔。

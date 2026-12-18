@@ -608,16 +608,16 @@ fn dic_ws_panel_basic_protocol() {
     assert!(
         lib_docs["list"]
             .as_array()
-            .map(|a| a.iter().any(|d| d["path"] == json!("扩展库/管理面板/总览.md")))
+            .map(|a| a.iter().any(|d| d["path"] == json!("扩展库/管理面板/函数/加文档.md")))
             .unwrap_or(false),
-        "单库文档列表缺少 总览.md：{lib_docs}"
+        "单库文档列表缺少 函数/加文档.md：{lib_docs}"
     );
     assert!(
         !docs["list"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|d| d["path"] == json!("扩展库/管理面板/总览.md")),
+            .any(|d| d["path"].as_str().unwrap_or("").starts_with("扩展库/")),
         "库文档不应再注入公共文档树：{docs}"
     );
     assert_eq!(

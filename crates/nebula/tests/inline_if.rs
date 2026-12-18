@@ -99,6 +99,14 @@ fn match_named_variable_assignment_is_not_match_block() {
     );
 }
 
+/// 非缩进匹配块在函数末尾省略 `结束`，后面注释夹着下一个函数；
+/// 下一个函数里同缩进的 `如果尾` 不能被误判为这个匹配块的闭合（否则整段匹配被当成赋值）。
+#[test]
+fn unindented_match_tail_not_closed_by_later_if_tail() {
+    let src = "\n[函数]路由 值\n匹配:%值%\n如果是:甲\n甲命中\n如果是:乙\n乙命中\n\n// 注释\n[函数]后续 开关\n如果:%开关%==true\n后续真\n如果尾\n\n[f]main\n$路由 乙$\n";
+    assert_eq!(run_src(src), "乙命中");
+}
+
 #[test]
 fn explicit_try_finally_without_indent() {
     let src = "[f]main\ntry=错:\n$报错 出错了$\n结束\nfinally:\n清理\n结束\n尾部\n";

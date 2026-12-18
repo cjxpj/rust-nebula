@@ -266,7 +266,7 @@ fn docs_registry_injects_library_docs_and_watches_updates() {
         "AI 技能不应出现在面板文档列表：{list}"
     );
 
-    // 单库列表：按库现读 pkg/<库>/管理面板/文档/，不需要任何登记，总览.md 固定第一。
+    // 单库列表：按库现读 pkg/<库>/管理面板/文档/（含方法分类子目录），不需要任何登记。
     let lib_raw = nebula::runner::call_func(
         &ws,
         "文档列表",
@@ -280,21 +280,24 @@ fn docs_registry_injects_library_docs_and_watches_updates() {
         .iter()
         .filter_map(|x| x["path"].as_str())
         .collect();
-    assert_eq!(
-        lib_paths.first().copied(),
-        Some("扩展库/BeerFrp/总览.md"),
-        "总览.md 应排第一：{lib_list}"
+    assert!(
+        lib_paths.contains(&"扩展库/BeerFrp/面板事件/frp_status.md"),
+        "单库文档应列出子目录里的方法文档：{lib_list}"
+    );
+    assert!(
+        !lib_paths.iter().any(|p| p.ends_with("/总览.md")),
+        "库文档不再有总览.md：{lib_list}"
     );
 
     // 注入项读取的是各自库目录里的文件，内容应可正常返回。
     let got = nebula::runner::call_func(
         &ws,
         "文档获取",
-        &[r#"{"doc":"扩展库/BeerFrp/总览.md"}"#.to_string()],
+        &[r#"{"doc":"扩展库/BeerFrp/面板事件/frp_status.md"}"#.to_string()],
     );
     let got: serde_json::Value =
         serde_json::from_str(&got).unwrap_or_else(|e| panic!("文档获取不是合法 JSON（{e}）"));
-    assert_eq!(got["path"], serde_json::json!("扩展库/BeerFrp/总览.md"));
+    assert_eq!(got["path"], serde_json::json!("扩展库/BeerFrp/面板事件/frp_status.md"));
     assert!(
         !got["content"].as_str().unwrap_or("").is_empty(),
         "注入文档内容为空：{got}"

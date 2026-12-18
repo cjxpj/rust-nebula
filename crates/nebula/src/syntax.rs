@@ -1456,9 +1456,14 @@ pub(crate) fn is_match_block_header(lines: &[String], idx: usize) -> bool {
     }
     let header_indent = indent_width(raw);
     let mut branch_indent: Option<usize> = None;
-    for line in &lines[idx + 1..] {
+    for (j, line) in lines.iter().enumerate().skip(idx + 1) {
         let nt = line.trim();
         if nt.is_empty() {
+            // 空行后（允许夹注释）紧跟词条头时，当前词条与未闭合的匹配块在这里隐式收尾；
+            // 不能继续向后扫描，否则会把下一个函数里的同缩进 `如果尾` 误当成这里的分支闭合。
+            if next_code_line(lines, j + 1).is_some_and(is_any_entry_head_line) {
+                return branch_indent.is_some();
+            }
             continue;
         }
         let ind = indent_width(line);
