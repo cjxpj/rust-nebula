@@ -48,21 +48,43 @@ $写文件 private/system/config/库管理.json %表%$
 [函数]启动自启库
 lsp根:%库目录%/..
 lsp表:$读自启表$
+lsp改:false
 遍历:lspi,lsp项=$目录条目 %lsp根%$
     如果:%lsp项.dir%!=true
         >跳过
     如果尾
     lsp名:%lsp项.name%
     lsp甲:$拼路径 %lsp根% %lsp名%$
+    如果:!$存在文件 %lsp甲%/main.n$
+        >跳过
+    如果尾
+    // 首次启动还没有库管理.json 时按 nebula.ini 的自启动声明补齐默认值，
+    // 与 库列表 共用同一套规则，避免首次启动一个自启库都不加载。
+    lsp有键:$JSON存在 %lsp表% %lsp名%$
+    如果:%lsp有键%!=true
+        lsp动文:
+        lsp清:$拼路径 %lsp甲% nebula.ini$
+        如果:$存在文件 %lsp清%$
+            lsp文:$读文件 %lsp清%$
+            lsp清单:$读配置文本 %lsp文% ini$
+            lsp动文:%lsp清单.自启动%
+        如果尾
+        如果:%lsp动文%!=
+            lsp动:$启用值 "%lsp动文%"$
+            lsp表:$JSON设置 %lsp表% %lsp名% %lsp动%$
+            lsp改:true
+        如果尾
+    如果尾
     // 只引入勾选自启动的库；页面菜单由库面板扫描 页面/，配置事件函数在库根 注册管理面板.n。
     lsp开:$JSON解析 %lsp表% %lsp名%$
     如果:%lsp开%!=true
         >跳过
     如果尾
-    如果:!$存在文件 %lsp甲%/main.n$
-        >跳过
-    如果尾
     _#:$引入 %lsp名%$
+结束
+如果:%lsp改%==true
+    如果:$存在文件夹 private/system$
+        $写自启表 %lsp表%$
 
 // 适配告警：库根 nebula.ini 声明了 适配版本 时，与引擎当前 %适配版本% 比对。
 // 没声明返回空串；返回文本可直接显示在库卡片上。

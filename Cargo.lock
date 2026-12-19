@@ -2544,6 +2544,7 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "webpki-roots 0.26.11",
+ "windows-registry",
  "windows-sys 0.61.2",
  "x25519-dalek",
  "zip",

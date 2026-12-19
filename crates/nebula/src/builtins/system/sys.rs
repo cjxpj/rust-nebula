@@ -137,6 +137,10 @@ fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
 /// 相对路径按数据目录解析（与 `$读文件` 等文件类内置一致）。
 fn resolve_app_path(p: &str) -> std::path::PathBuf {
     let p = p.trim();
@@ -163,6 +167,8 @@ fn collect_sys_status() -> serde_json::Value {
     let start_ts = *START_TS.get_or_init(now_secs);
     let run_time = start.elapsed().as_secs() as i64;
 
+    // 首次调用在 CPU 采样前建立磁盘 IO 基线，等睡眠结束后再取一次得到速率。
+    let io_early = super::disk_io::sample();
     let mut sys = sysinfo::System::new();
     sys.refresh_cpu_usage();
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
@@ -234,13 +240,20 @@ fn collect_sys_status() -> serde_json::Value {
         "uptime": sysinfo::System::uptime(),
     });
 
+    let io = io_early.or_else(super::disk_io::sample).unwrap_or_default();
+    let disk_io = json!({
+        "read_rate": round2(io.read_kbps),
+        "write_rate": round2(io.write_kbps),
+        "percent": round1(io.percent),
+    });
+
     json!({
         "cpu": cpu,
         "mem": mem,
         "disk": disk,
-        "disk_io": { "read_rate": 0.0, "write_rate": 0.0, "percent": 0.0 },
+        "disk_io": disk_io,
         "host": host,
-        "overall_load": round1(0.5 * cpu_percent + 0.3 * mem_percent),
+        "overall_load": round1(0.5 * cpu_percent + 0.3 * mem_percent + 0.2 * io.percent),
         "cpu_temp": 0,
         "app_mount": crate::base::paths::app_dir_path().to_string_lossy(),
         "run_time": run_time,

@@ -5,6 +5,7 @@ import { apiPost, onPush } from '@/api.js'
 import { uploadFileTo } from '@/fileUpload.js'
 import { useMobile } from '@/composables/useMobile.js'
 import { isDbFile, isDbSidecar, isDbOpenable, dbMainPath } from '@/utils/dbFile.js'
+import { copyTextToClipboard } from '@/utils/clipboard.js'
 import { monaco } from '@/monacoNebula.js'
 import { peekModelText, peekModel } from '@/editorModels.js'
 import { panelPrefs, loadPanelPrefs } from '@/panelPrefs.js'
@@ -758,6 +759,10 @@ async function onCtxMenuCommand(cmd) {
   }
   if (cmd === 'copy-entry') {
     copyEntry(entry)
+    return
+  }
+  if (cmd === 'copy-path' || cmd === 'copy-rel-path') {
+    await copyEntryPath(entry, cmd === 'copy-rel-path')
     return
   }
   if (cmd === 'cut-entry') {
@@ -2326,6 +2331,21 @@ function cutEntry(entry) {
   ElMessage.success(`已剪切「${entry.name}」`)
 }
 
+// 复制条目路径：relative 为真复制工作区相对路径，否则复制磁盘绝对路径。
+async function copyEntryPath(entry, relative) {
+  const text = relative ? entry.path || '' : entry.abs || ''
+  if (!text) {
+    ElMessage.error(relative ? '相对路径为空' : '无法获取绝对路径')
+    return
+  }
+  const ok = await copyTextToClipboard(text)
+  if (!ok) {
+    ElMessage.error('复制失败')
+    return
+  }
+  ElMessage.success(relative ? '已复制相对路径' : '已复制路径')
+}
+
 async function pasteSelection() {
   if (!clipboard.value || !clipboard.value.paths.length) {
     ElMessage.warning('剪贴板为空')
@@ -3136,6 +3156,8 @@ watch(hasMore, async (vals) => {
           <div v-if="!ctxMenu.entry.dir && !ctxMenu.entry.locked" class="ctx-item" @click="onCtxMenuCommand('lock-set')">上锁</div>
           <div v-if="!ctxMenu.entry.dir && ctxMenu.entry.locked" class="ctx-item" @click="onCtxMenuCommand('lock-change')">修改锁密码</div>
           <div v-if="!ctxMenu.entry.dir && ctxMenu.entry.locked" class="ctx-item" @click="onCtxMenuCommand('lock-remove')">取消锁定</div>
+          <div class="ctx-item" @click="onCtxMenuCommand('copy-path')">复制路径</div>
+          <div class="ctx-item" @click="onCtxMenuCommand('copy-rel-path')">复制相对路径</div>
           <div v-if="!isMobile" class="ctx-item" @click="onCtxMenuCommand('copy-entry')">复制</div>
           <div v-if="!isMobile" class="ctx-item" @click="onCtxMenuCommand('cut-entry')">剪切</div>
           <div class="ctx-item" @click="onCtxMenuCommand('rename')">重命名</div>

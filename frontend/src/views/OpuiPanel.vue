@@ -16,6 +16,7 @@ const opuiForm = ref({
   doc_public: false,
   doc_path: '/docs',
   format_on_save: false,
+  autostart: false,
 })
 
 const loading = ref(false)
@@ -39,6 +40,7 @@ async function loadConfig() {
     opuiForm.value.doc_public = opuiData.doc_public === true
     opuiForm.value.doc_path = opuiData.doc_path || '/docs'
     opuiForm.value.format_on_save = opuiData.format_on_save === true
+    opuiForm.value.autostart = opuiData.autostart === true
     hasQuickToken.value = Boolean(opuiData.has_quick_token)
     hasPassword.value = Boolean(opuiData.has_password)
   } catch (e) {
@@ -64,6 +66,7 @@ async function saveOpui() {
         doc_public: opuiForm.value.doc_public,
         doc_path: opuiForm.value.doc_path,
         format_on_save: opuiForm.value.format_on_save,
+        autostart: opuiForm.value.autostart,
       },
     })
     setFormatOnSave(opuiForm.value.format_on_save)
@@ -166,6 +169,7 @@ async function savePassword() {
           doc_public: opuiForm.value.doc_public,
           doc_path: opuiForm.value.doc_path,
           format_on_save: opuiForm.value.format_on_save,
+          autostart: opuiForm.value.autostart,
           password: pwd,
           auth_password: auth,
         },
@@ -649,6 +653,19 @@ onMounted(() => {
           />
           <div class="form-hint">
             开启后在文件管理器保存 .n / .wn 词库会自动重排缩进；关闭时可在编辑器右键菜单或 Shift+Alt+F 手动格式化
+          </div>
+        </ElFormItem>
+
+        <ElFormItem label="开机自启动">
+          <ElSwitch
+            v-model="opuiForm.autostart"
+            :disabled="loadFailed"
+            inline-prompt
+            active-text="开启"
+            inactive-text="关闭"
+          />
+          <div class="form-hint">
+            开启后星云程序随系统登录自动启动，关闭后移除自启动项；保存配置后生效
           </div>
         </ElFormItem>
 

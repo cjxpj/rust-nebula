@@ -127,7 +127,11 @@ fn absolute(d: &mut DicInputs) -> Result<Value, E> {
 
 /// `父路径`：取父级，可选层数（默认 1）。
 fn parent(d: &mut DicInputs) -> Result<Value, E> {
-    let levels = d.inputs.int(2).max(0) as usize;
+    let levels = if d.inputs.len() >= 2 {
+        d.inputs.int(2).max(0) as usize
+    } else {
+        1
+    };
     Ok(Value::Str(take_parent(&d.inputs.string(1), levels)))
 }
 

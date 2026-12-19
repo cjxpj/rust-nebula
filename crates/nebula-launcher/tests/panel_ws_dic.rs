@@ -476,6 +476,7 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(opui["open"], json!(true));
     assert_eq!(opui["doc_public"], json!(false), "公开文档应默认关闭");
     assert_eq!(opui["format_on_save"], json!(false), "保存自动格式化应默认关闭");
+    assert!(opui["autostart"].is_boolean(), "开机自启动应返回布尔状态：{opui}");
     assert!(opui["version"].as_str().unwrap_or("").len() > 0);
 
     // 未配置口令时本机校验通过，并记住本连接的认证状态。
@@ -846,6 +847,9 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(demo["path"], json!("private/demo.txt"));
     assert_eq!(demo["dir"], json!(false));
     assert_eq!(demo["locked"], json!(false));
+    let abs = demo["abs"].as_str().expect("列表条目应带绝对路径 abs");
+    let root_slash = root.to_string_lossy().replace('\\', "/");
+    assert_eq!(abs, format!("{root_slash}/private/demo.txt"));
 
     // 词库列表只保留目录与 .n / .wn
     fs::write(root.join("private").join("a.n"), "[f]main\n").unwrap();

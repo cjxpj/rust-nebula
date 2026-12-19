@@ -58,6 +58,7 @@ has_quick_token=?
 doc_public=?
 doc_path=?
 format_on_save=?
+autostart=?
 
 [JSON]面板设置
 open=?
@@ -66,6 +67,7 @@ cors=?
 doc_public=?
 doc_path=?
 format_on_save=?
+autostart=?
 
 [JSON]快捷码
 token=?

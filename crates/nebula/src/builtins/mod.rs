@@ -86,6 +86,10 @@ pub(crate) use g_media::ui;
 pub(crate) use g_media::ui_native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_system::sys;
+#[cfg(not(target_arch = "wasm32"))]
+pub use g_system::autostart;
+#[cfg(not(target_arch = "wasm32"))]
+pub use g_system::program_info;
 pub use g_system::cmd;
 pub use g_system::info;
 pub use g_system::memory;
@@ -170,6 +174,10 @@ pub fn register_all() {
     sync::register();
     #[cfg(not(target_arch = "wasm32"))]
     sys::register();
+    #[cfg(not(target_arch = "wasm32"))]
+    autostart::register();
+    #[cfg(not(target_arch = "wasm32"))]
+    program_info::register();
     #[cfg(not(target_arch = "wasm32"))]
     image::register();
     qr::register();

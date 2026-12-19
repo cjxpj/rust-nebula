@@ -82,7 +82,10 @@
                 :class="{ 'is-drop-target': filesDropPath === entry.node.path }"
                 :style="{ paddingLeft: 14 + entry.depth * 14 + 'px' }"
                 :title="entry.node.path"
+                draggable="true"
                 @click="onExplorerEntry(entry.node)"
+                @dragstart="onExplorerEntryDragStart($event, entry.node)"
+                @dragend="onExplorerEntryDragEnd"
                 @contextmenu.prevent.stop="onEntryContextMenu($event, entry.node)"
                 @dragover="onEntryDragOver($event, entry.node)"
                 @drop="onEntryDrop($event, entry.node)"
@@ -304,11 +307,17 @@
               <div class="vsc-ctx-item" @click="runCtxCommand('new-dir')">新建文件夹</div>
               <div class="vsc-ctx-item" @click="runCtxCommand('upload')">上传文件</div>
               <div class="vsc-ctx-sep"></div>
+              <div class="vsc-ctx-item" @click="runCtxCommand('copy-path')">复制路径</div>
+              <div class="vsc-ctx-item" @click="runCtxCommand('copy-rel-path')">复制相对路径</div>
+              <div class="vsc-ctx-sep"></div>
               <div class="vsc-ctx-item" @click="runCtxCommand('rename')">重命名</div>
               <div class="vsc-ctx-item vsc-ctx-danger" @click="runCtxCommand('delete')">删除</div>
             </template>
             <template v-else-if="ctxMenu.node">
               <div class="vsc-ctx-item" @click="runCtxCommand('open')">打开</div>
+              <div class="vsc-ctx-sep"></div>
+              <div class="vsc-ctx-item" @click="runCtxCommand('copy-path')">复制路径</div>
+              <div class="vsc-ctx-item" @click="runCtxCommand('copy-rel-path')">复制相对路径</div>
               <div class="vsc-ctx-sep"></div>
               <div class="vsc-ctx-item" @click="runCtxCommand('rename')">重命名</div>
               <div class="vsc-ctx-item vsc-ctx-danger" @click="runCtxCommand('delete')">删除</div>
@@ -690,6 +699,7 @@ import { uploadFileTo } from '@/fileUpload.js'
 import RunOutputPanel from '@/components/RunOutputPanel.vue'
 import { useMobile } from '@/composables/useMobile.js'
 import { isDbOpenable, dbMainPath } from '@/utils/dbFile.js'
+import { copyTextToClipboard } from '@/utils/clipboard.js'
 import {
   createTempDic,
   ensureTempDic,
@@ -1068,6 +1078,7 @@ function normalizeEntries(entries) {
   return (entries || []).map((e) => ({
     name: e.name,
     path: e.path,
+    abs: e.abs || '',
     dir: e.dir,
     children: null,
     expanded: false,
@@ -1222,6 +1233,28 @@ function onExplorerEntry(entry) {
   openFile(entry.path)
 }
 
+// 资源管理器条目拖到库页面（如关联启动）时携带工作区相对路径
+const EXPLORER_DRAG_TYPE = 'application/x-nebula-workspace-path'
+
+function onExplorerEntryDragStart(e, node) {
+  if (!e || !e.dataTransfer || !node) return
+  const path = node.path || ''
+  // 同时挂到父窗口全局：同源 iframe 页面即使拿不到自定义 MIME 也能读到路径
+  try {
+    window.__nebulaExplorerDragPath = path
+  } catch (err) {}
+  e.dataTransfer.effectAllowed = 'copy'
+  try {
+    e.dataTransfer.setData(EXPLORER_DRAG_TYPE, path)
+  } catch (err) {}
+}
+
+function onExplorerEntryDragEnd() {
+  try {
+    window.__nebulaExplorerDragPath = ''
+  } catch (err) {}
+}
+
 // 侧栏「资源管理器」拖拽上传：拖到文件夹上传到该目录，拖到空白处上传到应用目录根
 const filesDragActive = ref(false)
 const filesDropPath = ref('')
@@ -1357,7 +1390,7 @@ const ctxMenu = ref(null)
 const ctxFileInput = ref(null)
 let ctxUploadDir = ''
 const CTX_MENU_WIDTH = 160
-const CTX_MENU_HEIGHT = 260
+const CTX_MENU_HEIGHT = 340
 
 function openCtxMenu(e, node) {
   closeTabCtxMenu()
@@ -1536,6 +1569,21 @@ async function deleteCtxEntry(node) {
   }
 }
 
+// 复制条目路径：relative 为真复制工作区相对路径，否则复制磁盘绝对路径。
+async function copyCtxPath(node, relative) {
+  const text = relative ? node.path || '' : node.abs || ''
+  if (!text) {
+    ElMessage.error(relative ? '相对路径为空' : '无法获取绝对路径')
+    return
+  }
+  const ok = await copyTextToClipboard(text)
+  if (!ok) {
+    ElMessage.error('复制失败')
+    return
+  }
+  ElMessage.success(relative ? '已复制相对路径' : '已复制路径')
+}
+
 async function runCtxCommand(cmd) {
   const menu = ctxMenu.value
   closeCtxMenu()
@@ -1553,6 +1601,10 @@ async function runCtxCommand(cmd) {
   } else if (cmd === 'upload') {
     ctxUploadDir = dir
     ctxFileInput.value?.click()
+  } else if (cmd === 'copy-path') {
+    if (node) await copyCtxPath(node, false)
+  } else if (cmd === 'copy-rel-path') {
+    if (node) await copyCtxPath(node, true)
   } else if (cmd === 'rename') {
     if (node) await renameCtxEntry(node)
   } else if (cmd === 'delete') {
