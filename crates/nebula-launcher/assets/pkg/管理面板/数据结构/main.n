@@ -59,6 +59,8 @@ doc_public=?
 doc_path=?
 format_on_save=?
 autostart=?
+background=?
+start_hidden=?
 
 [JSON]面板设置
 open=?
@@ -68,6 +70,11 @@ doc_public=?
 doc_path=?
 format_on_save=?
 autostart=?
+background=?
+start_hidden=?
+
+[JSON]窗口设置
+start_hidden=?
 
 [JSON]快捷码
 token=?
@@ -179,13 +186,44 @@ path=?
 secret=?
 debug=?
 
-[JSON]飞书配置
+[JSON]飞书实例体
+section=?
+config=?
+
+[JSON]飞书配置体
 open=?
+mode=?
 dic=?
 path=?
 appid=?
 secret=?
+api=?
+encrypt=?
+verify_token=?
+remark=?
 debug=?
+connected=?
+
+[JSON]飞书列表
+instances=?
+
+[JSON]新飞书配置
+open:false
+mode=文本:ws
+dic=文本:
+path=文本:
+appid=文本:
+secret=文本:
+api=文本:
+encrypt=文本:
+verify_token=文本:
+remark=文本:
+debug:false
+connected:false
+
+[JSON]新飞书
+section=?
+config=?
 
 [JSON]Discord实例体
 section=?

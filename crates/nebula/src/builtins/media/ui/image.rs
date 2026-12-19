@@ -11,15 +11,20 @@ use super::model::ImageData;
 
 /// 加载引擎内置字体（用于原生窗口自绘文字）。
 pub(crate) fn load_bundled_font() -> Option<ab_glyph::FontRef<'static>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let bytes: &'static [u8] = crate::LIB_ASSETS.get_file("font.ttf")?.contents();
-        ab_glyph::FontRef::try_from_slice(bytes).ok()
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        None
-    }
+    static CACHE: std::sync::OnceLock<Option<ab_glyph::FontRef<'static>>> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let bytes: &'static [u8] = crate::LIB_ASSETS.get_file("font.ttf")?.contents();
+                ab_glyph::FontRef::try_from_slice(bytes).ok()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                None
+            }
+        })
+        .clone()
 }
 
 /// 解码后的 BGRA 图片数据。

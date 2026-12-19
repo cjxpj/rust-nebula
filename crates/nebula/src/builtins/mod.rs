@@ -78,6 +78,8 @@ pub use g_data::json;
 pub use g_data::xml;
 pub use g_data::toml_doc;
 #[cfg(not(target_arch = "wasm32"))]
+pub use g_media::audio;
+#[cfg(not(target_arch = "wasm32"))]
 pub use g_media::image;
 pub use g_media::qr;
 #[cfg(not(target_arch = "wasm32"))]
@@ -88,6 +90,8 @@ pub(crate) use g_media::ui_native;
 pub use g_system::sys;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_system::autostart;
+#[cfg(not(target_arch = "wasm32"))]
+pub use g_system::background;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_system::program_info;
 pub use g_system::cmd;
@@ -186,9 +190,13 @@ pub fn register_all() {
     #[cfg(not(target_arch = "wasm32"))]
     autostart::register();
     #[cfg(not(target_arch = "wasm32"))]
+    background::register();
+    #[cfg(not(target_arch = "wasm32"))]
     program_info::register();
     #[cfg(not(target_arch = "wasm32"))]
     image::register();
+    #[cfg(not(target_arch = "wasm32"))]
+    audio::register();
     qr::register();
     extra::register();
     #[cfg(not(target_arch = "wasm32"))]

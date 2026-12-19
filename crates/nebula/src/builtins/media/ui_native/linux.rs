@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, Once, OnceLock};
 use std::time::Duration;
 
 use libloading::Library;
@@ -169,6 +169,8 @@ struct X11 {
     open_display: unsafe extern "C" fn(*const c_char) -> *mut XDisplay,
     close_display: unsafe extern "C" fn(*mut XDisplay) -> c_int,
     default_screen: unsafe extern "C" fn(*mut XDisplay) -> c_int,
+    display_width: unsafe extern "C" fn(*mut XDisplay, c_int) -> c_int,
+    display_height: unsafe extern "C" fn(*mut XDisplay, c_int) -> c_int,
     root_window: unsafe extern "C" fn(*mut XDisplay, c_int) -> XWindow,
     default_visual: unsafe extern "C" fn(*mut XDisplay, c_int) -> *mut Visual,
     default_depth: unsafe extern "C" fn(*mut XDisplay, c_int) -> c_int,
@@ -275,6 +277,13 @@ impl X11 {
             .map_err(|e| format!("无法加载 libX11（原生窗口需要 X11 桌面）：{e}"))?;
         let libc = unsafe { Library::new("libc.so.6") }
             .map_err(|e| format!("无法加载 libc：{e}"))?;
+        // Xlib 在多个窗口线程 / 主线程屏幕尺寸查询并发使用前必须先调用 XInitThreads。
+        static XINIT_THREADS: Once = Once::new();
+        XINIT_THREADS.call_once(|| unsafe {
+            if let Ok(init) = libx11.get::<unsafe extern "C" fn() -> c_int>(b"XInitThreads\0") {
+                let _ = (*init)();
+            }
+        });
         unsafe {
             macro_rules! sym {
                 ($lib:expr, $name:literal, $ty:ty) => {{
@@ -288,6 +297,8 @@ impl X11 {
                 open_display: sym!(libx11, "XOpenDisplay", unsafe extern "C" fn(*const c_char) -> *mut XDisplay),
                 close_display: sym!(libx11, "XCloseDisplay", unsafe extern "C" fn(*mut XDisplay) -> c_int),
                 default_screen: sym!(libx11, "XDefaultScreen", unsafe extern "C" fn(*mut XDisplay) -> c_int),
+                display_width: sym!(libx11, "XDisplayWidth", unsafe extern "C" fn(*mut XDisplay, c_int) -> c_int),
+                display_height: sym!(libx11, "XDisplayHeight", unsafe extern "C" fn(*mut XDisplay, c_int) -> c_int),
                 root_window: sym!(libx11, "XRootWindow", unsafe extern "C" fn(*mut XDisplay, c_int) -> XWindow),
                 default_visual: sym!(libx11, "XDefaultVisual", unsafe extern "C" fn(*mut XDisplay, c_int) -> *mut Visual),
                 default_depth: sym!(libx11, "XDefaultDepth", unsafe extern "C" fn(*mut XDisplay, c_int) -> c_int),
@@ -489,6 +500,26 @@ pub(crate) fn move_window(id: u64, x: i32, y: i32) -> Result<()> {
         .map_err(|_| err("窗口已关闭，请重新调用 $窗口.显示$"))
 }
 
+/// 主屏尺寸（X11 默认屏幕宽, 高）。
+pub(crate) fn screen_size() -> Option<(i32, i32)> {
+    let api = X11::load().ok()?;
+    unsafe {
+        let display = (api.open_display)(std::ptr::null());
+        if display.is_null() {
+            return None;
+        }
+        let screen = (api.default_screen)(display);
+        let w = (api.display_width)(display, screen);
+        let h = (api.display_height)(display, screen);
+        (api.close_display)(display);
+        if w > 0 && h > 0 {
+            Some((w, h))
+        } else {
+            None
+        }
+    }
+}
+
 /// 关闭窗口（幂等）。
 pub(crate) fn close(id: u64) -> Result<()> {
     let mut reg = registry().lock().unwrap();
@@ -512,6 +543,12 @@ fn run_window(
 ) {
     let placement = doc.placement;
     let position = doc.position;
+    let frameless = doc.frameless;
+    let topmost = doc.topmost;
+    let draggable = doc.draggable;
+    let mut doc = doc;
+    // Linux 默认视觉不带逐像素 alpha：透明请求退化为不透明背景，避免整窗变黑。
+    doc.transparent = false;
     let api = match X11::load() {
         Ok(api) => api,
         Err(e) => {
@@ -533,8 +570,8 @@ fn run_window(
     }
     let screen = unsafe { (api.default_screen)(display) };
     let root = unsafe { (api.root_window)(display, screen) };
-    let w = width.max(320);
-    let h = height.max(240);
+    let w = width.max(if frameless { 1 } else { 320 });
+    let h = height.max(if frameless { 1 } else { 240 });
     let mut place_x = 80;
     let mut place_y = 60;
     if let Some((px, py)) = position {
@@ -580,20 +617,64 @@ fn run_window(
         let wm_delete = (api.intern_atom)(display, b"WM_DELETE_WINDOW\0".as_ptr() as *const c_char, 0);
         let mut protocols = [wm_delete];
         (api.set_wm_protocols)(display, window, protocols.as_mut_ptr(), 1);
+        if frameless {
+            let motif = (api.intern_atom)(display, b"_MOTIF_WM_HINTS\0".as_ptr() as *const c_char, 0);
+            if motif != 0 {
+                let hints: [u32; 5] = [2, 0, 0, 0, 0];
+                (api.change_property)(
+                    display,
+                    window,
+                    motif,
+                    motif,
+                    32,
+                    0,
+                    hints.as_ptr() as *const u8,
+                    5,
+                );
+            }
+        }
+        if topmost {
+            let state = (api.intern_atom)(display, b"_NET_WM_STATE\0".as_ptr() as *const c_char, 0);
+            let above = (api.intern_atom)(display, b"_NET_WM_STATE_ABOVE\0".as_ptr() as *const c_char, 0);
+            if state != 0 && above != 0 {
+                let data: [XAtom; 1] = [above];
+                (api.change_property)(
+                    display,
+                    window,
+                    state,
+                    4,
+                    32,
+                    0,
+                    data.as_ptr() as *const u8,
+                    1,
+                );
+            }
+        }
         let gc = (api.create_gc)(display, window, 0, std::ptr::null_mut());
         let mut ui = SoftUi::new(doc, w, h);
         apply_title(&api, display, window, &title);
         apply_icon(&api, display, window, &ui);
         (api.map_window)(display, window);
         (api.flush)(display);
-        let _ = ready.send(Ok(()));
         alive.store(true, Ordering::SeqCst);
+        if ready.send(Ok(())).is_err() {
+            // 调用方已超时放弃：销毁窗口并退出，避免留下无人管理的窗口线程。
+            alive.store(false, Ordering::SeqCst);
+            (api.free_gc)(display, gc);
+            (api.destroy_window)(display, window);
+            (api.flush)(display);
+            (api.close_display)(display);
+            return;
+        }
 
         let mut image: XImage = std::ptr::null_mut();
         let mut image_data: *mut u8 = std::ptr::null_mut();
         let mut image_size = (0i32, 0i32);
         let mut present = true;
         let mut running = true;
+        let mut win_pos = (place_x, place_y);
+        // 拖动状态：(按下时指针根坐标, 窗口起点, 是否已越过阈值)。
+        let mut drag: Option<((i32, i32), (i32, i32), bool)> = None;
 
         while running {
             while let Ok(cmd) = rx.try_recv() {
@@ -615,6 +696,7 @@ fn run_window(
                         present = true;
                     }
                     Cmd::Move { x, y } => {
+                        win_pos = (x, y);
                         (api.move_window)(display, window, x, y);
                         (api.flush)(display);
                     }
@@ -662,7 +744,14 @@ fn run_window(
                         let b = unsafe { &*(&ev as *const XEvent as *const XButtonEvent) };
                         match b.button {
                             1 => {
+                                ui.emit_window_event("按下", b.x, b.y, Some(&action));
+                                if draggable {
+                                    drag = Some(((b.x_root, b.y_root), win_pos, false));
+                                }
                                 ui.mouse_down(b.x, b.y, Some(&action));
+                            }
+                            3 => {
+                                ui.emit_window_event("右键", b.x, b.y, Some(&action));
                             }
                             4 => {
                                 ui.scroll_by(-60);
@@ -676,12 +765,43 @@ fn run_window(
                     BUTTON_RELEASE => {
                         let b = unsafe { &*(&ev as *const XEvent as *const XButtonEvent) };
                         if b.button == 1 {
+                            if let Some((_, _start, moved)) = drag.take() {
+                                if moved {
+                                    ui.emit_window_event(
+                                        "拖动结束",
+                                        win_pos.0,
+                                        win_pos.1,
+                                        Some(&action),
+                                    );
+                                } else {
+                                    ui.emit_window_event("松开", b.x, b.y, Some(&action));
+                                    ui.emit_window_event("点击", b.x, b.y, Some(&action));
+                                }
+                            } else {
+                                ui.emit_window_event("松开", b.x, b.y, Some(&action));
+                                ui.emit_window_event("点击", b.x, b.y, Some(&action));
+                            }
                             ui.mouse_up(b.x, b.y, Some(&action));
+                            present = true;
                         }
                     }
                     MOTION_NOTIFY => {
                         let m = unsafe { &*(&ev as *const XEvent as *const XMotionEvent) };
-                        if ui.mouse_move(m.x, m.y) {
+                        if let Some((origin, start, moved)) = drag {
+                            let dx = m.x_root - origin.0;
+                            let dy = m.y_root - origin.1;
+                            let mut now_moved = moved;
+                            if !now_moved && dx * dx + dy * dy > 9 {
+                                now_moved = true;
+                                ui.emit_window_event("拖动开始", m.x, m.y, Some(&action));
+                            }
+                            if now_moved {
+                                win_pos = (start.0 + dx, start.1 + dy);
+                                (api.move_window)(display, window, win_pos.0, win_pos.1);
+                                (api.flush)(display);
+                            }
+                            drag = Some((origin, start, now_moved));
+                        } else if ui.mouse_move(m.x, m.y) {
                             present = true;
                         }
                     }

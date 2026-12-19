@@ -69,7 +69,7 @@ fn pkg_manager_functions_probe() {
     assert!(out2.contains("\"ok\""), "删库失败：{out2}");
     assert!(!lib.exists(), "临时库目录未删除");
 
-    // 管理面板初始化按库管理勾选表加载自启动库：执行库初始化。
+    // 管理面板路由登记后按库管理勾选表加载自启动库：执行库初始化。
     let auto_lib = assets.join("pkg").join("_autostart_probe");
     let _ = std::fs::remove_dir_all(&auto_lib);
     std::fs::create_dir_all(&auto_lib).unwrap();
@@ -95,6 +95,7 @@ fn pkg_manager_functions_probe() {
     let panel_main = assets.join("pkg").join("管理面板").join("main.n");
     let pd = nebula::NebulaDic::from_file(&panel_main.to_string_lossy()).unwrap();
     nebula::runner::dic_run(&pd, "main");
+    nebula::runner::call_func(&pd, "启动自启库", &[]);
     // 自启动库走 `_#:$引入 %库%$` 异步任务：等初始化写出的标记文件。
     let mut tries = 0;
     while !auto_lib.join("started.txt").is_file() {

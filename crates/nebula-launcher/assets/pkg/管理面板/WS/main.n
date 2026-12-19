@@ -306,10 +306,14 @@ sk0:$JSON解析 %请求数据% 参数0$
         $取云湖$
     如果是:save_yunhu
         $存云湖 %请求数据%$
-    如果是:get_feishu
-        $取飞书$
+    如果是:get_feishu_list
+        $取飞书列表$
     如果是:save_feishu
         $存飞书 %请求数据%$
+    如果是:add_feishu
+        $加飞书$
+    如果是:del_feishu
+        $删飞书 %请求数据%$
     如果是:get_discord_list
         $取Discord列表$
     如果是:add_discord

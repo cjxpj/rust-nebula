@@ -11,6 +11,9 @@ use std::time::Duration;
 
 use nebula_launcher::{bundle, host};
 
+#[cfg(windows)]
+mod console_shim;
+
 /// 可选的内存统计分配器：默认只多一次原子读，开启 MEM_TRACK_ALLOCS 后才记账。
 /// 与 `nebula-cli` 原先的入口保持一致，避免两处入口的内存特征出现差异。
 #[global_allocator]
@@ -41,6 +44,12 @@ fn main() {
         std::process::exit(code);
     }
 
+    // 控制台壳子进程：只负责显示主进程输出、转发输入，不执行引擎。
+    #[cfg(windows)]
+    if console_shim::is_child() {
+        console_shim::run_child();
+    }
+
     // 语言工具链子命令（lsp / lint / fmt / doc / test / dap / repl / ext-sign …）：
     // 与 `nebula-cli` 共用同一份实现（`nebula_launcher::cli`）。发布物只带本可执行文件，
     // 插件靠 `NEBULA_PATH` 找到 nebula.dll 后按同目录定位到这里，不必再单独分发 nebula-cli。
@@ -50,11 +59,6 @@ fn main() {
         std::process::exit(code);
     }
 
-    // 面板「在线终端」靠 stdout 管道把进程输出（词库裸文本、`$打印`、扩展库 printf）收进
-    // 环形缓冲。必须在任何输出之前建立，否则漏掉的启动横幅就再也进不了缓冲；
-    // `--dap-stdio` 模式用 stdout 跑 DAP 协议，上面已提前退出，不会走到这里。
-    nebula::console::start_stdout_capture();
-
     let code = match run() {
         Ok(code) => code,
         Err(e) => {
@@ -62,6 +66,8 @@ fn main() {
             1
         }
     };
+    #[cfg(windows)]
+    console_shim::cleanup();
     exit_flushing(code);
 }
 
@@ -72,6 +78,42 @@ fn main() {
 fn exit_flushing(code: i32) -> ! {
     nebula::console::flush_stdout_capture();
     std::process::exit(code)
+}
+
+/// 是否走控制台壳：只对正常启动生效，帮助 / 未知参数 / 库管理子命令保持原控制台输出。
+#[cfg(windows)]
+fn should_attach_console_shim() -> bool {
+    if std::env::var_os("NEBULA_NO_CONSOLE_SHIM").is_some() {
+        return false;
+    }
+    // debug 构建（F5 / AI 调试测试）一律不套控制台壳，保持原终端输出、不另开可见窗口；
+    // 需要调试壳子逻辑时可显式设置 NEBULA_FORCE_CONSOLE_SHIM=1。
+    if cfg!(debug_assertions)
+        && std::env::var_os("NEBULA_FORCE_CONSOLE_SHIM").is_none()
+    {
+        return false;
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(first) = args.first() {
+        if first == "np" || nebula_launcher::pkg::cli::is_command(first) {
+            return false;
+        }
+    }
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--runpath" => {
+                if i + 1 >= args.len() {
+                    return false;
+                }
+                i += 2;
+            }
+            "--debug" | "--dic-cache" => i += 1,
+            s if s.starts_with('-') => return false,
+            _ => i += 1,
+        }
+    }
+    true
 }
 
 /// 首参数是本工具链子命令就就地执行并返回退出码；否则返回 `None` 交回启动流程。
@@ -241,11 +283,24 @@ fn run() -> Result<i32, String> {
     let runpath = absolutize(&runpath)?;
     std::env::set_current_dir(&runpath).map_err(|e| format!("切换工作目录失败：{e}"))?;
 
+    // 正常启动的窗口模式：启动隐藏开关 > 控制台壳子进程 > 普通控制台。
+    #[cfg(windows)]
+    if std::env::var_os("NEBULA_NO_CONSOLE_SHIM").is_none() {
+        if console_shim::start_hidden_enabled(&runpath) {
+            console_shim::enter_hidden_mode();
+        } else if should_attach_console_shim()
+            && !console_shim::is_debugger_attached()
+            && console_shim::owns_exclusive_console()
+        {
+            console_shim::attach();
+        }
+    }
+    // 面板「在线终端」靠 stdout 管道把进程输出（词库裸文本、`$打印`、扩展库 printf）收进
+    // 环形缓冲。必须在任何输出之前建立，否则漏掉的启动横幅就再也进不了缓冲。
+    nebula::console::start_stdout_capture();
+
     // 统一从内嵌资源释放 / 同步 pkg/ 与 start/ 到运行目录；原生库仍在启动器同目录。
     let native = extract_embedded(&runpath, &exe_dir)?;
-    // debug 调试运行（开发构建）自动把仓库根 cloud-pkg/ 下的全部云库覆盖到运行目录 pkg/。
-    #[cfg(debug_assertions)]
-    sync_cloud_libs(&runpath);
     // NEBULA_PATH 写原生库完整路径；没有内嵌库时用启动器同目录的约定路径（文件存在才写）。
     let dll = native.unwrap_or_else(|| exe_dir.join(NATIVE_LIB_NAME));
     register_launcher_path(&dll);
@@ -319,6 +374,18 @@ fn run() -> Result<i32, String> {
         }
         #[cfg(not(target_os = "macos"))]
         std::thread::sleep(Duration::from_secs(1));
+        #[cfg(windows)]
+        match console_shim::poll() {
+            console_shim::ShimEvent::ChildClosed => {
+                if nebula::builtins::background::enabled() {
+                    console_shim::show_tray();
+                } else {
+                    break;
+                }
+            }
+            console_shim::ShimEvent::Quit => break,
+            console_shim::ShimEvent::None => {}
+        }
         if !startup_done {
             match start_rx.try_recv() {
                 Ok(Ok(())) => startup_done = true,
@@ -400,128 +467,6 @@ fn extract_embedded(dir: &Path, native_dir: &Path) -> Result<Option<PathBuf>, St
     }
 
     extract_native(&entries, native_dir)
-}
-
-/// debug 调试运行（开发构建）把仓库根 `cloud-pkg/` 下的全部云库整体覆盖到 `pkg/`。
-#[cfg(debug_assertions)]
-fn sync_cloud_libs(runpath: &Path) {
-    let cloud_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("cloud-pkg");
-    if !cloud_root.is_dir() {
-        return;
-    }
-    let pkg_root = runpath.join("pkg");
-    if let Err(e) = fs::create_dir_all(&pkg_root) {
-        println!("[启动器] 创建 pkg 目录失败：{e}");
-        return;
-    }
-    let mut libs: Vec<PathBuf> = match fs::read_dir(&cloud_root) {
-        Ok(entries) => entries
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.is_dir() && p.join("nebula.ini").is_file())
-            .collect(),
-        Err(e) => {
-            println!("[启动器] 读取云库目录失败：{e}");
-            return;
-        }
-    };
-    libs.sort();
-    let mut synced = 0usize;
-    for src in libs {
-        let Some(folder) = src.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
-            continue;
-        };
-        let dst = pkg_root.join(&folder);
-        if let Err(e) = replace_dir(&src, &dst) {
-            println!("[启动器] 同步云库 {folder} 失败：{e}");
-            continue;
-        }
-        synced += 1;
-    }
-    if synced > 0 {
-        println!("[启动器] 已同步 {synced} 个云库到 {}", pkg_root.display());
-    }
-    for name in nebula_launcher::pkg::sync::cleanup_duplicate_libs(&pkg_root) {
-        println!("[启动器] 清理重复旧库：{name}");
-    }
-}
-
-/// 递归删除目录。Windows 上 `std::fs::remove_dir_all` 可能中途报 `DirectoryNotEmpty` 并留下半删目录，
-/// 这里逐项删除并清掉只读属性，失败时把具体路径带出去。
-#[cfg(debug_assertions)]
-fn remove_tree(path: &Path) -> std::io::Result<()> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    if meta.file_type().is_dir() {
-        for entry in fs::read_dir(path)? {
-            let entry = entry?;
-            let child = entry.path();
-            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            if is_dir {
-                remove_tree(&child)?;
-            } else {
-                remove_file_force(&child)?;
-            }
-        }
-        fs::remove_dir(path)
-    } else {
-        remove_file_force(path)
-    }
-}
-
-#[cfg(debug_assertions)]
-fn remove_file_force(path: &Path) -> std::io::Result<()> {
-    if let Err(first) = fs::remove_file(path) {
-        if let Ok(meta) = fs::symlink_metadata(path) {
-            if meta.permissions().readonly() {
-                let mut perms = meta.permissions();
-                perms.set_readonly(false);
-                let _ = fs::set_permissions(path, perms);
-            }
-        }
-        if path.exists() {
-            fs::remove_file(path)?;
-        } else {
-            return Err(first);
-        }
-    }
-    Ok(())
-}
-
-/// 用源目录整体覆盖目标目录（先删旧目录再复制，不复制 `.git`）。
-#[cfg(debug_assertions)]
-fn replace_dir(src: &Path, dst: &Path) -> Result<(), String> {
-    if dst.exists() {
-        remove_tree(dst).map_err(|e| format!("删除旧目录失败：{e}"))?;
-    }
-    copy_dir(src, dst)
-}
-
-/// 递归复制目录内容。
-#[cfg(debug_assertions)]
-fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst).map_err(|e| format!("创建目录失败：{e}"))?;
-    let entries = fs::read_dir(src).map_err(|e| format!("读取目录失败：{e}"))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
-        if entry.file_name() == ".git" {
-            continue;
-        }
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        let ty = entry.file_type().map_err(|e| e.to_string())?;
-        if ty.is_dir() {
-            copy_dir(&from, &to)?;
-        } else if ty.is_file() {
-            fs::copy(&from, &to).map_err(|e| format!("复制 {} 失败：{e}", from.display()))?;
-        }
-    }
-    Ok(())
 }
 
 /// 释放内嵌原生库（`native/nebula.dll`）到启动器同目录，返回主库完整路径。

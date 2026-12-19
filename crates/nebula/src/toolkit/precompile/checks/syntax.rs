@@ -133,23 +133,38 @@ pub(crate) fn check_if_condition_spaces(
 ) {
     for_each_code_line(lines, |i, raw| {
         let t = raw.trim();
-        let rest = t
-            .strip_prefix("否则如果:")
-            .or_else(|| t.strip_prefix("如果:"));
-        let Some(rest) = rest else {
+        let Some((head, rest)) = [
+            "否则如果:",
+            "如果:",
+            "条件循环:",
+            "匹配:",
+            "遍历:",
+            "循环:",
+        ]
+        .iter()
+        .find_map(|h| t.strip_prefix(h).map(|rest| (*h, rest)))
+        else {
             return;
         };
         let Some(rel) = first_space_outside_dollar(rest) else {
             return;
         };
         let offset = raw.len() - rest.len();
+        let what = match head {
+            "匹配:" => "待匹配表达式",
+            "遍历:" => "键值变量与目标表达式",
+            "循环:" => "循环变量与次数 / 区间",
+            _ => "条件",
+        };
         warnings.push(BuildWarning::new(
             crate::lang::diagnostic::code::IF_CONDITION_SPACE,
             "warning",
             dic_path,
             line_nums.get(i).copied().unwrap_or(0),
             crate::lang::diagnostic::column_at(raw, offset + rel),
-            "`如果:` 条件里不要写空格：空格会参与文本判断，可能把条件拆成多段；`$...$` 内的空格不受影响",
+            format!(
+                "`{head}` 的{what}里不要写空格：空格会参与文本判断、变量名或表达式拆分；`$...$` 内的空格不受影响"
+            ),
         ));
     });
 }

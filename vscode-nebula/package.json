@@ -2,7 +2,7 @@
   "name": "n-language",
   "displayName": "Rust Nebula",
   "description": "Nebula 语言支持：语法高亮、预编译警告/错误诊断、断点调试、格式化、补全、悬停、跳转、重命名与规则检查",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "nebula",
   "license": "MIT",
   "repository": {
@@ -25,6 +25,7 @@
     "onCommand:nebula.lintDocument",
     "onCommand:nebula.checkDocument",
     "onCommand:nebula.debugCurrentDic",
+    "onCommand:nebula.runTest",
     "onCommand:nebula.showServerOutput"
   ],
   "main": "./extension.js",
@@ -212,6 +213,7 @@
       { "command": "nebula.lintDocument", "title": "Nebula: 检查当前词库（lint 规则 + 编译错误）" },
       { "command": "nebula.checkDocument", "title": "Nebula: 预编译检测当前词库（编译错误）" },
       { "command": "nebula.debugCurrentDic", "title": "Nebula: 调试当前词库（断点）", "icon": "$(debug-alt)" },
+      { "command": "nebula.runTest", "title": "Nebula: 运行测试（光标所在测试词条）" },
       { "command": "nebula.showServerOutput", "title": "Nebula: 查看语言服务器日志" }
     ],
     "menus": {
@@ -224,6 +226,7 @@
         { "command": "nebula.lintDocument", "when": "editorLangId == 'nebula' || editorLangId == 'nebula-web'" },
         { "command": "nebula.checkDocument", "when": "editorLangId == 'nebula' || editorLangId == 'nebula-web'" },
         { "command": "nebula.debugCurrentDic", "when": "editorLangId == 'nebula'" },
+        { "command": "nebula.runTest", "when": "editorLangId == 'nebula'" },
         { "command": "nebula.restartServer" },
         { "command": "nebula.showServerOutput" }
       ]

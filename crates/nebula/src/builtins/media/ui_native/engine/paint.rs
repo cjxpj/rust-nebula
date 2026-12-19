@@ -172,6 +172,8 @@ pub(crate) struct Painter {
     pub pixels: Vec<u8>,
     font: Option<FontRef<'static>>,
     alpha: f32,
+    /// 画布是否仍为「全透明初始状态」（未绘制任何内容）；用于整幅原始帧直通拷贝快路径。
+    blank: bool,
 }
 
 impl Painter {
@@ -181,6 +183,8 @@ impl Painter {
         scale: f32,
         background: Option<Background>,
         theme: Theme,
+        transparent: bool,
+        reuse: Vec<u8>,
     ) -> Painter {
         let scale = if scale.is_finite() && scale > 0.0 {
             scale.clamp(0.5, 4.0)
@@ -189,12 +193,30 @@ impl Painter {
         };
         let width_px = ((width_logical.max(1) as f32) * scale).round().max(1.0) as i32;
         let height_px = ((height_logical.max(1) as f32) * scale).round().max(1.0) as i32;
-        let mut pixels = vec![0u8; (width_px * height_px * 4) as usize];
+        let need = (width_px * height_px * 4) as usize;
+        // 复用上一帧缓冲：尺寸一致时直接清零 / 覆盖，省去逐帧整帧分配。
+        let mut pixels = if reuse.len() == need {
+            reuse
+        } else {
+            vec![0u8; need]
+        };
         let bg = match background {
             Some(Background::Solid(c)) => Background::Solid(c),
             Some(Background::Gradient(a, b)) => Background::Gradient(a, b),
             None => Background::Solid(theme.bg),
         };
+        if transparent {
+            pixels.fill(0);
+            return Painter {
+                width_px,
+                height_px,
+                scale,
+                pixels,
+                font: load_bundled_font(),
+                alpha: 1.0,
+                blank: true,
+            };
+        }
         match bg {
             Background::Solid(color) => {
                 let (r, g, b) = split_rgb(color);
@@ -228,6 +250,7 @@ impl Painter {
             pixels,
             font: load_bundled_font(),
             alpha: 1.0,
+            blank: false,
         }
     }
 
@@ -246,6 +269,7 @@ impl Painter {
         self.alpha = alpha;
         let op = transform_op(&item.op, dy, zoom, scroll_y);
         self.draw_op(&op, inputs, focus);
+        self.blank = false;
         self.alpha = 1.0;
     }
 
@@ -295,11 +319,18 @@ impl Painter {
             self.pixels[idx + 1] as f32,
             self.pixels[idx + 2] as f32,
         ];
+        // 直通 alpha 的 source-over 合成：不透明底（dst alpha = 1）与旧算法等价，
+        // 透明窗口（初始 alpha = 0）保留逐像素透明度。
+        let da = self.pixels[idx + 3] as f32 / 255.0;
+        let out_a = cov + da * (1.0 - cov);
+        if out_a <= 0.0 {
+            return;
+        }
         for i in 0..3 {
-            let v = src[i] * cov + dst[i] * (1.0 - cov);
+            let v = (src[i] * cov + dst[i] * da * (1.0 - cov)) / out_a;
             self.pixels[idx + i] = v.round().clamp(0.0, 255.0) as u8;
         }
-        self.pixels[idx + 3] = 255;
+        self.pixels[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
     }
 
     pub fn fill_rect(&mut self, rect: Rect, color: u32, alpha: f32) {
@@ -404,6 +435,43 @@ impl Painter {
             return;
         }
         let (x, y, w, h) = self.px_rect(rect);
+        // 整幅直通快路径：整窗覆盖且画布仍是全透明初始状态时，source-over 到透明底等价于直接拷源像素；
+        // 尺寸与画布不一致（HiDPI 缩放）时用最近邻整像素拷贝，避免逐帧逐像素浮点混合。
+        if alpha >= 0.999
+            && x == 0
+            && y == 0
+            && w == self.width_px
+            && h == self.height_px
+            && self.blank
+            && data.bgra.len() == data.width as usize * data.height as usize * 4
+        {
+            let dw = w as usize;
+            let dh = h as usize;
+            if data.width as i32 == w && data.height as i32 == h {
+                self.pixels.copy_from_slice(&data.bgra);
+                return;
+            }
+            let sw = data.width as usize;
+            let sh = data.height as usize;
+            let mut sx_map = vec![0usize; dw];
+            for (px, slot) in sx_map.iter_mut().enumerate() {
+                *slot = ((px as u64 * sw as u64) / dw as u64).min(sw as u64 - 1) as usize;
+            }
+            for py in 0..dh {
+                let sy = ((py as u64 * sh as u64) / dh as u64).min(sh as u64 - 1) as usize;
+                let src_row = sy * sw * 4;
+                let dst_row = py * dw * 4;
+                for (px, sx) in sx_map.iter().enumerate() {
+                    let si = src_row + sx * 4;
+                    if data.bgra[si + 3] == 0 {
+                        continue;
+                    }
+                    let di = dst_row + px * 4;
+                    self.pixels[di..di + 4].copy_from_slice(&data.bgra[si..si + 4]);
+                }
+            }
+            return;
+        }
         let x0 = x.max(0);
         let y0 = y.max(0);
         let x1 = (x + w).min(self.width_px);
@@ -423,12 +491,18 @@ impl Painter {
                     continue;
                 }
                 let idx = ((py * self.width_px + px) * 4) as usize;
+                let da = self.pixels[idx + 3] as f32 / 255.0;
+                let out_a = a + da * (1.0 - a);
+                if out_a <= 0.0 {
+                    continue;
+                }
                 for c in 0..3 {
-                    let v = data.bgra[si + c] as f32 * a
-                        + self.pixels[idx + c] as f32 * (1.0 - a);
+                    let v = (data.bgra[si + c] as f32 * a
+                        + self.pixels[idx + c] as f32 * da * (1.0 - a))
+                        / out_a;
                     self.pixels[idx + c] = v.round().clamp(0.0, 255.0) as u8;
                 }
-                self.pixels[idx + 3] = 255;
+                self.pixels[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
             }
         }
     }
@@ -887,6 +961,56 @@ fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
 pub(crate) fn input_allows(input_type: InputType, ch: char) -> bool {
     match input_type {
         InputType::Number => ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+'),
-        InputType::Email | InputType::Url | InputType::Tel | InputType::Search | InputType::Text | InputType::Password => true,
+        InputType::Email
+        | InputType::Url
+        | InputType::Tel
+        | InputType::Search
+        | InputType::Text
+        | InputType::Password
+        | InputType::Range => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    use crate::builtins::ui::model::ThemeKind;
+
+    // 整窗缩放快路径：空白画布上整幅覆盖的源图按最近邻直拷，结果与透明底 source-over 一致
+    #[test]
+    fn full_canvas_scaled_image_copies_nearest_without_blending() {
+        let mut p = Painter::canvas(
+            2,
+            2,
+            2.0,
+            None,
+            Theme::for_kind(ThemeKind::Light),
+            true,
+            Vec::new(),
+        );
+        let data = Arc::new(ImageData {
+            width: 2,
+            height: 2,
+            bgra: vec![
+                1, 2, 3, 255, 4, 5, 6, 128, 7, 8, 9, 255, 10, 11, 12, 0,
+            ],
+        });
+        p.draw_image(Rect { x: 0, y: 0, w: 2, h: 2 }, &data, 1.0);
+        let px = |x: usize, y: usize| -> [u8; 4] {
+            let i = (y * 4 + x) * 4;
+            [
+                p.pixels[i],
+                p.pixels[i + 1],
+                p.pixels[i + 2],
+                p.pixels[i + 3],
+            ]
+        };
+        assert_eq!(px(0, 0), [1, 2, 3, 255]);
+        assert_eq!(px(1, 1), [1, 2, 3, 255]);
+        assert_eq!(px(2, 0), [4, 5, 6, 128]);
+        assert_eq!(px(0, 2), [7, 8, 9, 255]);
+        assert_eq!(px(3, 3), [0, 0, 0, 0]);
     }
 }

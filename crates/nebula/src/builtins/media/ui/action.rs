@@ -68,13 +68,14 @@ const UI_BRIDGE_JS: &str = r#"
   document.addEventListener('click', function (ev) {
     var el = ev.target && ev.target.closest ? ev.target.closest('[data-nb-action]') : null;
     if (!el) return;
-    if (el.tagName === 'SELECT') return;
+    if (el.tagName === 'SELECT' || (el.tagName === 'INPUT' && el.type === 'range')) return;
     if (el.tagName !== 'INPUT') ev.preventDefault();
     invoke(el, el.tagName === 'INPUT' && el.type === 'checkbox' ? '改变' : '点击');
   });
   document.addEventListener('change', function (ev) {
     var el = ev.target;
-    if (!el || el.tagName !== 'SELECT' || !el.getAttribute('data-nb-action')) return;
+    if (!el || !el.getAttribute('data-nb-action')) return;
+    if (el.tagName !== 'SELECT' && !(el.tagName === 'INPUT' && el.type === 'range')) return;
     invoke(el, '改变');
   });
 })();
@@ -205,6 +206,8 @@ pub(crate) fn window_action_handler(dic: Arc<BuildValue>, scope: DicVal) -> UiAc
                 frame.scope.set("事件", Value::Str(ev.event));
                 frame.scope.set("控件", Value::Str(ev.control));
                 frame.scope.set("值", Value::Str(ev.values));
+                frame.scope.set("横坐标", Value::Str(ev.x.to_string()));
+                frame.scope.set("纵坐标", Value::Str(ev.y.to_string()));
                 frame.scope.set_parent(Some(scope.scope.clone()));
                 let _depth = match crate::runtime::exec::interp::enter_call_depth() {
                     Ok(guard) => guard,

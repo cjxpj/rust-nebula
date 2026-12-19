@@ -17,7 +17,17 @@ const opuiForm = ref({
   doc_path: '/docs',
   format_on_save: false,
   autostart: false,
+  background: false,
+  start_hidden: false,
 })
+
+// 启动隐藏窗口依赖后台运行：关闭后台运行开关时同步关闭它。
+watch(
+  () => opuiForm.value.background,
+  (on) => {
+    if (!on) opuiForm.value.start_hidden = false
+  },
+)
 
 const loading = ref(false)
 const savingOpui = ref(false)
@@ -41,6 +51,8 @@ async function loadConfig() {
     opuiForm.value.doc_path = opuiData.doc_path || '/docs'
     opuiForm.value.format_on_save = opuiData.format_on_save === true
     opuiForm.value.autostart = opuiData.autostart === true
+    opuiForm.value.background = opuiData.background === true
+    opuiForm.value.start_hidden = opuiForm.value.background && opuiData.start_hidden === true
     hasQuickToken.value = Boolean(opuiData.has_quick_token)
     hasPassword.value = Boolean(opuiData.has_password)
   } catch (e) {
@@ -67,6 +79,8 @@ async function saveOpui() {
         doc_path: opuiForm.value.doc_path,
         format_on_save: opuiForm.value.format_on_save,
         autostart: opuiForm.value.autostart,
+        background: opuiForm.value.background,
+        start_hidden: opuiForm.value.background && opuiForm.value.start_hidden,
       },
     })
     setFormatOnSave(opuiForm.value.format_on_save)
@@ -170,6 +184,8 @@ async function savePassword() {
           doc_path: opuiForm.value.doc_path,
           format_on_save: opuiForm.value.format_on_save,
           autostart: opuiForm.value.autostart,
+          background: opuiForm.value.background,
+          start_hidden: opuiForm.value.background && opuiForm.value.start_hidden,
           password: pwd,
           auth_password: auth,
         },
@@ -666,6 +682,32 @@ onMounted(() => {
           />
           <div class="form-hint">
             开启后星云程序随系统登录自动启动，关闭后移除自启动项；保存配置后生效
+          </div>
+        </ElFormItem>
+
+        <ElFormItem label="后台运行">
+          <ElSwitch
+            v-model="opuiForm.background"
+            :disabled="loadFailed"
+            inline-prompt
+            active-text="开启"
+            inactive-text="关闭"
+          />
+          <div class="form-hint">
+            开启后关闭星云窗口会在任务栏「显示隐藏的图标」中保留托盘图标并继续运行，右键托盘图标可退出；默认关闭
+          </div>
+        </ElFormItem>
+
+        <ElFormItem label="启动隐藏窗口">
+          <ElSwitch
+            v-model="opuiForm.start_hidden"
+            :disabled="loadFailed || !opuiForm.background"
+            inline-prompt
+            active-text="开启"
+            inactive-text="关闭"
+          />
+          <div class="form-hint">
+            需先开启「后台运行」；开启后下次启动星云程序不显示控制台窗口，直接在任务栏「显示隐藏的图标」中以托盘图标运行，右键托盘图标可退出；默认关闭
           </div>
         </ElFormItem>
 

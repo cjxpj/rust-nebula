@@ -130,6 +130,60 @@ fn if_condition_spaces_are_warned() {
         "只有带空格的 否则如果 分支应告警：{:?}",
         w
     );
+
+    let w = warnings(&["[f]main", "条件循环:%轮% < %上限%", "    轮+:1", "结束", ""]);
+    let d = w
+        .iter()
+        .find(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE)
+        .expect("条件循环 里的空格应告警");
+    assert_eq!((d.line, d.column), (2, 9), "warnings={:?}", w);
+
+    // 匹配 / 循环 / 遍历 的块头同样不能写空格：空格会进入待匹配值、循环变量名或键值变量名。
+    let match_block = |head: &str| {
+        warnings(&[
+            "[f]main",
+            head,
+            "    如果是:5",
+            "        甲",
+            "结束",
+            "",
+        ])
+    };
+    let w = match_block("匹配: 5");
+    assert!(
+        w.iter()
+            .any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+        "`匹配: 5` 的块头空格应告警：{:?}",
+        w
+    );
+    let w = match_block("匹配:%值%");
+    assert!(
+        !w.iter()
+            .any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+        "`匹配:%值%` 不应告警：{:?}",
+        w
+    );
+    for line in ["循环:i = 2", "遍历:i, 项=%数据%"] {
+        let w = warnings(&["[f]main", line, "    甲", "结束", ""]);
+        assert!(
+            w.iter()
+                .any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+            "`{line}` 的块头空格应告警：{:?}",
+            w
+        );
+    }
+    for line in [
+        "循环:i=$计算 1 + 2$",
+        "遍历:项=$分割 , %文%$",
+    ] {
+        let w = warnings(&["[f]main", line, "    甲", "结束", ""]);
+        assert!(
+            !w.iter()
+                .any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+            "`{line}` 的 `$...$` 内空格不应告警：{:?}",
+            w
+        );
+    }
 }
 
 #[test]

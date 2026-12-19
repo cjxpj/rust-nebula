@@ -334,7 +334,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::UNREACHABLE_PATTERN, severity: Severity::Warning, title: "模式分支不可达", hint: "删除重复模式；通配 _ / 绑定 / 否则 之后不要再写分支。" },
     CodeInfo { code: code::LOOP_RANGE_REVERSED, severity: Severity::Error, title: "范围循环不会执行", hint: "循环:i=起始~终止 含起点、不含终点；起点大于等于终点时循环体一次都不执行，需要倒序请改写起点/终点或用 条件循环:。" },
     CodeInfo { code: code::CALC_SHORTCUT, severity: Severity::Warning, title: "可用复合赋值", hint: "自增 / 自减 / 追加直接写 `变量+:值`、`变量-:值`、`变量*:值`、`变量/:值`；`$JSON追加` 同样可写 `变量+:值`；值是完整 JSON 对象时写成 `变量+:@{}` 块更易读。" },
-    CodeInfo { code: code::IF_CONDITION_SPACE, severity: Severity::Warning, title: "如果条件包含空格", hint: "`如果:` / `否则如果:` 的条件里不要写空格：空格会参与文本判断，可能把条件拆成多段；`$...$` 内的空格与 `in` 运算符两侧的空格不受影响。请写成 `如果:%a%==1`。" },
+    CodeInfo { code: code::IF_CONDITION_SPACE, severity: Severity::Warning, title: "条件或块头包含空格", hint: "`如果:` / `否则如果:` / `条件循环:` / `匹配:` / `循环:` / `遍历:` 的头部不要写空格：空格会参与文本判断、变量名或表达式拆分（如 `匹配: 5` 匹配不到 `5`、`循环:i = 2` 的变量名变成 `i `、`遍历:i, 项=…` 读不到 `%项%`）；`$...$` 内的空格与条件里 `in` 运算符两侧的空格不受影响。请写成 `如果:%a%==1`、`条件循环:%轮%<%上限%`、`遍历:i,项=%数据%`。" },
     CodeInfo { code: code::BRACKET_SPACE, severity: Severity::Warning, title: "方括号表达式包含空格", hint: "`[...]` 作为表达式时不要写空格：写成 `[1000*%秒%]`，不要写 `[1000 * %秒%]`；字符串与原始字面量内的空格不受影响。" },
     CodeInfo { code: code::LOOP_COUNT_ZERO, severity: Severity::Warning, title: "循环次数为 0", hint: "次数默认就是 0，循环体不会执行；请填写实际次数，需要无限循环请改用 `条件循环:`。" },
     CodeInfo { code: code::TYPE_MISMATCH, severity: Severity::Warning, title: "类型不匹配", hint: "实参无法转换成参数声明的类型；检查调用处的值，或用 任意 放宽标注。" },

@@ -23,6 +23,7 @@
     "github.com/cjxpj/nebula-excel",
     "github.com/cjxpj/nebula-oss",
     "github.com/cjxpj/nebula-crawler",
-    "github.com/cjxpj/nebula-browser"
+    "github.com/cjxpj/nebula-browser",
+    "github.com/cjxpj/nebula-deepseek-pet"
   ]
 }

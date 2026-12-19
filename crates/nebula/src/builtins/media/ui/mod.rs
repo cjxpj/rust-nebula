@@ -17,9 +17,15 @@ pub(crate) mod image;
 pub(crate) mod model;
 pub(crate) mod style;
 
-/// 注册 `$创建窗口$` 内置函数。
+/// 注册 `$创建窗口$` 与 `$屏幕尺寸$` 内置函数。
 pub(crate) fn register() {
     crate::builtins::reg("创建窗口", 1, false, builder::window_new);
+    crate::builtins::reg("屏幕尺寸", 0, false, |_d| {
+        let (w, h) = super::ui_native::screen_size().unwrap_or((1920, 1080));
+        Ok(crate::runtime::core::value::Value::Str(format!(
+            "{w},{h}"
+        )))
+    });
 }
 
 #[cfg(test)]

@@ -10,6 +10,8 @@ pub mod disk_io;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod autostart;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod background;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod program_info;
 pub mod cmd;
 pub mod info;

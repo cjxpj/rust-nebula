@@ -426,7 +426,18 @@ pub(super) fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     let tenant = crate::security::tenant::current();
     // 会话作用域（WS 注入的 ws / 访问数据）也是线程局部的：按创建时的快照带进任务线程。
     let session = crate::runtime::core::value::session_scope_snapshot();
+    // `%函数@名%` / 同库私有词条查找依赖线程局部函数表与 owner，跨线程同样要显式带入。
+    let func_index = ctx.dic.get_func_index();
+    let dic_arc = ctx.dic.clone();
+    let root_val = ctx.val.root();
+    let owner_ctx = ctx.owner.clone();
     let body = move || {
+        let _func_index = crate::runtime::render::template::enter_func_index(
+            func_index,
+            dic_arc,
+            root_val,
+        );
+        let _owner = crate::runtime::render::template::enter_owner(owner_ctx);
         let _session = session
             .as_ref()
             .map(|vars| crate::runtime::core::value::enter_session_scope(vars.clone()));
@@ -509,10 +520,21 @@ pub(super) fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) -> A
     // 会话作用域同样是线程局部的：按任务创建时的快照带进执行线程，
     // 这样任务体（含它调用的函数）里 `%ws%` / `%访问数据%` 仍可读。
     let session = crate::runtime::core::value::session_scope_snapshot();
+    // 线程局部函数表 / owner 不跨线程：任务体里的 `%函数@名%` 依赖它们。
+    let func_index = ctx.dic.get_func_index();
+    let dic_arc = ctx.dic.clone();
+    let root_val = ctx.val.root();
+    let owner_ctx = ctx.owner.clone();
     let stop_token = token.clone();
     let handle = crate::runtime::state::task::TaskHandle::new(
         token.clone(),
         Box::new(move || {
+            let _func_index = crate::runtime::render::template::enter_func_index(
+                func_index,
+                dic_arc,
+                root_val,
+            );
+            let _owner = crate::runtime::render::template::enter_owner(owner_ctx);
             let _session = session
                 .as_ref()
                 .map(|vars| crate::runtime::core::value::enter_session_scope(vars.clone()));

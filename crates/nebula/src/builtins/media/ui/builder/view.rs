@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use super::{html_method, value_to_int, HtmlState};
+use super::{bind_action, html_method, parse_bool, value_to_int, HtmlState};
 use crate::base::error::Result;
 use crate::builtins::err;
 use crate::builtins::ui::action::{
@@ -29,6 +29,16 @@ fn parse_xy(d: &DicInputs, xi: usize, yi: usize) -> Result<(i32, i32)> {
     Ok((x as i32, y as i32))
 }
 
+/// 无参开关方法解析：空参视为开启，显式 false / 0 / 否 视为关闭。
+fn flag_arg(d: &DicInputs) -> bool {
+    let raw = d.inputs.string(1);
+    if raw.trim().is_empty() {
+        true
+    } else {
+        parse_bool(&raw).unwrap_or(true)
+    }
+}
+
 pub(super) fn register(
     m: &mut HashMap<String, NasFunc>,
     state: &Arc<Mutex<HtmlState>>,
@@ -48,18 +58,21 @@ pub(super) fn register(
     m.insert(
         "显示".into(),
         html_method(state.clone(), node, |st, d| {
+            let small = st.frameless || st.transparent;
+            let min_w = if small { 16 } else { 320 };
+            let min_h = if small { 16 } else { 240 };
             let width = d
                 .inputs
                 .get(1)
                 .and_then(value_to_int)
-                .unwrap_or(960)
-                .clamp(320, 7680) as i32;
+                .unwrap_or(if small { 240 } else { 960 })
+                .clamp(min_w, 7680) as i32;
             let height = d
                 .inputs
                 .get(2)
                 .and_then(value_to_int)
-                .unwrap_or(720)
-                .clamp(240, 4320) as i32;
+                .unwrap_or(if small { 240 } else { 720 })
+                .clamp(min_h, 4320) as i32;
             if d.len() >= 3 {
                 if d.len() < 4 {
                     return Err(err("窗口坐标需要同时提供 X 和 Y"));
@@ -114,6 +127,60 @@ pub(super) fn register(
         html_method(state.clone(), node, |st, _d| {
             remove_web_actions(&st.token);
             crate::builtins::ui_native::close(st.window_id)?;
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置无边框".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.frameless = flag_arg(d);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置置顶".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.topmost = flag_arg(d);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置透明".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.transparent = flag_arg(d);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置可拖动".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.draggable = flag_arg(d);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置窗口事件".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.window_action = bind_action(d, 1)?;
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置吸附".into(),
+        html_method(state.clone(), node, |st, d| {
+            st.snap = flag_arg(d);
+            st.snap_margin = d
+                .inputs
+                .get(2)
+                .and_then(value_to_int)
+                .unwrap_or(0)
+                .clamp(0, 4096) as i32;
+            st.snap_zone = d
+                .inputs
+                .get(3)
+                .and_then(value_to_int)
+                .unwrap_or(48)
+                .clamp(0, 4096) as i32;
             Ok(Value::Str(String::new()))
         }),
     );

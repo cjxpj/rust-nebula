@@ -38,6 +38,8 @@ pub(crate) struct InputDef {
     /// 内容坐标下的文本区矩形（窗口绘制时减滚动偏移）。
     pub rect: Rect,
     pub size: i32,
+    /// 失焦 / 回车提交时触发的动作函数。
+    pub action: Option<Arc<FuncBox>>,
 }
 
 #[derive(Clone)]
@@ -71,6 +73,7 @@ pub(crate) struct SelectBox {
 #[derive(Clone)]
 pub(crate) enum HitKind {
     Input(String),
+    Range(String),
     Click {
         action: Option<Arc<FuncBox>>,
         href: Option<String>,
@@ -88,6 +91,22 @@ pub(crate) enum HitKind {
 }
 
 #[derive(Clone)]
+pub(crate) struct RangeDef {
+    pub name: String,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    pub value: f64,
+    pub rect: Rect,
+    pub action: Option<Arc<FuncBox>>,
+    pub disabled: bool,
+    pub track: u32,
+    pub fill: u32,
+    pub thumb: u32,
+    pub border: u32,
+}
+
+#[derive(Clone)]
 pub(crate) struct Hit {
     pub rect: Rect,
     pub kind: HitKind,
@@ -97,6 +116,7 @@ pub(crate) struct LayoutResult {
     pub ops: Vec<DrawItem>,
     pub hits: Vec<Hit>,
     pub inputs: Vec<InputDef>,
+    pub ranges: Vec<RangeDef>,
     pub checkboxes: Vec<CheckboxDef>,
     pub selects: Vec<SelectBox>,
     pub content_h: i32,
@@ -131,6 +151,7 @@ pub(crate) struct Lay {
     pub ops: Vec<DrawItem>,
     pub hits: Vec<Hit>,
     pub inputs: Vec<InputDef>,
+    pub ranges: Vec<RangeDef>,
     pub checkboxes: Vec<CheckboxDef>,
     pub selects: Vec<SelectBox>,
     pub font: Option<FontRef<'static>>,
@@ -145,6 +166,7 @@ impl Lay {
             ops: Vec::new(),
             hits: Vec::new(),
             inputs: Vec::new(),
+            ranges: Vec::new(),
             checkboxes: Vec::new(),
             selects: Vec::new(),
             font: load_bundled_font(),
@@ -237,7 +259,7 @@ pub(crate) fn build_layout(doc: &UiDoc, width: i32, height: i32) -> LayoutResult
                     | PanelKind::Center
                     | PanelKind::CenterCard
                     | PanelKind::Fragment
-            )
+            ) | UiKind::Image
         ) {
             0
         } else {
@@ -273,6 +295,7 @@ pub(crate) fn build_layout(doc: &UiDoc, width: i32, height: i32) -> LayoutResult
         ops: lay.ops,
         hits: lay.hits,
         inputs: lay.inputs,
+        ranges: lay.ranges,
         checkboxes: lay.checkboxes,
         selects: lay.selects,
         content_h: used_h.max(h),
@@ -304,6 +327,15 @@ impl Lay {
                 UiKind::Button(_) => {
                     let size = st.font_size.unwrap_or(14);
                     (self.width_of(size, &widget.text) + 36).max(88)
+                }
+                UiKind::Input
+                    if widget
+                        .input
+                        .as_ref()
+                        .map(|i| i.input_type == InputType::Range)
+                        .unwrap_or(false) =>
+                {
+                    240
                 }
                 UiKind::Input | UiKind::Textarea | UiKind::Select => 320,
                 UiKind::Checkbox => {
@@ -683,7 +715,11 @@ impl Lay {
         let st = &widget.style;
         let size = st.font_size.unwrap_or(14);
         let m = self.measure(size, &widget.text, 0);
-        let width = st.width.unwrap_or((m.w + 36).max(88)).min(avail_w);
+        let width = if st.grow > 0.0 || st.width.is_some() {
+            avail_w.max(1)
+        } else {
+            (m.w + 36).max(88).min(avail_w)
+        };
         let height = st.height.unwrap_or((m.h + 18).max(38));
         let align = ctx.effective_align(widget);
         let left = match align {
@@ -758,9 +794,17 @@ impl Lay {
         emit: bool,
     ) -> Size {
         let st = &widget.style;
+        let input = widget.input.clone().unwrap_or_default();
+        if input.input_type == InputType::Range {
+            return self.layout_range(widget, x, y, avail_w, ctx, emit);
+        }
         let size = st.font_size.unwrap_or(14);
         let m = self.measure(size, "中", 0);
-        let width = avail_w.min(320).max(120);
+        let width = if st.grow > 0.0 || st.width.is_some() {
+            avail_w.max(20)
+        } else {
+            avail_w.min(320).max(120)
+        };
         let height = st.height.unwrap_or((m.line_h + 18).max(36));
         let left = match ctx.effective_align(widget) {
             Align::Center => x + (avail_w - width).max(0) / 2,
@@ -783,7 +827,6 @@ impl Lay {
                 border_width: edge_border_width(st.border_width.or(Some(1)), true),
                 radius: st.radius.unwrap_or(8),
             });
-            let input = widget.input.clone().unwrap_or_default();
             let inner = Rect {
                 x: left + 10,
                 y: y + (height - m.line_h) / 2 - 1,
@@ -810,9 +853,76 @@ impl Lay {
                 multiline: false,
                 rect: inner,
                 size,
+                action: widget.action.clone(),
             });
             if !input.disabled {
                 self.push_hit(outer, HitKind::Input(input.name));
+            }
+        }
+        Size {
+            w: width,
+            h: height,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn layout_range(
+        &mut self,
+        widget: &UiWidget,
+        x: i32,
+        y: i32,
+        avail_w: i32,
+        ctx: &Ctx,
+        emit: bool,
+    ) -> Size {
+        let st = &widget.style;
+        let input = widget.input.clone().unwrap_or_default();
+        let width = if st.grow > 0.0 || st.width.is_some() {
+            avail_w.max(20)
+        } else {
+            avail_w.min(320).max(120)
+        };
+        let height = st.height.unwrap_or(24).clamp(12, 80);
+        let left = match ctx.effective_align(widget) {
+            Align::Center => x + (avail_w - width).max(0) / 2,
+            Align::Right => x + (avail_w - width).max(0),
+            Align::Left => x,
+        };
+        let min = input.min.unwrap_or(0.0);
+        let max = input.max.unwrap_or(100.0);
+        let max = if max > min { max } else { min + 1.0 };
+        let step = input.step.filter(|s| *s > 0.0).unwrap_or(1.0);
+        let value = input.value.trim().parse::<f64>().unwrap_or(min).clamp(min, max);
+        if emit {
+            self.ranges.push(RangeDef {
+                name: input.name.clone(),
+                min,
+                max,
+                step,
+                value,
+                rect: Rect {
+                    x: left,
+                    y,
+                    w: width,
+                    h: height,
+                },
+                action: widget.action.clone(),
+                disabled: input.disabled,
+                track: st.background.unwrap_or(ctx.theme.border),
+                fill: st.color.unwrap_or(ctx.theme.primary),
+                thumb: ctx.theme.surface,
+                border: st.border_color.unwrap_or(ctx.theme.primary),
+            });
+            if !input.disabled {
+                self.push_hit(
+                    Rect {
+                        x: left,
+                        y,
+                        w: width,
+                        h: height,
+                    },
+                    HitKind::Range(input.name.clone()),
+                );
             }
         }
         Size {

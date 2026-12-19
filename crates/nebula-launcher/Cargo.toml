@@ -69,6 +69,17 @@ sysinfo = "0.32"
 [target.'cfg(windows)'.dependencies]
 # 启动时把内嵌原生库的完整路径写入当前用户环境变量 NEBULA_PATH（HKCU\Environment）。
 windows-registry = "0.6"
+# 关闭控制台窗口后的托盘驻留：控制台壳子进程、Shell_NotifyIcon 与弹出菜单。
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [build-dependencies]
 winresource = "0.1"

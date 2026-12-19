@@ -62,6 +62,7 @@ impl Lay {
                 multiline: true,
                 rect: inner,
                 size,
+                action: widget.action.clone(),
             });
             if !input.disabled {
                 self.push_hit(outer, HitKind::Input(input.name));
@@ -176,7 +177,11 @@ impl Lay {
         let sel = widget.select.clone().unwrap_or_default();
         let size = st.font_size.unwrap_or(14);
         let m = self.measure(size, "中", 0);
-        let width = avail_w.min(320).max(120);
+        let width = if st.grow > 0.0 || st.width.is_some() {
+            avail_w.max(30)
+        } else {
+            avail_w.min(320).max(120)
+        };
         let height = st.height.unwrap_or((m.line_h + 18).max(36));
         let left = match ctx.effective_align(widget) {
             Align::Center => x + (avail_w - width).max(0) / 2,

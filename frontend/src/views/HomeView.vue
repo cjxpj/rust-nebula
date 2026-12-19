@@ -709,6 +709,7 @@ import {
   Cpu,
   Timer,
   Promotion,
+  Picture,
 } from '@element-plus/icons-vue'
 import { apiPost, onPush } from '@/api.js'
 import { uploadFileTo } from '@/fileUpload.js'
@@ -2974,6 +2975,7 @@ const ICONS = {
   Cpu,
   Timer,
   Promotion,
+  Picture,
   Robot: RobotIcon,
 }
 function iconOf(name) {

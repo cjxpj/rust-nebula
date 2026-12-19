@@ -5,6 +5,8 @@
 //   - 真实 nebula-cli lsp 启动后，预编译诊断能落到 DiagnosticCollection
 // 由 smoke.js 调用，不依赖 VS Code 或 npm 包。
 
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const REPO = path.resolve(__dirname, '..', '..');
@@ -147,12 +149,13 @@ function makeVscodeMock(state) {
     SignatureHelp: class { constructor() { this.signatures = []; } },
     SignatureInformation: class { constructor(label, documentation) { this.label = label; this.documentation = documentation; } },
     CodeAction: class { constructor(title, kind) { this.title = title; this.kind = kind; } },
+    CodeLens: class { constructor(range, command) { this.range = range; this.command = command; } },
     window: {
       createOutputChannel: () => ({ appendLine: () => {}, show: () => {}, dispose: () => {} }),
       createStatusBarItem: () => ({ text: '', tooltip: '', command: '', show: () => {}, dispose: () => {} }),
-      showInformationMessage: () => Promise.resolve(),
-      showWarningMessage: () => Promise.resolve(),
-      showErrorMessage: () => Promise.resolve(),
+      showInformationMessage: (message) => { state.messages.info.push(message); return Promise.resolve(); },
+      showWarningMessage: (message) => { state.messages.warning.push(message); return Promise.resolve(); },
+      showErrorMessage: (message) => { state.messages.error.push(message); return Promise.resolve(); },
       activeTextEditor: undefined,
     },
     workspace: {
@@ -187,6 +190,7 @@ function makeVscodeMock(state) {
       registerSignatureHelpProvider: () => { state.providers.push('signatureHelp'); return disposable(); },
       registerDocumentFormattingEditProvider: () => { state.providers.push('formatting'); return disposable(); },
       registerCodeActionsProvider: () => { state.providers.push('codeActions'); return disposable(); },
+      registerCodeLensProvider: (selector, provider) => { state.codeLensProviders.push(provider); return disposable(); },
     },
     commands: {
       registerCommand: (name, handler) => { state.commands[name] = handler; return disposable(); },
@@ -241,6 +245,7 @@ async function run(report) {
   const state = {
     diagnostics: [], providers: [], commands: {}, debug: [],
     debugProviders: [], debugStarts: 0, lastDebugConfig: null,
+    codeLensProviders: [], messages: { info: [], warning: [], error: [] },
   };
   const vscodeMock = makeVscodeMock(state);
   Module._load = function (request, parent, isMain) {
@@ -259,10 +264,12 @@ async function run(report) {
     extension.activate(context);
     report('activate 未抛异常', true);
     report('注册全部 10 类 provider', state.providers.length >= 10, `实际 ${state.providers.length}`);
-    report('注册 6 个公开命令',
+    report('注册 7 个公开命令',
       ['nebula.restartServer', 'nebula.formatDocument', 'nebula.lintDocument', 'nebula.checkDocument',
-        'nebula.debugCurrentDic', 'nebula.showServerOutput']
+        'nebula.debugCurrentDic', 'nebula.runTest', 'nebula.showServerOutput']
         .every((name) => typeof state.commands[name] === 'function'));
+    report('注册 [测试] 运行 CodeLens', state.codeLensProviders.length === 1,
+      `实际 ${state.codeLensProviders.length}`);
     report('注册内部忽略码命令', typeof state.commands['nebula.ignoreCode'] === 'function');
     report('注册 DAP 适配器与配置提供器',
       state.debug.includes('adapter:nebula') && state.debug.includes('config:nebula'));
@@ -308,6 +315,65 @@ async function run(report) {
       state.debugConfigProvider.resolveDebugConfigurationWithSubstitutedVariables(undefined, {
         type: 'nebula', request: 'launch', name: '词库', program: '/tmp/a.n',
       }).program === '/tmp/a.n');
+
+    const tmpTestFile = path.join(os.tmpdir(), `nebula-vscode-test-${process.pid}-${Date.now()}.n`);
+    const testLines = [
+      '',
+      '[函数]加 甲 乙',
+      '[%甲%+%乙%]',
+      '',
+      '[测试]加法',
+      '结果:$加 2 3$',
+      '$断言 相等 %结果% 5$',
+      '',
+      '[测试]减法',
+      '结果:$加 2 3$',
+      '$断言 相等 %结果% 999$',
+    ];
+    fs.writeFileSync(tmpTestFile, testLines.join('\n'), 'utf8');
+    const testDoc = {
+      languageId: 'nebula',
+      version: 1,
+      isDirty: false,
+      uri: {
+        scheme: 'file',
+        fsPath: tmpTestFile,
+        toString: () => `file:///${tmpTestFile.replace(/\\/g, '/')}`,
+      },
+      getText: () => testLines.join('\n'),
+      lineCount: testLines.length,
+      lineAt: (line) => ({ text: testLines[line] || '' }),
+      positionAt: (offset) => new Position(0, offset),
+      async save() { return true; },
+    };
+    vscodeMock.workspace.textDocuments.push(testDoc);
+    try {
+      const lenses = state.codeLensProviders[0].provideCodeLenses(testDoc);
+      report('[测试] 词条上方生成运行 CodeLens',
+        Array.isArray(lenses) && lenses.length === 2
+        && lenses[0].range.start.line === 4 && lenses[0].command.title === '运行测试'
+        && lenses[0].command.command === 'nebula.runTest'
+        && lenses[0].command.arguments[1] === '加法'
+        && lenses[1].range.start.line === 8 && lenses[1].command.arguments[1] === '减法',
+        JSON.stringify(lenses && lenses.map((lens) => [lens.range.start.line, lens.command])));
+
+      await state.commands['nebula.runTest'](testDoc.uri.toString(), '加法');
+      report('CodeLens 运行通过的测试给出通过提示',
+        state.messages.info.some((message) => message.includes('加法') && message.includes('通过')),
+        JSON.stringify(state.messages.info));
+
+      await state.commands['nebula.runTest'](testDoc.uri.toString(), '减法');
+      report('CodeLens 运行失败的测试给出失败原因',
+        state.messages.error.some((message) => message.includes('减法') && message.includes('失败')
+          && message.includes('期望「999」')),
+        JSON.stringify(state.messages.error));
+    } finally {
+      try {
+        fs.unlinkSync(tmpTestFile);
+      } catch (_) {
+        // 清理失败不影响测试结论。
+      }
+    }
 
     await waitFor(() => state.diagnostics.length > 0, 15000);
     const batch = state.diagnostics[state.diagnostics.length - 1];

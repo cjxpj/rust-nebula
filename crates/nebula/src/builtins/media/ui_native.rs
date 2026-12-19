@@ -18,11 +18,16 @@ mod linux;
 mod macos;
 
 #[cfg(windows)]
-pub(crate) use windows::{close, move_window, show, update};
+pub(crate) use windows::{close, move_window, screen_size, show, update};
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{close, move_window, show, update};
+pub(crate) use linux::{close, move_window, screen_size, show, update};
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{close, move_window, show, update, pump_main_thread};
+pub(crate) use macos::{close, move_window, screen_size, show, update, pump_main_thread};
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub(crate) fn screen_size() -> Option<(i32, i32)> {
+    None
+}
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 use super::ui::{UiActionHandler, UiDoc};

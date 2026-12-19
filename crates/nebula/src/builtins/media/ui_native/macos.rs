@@ -371,6 +371,7 @@ impl ObjC {
             add("mouseDown:", cb_mouse_down as *const () as usize, "v@:@");
             add("mouseUp:", cb_mouse_up as *const () as usize, "v@:@");
             add("mouseDragged:", cb_mouse_dragged as *const () as usize, "v@:@");
+            add("rightMouseDown:", cb_right_mouse_down as *const () as usize, "v@:@");
             add("scrollWheel:", cb_scroll_wheel as *const () as usize, "v@:@");
             add("keyDown:", cb_key_down as *const () as usize, "v@:@");
             add("keyUp:", cb_noop as *const () as usize, "v@:@");
@@ -409,6 +410,10 @@ pub(crate) fn pump_main_thread() {
             return;
         }
     }
+    {
+        retired().lock().unwrap().tick += 1;
+    }
+    sweep_retired(api);
     let cmds: Vec<Cmd> = {
         let mut q = QUEUE.get_or_init(|| Mutex::new(VecDeque::new())).lock().unwrap();
         q.drain(..).collect()
@@ -490,6 +495,75 @@ static WINDOWS: OnceLock<Mutex<HashMap<u64, MacWindow>>> = OnceLock::new();
 static VIEW_IDS: OnceLock<Mutex<HashMap<usize, u64>>> = OnceLock::new();
 static REGISTRY: OnceLock<Mutex<HashMap<u64, Arc<AtomicBool>>>> = OnceLock::new();
 
+/// 延迟回收队列：关闭的 NSWindow 与像素缓冲保留若干个主线程泵周期再释放，
+/// 避免 CoreAnimation 图层提交尚未完成时引用到已释放的像素数据。
+struct Retired {
+    tick: u64,
+    windows: Vec<(u64, usize)>,
+    bufs: Vec<(u64, Vec<u8>)>,
+}
+
+fn retired() -> &'static Mutex<Retired> {
+    static RETIRED: OnceLock<Mutex<Retired>> = OnceLock::new();
+    RETIRED.get_or_init(|| {
+        Mutex::new(Retired {
+            tick: 0,
+            windows: Vec::new(),
+            bufs: Vec::new(),
+        })
+    })
+}
+
+fn retire_buf(buf: Vec<u8>) {
+    if buf.is_empty() {
+        return;
+    }
+    let mut r = retired().lock().unwrap();
+    let tick = r.tick;
+    r.bufs.push((tick, buf));
+}
+
+fn retire_window(window: usize, bufs: Vec<Vec<u8>>) {
+    let mut r = retired().lock().unwrap();
+    let tick = r.tick;
+    if window != 0 {
+        r.windows.push((tick, window));
+    }
+    for buf in bufs {
+        if !buf.is_empty() {
+            r.bufs.push((tick, buf));
+        }
+    }
+}
+
+/// 释放超过保留期（5 个泵周期）的旧 NSWindow 与像素缓冲。
+fn sweep_retired(api: &ObjC) {
+    let (windows, bufs) = {
+        let mut r = retired().lock().unwrap();
+        let tick = r.tick;
+        let all_windows = std::mem::take(&mut r.windows);
+        let (old_windows, keep_windows): (Vec<_>, Vec<_>) = all_windows
+            .into_iter()
+            .partition(|(t, _)| tick.saturating_sub(*t) >= 5);
+        r.windows = keep_windows;
+        let all_bufs = std::mem::take(&mut r.bufs);
+        let (old_bufs, keep_bufs): (Vec<_>, Vec<_>) = all_bufs
+            .into_iter()
+            .partition(|(t, _)| tick.saturating_sub(*t) >= 5);
+        r.bufs = keep_bufs;
+        (
+            old_windows.into_iter().map(|(_, w)| w).collect::<Vec<_>>(),
+            old_bufs.into_iter().map(|(_, b)| b).collect::<Vec<_>>(),
+        )
+    };
+    for w in windows {
+        unsafe {
+            api.msg0_void(w as Id, "release");
+        }
+    }
+    drop(bufs);
+}
+
 fn windows() -> &'static Mutex<HashMap<u64, MacWindow>> {
     WINDOWS.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -543,12 +617,14 @@ pub(crate) fn show(
     let (reply_tx, reply_rx) = mpsc::channel();
     let placement = doc.placement;
     let position = doc.position;
+    let min_w = if doc.frameless { 1 } else { 320 };
+    let min_h = if doc.frameless { 1 } else { 240 };
     enqueue(Cmd::Create {
         id,
         title: title.to_string(),
         doc,
-        width: width.max(320),
-        height: height.max(240),
+        width: width.max(min_w),
+        height: height.max(min_h),
         action,
         position,
         placement,
@@ -609,6 +685,25 @@ pub(crate) fn move_window(id: u64, x: i32, y: i32) -> Result<()> {
     drop(reg);
     enqueue(Cmd::Move { id, x, y });
     Ok(())
+}
+
+/// 主屏可用尺寸（逻辑点；必须在主线程调用，否则返回 None）。
+pub(crate) fn screen_size() -> Option<(i32, i32)> {
+    let api = API.get()?.as_ref().ok()?;
+    unsafe {
+        if !api.is_main_thread() {
+            return None;
+        }
+        let screen = api.msg0(api.class("NSScreen"), "mainScreen");
+        if screen.is_null() {
+            return None;
+        }
+        let frame = api.msg0_rect(screen, "visibleFrame");
+        if frame.size.width <= 0.0 || frame.size.height <= 0.0 {
+            return None;
+        }
+        Some((frame.size.width as i32, frame.size.height as i32))
+    }
 }
 
 /// 关闭窗口（幂等）。
@@ -705,15 +800,22 @@ fn apply_command(api: &ObjC, cmd: Cmd) {
         }
         Cmd::Close { id } => {
             let removed = windows().lock().unwrap().remove(&id);
-            if let Some(win) = removed {
+            if let Some(mut win) = removed {
                 view_ids().lock().unwrap().remove(&(win.view as usize));
                 win.alive.store(false, Ordering::SeqCst);
                 let window = win.window as Id;
                 unsafe {
                     api.msg0_void(window, "close");
                     api.msg1_obj_void(window, "orderOut:", std::ptr::null_mut());
-                    api.msg0_void(window, "release");
                 }
+                // 窗口释放与像素缓冲延后回收，等图层事务提交完成再处理。
+                retire_window(
+                    win.window,
+                    vec![
+                        std::mem::take(&mut win.buf),
+                        std::mem::take(&mut win.prev_buf),
+                    ],
+                );
             }
         }
     }
@@ -745,7 +847,11 @@ fn create_window(
                 height: height as f64,
             },
         };
-        let style: u64 = 1 | 2 | 4 | 8;
+        let frameless = doc.frameless;
+        let topmost = doc.topmost;
+        let transparent = doc.transparent;
+        let draggable = doc.draggable;
+        let style: u64 = if frameless { 0 } else { 1 | 2 | 4 | 8 };
         let init_sel = api.sel("initWithContentRect:styleMask:backing:defer:");
         let init: unsafe extern "C" fn(Id, Sel, NSRect, u64, u64, i8) -> Id =
             std::mem::transmute(api.msg_send);
@@ -767,6 +873,19 @@ fn create_window(
         api.msg1_obj_void(window, "setTitle:", ns_title);
         api.msg1_obj_void(window, "setContentView:", view);
         api.msg1_obj_void(window, "setDelegate:", view);
+        if transparent {
+            api.msg1_i8_void(window, "setOpaque:", 0);
+            let clear = api.msg0(api.class("NSColor"), "clearColor");
+            if !clear.is_null() {
+                api.msg1_obj_void(window, "setBackgroundColor:", clear);
+            }
+        }
+        if topmost {
+            api.msg1_u64_void(window, "setLevel:", 3);
+        }
+        if frameless || draggable {
+            api.msg1_i8_void(window, "setMovableByWindowBackground:", 1);
+        }
         api.msg1_i8_void(view, "setWantsLayer:", 1);
         api.msg1_obj_void(window, "makeFirstResponder:", view);
         api.msg0_void(window, "center");
@@ -878,20 +997,31 @@ fn present_window(api: &ObjC, win: &mut MacWindow) {
         if w <= 0 || h <= 0 {
             return;
         }
+        let transparent = win.ui.window_options().2;
         let frame = win.ui.frame();
         if frame.len() != (w as usize * h as usize * 4) {
             return;
         }
         let mut new_buf = vec![0u8; frame.len()];
         for (i, chunk) in frame.chunks_exact(4).enumerate() {
-            new_buf[i * 4] = chunk[0];
-            new_buf[i * 4 + 1] = chunk[1];
-            new_buf[i * 4 + 2] = chunk[2];
-            new_buf[i * 4 + 3] = 255;
+            if transparent {
+                let a = chunk[3] as u32;
+                new_buf[i * 4] = ((chunk[0] as u32 * a + 127) / 255) as u8;
+                new_buf[i * 4 + 1] = ((chunk[1] as u32 * a + 127) / 255) as u8;
+                new_buf[i * 4 + 2] = ((chunk[2] as u32 * a + 127) / 255) as u8;
+                new_buf[i * 4 + 3] = chunk[3];
+            } else {
+                new_buf[i * 4] = chunk[0];
+                new_buf[i * 4 + 1] = chunk[1];
+                new_buf[i * 4 + 2] = chunk[2];
+                new_buf[i * 4 + 3] = 255;
+            }
         }
         let view = win.view as Id;
         let layer = api.msg0(view, "layer");
         if layer.is_null() {
+            let old_prev = std::mem::replace(&mut win.prev_buf, std::mem::take(&mut win.buf));
+            retire_buf(old_prev);
             win.buf = new_buf;
             win.ui.mark_dirty();
             return;
@@ -906,7 +1036,8 @@ fn present_window(api: &ObjC, win: &mut MacWindow) {
             return;
         }
         let colorspace = (api.cg_colorspace_create)();
-        let bitmap_info: u32 = 5 | (2 << 12); // kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little
+        // 不透明窗口跳过 alpha；透明窗口用预乘 alpha（kCGImageAlphaPremultipliedFirst | 字节序）。
+        let bitmap_info: u32 = if transparent { 2 | (2 << 12) } else { 5 | (2 << 12) };
         let image = (api.cg_image_create)(
             w as usize,
             h as usize,
@@ -929,8 +1060,9 @@ fn present_window(api: &ObjC, win: &mut MacWindow) {
         }
         api.msg1_obj_void(layer, "setContents:", image as Id);
         (api.cg_image_release)(image);
-        // 保留上一帧缓冲到下一次刷新，旧 CGImage 在本次事务提交后即可安全释放。
-        win.prev_buf = std::mem::take(&mut win.buf);
+        // 上一帧缓冲移动到 prev_buf；更早的缓冲进入延迟回收队列，等事务提交后再释放。
+        let old_prev = std::mem::replace(&mut win.prev_buf, std::mem::take(&mut win.buf));
+        retire_buf(old_prev);
         win.buf = new_buf;
     }
 }
@@ -980,14 +1112,21 @@ fn cleanup_closed(api: &ObjC) {
             }
         }
     }
-    for win in removed {
+    for mut win in removed {
         view_ids().lock().unwrap().remove(&(win.view as usize));
         win.alive.store(false, Ordering::SeqCst);
         unsafe {
             let window = win.window as Id;
             api.msg1_obj_void(window, "orderOut:", std::ptr::null_mut());
-            api.msg0_void(window, "release");
         }
+        // 窗口释放与像素缓冲延后回收，等图层事务提交完成再处理。
+        retire_window(
+            win.window,
+            vec![
+                std::mem::take(&mut win.buf),
+                std::mem::take(&mut win.prev_buf),
+            ],
+        );
     }
 }
 
@@ -1018,7 +1157,7 @@ unsafe extern "C" fn cb_window_will_close(this: Id, _cmd: Sel, _sender: Id) {
     }
 }
 
-static ICON_BUFS: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+static ICON_BUF: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 
 /// 把 `设置图标` 解码后的图片设置为 macOS 应用图标。
 fn set_app_icon(api: &ObjC, ui: &SoftUi) {
@@ -1094,8 +1233,11 @@ fn set_app_icon(api: &ObjC, ui: &SoftUi) {
         let app = api.app();
         api.msg1_obj_void(app, "setApplicationIconImage:", nsimage);
         api.msg0_void(nsimage, "release");
-        // 保持像素缓冲存活（NSImage / CGImage 仍引用）。
-        ICON_BUFS.lock().unwrap().push(buf);
+        // 保持当前图标像素缓冲存活（NSImage / CGImage 仍引用），旧缓冲延迟回收。
+        let old = ICON_BUF.lock().unwrap().replace(buf);
+        if let Some(old) = old {
+            retire_buf(old);
+        }
     }
 }
 
@@ -1147,9 +1289,27 @@ unsafe fn dispatch_mouse(view: Id, event: Id, down: bool) -> (u64, i32, i32) {
     (id, x, y)
 }
 
+unsafe extern "C" fn cb_right_mouse_down(this: Id, _cmd: Sel, event: Id) {
+    let api = api!();
+    let pt = api.msg0_pt(event, "locationInWindow");
+    let id = view_ids().lock().unwrap().get(&(this as usize)).copied();
+    if let Some(id) = id {
+        if let Some(win) = windows().lock().unwrap().get_mut(&id) {
+            let x = pt.x.round() as i32;
+            let y = win.ui.height() - pt.y.round() as i32;
+            win.ui.emit_window_event("右键", x, y, Some(&win.action));
+        }
+    }
+}
+
 unsafe extern "C" fn cb_mouse_down(this: Id, _cmd: Sel, event: Id) {
     let api = api!();
-    let (id, _, _) = dispatch_mouse(this, event, true);
+    let (id, x, y) = dispatch_mouse(this, event, true);
+    if id != 0 {
+        if let Some(win) = windows().lock().unwrap().get_mut(&id) {
+            win.ui.emit_window_event("按下", x, y, Some(&win.action));
+        }
+    }
     if id != 0 {
         let window = windows()
             .lock()
@@ -1164,7 +1324,13 @@ unsafe extern "C" fn cb_mouse_down(this: Id, _cmd: Sel, event: Id) {
 }
 
 unsafe extern "C" fn cb_mouse_up(this: Id, _cmd: Sel, event: Id) {
-    let _ = dispatch_mouse(this, event, false);
+    let (id, x, y) = dispatch_mouse(this, event, false);
+    if id != 0 {
+        if let Some(win) = windows().lock().unwrap().get_mut(&id) {
+            win.ui.emit_window_event("松开", x, y, Some(&win.action));
+            win.ui.emit_window_event("点击", x, y, Some(&win.action));
+        }
+    }
 }
 
 unsafe extern "C" fn cb_mouse_dragged(this: Id, _cmd: Sel, event: Id) {

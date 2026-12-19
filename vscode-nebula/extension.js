@@ -25,6 +25,7 @@ const SYMBOL_KINDS = [
 ];
 
 let output;
+let testOutput;
 let status;
 let lspDiagnostics;
 let toolDiagnostics;
@@ -918,6 +919,65 @@ function providerSelector() {
   return [...LANG_IDS].flatMap((language) => schemes.map((scheme) => ({ language, scheme })));
 }
 
+// ---------------------------------------------------------------------------
+// `[测试]` 词条 CodeLens：词条头上方点「运行测试」直接调用 nebula test 执行该条。
+// ---------------------------------------------------------------------------
+
+const TEST_HEAD_PATTERN = /^\s*\[测试\]\s*(\S+)/;
+
+/** 收集文档里所有 `[测试]名称` 词条头。 */
+function testEntries(document) {
+  const entries = [];
+  for (let line = 0; line < document.lineCount; line += 1) {
+    const match = TEST_HEAD_PATTERN.exec(document.lineAt(line).text);
+    if (match) {
+      entries.push({ line, name: match[1] });
+    }
+  }
+  return entries;
+}
+
+/** 保存词库后运行指定测试，结果写进输出面板并弹提示。 */
+async function runSingleTest(document, name) {
+  if (!document || document.languageId !== 'nebula' || document.uri.scheme !== 'file') {
+    vscode.window.showWarningMessage('请先把词库保存为 .n 文件再运行测试');
+    return false;
+  }
+  if (document.isDirty) {
+    const saved = await document.save();
+    if (!saved) {
+      vscode.window.showWarningMessage('词库保存失败，已取消运行测试');
+      return false;
+    }
+  }
+  const pattern = `^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+  const args = ['test', '--filter', pattern, document.uri.fsPath];
+  testOutput.appendLine(`> nebula ${args.join(' ')}`);
+  try {
+    const { stdout, stderr, code } = await execFile(findCli(), args, { timeout: 60000 });
+    const text = `${stdout}${stderr}`.trim();
+    if (text) {
+      testOutput.appendLine(text);
+    }
+    if (code === 0) {
+      vscode.window.showInformationMessage(`Nebula 测试「${name}」通过`);
+      return true;
+    }
+    const failLine = text.split(/\r?\n/).find((line) => line.startsWith('FAIL '));
+    const reason = failLine
+      ? failLine.replace(/^FAIL\s+\S+::\S+：/, '')
+      : `退出码 ${code}，详情见输出面板`;
+    testOutput.show(true);
+    vscode.window.showErrorMessage(`Nebula 测试「${name}」失败：${reason}`);
+    return false;
+  } catch (error) {
+    testOutput.appendLine(`运行失败：${error.message}`);
+    testOutput.show(true);
+    vscode.window.showErrorMessage(`Nebula 测试「${name}」运行失败：${error.message}`);
+    return false;
+  }
+}
+
 function registerProviders(context) {
   const selector = providerSelector();
 
@@ -1177,6 +1237,20 @@ function registerProviders(context) {
       },
     }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] })
   );
+
+  context.subscriptions.push(
+    vscode.languages.registerCodeLensProvider(
+      ['file', 'untitled'].map((scheme) => ({ language: 'nebula', scheme })),
+      {
+        provideCodeLenses(document) {
+          return testEntries(document).map((entry) => new vscode.CodeLens(
+            new vscode.Range(entry.line, 0, entry.line, 0),
+            { title: '运行测试', command: 'nebula.runTest', arguments: [uriOf(document), entry.name] }
+          ));
+        },
+      }
+    )
+  );
 }
 
 function registerCommands(context) {
@@ -1242,6 +1316,29 @@ function registerCommands(context) {
       await runCheck(document);
     },
     'nebula.debugCurrentDic': () => startNebulaSession(false),
+    'nebula.runTest': async (uri, name) => {
+      const docs = vscode.workspace.textDocuments || [];
+      let document = typeof uri === 'string' ? docs.find((d) => d.uri.toString() === uri) : null;
+      let testName = typeof name === 'string' ? name : '';
+      if (!document) {
+        // 命令面板入口：取当前编辑器光标所在的 [测试] 词条头。
+        const editor = vscode.window.activeTextEditor;
+        document = editor ? editor.document : null;
+        if (document && !testName) {
+          const match = TEST_HEAD_PATTERN.exec(document.lineAt(editor.selection.active.line).text);
+          testName = match ? match[1] : '';
+        }
+      }
+      if (!document) {
+        vscode.window.showWarningMessage('请先打开一个 .n 词库文件');
+        return;
+      }
+      if (!testName) {
+        vscode.window.showWarningMessage('请把光标移到 [测试] 词条头所在行再运行');
+        return;
+      }
+      await runSingleTest(document, testName);
+    },
     'nebula.showServerOutput': () => output.show(true),
     'nebula.ignoreCode': async (code) => {
       const list = cfg().get('diagnostics.ignoredCodes', []).slice();
@@ -1609,11 +1706,12 @@ function registerEvents(context) {
 
 function activate(context) {
   output = vscode.window.createOutputChannel('Nebula 语言服务器');
+  testOutput = vscode.window.createOutputChannel('Nebula 测试');
   lspDiagnostics = vscode.languages.createDiagnosticCollection('nebula');
   toolDiagnostics = vscode.languages.createDiagnosticCollection('nebula-tools');
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
 
-  context.subscriptions.push(output, lspDiagnostics, toolDiagnostics, status);
+  context.subscriptions.push(output, testOutput, lspDiagnostics, toolDiagnostics, status);
   registerProviders(context);
   registerCommands(context);
   registerDebug(context);

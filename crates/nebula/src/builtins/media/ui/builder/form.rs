@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use super::{append_node, html_method, push_node, value_to_int, HtmlNode, HtmlState};
+use super::content::attach_action;
+use super::{append_node, bind_action, html_method, push_node, value_to_int, HtmlNode, HtmlState};
 use crate::builtins::err;
 use crate::builtins::ui::style::html_style_class;
 use crate::runtime::core::model::NasFunc;
@@ -39,7 +40,37 @@ pub(super) fn register(
             if !value.is_empty() {
                 attrs.push(("value".to_string(), value));
             }
+            let action = bind_action(d, 6)?;
             let id = push_node(st, HtmlNode::elem("input", attrs, ""));
+            attach_action(st, id, action);
+            append_node(st, id);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
+        "设置滑块".into(),
+        html_method(state.clone(), node, |st, d| {
+            let name = d.inputs.string(1).trim().to_string();
+            if name.is_empty() {
+                return Err(err("滑块名称不能为空"));
+            }
+            let min = d.inputs.string(2).trim().to_string();
+            let max = d.inputs.string(3).trim().to_string();
+            let step = d.inputs.string(4).trim().to_string();
+            let value = d.inputs.string(5).trim().to_string();
+            let action = bind_action(d, 6)?;
+            let mut attrs: Vec<(String, String)> = vec![
+                ("type".to_string(), "range".to_string()),
+                ("name".to_string(), name),
+                ("class".to_string(), "nebula-range".to_string()),
+            ];
+            for (key, val) in [("min", min), ("max", max), ("step", step), ("value", value)] {
+                if !val.is_empty() {
+                    attrs.push((key.to_string(), val));
+                }
+            }
+            let id = push_node(st, HtmlNode::elem("input", attrs, ""));
+            attach_action(st, id, action);
             append_node(st, id);
             Ok(Value::Str(String::new()))
         }),

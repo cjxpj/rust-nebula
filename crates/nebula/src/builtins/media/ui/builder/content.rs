@@ -315,8 +315,15 @@ pub(super) fn register(
     m.insert(
         "设置复选框".into(),
         html_method(state.clone(), node, |st, d| {
-            let text = d.inputs.string(1);
-            if text.trim().is_empty() {
+            let mut text = d.inputs.string(1);
+            // 文本写 `-` 表示无标签复选框（只绘制勾选框）。
+            if text == "-" {
+                text = String::new();
+            }
+            if text.trim().is_empty() && !text.is_empty() {
+                return Err(err("复选框文本不能为空"));
+            }
+            if text.is_empty() && d.inputs.string(2).trim().is_empty() {
                 return Err(err("复选框文本不能为空"));
             }
             let raw_name = d.inputs.string(2).trim().to_string();
@@ -388,7 +395,31 @@ pub(super) fn register(
                 raw_selected
             };
             let action = bind_action(d, 3)?;
-            let items = d.inputs.string_after_list(4);
+            let mut items = d.inputs.string_after_list(4);
+            // 允许把选项列表作为单个参数传入（列表变量或 JSON 数组文本）。
+            if let Some(Value::List(list) | Value::Tuple(list)) = d.inputs.get(4) {
+                if d.inputs.len() == 5 {
+                    items = list
+                        .iter()
+                        .map(crate::runtime::core::value::convert::any_to_string)
+                        .collect();
+                }
+            } else if items.len() == 1 {
+                let raw = items[0].trim();
+                if raw.starts_with('[') && raw.ends_with(']') {
+                    if let Ok(serde_json::Value::Array(arr)) =
+                        serde_json::from_str::<serde_json::Value>(raw)
+                    {
+                        items = arr
+                            .iter()
+                            .map(|v| match v {
+                                serde_json::Value::String(s) => s.clone(),
+                                other => other.to_string(),
+                            })
+                            .collect();
+                    }
+                }
+            }
             if items.is_empty() {
                 return Err(err("下拉框至少需要一个选项"));
             }

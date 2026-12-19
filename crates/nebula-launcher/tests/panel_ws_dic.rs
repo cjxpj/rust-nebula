@@ -477,6 +477,8 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(opui["doc_public"], json!(false), "公开文档应默认关闭");
     assert_eq!(opui["format_on_save"], json!(false), "保存自动格式化应默认关闭");
     assert!(opui["autostart"].is_boolean(), "开机自启动应返回布尔状态：{opui}");
+    assert_eq!(opui["background"], json!(false), "后台模式应默认关闭");
+    assert_eq!(opui["start_hidden"], json!(false), "启动隐藏窗口应默认关闭");
     assert!(opui["version"].as_str().unwrap_or("").len() > 0);
 
     // 未配置口令时本机校验通过，并记住本连接的认证状态。
@@ -700,6 +702,90 @@ fn dic_ws_panel_basic_protocol() {
         json!(true),
         "未传 format_on_save 时不应重置开关"
     );
+
+    // 后台运行开关：写入后读回；未传字段的保存保留原值
+    assert_eq!(
+        c.call(
+            "save_opui",
+            json!({ "open": false, "path": "/x", "cors": true, "background": true })
+        )["status"],
+        json!("ok")
+    );
+    let opui_bg = c.call("get_opui", json!({}));
+    assert_eq!(opui_bg["background"], json!(true), "后台模式应写入并读回：{opui_bg}");
+    assert_eq!(
+        c.call("save_opui", json!({ "open": false, "path": "/x", "cors": true }))["status"],
+        json!("ok")
+    );
+    assert_eq!(
+        c.call("get_opui", json!({}))["background"],
+        json!(true),
+        "未传 background 时不应重置后台开关"
+    );
+    assert_eq!(
+        c.call(
+            "save_opui",
+            json!({ "open": false, "path": "/x", "cors": true, "background": false })
+        )["status"],
+        json!("ok")
+    );
+    assert_eq!(c.call("get_opui", json!({}))["background"], json!(false));
+
+    // 启动隐藏窗口只能在后台运行开启时启用；后台关闭时强制关闭并落盘
+    let win_cfg = root.join("private").join("system").join("config").join("窗口.json");
+    assert_eq!(
+        c.call(
+            "save_opui",
+            json!({ "open": false, "path": "/x", "cors": true, "background": false, "start_hidden": true })
+        )["status"],
+        json!("ok")
+    );
+    assert_eq!(
+        c.call("get_opui", json!({}))["start_hidden"],
+        json!(false),
+        "后台未开启时启动隐藏窗口应被强制关闭"
+    );
+    let win_text = fs::read_to_string(&win_cfg).expect("应写出窗口配置文件");
+    assert!(win_text.contains("\"start_hidden\":false"), "后台关闭时窗口配置应关闭：{win_text}");
+
+    // 后台开启后启动隐藏窗口可写入并读回；未传字段且后台仍开启时保留原值
+    assert_eq!(
+        c.call(
+            "save_opui",
+            json!({ "open": false, "path": "/x", "cors": true, "background": true, "start_hidden": true })
+        )["status"],
+        json!("ok")
+    );
+    assert_eq!(
+        c.call("get_opui", json!({}))["start_hidden"],
+        json!(true),
+        "后台开启后启动隐藏窗口应写入并读回"
+    );
+    let win_text = fs::read_to_string(&win_cfg).expect("应更新窗口配置文件");
+    assert!(win_text.contains("\"start_hidden\":true"), "窗口配置应记录开启：{win_text}");
+    assert_eq!(
+        c.call(
+            "save_opui",
+            json!({ "open": false, "path": "/x", "cors": true, "background": true })
+        )["status"],
+        json!("ok")
+    );
+    assert_eq!(
+        c.call("get_opui", json!({}))["start_hidden"],
+        json!(true),
+        "后台仍开启且未传 start_hidden 时应保留原值"
+    );
+    assert_eq!(
+        c.call(
+            "save_opui",
+            json!({ "open": false, "path": "/x", "cors": true, "background": false })
+        )["status"],
+        json!("ok")
+    );
+    assert_eq!(c.call("get_opui", json!({}))["start_hidden"], json!(false));
+    assert_eq!(c.call("get_opui", json!({}))["background"], json!(false));
+    let win_text = fs::read_to_string(&win_cfg).expect("应更新窗口配置文件");
+    assert!(win_text.contains("\"start_hidden\":false"), "关闭后台后窗口配置应关闭：{win_text}");
 
     // 关闭公开文档后，未登录的文档接口恢复鉴权
     assert_eq!(
@@ -986,18 +1072,60 @@ fn dic_ws_panel_basic_protocol() {
     assert_eq!(y["secret"], json!("s"));
     assert_eq!(y["debug"], json!(true));
 
-    let f = c.call("get_feishu", json!({}));
-    assert_eq!(f["dic"], json!("private/bot/feishu"));
+    // 飞书实例：空表 → 连续新增 → 保存 → 读回 → 删除
+    let fs = c.call("get_feishu_list", json!({}));
+    assert_eq!(fs["instances"], json!([]), "初始不该有飞书实例：{fs}");
+    let first = c.call("add_feishu", json!({}));
+    assert_eq!(first["section"], json!("飞书"));
+    assert_eq!(first["config"]["mode"], json!("ws"), "add_feishu 返回：{first}");
+    let second = c.call("add_feishu", json!({}));
+    assert_eq!(second["section"], json!("飞书2"));
     assert_eq!(
         c.call(
             "save_feishu",
-            json!({ "open": true, "dic": "f.n", "path": "fp", "appid": "id", "secret": "k", "debug": false })
+            json!({
+                "section": "飞书",
+                "config": {
+                    "open": true,
+                    "mode": "http",
+                    "dic": "f.n",
+                    "path": "fp",
+                    "appid": "id",
+                    "secret": "k",
+                    "api": "https://api.example",
+                    "encrypt": "enc",
+                    "verify_token": "vt",
+                    "debug": true,
+                    "remark": "飞书备注"
+                }
+            })
         )["status"],
         json!("ok")
     );
-    let f = c.call("get_feishu", json!({}));
-    assert_eq!(f["appid"], json!("id"));
-    assert_eq!(f["open"], json!(true));
+    let fs = c.call("get_feishu_list", json!({}));
+    let list = fs["instances"].as_array().expect("instances 应为数组");
+    assert_eq!(list.len(), 2, "应有 2 个实例：{fs}");
+    let one = list
+        .iter()
+        .find(|i| i["section"] == json!("飞书"))
+        .unwrap_or_else(|| panic!("缺少飞书实例：{fs}"));
+    assert_eq!(one["config"]["open"], json!(true));
+    assert_eq!(one["config"]["mode"], json!("http"));
+    assert_eq!(one["config"]["dic"], json!("f.n"));
+    assert_eq!(one["config"]["path"], json!("fp"));
+    assert_eq!(one["config"]["appid"], json!("id"));
+    assert_eq!(one["config"]["api"], json!("https://api.example"));
+    assert_eq!(one["config"]["encrypt"], json!("enc"));
+    assert_eq!(one["config"]["verify_token"], json!("vt"));
+    assert_eq!(one["config"]["remark"], json!("飞书备注"));
+    assert_eq!(one["config"]["connected"], json!(false));
+    assert_eq!(
+        c.call("del_feishu", json!({ "section": "飞书2" }))["status"],
+        json!("ok")
+    );
+    assert_eq!(c.call("get_feishu_list", json!({}))["instances"].as_array().unwrap().len(), 1);
+    let (_, err) = c.request("del_feishu", json!({ "section": "" }));
+    assert_eq!(err["error"], json!("section is empty"));
 
     let sc = c.call("get_secluded", json!({}));
     assert_eq!(sc["dic"], json!("private/bot/secluded"));

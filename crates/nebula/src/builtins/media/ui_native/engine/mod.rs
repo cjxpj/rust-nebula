@@ -16,7 +16,7 @@ use crate::builtins::ui::model::{
 use crate::builtins::ui::style::Theme;
 
 use layout::{
-    build_layout, CheckboxDef, Hit, HitKind, InputDef, LayoutResult, SelectBox,
+    build_layout, CheckboxDef, Hit, HitKind, InputDef, LayoutResult, RangeDef, SelectBox,
 };
 use paint::{prefix_width, Fill, Painter, Rect, TextOp};
 
@@ -76,12 +76,15 @@ pub(crate) struct SoftUi {
     theme: Theme,
     layout: LayoutResult,
     inputs: HashMap<String, InputState>,
+    range_values: HashMap<String, f64>,
     checks: HashMap<String, bool>,
     selects: HashMap<String, String>,
     focus: Option<String>,
+    focus_base: Option<String>,
     pressed: Option<Hit>,
     open_select: Option<String>,
     pressed_select: Option<(String, String, String)>,
+    dragging_range: Option<String>,
     dragging_scroll: Option<i32>,
     scroll_y: i32,
     anim_start: Instant,
@@ -104,12 +107,15 @@ impl SoftUi {
             theme,
             layout,
             inputs: HashMap::new(),
+            range_values: HashMap::new(),
             checks: HashMap::new(),
             selects: HashMap::new(),
             focus: None,
+            focus_base: None,
             pressed: None,
             open_select: None,
             pressed_select: None,
+            dragging_range: None,
             dragging_scroll: None,
             scroll_y: 0,
             anim_start: Instant::now(),
@@ -175,6 +181,43 @@ impl SoftUi {
 
     pub fn doc_icon(&self) -> Option<std::sync::Arc<crate::builtins::ui::model::ImageData>> {
         self.doc.icon.clone()
+    }
+
+    /// 窗口行为开关：无边框 / 置顶 / 透明 / 可拖动。
+    #[allow(dead_code)]
+    pub fn window_options(&self) -> (bool, bool, bool, bool) {
+        (
+            self.doc.frameless,
+            self.doc.topmost,
+            self.doc.transparent,
+            self.doc.draggable,
+        )
+    }
+
+    /// 派发窗口级事件（`设置窗口事件` 绑定的函数）；未绑定时直接忽略。
+    pub fn emit_window_event(
+        &self,
+        event: &str,
+        x: i32,
+        y: i32,
+        handler: Option<&UiActionHandler>,
+    ) -> bool {
+        let Some(function) = self.doc.window_action.clone() else {
+            return false;
+        };
+        if let Some(handler) = handler {
+            handler(UiActionEvent {
+                function,
+                event: event.to_string(),
+                control: String::new(),
+                values: self.collect_values(),
+                x,
+                y,
+            });
+            true
+        } else {
+            false
+        }
     }
 
     /// 拿当前帧（按需重绘）；像素格式为 BGRA，尺寸见 `pixel_size()`。
@@ -267,6 +310,24 @@ impl SoftUi {
             self.inputs.insert(def.name.clone(), state);
         }
         let old_checks = std::mem::take(&mut self.checks);
+        let old_ranges = std::mem::take(&mut self.range_values);
+        for def in &self.layout.ranges {
+            let value = if preserve {
+                old_ranges
+                    .get(&def.name)
+                    .copied()
+                    .unwrap_or(def.value)
+                    .clamp(def.min, def.max)
+            } else {
+                def.value.clamp(def.min, def.max)
+            };
+            self.range_values.insert(def.name.clone(), value);
+        }
+        if let Some(name) = &self.dragging_range {
+            if !self.layout.ranges.iter().any(|r| &r.name == name) {
+                self.dragging_range = None;
+            }
+        }
         for def in &self.layout.checkboxes {
             let checked = if preserve {
                 old_checks.get(&def.key).copied().unwrap_or(def.checked)
@@ -310,12 +371,15 @@ impl SoftUi {
 
     fn render(&mut self) {
         let elapsed = self.anim_start.elapsed().as_millis() as u64;
+        let reuse = std::mem::take(&mut self.frame);
         let mut painter = Painter::canvas(
             self.width,
             self.height,
             self.scale,
             self.doc.background,
             self.theme,
+            self.doc.transparent,
+            reuse,
         );
         let scroll = self.scroll_y;
         for item in &self.layout.ops {
@@ -328,6 +392,10 @@ impl SoftUi {
         // 下拉框当前值文本：随选择实时变化。
         for sel in &self.layout.selects {
             self.draw_select_value(&mut painter, sel, scroll);
+        }
+        // 滑块轨道与滑块头：随拖动实时变化。
+        for rg in &self.layout.ranges {
+            self.draw_range(&mut painter, rg, scroll);
         }
         self.draw_scrollbar(&mut painter);
         if let Some(key) = self.open_select.clone() {
@@ -357,6 +425,85 @@ impl SoftUi {
         if checked {
             painter.draw_check(rect, cb.check_color, 1.0);
         }
+    }
+
+    fn draw_range(&self, painter: &mut Painter, rg: &RangeDef, scroll: i32) {
+        let mut rect = rg.rect;
+        rect.y -= scroll;
+        let value = self
+            .range_values
+            .get(&rg.name)
+            .copied()
+            .unwrap_or(rg.value)
+            .clamp(rg.min, rg.max);
+        let span = (rg.max - rg.min).max(f64::EPSILON);
+        let ratio = ((value - rg.min) / span).clamp(0.0, 1.0) as f32;
+        let thumb_w = 14;
+        let travel = (rect.w - thumb_w).max(1);
+        let thumb_x = rect.x + (travel as f32 * ratio).round() as i32;
+        let track_x = rect.x + thumb_w / 2;
+        let track_w = (rect.w - thumb_w).max(2);
+        let track = Rect {
+            x: track_x,
+            y: rect.y + rect.h / 2 - 2,
+            w: track_w,
+            h: 4,
+        };
+        painter.fill_round(track, Some(Fill::Solid(rg.track)), None, 0, 2, 1.0);
+        let fill_w = ((track_w as f32) * ratio).round() as i32;
+        if fill_w > 0 {
+            painter.fill_round(
+                Rect {
+                    x: track.x,
+                    y: track.y,
+                    w: fill_w.max(2),
+                    h: 4,
+                },
+                Some(Fill::Solid(rg.fill)),
+                None,
+                0,
+                2,
+                1.0,
+            );
+        }
+        let thumb = Rect {
+            x: thumb_x,
+            y: rect.y + (rect.h - thumb_w) / 2,
+            w: thumb_w,
+            h: thumb_w,
+        };
+        painter.fill_round(
+            thumb,
+            Some(Fill::Solid(rg.thumb)),
+            Some(rg.border),
+            2,
+            thumb_w / 2,
+            if rg.disabled { 0.5 } else { 1.0 },
+        );
+    }
+
+    fn range_value_at(&self, rg: &RangeDef, x: i32) -> f64 {
+        let thumb_w = 14;
+        let travel = (rg.rect.w - thumb_w).max(1);
+        let ratio = ((x - rg.rect.x - thumb_w / 2) as f64 / travel as f64).clamp(0.0, 1.0);
+        let raw = rg.min + ratio * (rg.max - rg.min);
+        let step = if rg.step > 0.0 { rg.step } else { 1.0 };
+        let snapped = ((raw - rg.min) / step).round() * step + rg.min;
+        snapped.clamp(rg.min, rg.max)
+    }
+
+    fn update_range_from_x(&mut self, name: &str, x: i32) -> bool {
+        let Some(rg) = self.layout.ranges.iter().find(|r| r.name == name).cloned() else {
+            return false;
+        };
+        let next = self.range_value_at(&rg, x);
+        let current = self.range_values.get(name).copied().unwrap_or(rg.value);
+        if (next - current).abs() < 1e-9 {
+            return false;
+        }
+        self.range_values.insert(name.to_string(), next);
+        self.dirty = true;
+        true
     }
 
     fn draw_select_value(&self, painter: &mut Painter, sel: &SelectBox, scroll: i32) {
@@ -525,8 +672,47 @@ impl SoftUi {
         true
     }
 
+    /// 提交当前输入框（失焦 / 回车）：值有变化且绑定动作时派发 `改变` 事件。
+    pub fn commit_focus(&mut self, handler: Option<&UiActionHandler>, x: i32, y: i32) -> bool {
+        let Some(name) = self.focus.clone() else {
+            return false;
+        };
+        let Some(state) = self.inputs.get(&name) else {
+            return false;
+        };
+        let value = state.value.clone();
+        let changed = self.focus_base.as_deref() != Some(value.as_str());
+        self.focus_base = Some(value.clone());
+        if !changed {
+            return false;
+        }
+        let Some(function) = self
+            .layout
+            .inputs
+            .iter()
+            .find(|d| d.name == name)
+            .and_then(|d| d.action.clone())
+        else {
+            return false;
+        };
+        let event = UiActionEvent {
+            function,
+            event: "改变".to_string(),
+            control: value,
+            values: self.collect_values(),
+            x,
+            y,
+        };
+        if let Some(handler) = handler {
+            handler(event);
+            true
+        } else {
+            false
+        }
+    }
+
     /// 鼠标按下；返回是否改变了界面状态。
-    pub fn mouse_down(&mut self, x: i32, y: i32, _handler: Option<&UiActionHandler>) -> bool {
+    pub fn mouse_down(&mut self, x: i32, y: i32, handler: Option<&UiActionHandler>) -> bool {
         let cy = y + self.scroll_y;
         // 下拉框弹层优先。
         if let Some(key) = self.open_select.clone() {
@@ -560,26 +746,50 @@ impl SoftUi {
             }
         }
         self.pressed = None;
-        for hit in self.layout.hits.iter().rev() {
+        let hits = self.layout.hits.clone();
+        for hit in hits.iter().rev() {
             if !hit.rect.contains(x, cy) {
                 continue;
             }
             match &hit.kind {
                 HitKind::Input(name) => {
-                    let def = self.layout.inputs.iter().find(|d| &d.name == name);
+                    let def = self.layout.inputs.iter().find(|d| &d.name == name).cloned();
                     let Some(def) = def else { continue };
                     if def.disabled {
                         return true;
                     }
+                    if self.focus.as_deref() != Some(name.as_str()) {
+                        self.commit_focus(handler, x, y);
+                    }
                     self.focus = Some(name.clone());
-                    let caret = self.caret_from_click(def, x);
+                    self.focus_base = self.inputs.get(name).map(|state| state.value.clone());
+                    let caret = self.caret_from_click(&def, x);
                     if let Some(state) = self.inputs.get_mut(name) {
                         state.caret = caret;
                     }
                     self.dirty = true;
                     return true;
                 }
+                HitKind::Range(name) => {
+                    let disabled = self
+                        .layout
+                        .ranges
+                        .iter()
+                        .find(|r| &r.name == name)
+                        .map(|r| r.disabled)
+                        .unwrap_or(true);
+                    if disabled {
+                        return true;
+                    }
+                    self.commit_focus(handler, x, y);
+                    self.focus = None;
+                    self.dragging_range = Some(name.clone());
+                    self.update_range_from_x(name, x);
+                    self.dirty = true;
+                    return true;
+                }
                 HitKind::Click { .. } => {
+                    self.commit_focus(handler, x, y);
                     self.focus = None;
                     self.pressed = Some(hit.clone());
                     self.dirty = true;
@@ -589,12 +799,14 @@ impl SoftUi {
                     if *disabled {
                         return true;
                     }
+                    self.commit_focus(handler, x, y);
                     self.focus = None;
                     self.pressed = Some(hit.clone());
                     self.dirty = true;
                     return true;
                 }
                 HitKind::Select { key } => {
+                    self.commit_focus(handler, x, y);
                     self.focus = None;
                     self.open_select = if self.open_select.as_deref() == Some(key.as_str()) {
                         None
@@ -606,6 +818,7 @@ impl SoftUi {
                 }
             }
         }
+        self.commit_focus(handler, x, y);
         let changed = self.focus.is_some() || self.open_select.is_some();
         self.focus = None;
         self.open_select = None;
@@ -619,6 +832,26 @@ impl SoftUi {
     pub fn mouse_up(&mut self, x: i32, y: i32, handler: Option<&UiActionHandler>) -> bool {
         let cy = y + self.scroll_y;
         if self.dragging_scroll.take().is_some() {
+            return true;
+        }
+        if let Some(name) = self.dragging_range.take() {
+            self.update_range_from_x(&name, x);
+            if let Some(rg) = self.layout.ranges.iter().find(|r| r.name == name).cloned() {
+                if let Some(function) = rg.action.clone() {
+                    let value = self.range_values.get(&name).copied().unwrap_or(rg.value);
+                    let event = UiActionEvent {
+                        function,
+                        event: "改变".to_string(),
+                        control: format_range_value(value, &rg),
+                        values: self.collect_values(),
+                        x,
+                        y,
+                    };
+                    if let Some(handler) = handler {
+                        handler(event);
+                    }
+                }
+            }
             return true;
         }
         if let Some((key, value, control)) = self.pressed_select.take() {
@@ -640,6 +873,8 @@ impl SoftUi {
                         event: "改变".to_string(),
                         control,
                         values: self.collect_values(),
+                        x,
+                        y,
                     };
                     if let Some(handler) = handler {
                         handler(event);
@@ -673,6 +908,8 @@ impl SoftUi {
                         event: "点击".to_string(),
                         control,
                         values: self.collect_values(),
+                        x,
+                        y,
                     };
                     if let Some(handler) = handler {
                         handler(event);
@@ -703,6 +940,8 @@ impl SoftUi {
                         event: "改变".to_string(),
                         control,
                         values: self.collect_values(),
+                        x,
+                        y,
                     };
                     if let Some(handler) = handler {
                         handler(event);
@@ -710,12 +949,16 @@ impl SoftUi {
                 }
                 true
             }
-            HitKind::Input(_) | HitKind::Select { .. } => false,
+            HitKind::Input(_) | HitKind::Range(_) | HitKind::Select { .. } => false,
         }
     }
 
-    /// 鼠标移动（滚动条拖拽）；返回是否重绘。
+    /// 鼠标移动（滑块 / 滚动条拖拽）；返回是否重绘。
     pub fn mouse_move(&mut self, x: i32, y: i32) -> bool {
+        if let Some(name) = self.dragging_range.clone() {
+            let _ = y;
+            return self.update_range_from_x(&name, x);
+        }
         let _ = x;
         let Some(grab) = self.dragging_scroll else {
             return false;
@@ -749,7 +992,7 @@ impl SoftUi {
             }
             return match &hit.kind {
                 HitKind::Input(_) => false,
-                HitKind::Click { .. } | HitKind::Select { .. } => true,
+                HitKind::Click { .. } | HitKind::Range(_) | HitKind::Select { .. } => true,
                 HitKind::Checkbox { disabled, .. } => !disabled,
             };
         }
@@ -959,6 +1202,16 @@ impl SoftUi {
                 );
             }
         }
+        for def in &self.layout.ranges {
+            if def.name.is_empty() {
+                continue;
+            }
+            let value = self.range_values.get(&def.name).copied().unwrap_or(def.value);
+            map.insert(
+                def.name.clone(),
+                serde_json::Value::String(format_range_value(value, def)),
+            );
+        }
         for def in &self.layout.checkboxes {
             if def.name.is_empty() {
                 continue;
@@ -981,6 +1234,15 @@ impl SoftUi {
             map.insert(def.name.clone(), serde_json::Value::String(selected));
         }
         serde_json::Value::Object(map).to_string()
+    }
+}
+
+fn format_range_value(value: f64, _rg: &RangeDef) -> String {
+    if (value - value.round()).abs() < 1e-6 {
+        format!("{}", value.round() as i64)
+    } else {
+        let text = format!("{:.2}", value);
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
     }
 }
 
@@ -1081,6 +1343,14 @@ mod tests {
             placement: None,
             icon: None,
             icon_src: None,
+            frameless: false,
+            topmost: false,
+            transparent: false,
+            draggable: false,
+            window_action: None,
+            snap: false,
+            snap_margin: 0,
+            snap_zone: 48,
             widgets: vec![UiWidget {
                 kind: UiKind::Input,
                 input: Some(input),
@@ -1114,6 +1384,14 @@ mod tests {
             placement: None,
             icon: None,
             icon_src: None,
+            frameless: false,
+            topmost: false,
+            transparent: false,
+            draggable: false,
+            window_action: None,
+            snap: false,
+            snap_margin: 0,
+            snap_zone: 48,
             widgets: vec![ta],
         };
         let mut ui = SoftUi::new(doc, 600, 320);
@@ -1190,6 +1468,14 @@ mod tests {
             placement: None,
             icon: None,
             icon_src: None,
+            frameless: false,
+            topmost: false,
+            transparent: false,
+            draggable: false,
+            window_action: None,
+            snap: false,
+            snap_margin: 0,
+            snap_zone: 48,
             widgets: vec![root],
         };
         let mut ui = SoftUi::new(doc, 1000, 680);
@@ -1214,6 +1500,14 @@ mod tests {
             placement: None,
             icon: None,
             icon_src: None,
+            frameless: false,
+            topmost: false,
+            transparent: false,
+            draggable: false,
+            window_action: None,
+            snap: false,
+            snap_margin: 0,
+            snap_zone: 48,
             widgets: vec![col],
         };
         let mut ui = SoftUi::new(doc, 480, 240);
@@ -1250,6 +1544,14 @@ mod tests {
             placement: None,
             icon: None,
             icon_src: None,
+            frameless: false,
+            topmost: false,
+            transparent: false,
+            draggable: false,
+            window_action: None,
+            snap: false,
+            snap_margin: 0,
+            snap_zone: 48,
             widgets: vec![col],
         };
         let mut ui = SoftUi::new(doc, 420, 320);
@@ -1289,6 +1591,14 @@ mod tests {
             placement: None,
             icon: None,
             icon_src: None,
+            frameless: false,
+            topmost: false,
+            transparent: false,
+            draggable: false,
+            window_action: None,
+            snap: false,
+            snap_margin: 0,
+            snap_zone: 48,
             widgets: vec![card],
         };
         let mut ui = SoftUi::new(doc, 320, 200);

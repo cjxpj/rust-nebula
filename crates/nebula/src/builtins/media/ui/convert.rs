@@ -36,6 +36,14 @@ pub(crate) fn build_ui_doc(st: &HtmlState) -> UiDoc {
         placement: st.anchor,
         icon: st.icon_src.as_deref().and_then(resolve_image),
         icon_src: st.icon_src.clone(),
+        frameless: st.frameless,
+        topmost: st.topmost,
+        transparent: st.transparent,
+        draggable: st.draggable,
+        window_action: st.window_action.clone(),
+        snap: st.snap,
+        snap_margin: st.snap_margin,
+        snap_zone: st.snap_zone,
         widgets: Vec::new(),
     };
     for &id in &st.body {
@@ -208,6 +216,7 @@ fn convert_node(
                 input_type: super::model::InputType::Text,
                 readonly: is_truthy_attr(node, "readonly"),
                 disabled: is_truthy_attr(node, "disabled"),
+                ..Default::default()
             }),
             ..Default::default()
         },
@@ -317,6 +326,9 @@ fn convert_input(node: &HtmlNode, classes: &[&str]) -> UiWidget {
             input_type,
             readonly: is_truthy_attr(node, "readonly"),
             disabled: is_truthy_attr(node, "disabled"),
+            min: node_attr(node, "min").and_then(|v| v.parse::<f64>().ok()),
+            max: node_attr(node, "max").and_then(|v| v.parse::<f64>().ok()),
+            step: node_attr(node, "step").and_then(|v| v.parse::<f64>().ok()),
         }),
         ..Default::default()
     }

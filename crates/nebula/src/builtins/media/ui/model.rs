@@ -210,6 +210,7 @@ pub(crate) enum InputType {
     Tel,
     Url,
     Search,
+    Range,
 }
 
 impl InputType {
@@ -221,6 +222,7 @@ impl InputType {
             "tel" => InputType::Tel,
             "url" => InputType::Url,
             "search" => InputType::Search,
+            "range" => InputType::Range,
             _ => InputType::Text,
         }
     }
@@ -235,6 +237,10 @@ pub(crate) struct UiInput {
     pub input_type: InputType,
     pub readonly: bool,
     pub disabled: bool,
+    /// 滑块输入的最小值 / 最大值 / 步长。
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
 }
 
 impl UiInput {
@@ -360,17 +366,21 @@ impl UiWidget {
     }
 }
 
-/// 原生窗口控件触发的动作。
+/// 原生窗口控件或窗口本身触发的动作。
 #[derive(Clone)]
 pub(crate) struct UiActionEvent {
     /// 要执行的词库函数值。
     pub function: Arc<FuncBox>,
-    /// 事件名：`点击` / `改变`。
+    /// 事件名：`点击` / `改变` / 窗口事件（`按下` / `松开` / `右键` / `拖动开始` / `拖动结束`）。
     pub event: String,
-    /// 触发控件文本（按钮 / 链接 / 选项 / 标签文本）。
+    /// 触发控件文本（按钮 / 链接 / 选项 / 标签文本）；窗口事件为空串。
     pub control: String,
     /// 窗口内全部表单控件的值，JSON 对象（名称 → 值）。
     pub values: String,
+    /// 事件横坐标（控件事件为窗口内逻辑像素；拖动结束为窗口左上角屏幕逻辑像素）。
+    pub x: i32,
+    /// 事件纵坐标（控件事件为窗口内逻辑像素；拖动结束为窗口左上角屏幕逻辑像素）。
+    pub y: i32,
 }
 
 /// 原生窗口动作处理器：在窗口线程里被调用，负责派发到词库执行。
@@ -415,5 +425,21 @@ pub(crate) struct UiDoc {
     pub icon: Option<Arc<ImageData>>,
     /// `设置图标` 的原始地址（远程图标异步加载完成后据此补全）。
     pub icon_src: Option<String>,
+    /// 无边框窗口（去掉标题栏与缩放边框，按弹出式窗口创建）。
+    pub frameless: bool,
+    /// 始终置顶。
+    pub topmost: bool,
+    /// 逐像素透明背景（窗口帧带 alpha 通道，一般搭配无边框）。
+    pub transparent: bool,
+    /// 按住窗口空白处可直接拖动窗口。
+    pub draggable: bool,
+    /// 窗口级事件绑定的函数值（`设置窗口事件`）。
+    pub window_action: Option<Arc<FuncBox>>,
+    /// 拖动结束自动吸附屏幕工作区边缘（`设置吸附`）。
+    pub snap: bool,
+    /// 吸附后与工作区边缘的留白（逻辑像素）。
+    pub snap_margin: i32,
+    /// 距工作区边缘多少逻辑像素内触发吸附。
+    pub snap_zone: i32,
     pub widgets: Vec<UiWidget>,
 }

@@ -478,15 +478,75 @@ pub fn remaining_wall() -> Option<Duration> {
     current().and_then(|q| q.remaining_wall())
 }
 
+/// 高精度睡眠：Windows 用高分辨率可等待定时器（避免默认 15.6ms 定时器粒度把 15ms 睡成 30ms），
+/// 其他平台直接线程睡眠；高分辨率定时器不可用时回落普通 sleep。
+fn precise_sleep(dur: Duration) {
+    if dur.is_zero() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use std::cell::RefCell;
+
+        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+        use windows_sys::Win32::System::Threading::{
+            CreateWaitableTimerExW, SetWaitableTimer, WaitForSingleObject,
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS,
+        };
+
+        struct HiTimer(HANDLE);
+        impl Drop for HiTimer {
+            fn drop(&mut self) {
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+        thread_local! {
+            static TIMER: RefCell<Option<HiTimer>> = const { RefCell::new(None) };
+        }
+
+        let nanos = dur.as_nanos().min(i64::MAX as u128) as i64;
+        // 负的相对到期时间，单位 100ns；不足 1 单位按 1 处理。
+        let due = -(nanos / 100).max(1);
+        let ok = TIMER.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot.is_none() {
+                let h = unsafe {
+                    CreateWaitableTimerExW(
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                        TIMER_ALL_ACCESS,
+                    )
+                };
+                if h.is_null() {
+                    return false;
+                }
+                *slot = Some(HiTimer(h));
+            }
+            let h = slot.as_ref().expect("timer handle").0;
+            let set = unsafe { SetWaitableTimer(h, &due, 0, None, std::ptr::null(), 0) };
+            if set == 0 {
+                return false;
+            }
+            let waited = unsafe { WaitForSingleObject(h, INFINITE) };
+            waited == WAIT_OBJECT_0
+        });
+        if ok {
+            return;
+        }
+    }
+    std::thread::sleep(dur);
+}
+
 /// 可被取消/墙钟打断的睡眠：用于 延迟 这类长时间阻塞。
 ///
 /// 已取消时返回「执行已取消」；墙钟耗尽时标记配额并返回统一超限文本。
-/// 没有取消令牌也没有墙钟限制时退化为一次普通 sleep，避免 20ms 轮询开销。
+/// 没有取消令牌也没有墙钟限制时直接睡满目标时长。
 pub fn sleep_ms(ms: u64) -> std::result::Result<(), String> {
     let total = Duration::from_millis(ms);
     let wall_limited = current().map(|q| q.max_wall.is_some()).unwrap_or(false);
     if !crate::base::cancel::active() && !wall_limited {
-        std::thread::sleep(total);
+        precise_sleep(total);
         return Ok(());
     }
     let mut left = total;
@@ -507,7 +567,7 @@ pub fn sleep_ms(ms: u64) -> std::result::Result<(), String> {
             return Ok(());
         }
         let chunk = left.min(Duration::from_millis(20));
-        std::thread::sleep(chunk);
+        precise_sleep(chunk);
         left = left.saturating_sub(chunk);
     }
 }

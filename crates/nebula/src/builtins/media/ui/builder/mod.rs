@@ -95,6 +95,16 @@ pub(crate) struct HtmlState {
     pub anchor: Option<WindowPlacement>,
     /// 窗口创建坐标（屏幕逻辑像素，左上角原点）。
     pub position: Option<(i32, i32)>,
+    /// 窗口行为：无边框 / 置顶 / 透明 / 可拖动 / 窗口事件。
+    pub frameless: bool,
+    pub topmost: bool,
+    pub transparent: bool,
+    pub draggable: bool,
+    pub window_action: Option<Arc<FuncBox>>,
+    /// 拖动结束吸附工作区边缘开关 / 边距 / 触发区间（逻辑像素）。
+    pub snap: bool,
+    pub snap_margin: i32,
+    pub snap_zone: i32,
 }
 
 impl HtmlState {
@@ -119,6 +129,14 @@ impl HtmlState {
             body_animation: None,
             anchor: None,
             position: None,
+            frameless: false,
+            topmost: false,
+            transparent: false,
+            draggable: false,
+            window_action: None,
+            snap: false,
+            snap_margin: 0,
+            snap_zone: 48,
         }
     }
 }
@@ -144,6 +162,14 @@ pub(crate) fn new_window_state(title: String, anchor: Option<WindowPlacement>) -
         body_animation: None,
         anchor,
         position: None,
+        frameless: false,
+        topmost: false,
+        transparent: false,
+        draggable: false,
+        window_action: None,
+        snap: false,
+        snap_margin: 0,
+        snap_zone: 48,
     }
 }
 

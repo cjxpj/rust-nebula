@@ -135,6 +135,9 @@ function staticChecks() {
     JSON.stringify(titleDebug));
   check('命令面板声明调试命令',
     (manifest.contributes.commands || []).some((item) => item.command === 'nebula.debugCurrentDic'));
+  check('声明运行测试命令与激活事件',
+    (manifest.contributes.commands || []).some((item) => item.command === 'nebula.runTest')
+    && (manifest.activationEvents || []).includes('onCommand:nebula.runTest'));
   check('初始 launch 模板只有调试配置',
     !!debuggerType && (debuggerType.initialConfigurations || []).length
     && (debuggerType.initialConfigurations || []).every((item) => item.noDebug !== true));
