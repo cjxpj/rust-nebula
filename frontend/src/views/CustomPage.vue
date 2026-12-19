@@ -32,6 +32,7 @@
 import { computed, ref, watch, inject, onBeforeUnmount } from 'vue'
 import { apiPost } from '@/api.js'
 import { injectSandboxInstance } from '@/views/adapter/botSandboxShared.js'
+import pageBaseCss from '@/styles/pageBase.css?raw'
 
 const props = defineProps({
   // 外链地址：渲染成 <iframe src>，跨域，不注入主题
@@ -121,12 +122,13 @@ function buildSrcdoc(inner) {
 html,body{margin:0;padding:0;background:transparent!important;color:var(--nb-fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.6}
 a{color:var(--nb-accent)}`
   const themeStyle = `<style id="__nebula_theme">${css}</style>`
+  const baseStyle = `<style id="__nebula_base">${pageBaseCss}</style>`
   const baseHref = pageBaseUrl(props.htmlFile)
   const base = baseHref ? `<base href="${escapeAttr(baseHref)}">` : ''
   // 早于面板挂载就执行的脚本拿不到 window.nebula：先给一个 Promise 占位，
   // onFrameLoad 时 resolve，脚本可以 await 它再调面板接口。
   const bridge = `<script>window.nebula=window.nebula||{};window.__nebulaReady=new Promise(function(r){window.__nebulaResolve=r});<\/script>`
-  const head = `<!DOCTYPE html><html data-theme="${dark ? 'dark' : 'light'}"><head><meta charset="utf-8">${base}<meta name="viewport" content="width=device-width,initial-scale=1">${themeStyle}${bridge}</head><body>`
+  const head = `<!DOCTYPE html><html data-theme="${dark ? 'dark' : 'light'}"><head><meta charset="utf-8">${base}<meta name="viewport" content="width=device-width,initial-scale=1">${themeStyle}${baseStyle}${bridge}</head><body>`
   return head + inner + '</body></html>'
 }
 

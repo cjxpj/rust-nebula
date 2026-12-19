@@ -306,3 +306,33 @@ fn collected_pointers_merge_through_import() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// 注入函数优先于词库自身同名函数：父词库同名函数会随执行器合并进子词库，
+/// 但调用仍应走注入处理器并读到 `设置变量` 注入的上下文。
+#[test]
+fn injected_handler_overrides_parent_func_and_gets_executor_vars() {
+    let _guard = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    nebula::init();
+    let dir = temp_dir("shadow");
+    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+
+    let user = dir.join("账号.n");
+    std::fs::write(&user, "\n测试\n$群单发 你好$\n").unwrap();
+    let user_path = user.to_string_lossy().replace('\\', "/");
+
+    let main = dir.join("父.n");
+    std::fs::write(
+        &main,
+        format!(
+            "\n[f]初始化\nf:[]\n\n[装饰器:f]机器人函数\n.f+:%f%\n\n@$机器人函数$\n[函数]群单发 ...其余\n群=%群号%|文=%其余%\n\n[f]main\n执:$创建执行 独立$\n设:@{{\n    群号::g1\n}}\n$执.设置变量 %设%$\n忽:$执.注入函数 %f%$\n面:$执.执行文件 {user_path} 测试$\n出:$面.结果$\n%出%\n"
+        ),
+    )
+    .unwrap();
+    let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
+    let out = dic_run(&d, "main");
+    assert!(
+        out.contains("群=g1") && out.contains("你好"),
+        "注入函数应优先于父词库同名函数并读到注入变量，实际：{out:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

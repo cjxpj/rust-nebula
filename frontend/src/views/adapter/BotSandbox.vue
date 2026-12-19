@@ -18,6 +18,8 @@ const PLATFORMS = {
   yunhu: { label: '云湖', api: 'yunhu_sandbox_run', defaultDic: 'private/bot/yunhu', images: false, userLabel: '用户ID', groupLabel: '群ID' },
   secluded: { label: 'Secluded', api: 'secluded_sandbox_run', defaultDic: 'private/bot/secluded', images: false, userLabel: 'QQ号', groupLabel: '群号' },
   discord: { label: 'Discord', api: 'discord_sandbox_run', defaultDic: 'private/bot/discord', images: false, userLabel: '用户ID', groupLabel: '频道ID' },
+  dingtalk: { label: '钉钉', api: 'dingtalk_sandbox_run', defaultDic: 'private/bot/dingtalk', images: false, userLabel: '用户ID', groupLabel: '会话ID' },
+  wechat: { label: '微信', api: 'wechat_sandbox_run', defaultDic: 'private/bot/wechat', images: true, userLabel: '用户ID', groupLabel: '用户ID' },
 }
 const platform = computed(() => PLATFORMS[sandboxPlatform.value] || PLATFORMS.qq)
 function platformKey() {

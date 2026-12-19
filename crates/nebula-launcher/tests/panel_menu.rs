@@ -93,6 +93,8 @@ fn panel_menu_includes_builtin_and_library_items() {
         Some("pkg/BeerFrp/管理面板/页面/index.html"),
         "{v}"
     );
+    // 库内带 管理面板/文档/ 时菜单项带 docLib，供右键「查看文档」定位库文档。
+    assert_eq!(lib_item["docLib"].as_str(), Some("BeerFrp"), "{v}");
 
     // 分组按编号唯一：重新初始化 / 重复登记不应在左侧多出第二个同名分组。
     let groups = v["groups"].as_array().cloned().unwrap_or_default();
@@ -124,6 +126,7 @@ fn pkg_panel_menu_scans_library_folders() {
     .unwrap();
     std::fs::write(custom.join("管理面板").join("页面").join("menu.json"), r#"{"title":"自定义","icon":"Cpu","group":"设置","parent":"工具","order":33}"#).unwrap();
     std::fs::write(custom.join("管理面板").join("页面").join("index.html"), "<div>自定义配置</div>").unwrap();
+    std::fs::create_dir_all(custom.join("管理面板").join("文档")).unwrap();
 
     let bare = pkg.join("无菜单库");
     std::fs::create_dir_all(bare.join("管理面板").join("页面")).unwrap();
@@ -155,12 +158,14 @@ fn pkg_panel_menu_scans_library_folders() {
     assert_eq!(c["order"].as_i64(), Some(33), "{v}");
     assert_eq!(c["htmlFile"].as_str(), Some("pkg/自定义库/管理面板/页面/index.html"), "{v}");
     assert_eq!(c["source"].as_str(), Some("library"), "{v}");
+    assert_eq!(c["docLib"].as_str(), Some("自定义库"), "{v}");
 
     let b = find("lib-无菜单库");
     assert_eq!(b["title"].as_str(), Some("无菜单库"), "{v}");
     assert_eq!(b["icon"].as_str(), Some("Box"), "{v}");
     assert_eq!(b["group"].as_str(), Some("设置"), "{v}");
     assert_eq!(b["htmlFile"].as_str(), Some("pkg/无菜单库/管理面板/页面/index.html"), "{v}");
+    assert!(b.get("docLib").is_none(), "没有 管理面板/文档/ 的库不应带 docLib：{v}");
     assert!(items.iter().all(|it| it["id"].as_str() != Some("lib-无页面库")), "没有页面不应生成菜单：{v}");
 
     let _ = std::fs::remove_dir_all(&app);

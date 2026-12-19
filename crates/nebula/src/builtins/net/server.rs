@@ -1739,6 +1739,7 @@ fn compiled_from_json_text(raw: &str) -> Option<Vec<u8>> {
 
 enum WsClientCmd {
     Text(String),
+    Binary(Vec<u8>),
     Close,
     Ping,
 }
@@ -2273,6 +2274,22 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
     }
     {
         let tx = tx.clone();
+        fn_map.insert(
+            "发送字节".to_string(),
+            Arc::new(move |d: &mut DicInputs| {
+                let data = match d.inputs.get(1) {
+                    Some(Value::Bytes(b)) => (**b).clone(),
+                    Some(Value::Str(s)) => s.as_bytes().to_vec(),
+                    Some(v) => crate::runtime::core::value::convert::any_to_string(v).into_bytes(),
+                    None => Vec::new(),
+                };
+                let _ = tx.send(WsClientCmd::Binary(data));
+                Ok(Value::Str(String::new()))
+            }) as NasFunc,
+        );
+    }
+    {
+        let tx = tx.clone();
         let inbox = inbox.clone();
         fn_map.insert(
             "断开连接".to_string(),
@@ -2412,6 +2429,9 @@ fn ws_client_loop(
                 WsClientCmd::Text(t) => {
                     let _ = socket.send(tungstenite::Message::text(t));
                 }
+                WsClientCmd::Binary(b) => {
+                    let _ = socket.send(tungstenite::Message::binary(b));
+                }
                 WsClientCmd::Ping => {
                     let _ = socket.send(tungstenite::Message::Ping(Vec::new().into()));
                 }
@@ -2473,17 +2493,20 @@ fn ws_client_loop(
                 if m.is_ping() || m.is_pong() {
                     continue;
                 }
-                let (text, typ) = match &m {
-                    tungstenite::Message::Binary(b) => {
-                        (String::from_utf8_lossy(b).to_string(), "二进制消息")
-                    }
+                let (text, typ, raw) = match &m {
+                    tungstenite::Message::Binary(b) => (
+                        String::from_utf8_lossy(b).to_string(),
+                        "二进制消息",
+                        Some(&b[..]),
+                    ),
                     _ => (
                         m.to_text().map(|c| c.to_string()).unwrap_or_default(),
                         "文本消息",
+                        None,
                     ),
                 };
                 inbox.push(text.clone());
-                let out = run.message(&text, typ);
+                let out = run.message(&text, typ, raw);
                 if !out.is_empty() {
                     let _ = socket.send(tungstenite::Message::text(out));
                 }
@@ -2644,7 +2667,7 @@ impl WsClientRun {
     fn private_text(&mut self, event: &str, text: &str) -> String {
         match &self.entry {
             WsClientEntry::Func(_) => match self.func.as_ref() {
-                Some(h) => call_ws_func_event(h, event, text, "", &self.vars),
+                Some(h) => call_ws_func_event(h, event, text, "", &self.vars, None),
                 None => String::new(),
             },
             WsClientEntry::File(path) => {
@@ -2661,11 +2684,11 @@ impl WsClientRun {
         }
     }
 
-    /// 收到一条消息：实参为消息原文，类型写入 `类型`。
-    fn message(&mut self, text: &str, typ: &str) -> String {
+    /// 收到一条消息：实参为消息原文，类型写入 `类型`，二进制原始帧写入 `帧字节`。
+    fn message(&mut self, text: &str, typ: &str, raw: Option<&[u8]>) -> String {
         match &self.entry {
             WsClientEntry::Func(_) => match self.func.as_ref() {
-                Some(h) => call_ws_func_event(h, "消息", text, typ, &self.vars),
+                Some(h) => call_ws_func_event(h, "消息", text, typ, &self.vars, raw),
                 None => String::new(),
             },
             WsClientEntry::File(path) => {
@@ -2678,6 +2701,10 @@ impl WsClientRun {
                     Some(dic) => {
                         let p = Val::arc();
                         p.set("类型", Value::Str(typ.to_string()));
+                        p.set(
+                            "帧字节",
+                            Value::Bytes(Arc::new(raw.unwrap_or_default().to_vec())),
+                        );
                         call_func_with_p(dic, "消息", &[text.to_string()], p)
                     }
                     None => String::new(),
@@ -2694,6 +2721,7 @@ fn call_ws_func_event(
     text: &str,
     typ: &str,
     vars: &[(String, Value)],
+    raw: Option<&[u8]>,
 ) -> String {
     // WS 线程没有正在执行的词库调用，需自行计入调用层级，避免递归无上限。
     let _depth = match crate::runtime::exec::interp::enter_call_depth() {
@@ -2715,6 +2743,10 @@ fn call_ws_func_event(
     }
     scope.set("事件", Value::Str(event.to_string()));
     scope.set("类型", Value::Str(typ.to_string()));
+    scope.set(
+        "帧字节",
+        Value::Bytes(Arc::new(raw.unwrap_or_default().to_vec())),
+    );
     let scope = crate::runtime::core::value::DicVal { scope };
     match crate::runtime::exec::interp::call_func_value(&h.dic, &scope, &h.func, vec![Value::Str(text.to_string())])
     {

@@ -358,6 +358,14 @@ sk0:$JSON解析 %请求数据% 参数0$
         $加QQ$
     如果是:del_qq
         $删QQ %请求数据%$
+    如果是:get_dingtalk_list
+        $取钉钉列表$
+    如果是:save_dingtalk
+        $存钉钉 %请求数据%$
+    如果是:add_dingtalk
+        $加钉钉$
+    如果是:del_dingtalk
+        $删钉钉 %请求数据%$
     如果是:dic_info_list
         $词库信息列表 %请求数据%$
     如果是:dic_debug_run

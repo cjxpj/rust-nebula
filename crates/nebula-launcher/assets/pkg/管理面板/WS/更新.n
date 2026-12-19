@@ -2,14 +2,14 @@ $引入 @/数据结构$
 
 // 更新检查失败：返回带错误信息、保留当前版本的结果。
 [函数]更新检查失败 当前 错误
-gx失:@更新结果
-gx失.status::ok
-gx失.error::%错误%
-gx失.current::%当前%
-gx失.latest::%当前%
-gx失.has_update:false
-gx失.update:false
-%gx失%
+@更新结果{
+    status::ok
+    error::%错误%
+    current::%当前%
+    latest::%当前%
+    has_update:false
+    update:false
+}
 
 // 读更新状态：没有记录时按空闲返回。
 [函数]读更新状态
@@ -107,7 +107,11 @@ gx最后错:检测更新失败
         gx体:$gx访.内容$
         gx取:true
     结束
-    如果:%gx取%!=true||%gx体%==
+    如果:%gx取%!=true
+        gx最后错:更新接口读取失败：%gx取错.信息%
+        >跳过
+    如果尾
+    如果:%gx体%==
         gx最后错:更新接口返回空内容
         >跳过
     如果尾
@@ -165,12 +169,13 @@ gx大小:0
         结束
     如果尾
 如果尾
-gx果:@更新结果
-gx果.status::ok
-gx果.current::%gx本%
-gx果.latest::%gx远%
-gx果.notes::%gx笔%
-gx果.big_update:false
+gx果:@更新结果{
+    status::ok
+    current::%gx本%
+    latest::%gx远%
+    notes::%gx笔%
+    big_update:false
+}
 如果:%gx更%==true
     gx果.has_update:true
     gx果.update:true
@@ -256,8 +261,7 @@ gx态:%gx状.status%
 gx目标:$全局变量 在线更新目标$
 gx判:$JSON判断 %gx目标%$
 如果:%gx判%!=true||%gx目标.down_url%==
-    $更新失败收尾 "更新下载地址丢失"$
-    返回
+    返回 $更新失败收尾 "更新下载地址丢失"$
 如果尾
 gx址:%gx目标.down_url%
 gx总:0
@@ -347,15 +351,12 @@ gx块:2097152
         如果尾
         >终止循环
     如果尾
-    gx写错:
-    try=gx写错:
-        $追加字节 %gx临时% %gx数据%$
-    结束
-    如果:%gx写错%!=
-        gx失败:写入下载文件失败：%gx写错.信息%
+    $!追加字节 %gx临时% %gx数据%$
+    如果:%报错%!=
+        gx失败:写入下载文件失败：%报错.信息%
         >终止循环
     如果尾
-    gx已:[%gx已%+%gx长%]
+    gx已+:%gx长%
     gx百:0
     如果:%gx总%>0
         gx百:$四舍五入 [%gx已%*100/%gx总%]$
@@ -452,10 +453,6 @@ gx安系:%系统%
 如果尾
 $删除文件 %gx安临时%$
 $延迟 500$
-gx安重启错:
-try=gx安重启错:
-    $重启$
-结束
-如果:%gx安重启错%!=
-    $更新失败收尾 "重启失败：%gx安重启错.信息%"$
-如果尾
+$!重启$
+如果:%报错%!=
+    $更新失败收尾 "重启失败：%报错.信息%"$

@@ -1,26 +1,26 @@
 <link rel="stylesheet" href="./style.css">
 <div class="page">
   <div class="top">
-    <span id="state" class="badge">未运行</span>
-    <label class="switch" title="启用">
+    <span id="state" class="nb-badge">未运行</span>
+    <label class="nb-switch" title="启用">
       <input id="open" type="checkbox">
-      <span class="slider"></span>
+      <span class="track"><span class="thumb"></span></span>
     </label>
   </div>
-  <div class="field">
+  <div class="nb-field">
     <label for="token">密钥</label>
     <input id="token" type="password" placeholder="服务端令牌的 secret" autocomplete="off">
   </div>
-  <div class="field">
+  <div class="nb-field">
     <label for="address">公网地址</label>
     <input id="address" type="text" readonly placeholder="连接后自动分配">
   </div>
-  <span id="error" class="err"></span>
+  <span id="error" class="err nb-error"></span>
   <div class="actions">
-    <button id="save" class="btn" type="button">保存配置</button>
+    <button id="save" class="nb-btn nb-btn-primary" type="button">保存配置</button>
   </div>
 </div>
-<div id="toast" class="toast"></div>
+<div id="toast" class="nb-toast"></div>
 <script>
 (async function () {
   const nebula = await window.__nebulaReady
@@ -30,7 +30,7 @@
   function toast(msg, isErr) {
     const el = $('toast')
     el.textContent = msg
-    el.className = 'toast' + (isErr ? ' err' : '')
+    el.className = 'nb-toast' + (isErr ? ' err' : '')
     el.style.display = 'block'
     clearTimeout(toastTimer)
     toastTimer = setTimeout(() => { el.style.display = 'none' }, 2500)
@@ -43,7 +43,7 @@
     const on = Boolean(data.connected)
     const st = $('state')
     st.textContent = on ? '运行中' : '未运行'
-    st.className = 'badge' + (on ? ' on' : '')
+    st.className = 'nb-badge' + (on ? ' on' : '')
     $('address').value = data.address || ''
     $('error').textContent = data.lastError || ''
   }

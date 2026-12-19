@@ -38,8 +38,11 @@ fn path_of(s: &str) -> PathBuf {
     if p.exists() || Path::new(&s).is_absolute() {
         return p;
     }
+    let has_dir = Path::new(&s)
+        .parent()
+        .is_some_and(|d| !d.as_os_str().is_empty());
     let alt = crate::base::paths::program_dir_path().join(&s);
-    if alt.parent().map(|d| d.is_dir()).unwrap_or(false) {
+    if alt.exists() || (has_dir && alt.parent().is_some_and(|d| d.is_dir())) {
         return alt;
     }
     p

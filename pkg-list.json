@@ -13,8 +13,12 @@
     "github.com/cjxpj/nebula-turtle",
     "github.com/cjxpj/nebula-text-art",
     "github.com/cjxpj/nebula-feishu",
+    "github.com/cjxpj/nebula-wechat",
     "github.com/cjxpj/nebula-vscode",
     "github.com/cjxpj/nebula-launch",
-    "github.com/cjxpj/nebula-schedule"
+    "github.com/cjxpj/nebula-schedule",
+    "github.com/cjxpj/nebula-dingtalk",
+    "github.com/cjxpj/nebula-image",
+    "github.com/cjxpj/nebula-bilibili-live"
   ]
 }

@@ -75,15 +75,18 @@
               <ElProgress :percentage="uploadState.percent" :stroke-width="4" :show-text="false" />
             </div>
             <div v-loading="fileExplorer.loading" class="vsc-files-list" @contextmenu.prevent="onFilesContextMenu">
-              <button
+              <div
                 v-for="entry in visibleFileEntries"
                 :key="entry.node.path"
                 class="vsc-file-item"
                 :class="{ 'is-drop-target': filesDropPath === entry.node.path }"
                 :style="{ paddingLeft: 14 + entry.depth * 14 + 'px' }"
                 :title="entry.node.path"
+                role="button"
+                tabindex="0"
                 draggable="true"
                 @click="onExplorerEntry(entry.node)"
+                @keydown.enter="onExplorerEntry(entry.node)"
                 @dragstart="onExplorerEntryDragStart($event, entry.node)"
                 @dragend="onExplorerEntryDragEnd"
                 @contextmenu.prevent.stop="onEntryContextMenu($event, entry.node)"
@@ -104,7 +107,7 @@
                 </ElIcon>
                 <span class="vsc-file-name">{{ entry.node.name }}</span>
                 <ElIcon v-if="entry.node.loading" class="vsc-file-loading" :size="12"><Loading /></ElIcon>
-              </button>
+              </div>
               <div v-if="!visibleFileEntries.length && !fileExplorer.loading" class="vsc-sidebar-empty">
                 目录为空
               </div>
@@ -271,6 +274,7 @@
               :class="{ active: activePage === item.id }"
               :title="item.title"
               @click="openPage(item.id)"
+              @contextmenu="onSidebarItemContextMenu($event, item)"
             >
               <ElIcon v-if="iconOf(item.icon)"><component :is="iconOf(item.icon)" /></ElIcon>
               <span class="vsc-sidebar-item-text">{{ item.title }}</span>
@@ -329,6 +333,18 @@
               <div class="vsc-ctx-sep"></div>
               <div class="vsc-ctx-item" @click="runCtxCommand('refresh')">刷新</div>
             </template>
+          </div>
+        </Teleport>
+
+        <Teleport to="body">
+          <div
+            v-if="navCtx"
+            class="vsc-ctx-menu"
+            :style="{ left: navCtx.x + 'px', top: navCtx.y + 'px' }"
+            @click.stop
+            @contextmenu.prevent.stop
+          >
+            <div class="vsc-ctx-item" @click="runNavCtxCommand('docs')">查看文档</div>
           </div>
         </Teleport>
 
@@ -1051,6 +1067,49 @@ const sidebarItems = computed(() => {
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
 })
 
+// 侧栏菜单右键：带 docLib 的库菜单项（面板在 库面板菜单 里按 管理面板/文档/ 注入）可查看所属库文档
+const navCtx = ref(null)
+const NAV_CTX_MENU_WIDTH = 160
+const NAV_CTX_MENU_HEIGHT = 60
+
+// 菜单项所属库名：面板未给 docLib 的菜单项没有文档入口
+function libNameOfMenuItem(item) {
+  return String(item?.docLib || '').trim()
+}
+
+function onSidebarItemContextMenu(e, item) {
+  const lib = libNameOfMenuItem(item)
+  if (!lib) return
+  e.preventDefault()
+  e.stopPropagation()
+  closeCtxMenu()
+  closeTabCtxMenu()
+  const x = Math.max(8, Math.min(e.clientX, window.innerWidth - NAV_CTX_MENU_WIDTH - 8))
+  const y = Math.max(8, Math.min(e.clientY, window.innerHeight - NAV_CTX_MENU_HEIGHT - 8))
+  navCtx.value = { lib, x, y }
+  document.addEventListener('click', closeNavCtxMenu)
+  document.addEventListener('keydown', onNavCtxKeydown)
+  window.addEventListener('scroll', closeNavCtxMenu, true)
+}
+
+function closeNavCtxMenu() {
+  navCtx.value = null
+  document.removeEventListener('click', closeNavCtxMenu)
+  document.removeEventListener('keydown', onNavCtxKeydown)
+  window.removeEventListener('scroll', closeNavCtxMenu, true)
+}
+
+function onNavCtxKeydown(e) {
+  if (e.key === 'Escape') closeNavCtxMenu()
+}
+
+function runNavCtxCommand(cmd) {
+  const menu = navCtx.value
+  closeNavCtxMenu()
+  if (!menu) return
+  if (cmd === 'docs') openPage(DOC_LIB_PREFIX + menu.lib)
+}
+
 // 移动端抽屉：分组得先张开，用户才能看到自己当前在哪个页面。
 // ElMenu 没有受控的 openeds，只能在每次打开抽屉时按当前页把祖先项 open 一遍。
 const mobileMenuRef = ref(null)
@@ -1239,19 +1298,28 @@ const EXPLORER_DRAG_TYPE = 'application/x-nebula-workspace-path'
 function onExplorerEntryDragStart(e, node) {
   if (!e || !e.dataTransfer || !node) return
   const path = node.path || ''
-  // 同时挂到父窗口全局：同源 iframe 页面即使拿不到自定义 MIME 也能读到路径
+  // 同时挂到父窗口全局与 localStorage：同源 iframe 页面即使拿不到自定义 MIME 也能读到路径
   try {
     window.__nebulaExplorerDragPath = path
+  } catch (err) {}
+  try {
+    localStorage.setItem('nebulaExplorerDragPath', path)
   } catch (err) {}
   e.dataTransfer.effectAllowed = 'copy'
   try {
     e.dataTransfer.setData(EXPLORER_DRAG_TYPE, path)
+  } catch (err) {}
+  try {
+    e.dataTransfer.setData('text/plain', path)
   } catch (err) {}
 }
 
 function onExplorerEntryDragEnd() {
   try {
     window.__nebulaExplorerDragPath = ''
+  } catch (err) {}
+  try {
+    localStorage.removeItem('nebulaExplorerDragPath')
   } catch (err) {}
 }
 
@@ -1394,6 +1462,7 @@ const CTX_MENU_HEIGHT = 340
 
 function openCtxMenu(e, node) {
   closeTabCtxMenu()
+  closeNavCtxMenu()
   const x = Math.max(8, Math.min(e.clientX, window.innerWidth - CTX_MENU_WIDTH - 8))
   const y = Math.max(8, Math.min(e.clientY, window.innerHeight - CTX_MENU_HEIGHT - 8))
   ctxMenu.value = { node, x, y }
@@ -2650,6 +2719,7 @@ const TAB_CTX_MENU_HEIGHT = 220
 
 function openTabCtxMenu(e, tab, source = 'main') {
   closeCtxMenu()
+  closeNavCtxMenu()
   const x = Math.max(8, Math.min(e.clientX, window.innerWidth - TAB_CTX_MENU_WIDTH - 8))
   const y = Math.max(8, Math.min(e.clientY, window.innerHeight - TAB_CTX_MENU_HEIGHT - 8))
   tabCtx.value = {
@@ -3710,11 +3780,14 @@ onUnmounted(() => {
   border: none;
   background: transparent;
   color: inherit;
+  font: inherit;
   font-size: 13px;
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
+  user-select: none;
+  -webkit-user-drag: element;
 }
 
 .vsc-file-item:hover {

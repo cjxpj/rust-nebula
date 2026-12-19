@@ -2,7 +2,7 @@
 
 提供 `/nebula` 控制面板页面、前端静态资源、面板 WebSocket 与文档接口；扩展库的 `管理面板/` 拆成 `页面/`（定义左侧菜单与打开的页面）和 `配置/`（面板事件处理配置）两个子文件夹，页面由库管理自动扫描并加进左侧菜单。
 
-- 版本：4.3.59
+- 版本：4.3.67
 - 地址：`github.com/cjxpj/rust-nebula/管理面板`
 
 ## 引入
@@ -157,6 +157,7 @@ pkg/BeerFrp/
 页面里能拿到什么：
 
 - 外部资源：`管理面板/页面/` 目录经 `/nebula/page/<库名>/` 直出，页面 HTML 注入时带 `<base href="/nebula/page/<库名>/">`，可以直接用相对路径写 `<script src="./app.js">` / `<link rel="stylesheet" href="./style.css">`，内联 `<script>` / `<style>` 同样支持。
+- 基础组件：面板注入页面时自动带一套 `nb-*` 基础样式类，页面直接写类名即可，不必为通用控件重复写 CSS：`nb-btn`（`nb-btn-primary` / `nb-btn-danger` / `nb-btn-small` / `on` 激活态）、`nb-field`（内部 `input` / `select` / `textarea` 自动套用输入框样式）、`nb-input` / `nb-select` / `nb-textarea`、`nb-check`、`nb-switch`（`<label class="nb-switch"><input type="checkbox"><span class="track"><span class="thumb"></span></span></label>`，加 `txt t-on` / `txt t-off` 可显示开关文案）、`nb-badge`（`on` 为开启态）、`nb-tag`（`info` / `success` / `ok` / `danger` / `warn` / `off`）、`nb-hint`、`nb-error`、`nb-toast`（错误加 `err`）、`nb-modal` / `nb-dialog` / `nb-dialog-head` / `nb-dialog-body` / `nb-dialog-foot` / `nb-dialog-close`；页面样式只需写布局与页面特有样式。组件结构、桥接 API 与完整示例见 `管理面板/管理面板/文档/库管理面板.md`。
 - Vue / 构建产物：页面支持预构建的 Vue 页面——在库前端源码里用 Vite 构建（`base: './'`，路由建议 hash 模式），把 `index.html` 与 `assets/` 一起放进 `管理面板/页面/`，`menu.json` 的 `page` 指向该 `index.html` 即可；面板不做运行时 `.vue` 编译。
 - 主题：`<html>` 上带 `data-theme="dark|light"`，另有一组 CSS 变量 `--nb-bg` / `--nb-bg-page` / `--nb-bg-overlay` / `--nb-fill` / `--nb-border` / `--nb-fg` / `--nb-fg-regular` / `--nb-muted` / `--nb-accent` / `--nb-danger` / `--nb-success` / `--nb-warning`，随面板切换深浅色实时更新，写 `var(--nb-fg)` 就能跟着主题走。
 - 面板接口：`window.nebula.apiPost({ type, data })`，与面板前端同一套请求（`file_read` / `get_sys_status` 等都能用），服务端照常按登录态鉴权。

@@ -331,6 +331,25 @@ pub(super) fn funcs_impl(
             return Ok(res);
         }
     } else {
+        // 注入函数优先于词库自身函数：执行器注入的处理器带有 `设置变量` 上下文，
+        // 同名函数（如机器人库随父词库合并进来的裸名发送函数）应走注入实现。
+        if let Some(f) = ctx.dic.my_func.get(name).cloned() {
+            let inputs = resolve_call_args(ctx, &args);
+            let mut di = DicInputs::new(ctx.dic.clone(), ctx.val.clone(), inputs, ctx.output.clone());
+            di.in_trigger = ctx.trigger;
+            di.caller_p = ctx.caller_p.clone();
+            match f(&mut di) {
+                Ok(res) => return Ok(res),
+                Err(e) => {
+                    return Ok(Value::Str(handle_func_error(
+                        ctx,
+                        name,
+                        &e.message,
+                        capture_err,
+                    )))
+                }
+            }
+        }
         match find_func_owned(&ctx.dic, name, args.len(), ctx.owner.as_deref()) {
             OwnedLookup::Found { entry } => {
                 let fname = entry.trigger.as_str();

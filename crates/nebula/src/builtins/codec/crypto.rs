@@ -184,6 +184,38 @@ fn cbc_encrypt(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Result<String, String
     Ok(hex_encode(&data))
 }
 
+/// AES-ECB 加密（PKCS7 填充），返回原始密文字节。
+fn ecb_encrypt(key: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, String> {
+    let cipher = Aes::new(key)?;
+    let mut data = pkcs7_pad(plaintext);
+    for chunk in data.chunks_mut(AES_BLOCK) {
+        cipher.encrypt_block(chunk);
+    }
+    Ok(data)
+}
+
+/// AES-ECB 解密（PKCS7 去填充），返回原始明文字节。
+fn ecb_decrypt(key: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+    let cipher = Aes::new(key)?;
+    if ciphertext.is_empty() || ciphertext.len() % AES_BLOCK != 0 {
+        return Err("密文长度必须是块大小的整数倍".to_string());
+    }
+    let mut data = ciphertext.to_vec();
+    for chunk in data.chunks_mut(AES_BLOCK) {
+        cipher.decrypt_block(chunk);
+    }
+    let padding = *data.last().unwrap() as usize;
+    if padding == 0 || padding > AES_BLOCK || padding > data.len() {
+        return Err("解密失败：填充无效".to_string());
+    }
+    let start = data.len() - padding;
+    if data[start..].iter().any(|&b| b != padding as u8) {
+        return Err("解密失败：填充无效".to_string());
+    }
+    data.truncate(start);
+    Ok(data)
+}
+
 fn cbc_decrypt(key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Result<String, String> {
     let cipher = Aes::new(key)?;
     check_iv(iv)?;
@@ -503,6 +535,17 @@ pub fn register() {
             .map_err(err)
     });
 
+    reg("AES_ECB加密原始", 2, false, |d| {
+        let key = arg_bytes(d, 1);
+        let pt = arg_bytes(d, 2);
+        ecb_encrypt(&key, &pt).map(bytes_value).map_err(err)
+    });
+    reg("AES_ECB解密原始", 2, false, |d| {
+        let key = arg_bytes(d, 1);
+        let ct = arg_bytes(d, 2);
+        ecb_decrypt(&key, &ct).map(bytes_value).map_err(err)
+    });
+
     reg("AES_GCM加密", 2, false, |d| {
         let key = arg_bytes(d, 1);
         let pt = d.inputs.string(2);
@@ -742,6 +785,19 @@ mod tests {
         tampered[last] ^= 1;
         assert!(chacha_decrypt(&key, &tampered).is_err());
         assert!(chacha_decrypt(&[8u8; 32], &ct).is_err());
+    }
+
+    #[test]
+    fn ecb_roundtrip_and_padding() {
+        let key = [7u8; 16];
+        let ct = ecb_encrypt(&key, b"wechat-media").unwrap();
+        assert_eq!(ct.len() % 16, 0);
+        assert_eq!(ecb_decrypt(&key, &ct).unwrap(), b"wechat-media");
+        // 空明文也要补齐一个完整块。
+        let empty = ecb_encrypt(&key, b"").unwrap();
+        assert_eq!(empty.len(), 16);
+        assert!(ecb_decrypt(&key, &empty).unwrap().is_empty());
+        assert!(ecb_decrypt(&[8u8; 16], &ct).is_err());
     }
 
     #[test]
