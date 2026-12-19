@@ -9,6 +9,27 @@ fn run(src: &str) -> String {
 }
 
 #[test]
+fn regex_all_returns_every_match() {
+    let out = run("[f]main\n$正则全部 \\d+ \"a1b22c333\"$");
+    let v: serde_json::Value = serde_json::from_str(out.trim()).expect("应返回 JSON 数组");
+    assert_eq!(v, serde_json::json!(["1", "22", "333"]), "输出={out:?}");
+    let empty = run("[f]main\n$正则全部 z+ abc$");
+    assert_eq!(empty.trim(), "[]", "无匹配应返回空数组");
+}
+
+#[test]
+fn regex_all_rejects_oversized_pattern_and_errors() {
+    let out = run(&format!(
+        "[f]main\n$正则全部 {} abc$",
+        "a".repeat(nebula::regex_util::MAX_PATTERN_BYTES + 1)
+    ));
+    assert!(
+        out.contains("上限") || out.contains("过长") || out.contains("正则"),
+        "超长模式应报错：{out:?}"
+    );
+}
+
+#[test]
 fn named_captures_are_returned_as_object() {
     let out = run(
         "[f]main\n$正则命名 (?P<year>\\d{4})-(?P<month>\\d{2}) 2026-10$",

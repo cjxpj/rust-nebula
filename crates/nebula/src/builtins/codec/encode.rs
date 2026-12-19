@@ -284,6 +284,22 @@ fn query_unescape(s: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
+/// 严格 RFC 3986 百分号编码：仅保留 `A-Za-z0-9-_.~`，其余字节编码为 `%XX`（大写十六进制）。
+fn rfc3986_encode(data: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(data.len());
+    for &b in data {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
 /// url.PathEscape：保留 A-Za-z0-9-_.~$&+:=@，其余按 UTF-8 百分号编码。
 fn path_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -461,6 +477,13 @@ pub fn register() {
         Ok(Value::Str(path_escape(&d.inputs.string(1))))
     });
 
+    // 严格 RFC 3986 百分号编码（S3 SigV4 的 canonical URI / query 用）：仅保留
+    // `A-Za-z0-9-_.~`，其余字节按 UTF-8 编码为 `%XX`（大写 hex）；`/` 也会被编码，
+    // 路径需调用方按 `/` 分段后逐段编码再拼回。
+    reg("URL规范编码", 1, false, |d| {
+        Ok(Value::Str(rfc3986_encode(&arg_bytes(d, 1))))
+    });
+
     reg("URL链接解码", 1, false, |d| {
         match path_unescape(&d.inputs.string(1)) {
             Some(s) => Ok(Value::Str(s)),
@@ -524,6 +547,15 @@ pub fn register() {
         use sha1::{Digest, Sha1};
         let digest = Sha1::digest(d.inputs.string(1).as_bytes());
         Ok(bytes_value(digest.to_vec()))
+    });
+
+    reg("HMAC_SHA1", 2, false, |d| {
+        use hmac::{Hmac, Mac};
+        use sha1::Sha1;
+        let mut mac =
+            Hmac::<Sha1>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
+        mac.update(&arg_bytes(d, 2));
+        Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
     });
 
     reg("HMAC_SHA256", 2, false, |d| {

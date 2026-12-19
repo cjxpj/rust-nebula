@@ -36,6 +36,38 @@ pub fn register() {
         Ok(Value::Str(go_json_marshal_j(&v)))
     });
 
+    // 返回文本中全部非重叠匹配（整串匹配文本）的 JSON 数组；无匹配返回 `[]`。
+    reg("正则全部", 2, false, |d| {
+        let pattern = d.inputs.string(1);
+        let text = d.inputs.string(2);
+        if let Err(e) = regex_util::check_pattern(&pattern) {
+            return Err(super::err(e));
+        }
+        if let Err(e) = regex_util::check_text(&text) {
+            return Err(super::err(e));
+        }
+        let re = match regex_util::compile(&pattern) {
+            Ok(r) => r,
+            Err(e) => return Err(super::err(e)),
+        };
+        let mut arr: Vec<J> = Vec::new();
+        let mut size = 2usize;
+        for m in re.find_iter(&text) {
+            let s = m.as_str();
+            size = size.saturating_add(s.len()).saturating_add(3);
+            if size > regex_util::MAX_OUTPUT_BYTES {
+                return Err(super::err(format!(
+                    "正则全部结果过大：上限 {} 字节",
+                    regex_util::MAX_OUTPUT_BYTES
+                )));
+            }
+            arr.push(J::String(s.to_string()));
+        }
+        Ok(Value::Str(
+            serde_json::to_string(&J::Array(arr)).unwrap_or_else(|_| "[]".to_string()),
+        ))
+    });
+
     reg("正则转义", 1, false, |d| {
         let s = d.inputs.string(1);
         let mut out = String::with_capacity(s.len());

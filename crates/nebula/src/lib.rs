@@ -108,6 +108,9 @@ pub(crate) use api::test_support;
 /// 内置函数兼容入口：旧路径 `nebula::funcs` 继续可用。
 pub use builtins as funcs;
 
+/// macOS 原生窗口主线程泵（宿主主线程循环里调用；其他平台为空操作）。
+pub use builtins::ui_pump;
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// 扩展库适配号：库依赖的引擎能力发生破坏性变更时递增。

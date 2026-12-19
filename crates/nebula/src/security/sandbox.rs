@@ -27,7 +27,6 @@ pub const BLOCKED: &[&str] = &[
     "删除定时任务",
     "定时任务列表",
     "创建WS",
-    "WS连接",
     "创建服务器",
     "设置Ngrok",
     "设置工作目录",
@@ -47,8 +46,17 @@ pub const BLOCKED: &[&str] = &[
 ];
 
 /// 函数名是否在内置高危名单内。
+/// 仅用于远程包安全扫描提示的额外高风险函数：WS连接 在沙箱下不再硬禁用，
+/// 改为与 创建访问 一样由「网络出」能力 + ALLOW_NET 管控；但扫描仍提示风险。
+pub const SCAN_EXTRA: &[&str] = &["WS连接"];
+
 pub fn is_blocked(name: &str) -> bool {
     BLOCKED.contains(&name)
+}
+
+/// 安全扫描使用的高危函数判定：沙箱拦截名单 + 仅扫描提示名单。
+pub fn is_scanned_high_risk(name: &str) -> bool {
+    is_blocked(name) || SCAN_EXTRA.contains(&name)
 }
 
 /// 按自定义黑白名单判断函数名是否被禁用（供 $创建执行$）： - allow 非空 → 白名单模式，仅允许 allow 内函数； - allow 为空且 block 非空 → 以 block 为准； - 两者皆空 → 回退内置高危名单。
@@ -82,7 +90,7 @@ pub fn scan(content: &str) -> Vec<String> {
             if let Some(m) = cap.get(1) {
                 let mut it = m.as_str().split_whitespace();
                 if let Some(name) = it.next() {
-                    if is_blocked(name) {
+                    if is_scanned_high_risk(name) {
                         hit.insert(name.to_string());
                     }
                 }
@@ -1421,5 +1429,16 @@ mod tests {
             let ip: std::net::IpAddr = host.parse().unwrap();
             assert!(!is_lan(ip), "公网地址被误判为内网：{host}");
         }
+    }
+
+    #[test]
+    fn ws_connect_is_net_guarded_not_hard_blocked() {
+        // WS连接 不再进沙箱硬禁用名单：由「网络出」能力 + ALLOW_NET 校验；
+        // 远程包安全扫描仍把它作为高风险调用提示。
+        assert!(!is_blocked("WS连接"));
+        assert!(is_scanned_high_risk("WS连接"));
+        assert!(NET_FUNCS.iter().any(|(n, _)| *n == "WS连接"));
+        let hits = scan("\n[f]main\nW:$WS连接 ws://127.0.0.1:9222/devtools/browser/x$\n");
+        assert!(hits.iter().any(|n| n == "WS连接"), "扫描应提示 WS连接：{hits:?}");
     }
 }

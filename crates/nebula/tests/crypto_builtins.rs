@@ -55,6 +55,32 @@ fn random_bytes_and_integer() {
     assert!((1..=10).contains(&n), "随机整数越界：{n}");
 }
 
+/// 严格 RFC 3986 编码：仅保留 A-Za-z0-9-_.~，其余按 UTF-8 大写 %XX。
+#[test]
+fn url_strict_encode_matches_rfc3986_vectors() {
+    let src = "\n事件\n甲:$URL规范编码 \"a b+c:d/e?f=g&h~i-_.\"$\n乙:$URL规范编码 中文$\n丙:$URL规范编码 \"!*'()\"$\n%甲%|%乙%|%丙%\n";
+    let out = run(src, "事件");
+    let parts: Vec<&str> = out.trim().split('|').collect();
+    assert_eq!(
+        parts[0], "a%20b%2Bc%3Ad%2Fe%3Ff%3Dg%26h~i-_.",
+        "保留字符与保留字必须按 RFC 3986 编码"
+    );
+    assert_eq!(parts[1], "%E4%B8%AD%E6%96%87", "中文按 UTF-8 字节编码");
+    assert_eq!(parts[2], "%21%2A%27%28%29", "非保留字之外的标点全部编码");
+}
+
+#[test]
+fn hmac_sha1_matches_rfc2202_vector() {
+    let src = "\n事件\n甲:$HMAC_SHA1 key \"The quick brown fox jumps over the lazy dog\"$\n乙:$编码 十六进制 %甲%$\n丙:$字节长度 %甲%$\n%乙%|%丙%\n";
+    let out = run(src, "事件");
+    let (hex, len) = out.trim().split_once('|').expect("应含分隔符");
+    assert_eq!(
+        hex, "de7c9b85b8b78aa6bc8a7a36f70a90701c9db4d9",
+        "HMAC-SHA1 应符合 RFC 2202 向量"
+    );
+    assert_eq!(len, "20", "HMAC-SHA1 原始值应为 20 字节（字节返回类型）");
+}
+
 #[test]
 fn sha1_and_hmac_sha256_are_bytes() {
     let src = "\n事件\n一:$sha1 abc$\n一:$编码 十六进制 %一%$\n二:$HMAC_SHA256 key msg$\n二:$编码 十六进制 %二%$\n%一%|%二%\n";

@@ -1,0 +1,990 @@
+//! Windows 原生窗口外壳：Win32 窗口 + 共享引擎帧缓冲上屏 + 原生 Edit 输入法覆盖层。
+//!
+//! 布局、样式、动画、控件绘制全部复用 [`super::engine`]（与 Linux / macOS 同一套）；
+//! 本文件只负责：
+//! - 创建普通 Win32 窗口、处理消息循环与 DPI；
+//! - 把 `SoftUi` 输出的 BGRA 帧用 `StretchDIBits` 上屏；
+//! - 输入框获得焦点时叠加一个无边框原生 Edit 控件（保留中文输入法 / 剪贴板 / 多行编辑）；
+//! - 窗口图标、光标与滚动 / 鼠标 / 键盘事件转发。
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use windows_sys::Win32::Foundation::{
+    GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
+use windows_sys::Win32::Graphics::Gdi::{
+    BeginPaint, CreateBitmap, CreateDIBSection, CreateFontW, CreateSolidBrush, DeleteObject,
+    EndPaint, InvalidateRect, ScreenToClient, SetBkColor, SetTextColor, StretchDIBits,
+    UpdateWindow, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FF_DONTCARE, FW_NORMAL, HBRUSH, HDC, HFONT,
+    HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Controls::EM_SETCUEBANNER;
+use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, ReleaseCapture, SetCapture, SetFocus, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR,
+    VK_RETURN, VK_TAB,
+};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow,
+    DispatchMessageW, GetClientRect, GetCursorPos, GetParent, GetWindowLongPtrW,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsWindow, LoadCursorW, PeekMessageW,
+    PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetCursor,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, EN_CHANGE,
+    ES_AUTOHSCROLL, ES_PASSWORD, GWLP_USERDATA, HTCLIENT, ICONINFO, ICON_BIG, ICON_SMALL,
+    IDC_ARROW, IDC_HAND, MINMAXINFO, MSG, PM_REMOVE, SPI_GETWORKAREA, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_QUIT, WM_SETCURSOR,
+    WM_SETFONT, WM_SETICON, WM_SIZE, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN,
+    WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+};
+
+use crate::base::error::Result;
+use crate::builtins::err;
+use crate::builtins::ui::model::{
+    ImageData, InputType, UiActionHandler, UiDoc, WindowDirection, WindowPlacement,
+};
+
+use super::engine::{FocusedInput, Key, SoftUi};
+
+const ES_MULTILINE: u32 = 0x0004;
+const ES_AUTOVSCROLL: u32 = 0x0040;
+const ES_WANTRETURN: u32 = 0x1000;
+const WM_APP_SYNC: u32 = WM_APP + 2;
+
+enum WinCmd {
+    Update {
+        title: String,
+        doc: UiDoc,
+        action: UiActionHandler,
+        raise: bool,
+    },
+    Move {
+        x: i32,
+        y: i32,
+    },
+    Close,
+}
+
+struct Entry {
+    tx: mpsc::Sender<WinCmd>,
+    alive: Arc<AtomicBool>,
+    hwnd: isize,
+}
+
+fn registry() -> &'static Mutex<HashMap<u64, Entry>> {
+    static REG: OnceLock<Mutex<HashMap<u64, Entry>>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 显示窗口：已存在则更新内容并置前，否则新开窗口线程。
+pub(crate) fn show(
+    id: u64,
+    title: &str,
+    doc: UiDoc,
+    width: i32,
+    height: i32,
+    action: UiActionHandler,
+) -> Result<()> {
+    {
+        let mut reg = registry().lock().unwrap();
+        if reg.len() >= 64 {
+            reg.retain(|_, e| e.alive.load(Ordering::SeqCst));
+        }
+        if let Some(entry) = reg.get(&id) {
+            if entry.alive.load(Ordering::SeqCst) {
+                let _ = entry.tx.send(WinCmd::Update {
+                    title: title.to_string(),
+                    doc,
+                    action,
+                    raise: true,
+                });
+                return Ok(());
+            }
+            reg.remove(&id);
+        }
+    }
+    let title = title.to_string();
+    let alive = Arc::new(AtomicBool::new(false));
+    let alive_thread = alive.clone();
+    let (tx, rx) = mpsc::channel::<WinCmd>();
+    let (ready_tx, ready_rx) = mpsc::channel::<std::result::Result<isize, String>>();
+    std::thread::Builder::new()
+        .name(format!("nebula-window-{id}"))
+        .spawn(move || {
+            let code = run_window(title, doc, width, height, action, rx, alive_thread, ready_tx);
+            if code != 0 {
+                // 窗口线程异常（错误已在 ready 通道或日志中呈现）。
+            }
+        })
+        .map_err(|e| err(format!("创建窗口线程失败: {e}")))?;
+    match ready_rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(Ok(hwnd)) => {
+            registry().lock().unwrap().insert(
+                id,
+                Entry {
+                    tx,
+                    alive,
+                    hwnd,
+                },
+            );
+            Ok(())
+        }
+        Ok(Err(e)) => Err(err(e)),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(err("创建原生窗口超时")),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(err("创建原生窗口失败：窗口线程已退出"))
+        }
+    }
+}
+
+/// 更新已显示窗口；窗口不存在或已关闭时报错。
+pub(crate) fn update(id: u64, title: &str, doc: UiDoc, action: UiActionHandler) -> Result<()> {
+    let reg = registry().lock().unwrap();
+    let Some(entry) = reg.get(&id) else {
+        return Err(err("窗口未显示，请先调用 $窗口.显示$"));
+    };
+    if !entry.alive.load(Ordering::SeqCst) {
+        return Err(err("窗口已关闭，请重新调用 $窗口.显示$"));
+    }
+    entry
+        .tx
+        .send(WinCmd::Update {
+            title: title.to_string(),
+            doc,
+            action,
+            raise: false,
+        })
+        .map_err(|_| err("窗口已关闭，请重新调用 $窗口.显示$"))?;
+    Ok(())
+}
+
+/// 移动已显示窗口到屏幕坐标（逻辑像素，左上角原点）。
+pub(crate) fn move_window(id: u64, x: i32, y: i32) -> Result<()> {
+    let reg = registry().lock().unwrap();
+    let Some(entry) = reg.get(&id) else {
+        return Err(err("窗口未显示，请先调用 $窗口.显示$"));
+    };
+    if !entry.alive.load(Ordering::SeqCst) {
+        return Err(err("窗口已关闭，请重新调用 $窗口.显示$"));
+    }
+    entry
+        .tx
+        .send(WinCmd::Move { x, y })
+        .map_err(|_| err("窗口已关闭，请重新调用 $窗口.显示$"))
+}
+
+/// 关闭窗口（幂等）。
+pub(crate) fn close(id: u64) -> Result<()> {
+    let mut reg = registry().lock().unwrap();
+    if let Some(entry) = reg.remove(&id) {
+        let _ = entry.tx.send(WinCmd::Close);
+    }
+    Ok(())
+}
+
+struct EditOverlay {
+    hwnd: usize,
+    name: String,
+    multiline: bool,
+    password: bool,
+    font: HFONT,
+}
+
+struct WinCtx {
+    ui: SoftUi,
+    action: UiActionHandler,
+    rx: mpsc::Receiver<WinCmd>,
+    edit: Option<EditOverlay>,
+    icons: (usize, usize),
+    updating_edit: bool,
+    edit_brush: Option<(u32, HBRUSH)>,
+}
+
+impl WinCtx {
+    fn destroy_edit(&mut self, parent: HWND) {
+        if let Some(edit) = self.edit.take() {
+            unsafe {
+                DestroyWindow(edit.hwnd as HWND);
+                if !edit.font.is_null() {
+                    DeleteObject(edit.font as HGDIOBJ);
+                }
+                let _ = parent;
+            }
+        }
+    }
+
+    fn destroy_icons(&mut self) {
+        for icon in [self.icons.0, self.icons.1] {
+            if icon != 0 {
+                unsafe {
+                    DestroyIcon(icon as _);
+                }
+            }
+        }
+        self.icons = (0, 0);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_window(
+    title: String,
+    doc: UiDoc,
+    width: i32,
+    height: i32,
+    action: UiActionHandler,
+    rx: mpsc::Receiver<WinCmd>,
+    alive: Arc<AtomicBool>,
+    ready: mpsc::Sender<std::result::Result<isize, String>>,
+) -> i32 {
+    let placement = doc.placement;
+    let position = doc.position;
+    unsafe {
+        if let Err(e) = ensure_class() {
+            let _ = ready.send(Err(e));
+            return 1;
+        }
+        let dpi = GetDpiForSystem().max(96);
+        let scale = dpi as f32 / 96.0;
+        let style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+        let mut rc = RECT {
+            left: 0,
+            top: 0,
+            right: ((width.max(320) as f32) * scale).round() as i32,
+            bottom: ((height.max(240) as f32) * scale).round() as i32,
+        };
+        AdjustWindowRectExForDpi(&mut rc, style, 0, 0, dpi);
+        let win_w = (rc.right - rc.left).max(320);
+        let win_h = (rc.bottom - rc.top).max(240);
+        let mut work = RECT::default();
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut RECT as *mut c_void, 0);
+        let mut x = work.left + ((work.right - work.left - win_w) / 2).max(0);
+        let mut y = work.top + ((work.bottom - work.top - win_h) / 2).max(0);
+        let mut explicit = false;
+        if let Some((px, py)) = position {
+            x = (px as f32 * scale).round() as i32;
+            y = (py as f32 * scale).round() as i32;
+            explicit = true;
+        } else if let Some(rect) = placement_rect(placement, win_w, win_h) {
+            x = rect.0;
+            y = rect.1;
+        }
+        if !explicit {
+            x = x.clamp(work.left, (work.right - win_w).max(work.left));
+            y = y.clamp(work.top, (work.bottom - win_h).max(work.top));
+        }
+        let mut ui = SoftUi::new(doc, width.max(320), height.max(240));
+        ui.set_scale(scale);
+        let ctx = Box::new(WinCtx {
+            ui,
+            action,
+            rx,
+            edit: None,
+            icons: (0, 0),
+            updating_edit: false,
+            edit_brush: None,
+        });
+        let ctx_ptr = Box::into_raw(ctx);
+        let class = wide("NebulaUiWindow");
+        let title_w = wide(&title);
+        let hwnd = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            title_w.as_ptr(),
+            style,
+            x,
+            y,
+            win_w,
+            win_h,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            instance(),
+            ctx_ptr as *const c_void,
+        );
+        if hwnd.is_null() {
+            drop(Box::from_raw(ctx_ptr));
+            let code = GetLastError();
+            let _ = ready.send(Err(format!("创建窗口失败: {code}")));
+            return 1;
+        }
+        // 用窗口实际 DPI / 客户区大小校正引擎。
+        let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+        let ctx = &mut *ctx_ptr;
+        ctx.ui.set_scale(dpi);
+        let client = client_size(hwnd);
+        ctx.ui.resize(
+            (client.0 as f32 / dpi).round().max(320.0) as i32,
+            (client.1 as f32 / dpi).round().max(240.0) as i32,
+        );
+        apply_icon(hwnd, ctx);
+        sync_edit(hwnd, ctx);
+        ShowWindow(hwnd, SW_SHOW);
+        UpdateWindow(hwnd);
+        let frame_len = ctx.ui.frame().len();
+        let _ = frame_len;
+        let _ = ready.send(Ok(hwnd as isize));
+        alive.store(true, Ordering::SeqCst);
+
+        let mut running = true;
+        while running {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_QUIT {
+                    running = false;
+                    break;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                if IsWindow(hwnd) == 0 {
+                    running = false;
+                    break;
+                }
+            }
+            if !running {
+                break;
+            }
+            let ctx = &mut *ctx_ptr;
+            while let Ok(cmd) = ctx.rx.try_recv() {
+                match cmd {
+                    WinCmd::Update {
+                        title,
+                        doc,
+                        action,
+                        raise,
+                    } => {
+                        ctx.action = action;
+                        ctx.ui.set_doc(doc);
+                        let t = wide(&title);
+                        SetWindowTextW(hwnd, t.as_ptr());
+                        apply_icon(hwnd, ctx);
+                        if raise {
+                            ShowWindow(hwnd, SW_SHOW);
+                            SetForegroundWindow(hwnd);
+                        }
+                        sync_edit(hwnd, ctx);
+                    }
+                    WinCmd::Move { x, y } => {
+                        let scale = ctx.ui.scale().max(0.5);
+                        let px = (x as f32 * scale).round() as i32;
+                        let py = (y as f32 * scale).round() as i32;
+                        SetWindowPos(
+                            hwnd,
+                            std::ptr::null_mut(),
+                            px,
+                            py,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
+                    WinCmd::Close => {
+                        DestroyWindow(hwnd);
+                        running = false;
+                    }
+                }
+            }
+            if !running || IsWindow(hwnd) == 0 {
+                break;
+            }
+            let ctx = &mut *ctx_ptr;
+            if ctx.ui.poll_async() {
+                apply_icon(hwnd, ctx);
+                sync_edit(hwnd, ctx);
+            }
+            if ctx.ui.dirty() || ctx.ui.animating() {
+                sync_edit(hwnd, ctx);
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+                UpdateWindow(hwnd);
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        alive.store(false, Ordering::SeqCst);
+        0
+    }
+}
+
+/// 计算相对锚点窗口贴靠后的窗口左上角（屏幕物理坐标）；锚点不存在 / 已关闭返回 None。
+fn placement_rect(placement: Option<WindowPlacement>, win_w: i32, win_h: i32) -> Option<(i32, i32)> {
+    let p = placement?;
+    let anchor_hwnd = {
+        let reg = registry().lock().unwrap();
+        let entry = reg.get(&p.anchor)?;
+        if !entry.alive.load(Ordering::SeqCst) || entry.hwnd == 0 {
+            return None;
+        }
+        entry.hwnd
+    };
+    unsafe {
+        if IsWindow(anchor_hwnd as HWND) == 0 {
+            return None;
+        }
+        let mut ar = RECT::default();
+        if GetWindowRect(anchor_hwnd as HWND, &mut ar) == 0 {
+            return None;
+        }
+        let (ax, ay, aw, ah) = (ar.left, ar.top, ar.right - ar.left, ar.bottom - ar.top);
+        Some(match p.direction {
+            WindowDirection::Up => (ax + (aw - win_w) / 2, ay - win_h),
+            WindowDirection::Down => (ax + (aw - win_w) / 2, ay + ah),
+            WindowDirection::Left => (ax - win_w, ay + (ah - win_h) / 2),
+            WindowDirection::Right => (ax + aw, ay + (ah - win_h) / 2),
+        })
+    }
+}
+
+unsafe fn ensure_class() -> std::result::Result<(), String> {
+    static ONCE: OnceLock<std::result::Result<(), String>> = OnceLock::new();
+    ONCE.get_or_init(|| unsafe {
+        let name = wide("NebulaUiWindow");
+        let mut wc = WNDCLASSEXW::default();
+        wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
+        wc.style = CS_HREDRAW | CS_VREDRAW;
+        wc.lpfnWndProc = Some(wnd_proc);
+        wc.hInstance = instance();
+        wc.hCursor = LoadCursorW(std::ptr::null_mut(), IDC_ARROW);
+        wc.lpszClassName = name.as_ptr();
+        let atom = RegisterClassExW(&wc);
+        if atom == 0 {
+            let code = GetLastError();
+            if code != ERROR_CLASS_ALREADY_EXISTS {
+                return Err(format!("注册窗口类失败: {code}"));
+            }
+        }
+        Ok(())
+    })
+    .clone()
+}
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_NCCREATE {
+        let create = &*(lparam as *const CREATESTRUCTW);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WinCtx;
+    if ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let ctx = &mut *ptr;
+    match msg {
+        WM_SIZE => {
+            let (cw, ch) = client_size(hwnd);
+            let scale = ctx.ui.scale().max(0.5);
+            let lw = (cw as f32 / scale).round().max(1.0) as i32;
+            let lh = (ch as f32 / scale).round().max(1.0) as i32;
+            ctx.ui.resize(lw, lh);
+            sync_edit(hwnd, ctx);
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+            0
+        }
+        WM_DPICHANGED => {
+            let dpi = (wparam & 0xFFFF) as i32;
+            let scale = dpi.max(96) as f32 / 96.0;
+            ctx.ui.set_scale(scale);
+            let suggested = &*(lparam as *const RECT);
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                suggested.left,
+                suggested.top,
+                suggested.right - suggested.left,
+                suggested.bottom - suggested.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            let (cw, ch) = client_size(hwnd);
+            ctx.ui.resize(
+                (cw as f32 / scale).round().max(1.0) as i32,
+                (ch as f32 / scale).round().max(1.0) as i32,
+            );
+            sync_edit(hwnd, ctx);
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+            0
+        }
+        WM_GETMINMAXINFO => {
+            let info = &mut *(lparam as *mut MINMAXINFO);
+            info.ptMinTrackSize.x = 360;
+            info.ptMinTrackSize.y = 240;
+            0
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            if !hdc.is_null() {
+                let (cw, ch) = client_size(hwnd);
+                let (pw, ph) = ctx.ui.pixel_size();
+                let frame = ctx.ui.frame();
+                if frame.len() >= (pw as usize * ph as usize * 4) {
+                    let mut bmi = BITMAPINFO::default();
+                    bmi.bmiHeader = BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: pw,
+                        biHeight: -ph,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB,
+                        biSizeImage: 0,
+                        biXPelsPerMeter: 0,
+                        biYPelsPerMeter: 0,
+                        biClrUsed: 0,
+                        biClrImportant: 0,
+                    };
+                    StretchDIBits(
+                        hdc,
+                        0,
+                        0,
+                        cw.max(1),
+                        ch.max(1),
+                        0,
+                        0,
+                        pw,
+                        ph,
+                        frame.as_ptr() as *const c_void,
+                        &bmi,
+                        DIB_RGB_COLORS,
+                        SRCCOPY,
+                    );
+                }
+                EndPaint(hwnd, &mut ps);
+            }
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_CTLCOLOREDIT => {
+            let hdc = wparam as HDC;
+            let fg = ctx.ui.theme().text;
+            let bg = ctx.ui.theme().surface;
+            SetTextColor(hdc, colorref(fg));
+            SetBkColor(hdc, colorref(bg));
+            let brush = match ctx.edit_brush {
+                Some((c, b)) if c == bg => b,
+                _ => {
+                    if let Some((_, old)) = ctx.edit_brush.take() {
+                        DeleteObject(old as HGDIOBJ);
+                    }
+                    let b = CreateSolidBrush(colorref(bg));
+                    ctx.edit_brush = Some((bg, b));
+                    b
+                }
+            };
+            brush as LRESULT
+        }
+        WM_COMMAND => {
+            let code = ((wparam >> 16) & 0xFFFF) as u32;
+            let ctl = lparam as HWND;
+            if code == EN_CHANGE && !ctl.is_null() {
+                if let Some(edit) = &ctx.edit {
+                    if edit.hwnd == ctl as usize && !ctx.updating_edit {
+                        let text = edit_text(ctl);
+                        let name = edit.name.clone();
+                        ctx.ui.set_input_value(&name, &text);
+                    }
+                }
+            }
+            0
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = logical_xy(ctx, lparam);
+            let handler = ctx.action.clone();
+            ctx.ui.mouse_down(x, y, Some(&handler));
+            SetCapture(hwnd);
+            sync_edit(hwnd, ctx);
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+            0
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = logical_xy(ctx, lparam);
+            let handler = ctx.action.clone();
+            ctx.ui.mouse_up(x, y, Some(&handler));
+            ReleaseCapture();
+            sync_edit(hwnd, ctx);
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+            0
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = logical_xy(ctx, lparam);
+            if ctx.ui.mouse_move(x, y) {
+                sync_edit(hwnd, ctx);
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            0
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam >> 16) as i16) as i32;
+            let mut pt = POINT {
+                x: (lparam & 0xFFFF) as i16 as i32,
+                y: ((lparam >> 16) & 0xFFFF) as i16 as i32,
+            };
+            ScreenToClient(hwnd, &mut pt);
+            let step = -delta / 120 * 60;
+            let _ = pt;
+            if ctx.ui.scroll_by(step) {
+                sync_edit(hwnd, ctx);
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            0
+        }
+        WM_KEYDOWN => {
+            let key = wparam as u16;
+            let action = match key {
+                VK_PRIOR => Some(Key::Up),
+                VK_NEXT => Some(Key::Down),
+                VK_HOME => Some(Key::Home),
+                VK_END => Some(Key::End),
+                VK_TAB => Some(Key::Tab),
+                VK_ESCAPE => Some(Key::Escape),
+                _ => None,
+            };
+            let handled = match key {
+                VK_PRIOR => ctx.ui.scroll_by(-(ctx.ui.height() - 60).max(40)),
+                VK_NEXT => ctx.ui.scroll_by((ctx.ui.height() - 60).max(40)),
+                VK_HOME => ctx.ui.scroll_by(i32::MIN / 2),
+                VK_END => ctx.ui.scroll_by(i32::MAX / 2),
+                VK_TAB => {
+                    // 无 Edit 覆盖层时由主窗口接管焦点切换。
+                    ctx.edit.is_none() && ctx.ui.key(Key::Tab)
+                }
+                _ => false,
+            };
+            let _ = action;
+            if handled {
+                sync_edit(hwnd, ctx);
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            0
+        }
+        WM_APP_SYNC => {
+            sync_edit(hwnd, ctx);
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+            0
+        }
+        WM_SETCURSOR => {
+            if ((lparam as u32) & 0xFFFF) == HTCLIENT {
+                let mut pt = POINT::default();
+                GetCursorPos(&mut pt);
+                ScreenToClient(hwnd, &mut pt);
+                let scale = ctx.ui.scale().max(0.5);
+                let x = (pt.x as f32 / scale).round() as i32;
+                let y = (pt.y as f32 / scale).round() as i32;
+                let cursor = if ctx.ui.hand_at(x, y) {
+                    LoadCursorW(std::ptr::null_mut(), IDC_HAND)
+                } else {
+                    LoadCursorW(std::ptr::null_mut(), IDC_ARROW)
+                };
+                SetCursor(cursor);
+                return 1;
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_CLOSE => {
+            DestroyWindow(hwnd);
+            0
+        }
+        WM_DESTROY => {
+            ctx.destroy_edit(hwnd);
+            ctx.destroy_icons();
+            if let Some((_, brush)) = ctx.edit_brush.take() {
+                DeleteObject(brush as HGDIOBJ);
+            }
+            PostQuitMessage(0);
+            0
+        }
+        WM_NCDESTROY => {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            drop(Box::from_raw(ptr));
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn logical_xy(ctx: &WinCtx, lparam: LPARAM) -> (i32, i32) {
+    let scale = ctx.ui.scale().max(0.5);
+    let x = (lparam & 0xFFFF) as i16 as i32;
+    let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+    (
+        (x as f32 / scale).round() as i32,
+        (y as f32 / scale).round() as i32,
+    )
+}
+
+fn client_size(hwnd: HWND) -> (i32, i32) {
+    let mut rc = RECT::default();
+    unsafe {
+        GetClientRect(hwnd, &mut rc);
+    }
+    (rc.right - rc.left, rc.bottom - rc.top)
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    units.push(0);
+    units
+}
+
+fn colorref(color: u32) -> windows_sys::Win32::Foundation::COLORREF {
+    ((color & 0x0000FF) << 16) | (color & 0x00FF00) | ((color >> 16) & 0x0000FF)
+}
+
+fn instance() -> HINSTANCE {
+    unsafe { GetModuleHandleW(std::ptr::null()) }
+}
+
+fn edit_text(hwnd: HWND) -> String {
+    unsafe {
+        let len = GetWindowTextLengthW(hwnd);
+        let mut buf = vec![0u16; (len.max(0) as usize) + 1];
+        let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if n > 0 {
+            String::from_utf16_lossy(&buf[..n as usize])
+        } else {
+            String::new()
+        }
+    }
+}
+
+fn apply_icon(hwnd: HWND, ctx: &mut WinCtx) {
+    let Some(icon) = ctx.ui.doc_icon() else {
+        return;
+    };
+    unsafe {
+        ctx.destroy_icons();
+        if let Some(hicon) = create_hicon(&icon) {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG as WPARAM, hicon as LPARAM);
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL as WPARAM, hicon as LPARAM);
+            ctx.icons = (hicon, 0);
+        }
+    }
+}
+
+unsafe fn create_hicon(data: &ImageData) -> Option<usize> {
+    let w = data.width.max(1) as i32;
+    let h = data.height.max(1) as i32;
+    let mut bmi = BITMAPINFO::default();
+    bmi.bmiHeader = BITMAPINFOHEADER {
+        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: w,
+        biHeight: -h,
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB,
+        ..Default::default()
+    };
+    let mut bits: *mut c_void = std::ptr::null_mut();
+    let color = CreateDIBSection(
+        std::ptr::null_mut(),
+        &bmi,
+        DIB_RGB_COLORS,
+        &mut bits,
+        std::ptr::null_mut(),
+        0,
+    );
+    if color.is_null() || bits.is_null() {
+        return None;
+    }
+    std::ptr::copy_nonoverlapping(
+        data.bgra.as_ptr(),
+        bits as *mut u8,
+        (w * h * 4) as usize,
+    );
+    let mask_stride = (((w + 15) / 16) * 2) as usize;
+    let mask_bits = vec![0u8; mask_stride * h as usize];
+    let mask = CreateBitmap(w, h, 1, 1, mask_bits.as_ptr() as *const c_void);
+    if mask.is_null() {
+        DeleteObject(color as HGDIOBJ);
+        return None;
+    }
+    let info = ICONINFO {
+        fIcon: 1,
+        xHotspot: 0,
+        yHotspot: 0,
+        hbmMask: mask,
+        hbmColor: color,
+    };
+    let icon = CreateIconIndirect(&info);
+    DeleteObject(mask as HGDIOBJ);
+    DeleteObject(color as HGDIOBJ);
+    if icon.is_null() {
+        None
+    } else {
+        Some(icon as usize)
+    }
+}
+
+fn sync_edit(hwnd: HWND, ctx: &mut WinCtx) {
+    let focused = ctx.ui.focused_input();
+    let Some(f) = focused.as_ref().filter(|f| !f.readonly && !f.disabled) else {
+        ctx.destroy_edit(hwnd);
+        return;
+    };
+    let need_new = match &ctx.edit {
+        Some(e) => e.name != f.name || e.multiline != f.multiline || e.password != f.password,
+        None => true,
+    };
+    if need_new {
+        ctx.destroy_edit(hwnd);
+        if let Some(edit) = create_overlay_edit(hwnd, ctx, f) {
+            ctx.edit = Some(edit);
+        }
+    }
+    let Some(edit) = &ctx.edit else {
+        return;
+    };
+    let edit_hwnd = edit.hwnd as HWND;
+    let scale = ctx.ui.scale().max(0.5);
+    let x = (f.rect.x as f32 * scale).round() as i32;
+    let y = (f.rect.y as f32 * scale).round() as i32;
+    let w = (f.rect.w as f32 * scale).round().max(10.0) as i32;
+    let h = (f.rect.h as f32 * scale).round().max(10.0) as i32;
+    unsafe {
+        SetWindowPos(edit_hwnd, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        let current = edit_text(edit_hwnd);
+        if current != f.value {
+            ctx.updating_edit = true;
+            let text = wide(&f.value);
+            SetWindowTextW(edit_hwnd, text.as_ptr());
+            ctx.updating_edit = false;
+        }
+        ShowWindow(edit_hwnd, SW_SHOW);
+        if GetFocus() != edit_hwnd {
+            SetFocus(edit_hwnd);
+        }
+    }
+}
+
+fn create_overlay_edit(hwnd: HWND, ctx: &mut WinCtx, f: &FocusedInput) -> Option<EditOverlay> {
+    unsafe {
+        let scale = ctx.ui.scale().max(0.5);
+        let mut style = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
+        if f.multiline {
+            style |= WS_VSCROLL | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL;
+        } else {
+            style |= ES_AUTOHSCROLL as u32;
+            if f.password {
+                style |= ES_PASSWORD as u32;
+            }
+        }
+        let class = wide("Edit");
+        let body = wide(&f.value);
+        let x = (f.rect.x as f32 * scale).round() as i32;
+        let y = (f.rect.y as f32 * scale).round() as i32;
+        let w = (f.rect.w as f32 * scale).round().max(10.0) as i32;
+        let h = (f.rect.h as f32 * scale).round().max(10.0) as i32;
+        let edit_hwnd = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            body.as_ptr(),
+            style,
+            x,
+            y,
+            w,
+            h,
+            hwnd,
+            std::ptr::null_mut(),
+            instance(),
+            std::ptr::null(),
+        );
+        if edit_hwnd.is_null() {
+            return None;
+        }
+        let px = ((f.size.max(1) as f32) * scale).round().max(8.0) as i32;
+        let face = wide(if f.multiline { "Consolas" } else { "Microsoft YaHei UI" });
+        let font = CreateFontW(
+            -px,
+            0,
+            0,
+            0,
+            FW_NORMAL as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            OUT_DEFAULT_PRECIS as u32,
+            CLIP_DEFAULT_PRECIS as u32,
+            CLEARTYPE_QUALITY as u32,
+            (DEFAULT_PITCH | FF_DONTCARE) as u32,
+            face.as_ptr(),
+        );
+        SendMessageW(edit_hwnd, WM_SETFONT, font as usize, 1);
+        if !f.placeholder.is_empty() && !f.multiline {
+            let hint = wide(&f.placeholder);
+            SendMessageW(edit_hwnd, EM_SETCUEBANNER, 1, hint.as_ptr() as isize);
+        }
+        SetWindowSubclass(
+            edit_hwnd,
+            Some(edit_proc),
+            1,
+            if f.multiline { 1 } else { 0 },
+        );
+        Some(EditOverlay {
+            hwnd: edit_hwnd as usize,
+            name: f.name.clone(),
+            multiline: f.multiline,
+            password: f.password,
+            font,
+        })
+    }
+}
+
+unsafe extern "system" fn edit_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    data: usize,
+) -> LRESULT {
+    let parent = GetParent(hwnd);
+    if data == 0 && msg == WM_MOUSEWHEEL && !parent.is_null() {
+        return SendMessageW(parent, WM_MOUSEWHEEL, wparam, lparam);
+    }
+    if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_CHAR && data == 0 {
+        if let Some(ch) = char::from_u32(wparam as u32) {
+            if ch >= ' ' {
+                let ptr = GetWindowLongPtrW(parent, GWLP_USERDATA) as *mut WinCtx;
+                if !ptr.is_null() {
+                    let ctx = &*ptr;
+                    if let Some(f) = ctx.ui.focused_input() {
+                        if f.input_type == InputType::Number
+                            && !(ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+'))
+                        {
+                            return 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if msg == WM_KEYDOWN {
+        let vk = wparam as u16;
+        if vk == VK_RETURN && data == 0 {
+            return 0;
+        }
+        if vk == VK_ESCAPE || vk == VK_TAB {
+            let ptr = GetWindowLongPtrW(parent, GWLP_USERDATA) as *mut WinCtx;
+            if !ptr.is_null() {
+                let ctx = &mut *ptr;
+                ctx.ui.key(if vk == VK_ESCAPE {
+                    Key::Escape
+                } else {
+                    Key::Tab
+                });
+                PostMessageW(parent, WM_APP_SYNC, 0, 0);
+                return 0;
+            }
+        }
+    }
+    DefSubclassProc(hwnd, msg, wparam, lparam)
+}

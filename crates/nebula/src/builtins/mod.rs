@@ -108,6 +108,15 @@ pub use crate::runtime::registry::{
     unregister_owner, FuncDef, FuncInfo,
 };
 
+/// 原生窗口主线程泵：macOS 需要宿主主线程周期性调用（启动器主循环已自动接入）；
+/// 其他平台无需调用，为空操作。
+pub fn ui_pump() {
+    #[cfg(target_os = "macos")]
+    {
+        crate::builtins::ui_native::pump_main_thread();
+    }
+}
+
 use crate::base::error::{EngineError, Result};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
@@ -195,6 +204,7 @@ pub fn register_all() {
         debug_session::register();
         dns::register();
         ext::register();
+        ui::register();
         mail::register();
         http::register();
         session::register();

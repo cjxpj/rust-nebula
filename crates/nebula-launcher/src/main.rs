@@ -304,7 +304,20 @@ fn run() -> Result<i32, String> {
 
     let mut startup_done = false;
     let mut idle = 0;
+    #[cfg(target_os = "macos")]
+    let mut last_tick = std::time::Instant::now();
     loop {
+        // macOS 原生窗口依赖主线程泵 AppKit 事件；这里把 1 秒节拍拆成 10ms 轮询。
+        #[cfg(target_os = "macos")]
+        while last_tick.elapsed() < Duration::from_secs(1) {
+            nebula::ui_pump();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            last_tick = std::time::Instant::now();
+        }
+        #[cfg(not(target_os = "macos"))]
         std::thread::sleep(Duration::from_secs(1));
         if !startup_done {
             match start_rx.try_recv() {
