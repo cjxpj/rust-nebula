@@ -1,4 +1,4 @@
-//! DeepSeek桌宠：核心函数冒烟（金额定点、峰谷、账本观测、配置读取）。
+//! DeepSeek记账：核心函数冒烟（金额定点、峰谷、账本观测、配置读取）。
 //!
 //! 云库未检出时跳过（`NEBULA_CLOUD_LIBS_DIR` 可指向本地云库目录）。
 
@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 
-const LIB: &str = "DeepSeek桌宠";
+const LIB: &str = "DeepSeek记账";
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
@@ -57,7 +57,7 @@ fn deepseek_pet_core_works() {
     let pkg = base.join("pkg");
     let app = base.join("data");
     fs::create_dir_all(app.join("private")).unwrap();
-    copy_dir(&src, &pkg.join(LIB)).expect("复制 DeepSeek桌宠 到临时 pkg 失败");
+    copy_dir(&src, &pkg.join(LIB)).expect("复制 DeepSeek记账 到临时 pkg 失败");
 
     nebula::layout::set_program_dir(&base.to_string_lossy());
     nebula::layout::set_app_dir_force(&app.to_string_lossy());

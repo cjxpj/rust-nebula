@@ -142,15 +142,13 @@
                 </template>
               </div>
 
-              <p
+              <div
                 :ref="(el) => setDescEl(lib.name, el)"
                 class="lib-desc"
                 :class="{ expanded: isExpanded(lib.name), collapsible: overflowing[lib.name] }"
-                :title="lib.desc || '暂无描述'"
-                @click.stop="toggleDesc(lib.name)"
-              >
-                {{ lib.desc || '暂无描述' }}
-              </p>
+                @click.stop="onDescClick(lib.name, $event)"
+                v-html="renderDesc(lib.desc)"
+              ></div>
               <p v-if="lib.warn" class="lib-warn">{{ lib.warn }}</p>
               <button
                 v-if="overflowing[lib.name]"
@@ -336,6 +334,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted, nextTick, inject } from 'vue'
+import MarkdownIt from 'markdown-it'
 import { apiPost, onPush } from '@/api.js'
 import {
   Refresh,
@@ -659,7 +658,42 @@ function iconChar(lib) {
   return String(lib?.title || lib?.name || '?').charAt(0).toUpperCase()
 }
 
-// 记录每张卡片描述节点，用于判断是否真的超过三行。
+// 插件仓库描述按 Markdown 渲染：禁用原始 HTML，保留换行与自动链接，链接在新窗口打开。
+const descMd = new MarkdownIt({ html: false, linkify: true, breaks: true })
+const defaultLinkOpen =
+  descMd.renderer.rules.link_open ||
+  ((tokens, idx, options, env, self) => self.renderToken(tokens, idx, options))
+descMd.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+  tokens[idx].attrSet('target', '_blank')
+  tokens[idx].attrSet('rel', 'noopener noreferrer')
+  return defaultLinkOpen(tokens, idx, options, env, self)
+}
+const descHtmlCache = new Map()
+
+// 描述文本转渲染后的 HTML：空描述显示占位文案，结果按原文缓存避免重复解析。
+function renderDesc(desc) {
+  const text = String(desc ?? '').trim()
+  if (!text) return '暂无描述'
+  const hit = descHtmlCache.get(text)
+  if (hit !== undefined) return hit
+  let html
+  try {
+    html = descMd.render(text)
+  } catch {
+    html = descMd.utils.escapeHtml(text).replace(/\n/g, '<br>')
+  }
+  if (descHtmlCache.size > 500) descHtmlCache.clear()
+  descHtmlCache.set(text, html)
+  return html
+}
+
+// 点击描述里的链接时只打开链接，不触发展开 / 收起。
+function onDescClick(name, e) {
+  if (e?.target?.closest?.('a')) return
+  toggleDesc(name)
+}
+
+// 记录每张卡片描述节点，用于判断是否真的超过两行。
 function setDescEl(name, el) {
   if (el) descEls.set(name, el)
   else descEls.delete(name)
@@ -1479,16 +1513,13 @@ onUnmounted(() => {
 }
 
 .lib-desc {
-  display: -webkit-box;
+  max-height: 3.2em;
   margin: 0;
   overflow: hidden;
   font-size: 13px;
   line-height: 1.6;
   color: var(--el-text-color-regular);
-  white-space: pre-line;
   word-break: break-word;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .lib-desc.collapsible {
@@ -1496,9 +1527,82 @@ onUnmounted(() => {
 }
 
 .lib-desc.expanded {
-  display: block;
+  max-height: none;
   overflow: visible;
-  -webkit-line-clamp: unset;
+}
+
+.lib-desc :deep(p) {
+  margin: 0;
+}
+
+.lib-desc :deep(p + p),
+.lib-desc :deep(ul + p),
+.lib-desc :deep(ol + p),
+.lib-desc :deep(p + ul),
+.lib-desc :deep(p + ol),
+.lib-desc :deep(pre) {
+  margin-top: 4px;
+}
+
+.lib-desc :deep(ul),
+.lib-desc :deep(ol) {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.lib-desc :deep(li) {
+  margin: 0;
+}
+
+.lib-desc :deep(h1),
+.lib-desc :deep(h2),
+.lib-desc :deep(h3),
+.lib-desc :deep(h4),
+.lib-desc :deep(h5),
+.lib-desc :deep(h6) {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.lib-desc :deep(a) {
+  color: var(--el-color-primary);
+  text-decoration: none;
+}
+
+.lib-desc :deep(a:hover) {
+  text-decoration: underline;
+}
+
+.lib-desc :deep(code) {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--el-fill-color);
+  font-family: 'Menlo', 'Monaco', 'Consolas', monospace;
+  font-size: 11px;
+}
+
+.lib-desc :deep(pre) {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
+  overflow-x: auto;
+}
+
+.lib-desc :deep(pre code) {
+  padding: 0;
+  background: transparent;
+}
+
+.lib-desc :deep(blockquote) {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--el-border-color);
+  color: var(--el-text-color-secondary);
+}
+
+.lib-desc :deep(img) {
+  max-width: 100%;
 }
 
 .lib-warn {
