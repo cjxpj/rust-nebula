@@ -30,7 +30,7 @@ pub(crate) fn screen_size() -> Option<(i32, i32)> {
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-use super::ui::{UiActionHandler, UiDoc};
+use super::ui::model::{UiActionHandler, UiDoc};
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 use crate::base::error::Result;
 
@@ -67,4 +67,16 @@ pub(crate) fn move_window(_id: u64, _x: i32, _y: i32) -> Result<()> {
     Err(crate::builtins::err(
         "原生窗口渲染仅支持 Windows / Linux / macOS",
     ))
+}
+
+/// 等待下一次显示刷新（垂直同步）：Windows 用 `DwmFlush` 对齐桌面合成帧；
+/// 合成不可用或其他平台按 60fps 睡眠兜底，避免无节制空转。
+pub(crate) fn wait_vsync() {
+    #[cfg(windows)]
+    {
+        if windows::wait_vsync() {
+            return;
+        }
+    }
+    let _ = crate::security::quota::sleep_ms(16);
 }

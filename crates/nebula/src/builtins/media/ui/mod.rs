@@ -20,6 +20,10 @@ pub(crate) mod style;
 /// 注册 `$创建窗口$` 与 `$屏幕尺寸$` 内置函数。
 pub(crate) fn register() {
     crate::builtins::reg("创建窗口", 1, false, builder::window_new);
+    crate::builtins::reg("等待垂直同步", 0, false, |_d| {
+        super::ui_native::wait_vsync();
+        Ok(crate::runtime::core::value::Value::Str(String::new()))
+    });
     crate::builtins::reg("屏幕尺寸", 0, false, |_d| {
         let (w, h) = super::ui_native::screen_size().unwrap_or((1920, 1080));
         Ok(crate::runtime::core::value::Value::Str(format!(

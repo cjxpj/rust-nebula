@@ -25,6 +25,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     FF_DONTCARE, FW_NORMAL, HBRUSH, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
     SRCCOPY,
 };
+use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::EM_SETCUEBANNER;
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
@@ -72,6 +73,11 @@ const WM_APP_SYNC: u32 = WM_APP + 2;
 const WM_APP_COMMIT: u32 = WM_APP + 3;
 /// 唤醒窗口线程消息等待：有新的窗口更新 / 移动命令入队时投递。
 const WM_APP_WAKE: u32 = WM_APP + 4;
+
+/// 等待下一次桌面合成帧（垂直同步）；DWM 合成不可用时返回 false，由调用方退化睡眠。
+pub(crate) fn wait_vsync() -> bool {
+    unsafe { DwmFlush() >= 0 }
+}
 
 /// 投递唤醒消息，让阻塞在消息等待上的窗口线程立即处理命令。
 fn wake_window(hwnd: isize) {

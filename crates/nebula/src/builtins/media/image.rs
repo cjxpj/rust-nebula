@@ -45,6 +45,20 @@ fn v_float(v: Option<&Value>) -> Option<f64> {
     }
 }
 
+/// 读取 bool 参数（布尔 / 数字非零 / true/yes/on/是 文本都接受）。
+fn v_bool(v: Option<&Value>) -> Option<bool> {
+    match v {
+        Some(Value::Bool(b)) => Some(*b),
+        Some(Value::Int(n)) => Some(*n != 0),
+        Some(Value::Float(f)) => Some(*f != 0.0),
+        Some(Value::Str(s)) => {
+            let t = s.trim().to_ascii_lowercase();
+            Some(matches!(t.as_str(), "true" | "1" | "yes" | "on" | "是"))
+        }
+        _ => None,
+    }
+}
+
 fn v_str(v: Option<&Value>) -> String {
     match v {
         Some(Value::Str(s)) => s.clone(),
@@ -119,6 +133,34 @@ fn parse_color(v: Option<&Value>) -> Option<Rgba<u8>> {
         }
         _ => None,
     }
+}
+
+/// 解析水平渐变颜色表：`#112233,#445566,...`（至少两个十六进制色值）。
+fn parse_gradient(v: Option<&Value>) -> Option<Vec<Rgba<u8>>> {
+    let Value::Str(s) = v? else { return None };
+    if !s.contains(',') || !s.contains('#') {
+        return None;
+    }
+    let stops: Vec<Rgba<u8>> = s.split(',').filter_map(|p| hex_to_rgba(p.trim())).collect();
+    if stops.len() >= 2 {
+        Some(stops)
+    } else {
+        None
+    }
+}
+
+/// 渐变表按位置取色，t 范围 [0,1]。
+fn gradient_at(stops: &[Rgba<u8>], t: f32) -> Rgba<u8> {
+    if stops.len() == 1 {
+        return stops[0];
+    }
+    let t = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
+    let i = (t.floor() as usize).min(stops.len() - 2);
+    let f = t - i as f32;
+    let a = stops[i];
+    let b = stops[i + 1];
+    let mix = |x: u8, y: u8| -> u8 { (x as f32 + (y as f32 - x as f32) * f).round() as u8 };
+    Rgba([mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]), mix(a[3], b[3])])
 }
 
 fn decode_bytes(b: &[u8]) -> Option<RgbaImage> {
@@ -252,6 +294,12 @@ struct Canvas {
     color: Option<Rgba<u8>>,
     size: f64,
     font: Option<Arc<[u8]>>,
+    /// 配套粗体字形（如系统微软雅黑粗体）；有则字重 ≥600 直接用粗体字形，无需重合成加粗。
+    bold_font: Option<Arc<[u8]>>,
+    /// 文字字重（400 常规，700 粗体，800/900 更粗）；用于合成加粗。
+    weight: f32,
+    /// 文字斜体开关（合成倾斜）。
+    italic: bool,
     frames: Vec<(RgbaImage, i32)>,
     /// 撤销快照：每次压入当前整幅图像，撤销时弹回（上层库控制何时压栈）。
     history: Vec<RgbaImage>,
@@ -264,6 +312,9 @@ impl Canvas {
             color: Some(Rgba([0, 0, 0, 255])),
             size: 1.0,
             font: None,
+            bold_font: None,
+            weight: 400.0,
+            italic: false,
             frames: Vec::new(),
             history: Vec::new(),
         }
@@ -557,6 +608,91 @@ fn overlay_rgba(base: &mut RgbaImage, top: &RgbaImage, ox: i64, oy: i64, alpha: 
     }
 }
 
+/// 连续缩放 / 亚像素贴图：源图按浮点矩形 (x, y, w, h) 以双线性采样叠加到目标图（保留直通 alpha）。
+/// 用于 60fps 触摸挤压形变与亚像素位移；尺寸位置均为整数时走 [`overlay_rgba`] 快路径。
+fn overlay_rgba_scaled(
+    base: &mut RgbaImage,
+    top: &RgbaImage,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    alpha: f64,
+) {
+    let (bw, bh) = (base.width() as i64, base.height() as i64);
+    let tw = top.width() as i64;
+    let th = top.height() as i64;
+    let alpha = alpha.clamp(0.0, 1.0);
+    if alpha <= 0.0 || tw == 0 || th == 0 || w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let top_raw = top.as_raw();
+    let base_raw = base.as_mut();
+    let twu = tw as usize;
+    let sx_step = tw as f64 / w;
+    let sy_step = th as f64 / h;
+    let x_start = (x.floor() as i64).max(0);
+    let y_start = (y.floor() as i64).max(0);
+    let x_end = ((x + w).ceil() as i64).min(bw);
+    let y_end = ((y + h).ceil() as i64).min(bh);
+    if x_start >= x_end || y_start >= y_end {
+        return;
+    }
+    for dy in y_start..y_end {
+        let v = (dy as f64 + 0.5 - y) * sy_step - 0.5;
+        let y0 = v.floor() as i64;
+        let wy = (v - y0 as f64) as f32;
+        let y1 = y0 + 1;
+        if (y0 < 0 || y0 >= th) && (y1 < 0 || y1 >= th) {
+            continue;
+        }
+        for dx in x_start..x_end {
+            let u = (dx as f64 + 0.5 - x) * sx_step - 0.5;
+            let x0 = u.floor() as i64;
+            let wx = (u - x0 as f64) as f32;
+            let x1 = x0 + 1;
+            let mut acc = [0f32; 4];
+            let mut add = |x: i64, y: i64, w: f32| {
+                if w <= 0.0 || x < 0 || y < 0 || x >= tw || y >= th {
+                    return;
+                }
+                let i = (y as usize * twu + x as usize) * 4;
+                let a = top_raw[i + 3] as f32 * w;
+                if a == 0.0 {
+                    return;
+                }
+                acc[0] += top_raw[i] as f32 * a;
+                acc[1] += top_raw[i + 1] as f32 * a;
+                acc[2] += top_raw[i + 2] as f32 * a;
+                acc[3] += a;
+            };
+            add(x0, y0, (1.0 - wx) * (1.0 - wy));
+            add(x1, y0, wx * (1.0 - wy));
+            add(x0, y1, (1.0 - wx) * wy);
+            add(x1, y1, wx * wy);
+            let a = (acc[3] / 255.0) * alpha as f32;
+            if a <= 0.0 {
+                continue;
+            }
+            let di = ((dy * bw + dx) * 4) as usize;
+            let da = base_raw[di + 3] as f32 / 255.0;
+            let out_a = a + da * (1.0 - a);
+            if out_a <= 0.0 {
+                continue;
+            }
+            let inv = 1.0 - a;
+            for c in 0..3 {
+                let src_pm = acc[c] / 255.0 * alpha as f32;
+                let dst_pm = base_raw[di + c] as f32 * da;
+                base_raw[di + c] = ((src_pm + dst_pm * inv) / out_a)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+            }
+            base_raw[di + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
 fn resize_rgba(src: &RgbaImage, w: u32, h: u32) -> RgbaImage {
     image::imageops::resize(src, w.max(1), h.max(1), FilterType::Lanczos3)
 }
@@ -722,9 +858,51 @@ fn default_font_ref() -> Option<FontRef<'static>> {
 /// 取画布当前字体：优先 `$画布.字体$` 设置的自定义字体，否则用缓存的默认字体。
 fn canvas_font(custom: &Option<Arc<[u8]>>) -> crate::base::error::Result<FontRef<'_>> {
     match custom {
-        Some(bytes) => FontRef::try_from_slice(bytes).map_err(|_| err("解析字体失败")),
+        Some(bytes) => {
+            // 支持 TTC 字体集合（如系统微软雅黑 msyh.ttc），取第 0 个字面。
+            FontRef::try_from_slice_and_index(bytes, 0).map_err(|_| err("解析字体失败"))
+        }
         None => default_font_ref().ok_or_else(|| err("请先设置字体（$画布.字体 font.ttf$）")),
     }
+}
+
+/// 系统字体对（常规 + 粗体）：缓存读取 Windows 微软雅黑 msyh.ttc / msyhbd.ttc；不存在返回 None。
+fn system_yahei() -> Option<(Arc<[u8]>, Option<Arc<[u8]>>)> {
+    static CACHE: OnceLock<Option<(Arc<[u8]>, Option<Arc<[u8]>>)>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let windir = std::env::var("WINDIR")
+                .or_else(|_| std::env::var("SystemRoot"))
+                .unwrap_or_else(|_| "C:\\Windows".to_string());
+            let dir = PathBuf::from(windir).join("Fonts");
+            let reg: Arc<[u8]> = Arc::from(std::fs::read(dir.join("msyh.ttc")).ok()?);
+            let bold: Option<Arc<[u8]>> = std::fs::read(dir.join("msyhbd.ttc"))
+                .ok()
+                .map(Arc::from);
+            Some((reg, bold))
+        })
+        .clone()
+}
+
+/// 是否请求系统微软雅黑字体族（同时加载粗体字形）。
+fn is_yahei_alias(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "微软雅黑" | "microsoft yahei" | "msyh" | "msyh.ttc" | "yahei"
+    )
+}
+
+/// 按当前字重选字体：有配套粗体且字重 ≥600 时用粗体字形；返回（字体字节，合成字重）。
+fn pick_font(
+    font: &Option<Arc<[u8]>>,
+    bold_font: &Option<Arc<[u8]>>,
+    weight: f32,
+) -> (Option<Arc<[u8]>>, f32) {
+    if weight >= 600.0 && bold_font.is_some() {
+        let extra = ((weight - 700.0) / 200.0).clamp(0.0, 1.0);
+        return (bold_font.clone(), 400.0 + extra * 300.0);
+    }
+    (font.clone(), weight)
 }
 
 /// 指定字体名（仅相对文件名）：与 $画布.字体$ 相同的目录与越界规则。
@@ -780,7 +958,55 @@ fn blend_glyph_px(img: &mut RgbaImage, x: i64, y: i64, color: Rgba<u8>, coverage
     );
 }
 
+/// 亚像素混合：把覆盖率按双线性权重分到四个邻近像素，用于合成加粗 / 斜体的平滑绘制。
+fn blend_glyph_px_frac(img: &mut RgbaImage, x: f32, y: f32, color: Rgba<u8>, cov: f32) {
+    let x0 = x.floor();
+    let y0 = y.floor();
+    let fx = x - x0;
+    let fy = y - y0;
+    let xi = x0 as i64;
+    let yi = y0 as i64;
+    blend_glyph_px(img, xi, yi, color, cov * (1.0 - fx) * (1.0 - fy));
+    blend_glyph_px(img, xi + 1, yi, color, cov * fx * (1.0 - fy));
+    blend_glyph_px(img, xi, yi + 1, color, cov * (1.0 - fx) * fy);
+    blend_glyph_px(img, xi + 1, yi + 1, color, cov * fx * fy);
+}
+
+/// 合成加粗偏移表：按字重与字号在中心周围取 9 个亚像素偏移，等效于把笔画加粗。
+fn style_offsets(size: f32, weight: f32) -> Vec<(f32, f32)> {
+    if weight <= 450.0 {
+        return vec![(0.0, 0.0)];
+    }
+    let k = ((weight - 400.0) / 300.0).clamp(0.0, 2.0);
+    let r = size * 0.020 * k;
+    if r <= 0.05 {
+        return vec![(0.0, 0.0)];
+    }
+    let d = r * 0.707_106_8;
+    vec![
+        (0.0, 0.0),
+        (r, 0.0),
+        (-r, 0.0),
+        (0.0, r),
+        (0.0, -r),
+        (d, d),
+        (d, -d),
+        (-d, d),
+        (-d, -d),
+    ]
+}
+
+/// 合成斜体切变：以基线为轴，越靠上的像素越向右倾（约 12°）。
+fn italic_dx(baseline_y: f32, py: f32, italic: bool) -> f32 {
+    if italic {
+        (baseline_y - py) * 0.2126
+    } else {
+        0.0
+    }
+}
+
 /// 把文本绘制到图上：x/y 为基线起点， 逐字形按 advance 推进，\n 换行、\r 忽略。
+#[allow(clippy::too_many_arguments)]
 fn draw_text_into(
     img: &mut RgbaImage,
     font: &FontRef<'_>,
@@ -789,6 +1015,8 @@ fn draw_text_into(
     x: f64,
     y: f64,
     color: Rgba<u8>,
+    weight: f32,
+    italic: bool,
 ) -> crate::base::error::Result<()> {
     let scale = PxScale::from(size);
     let scaled = font.as_scaled(scale);
@@ -796,6 +1024,8 @@ fn draw_text_into(
     let mut cx = start_x;
     let mut cy = y as f32;
     let line_height = scaled.height();
+    let offsets = style_offsets(size, weight);
+    let styled = offsets.len() > 1 || italic;
     for ch in text.chars() {
         if ch == '\n' {
             cx = start_x;
@@ -810,13 +1040,83 @@ fn draw_text_into(
         if let Some(outlined) = scaled.outline_glyph(glyph) {
             let bounds = outlined.px_bounds();
             outlined.draw(|gx, gy, cov| {
-                blend_glyph_px(
-                    img,
-                    bounds.min.x as i64 + gx as i64,
-                    bounds.min.y as i64 + gy as i64,
-                    color,
-                    cov,
-                );
+                let px = bounds.min.x as f32 + gx as f32;
+                let py = bounds.min.y as f32 + gy as f32;
+                let sx = px + italic_dx(cy, py, italic);
+                if styled {
+                    for &(ox, oy) in &offsets {
+                        blend_glyph_px_frac(img, sx + ox, py + oy, color, cov);
+                    }
+                } else {
+                    blend_glyph_px(
+                        img,
+                        bounds.min.x as i64 + gx as i64,
+                        bounds.min.y as i64 + gy as i64,
+                        color,
+                        cov,
+                    );
+                }
+            });
+        }
+        cx += scaled.h_advance(gid);
+    }
+    Ok(())
+}
+
+/// 水平渐变文字：按文本整体宽度把渐变表铺在字上（参考跑马灯渐变文字）。
+#[allow(clippy::too_many_arguments)]
+fn draw_text_gradient_into(
+    img: &mut RgbaImage,
+    font: &FontRef<'_>,
+    size: f32,
+    text: &str,
+    x: f64,
+    y: f64,
+    stops: &[Rgba<u8>],
+    weight: f32,
+    italic: bool,
+) -> crate::base::error::Result<()> {
+    let total_w = measure_text(font, size, text)?.0.max(1.0) as f64;
+    let scale = PxScale::from(size);
+    let scaled = font.as_scaled(scale);
+    let start_x = x as f32;
+    let mut cx = start_x;
+    let mut cy = y as f32;
+    let line_height = scaled.height();
+    let offsets = style_offsets(size, weight);
+    let styled = offsets.len() > 1 || italic;
+    for ch in text.chars() {
+        if ch == '\n' {
+            cx = start_x;
+            cy += line_height;
+            continue;
+        }
+        if ch == '\r' {
+            continue;
+        }
+        let gid = scaled.glyph_id(ch);
+        let glyph = gid.with_scale_and_position(scale, ab_glyph::point(cx, cy));
+        if let Some(outlined) = scaled.outline_glyph(glyph) {
+            let bounds = outlined.px_bounds();
+            outlined.draw(|gx, gy, cov| {
+                let px = bounds.min.x as f64 + gx as f64;
+                let py = bounds.min.y as f32 + gy as f32;
+                let sx = px as f32 + italic_dx(cy, py, italic);
+                let t = ((sx as f64 - x) / total_w) as f32;
+                let col = gradient_at(stops, t);
+                if styled {
+                    for &(ox, oy) in &offsets {
+                        blend_glyph_px_frac(img, sx + ox, py + oy, col, cov);
+                    }
+                } else {
+                    blend_glyph_px(
+                        img,
+                        bounds.min.x as i64 + gx as i64,
+                        bounds.min.y as i64 + gy as i64,
+                        col,
+                        cov,
+                    );
+                }
             });
         }
         cx += scaled.h_advance(gid);
@@ -849,6 +1149,7 @@ fn font_ascent(font: &FontRef<'_>, size: f32) -> crate::base::error::Result<f32>
 }
 
 /// 自动换行文本：逐字形绘制，超出右边界时换行（$画布.文本换行$）。
+#[allow(clippy::too_many_arguments)]
 fn draw_wrapped_text(
     img: &mut RgbaImage,
     font: &FontRef<'_>,
@@ -857,11 +1158,16 @@ fn draw_wrapped_text(
     x: i64,
     y: i64,
     color: Rgba<u8>,
+    weight: f32,
+    italic: bool,
 ) -> crate::base::error::Result<()> {
     let scale = PxScale::from(size);
     let scaled = font.as_scaled(scale);
     let max_width = img.width() as i64;
     let line_height = scaled.height().ceil() as i64;
+    let ascent = scaled.ascent();
+    let offsets = style_offsets(size, weight);
+    let styled = offsets.len() > 1 || italic;
     let mut cx = x;
     let mut cy = y;
     for ch in text.chars() {
@@ -879,14 +1185,24 @@ fn draw_wrapped_text(
         let glyph = gid.with_scale_and_position(scale, ab_glyph::point(cx as f32, cy as f32));
         if let Some(outlined) = scaled.outline_glyph(glyph) {
             let bounds = outlined.px_bounds();
+            let baseline = cy as f32 + ascent;
             outlined.draw(|gx, gy, cov| {
-                blend_glyph_px(
-                    img,
-                    bounds.min.x as i64 + gx as i64,
-                    bounds.min.y as i64 + gy as i64,
-                    color,
-                    cov,
-                );
+                let px = bounds.min.x as f32 + gx as f32;
+                let py = bounds.min.y as f32 + gy as f32;
+                let sx = px + italic_dx(baseline, py, italic);
+                if styled {
+                    for &(ox, oy) in &offsets {
+                        blend_glyph_px_frac(img, sx + ox, py + oy, color, cov);
+                    }
+                } else {
+                    blend_glyph_px(
+                        img,
+                        bounds.min.x as i64 + gx as i64,
+                        bounds.min.y as i64 + gy as i64,
+                        color,
+                        cov,
+                    );
+                }
             });
         }
         cx += advance;
@@ -952,7 +1268,8 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
             Arc::new(move |d: &mut DicInputs| -> crate::base::error::Result<Value> {
                 let text = s_at(d, 1);
                 let g = cv.lock().unwrap();
-                let font = canvas_font(&g.font)?;
+                let (pick, _) = pick_font(&g.font, &g.bold_font, g.weight);
+                let font = canvas_font(&pick)?;
                 let size = if g.size > 0.0 { g.size as f32 } else { 1.0 };
                 let (w, h) = measure_text(&font, size, &text)?;
                 Ok(Value::Str(format!(
@@ -1104,8 +1421,20 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
             "字体".into(),
             Arc::new(move |d: &mut DicInputs| -> crate::base::error::Result<Value> {
                 let name = s_at(d, 1);
+                if is_yahei_alias(&name) {
+                    if let Some((reg, bold)) = system_yahei() {
+                        let mut g = cv.lock().unwrap();
+                        g.font = Some(reg);
+                        g.bold_font = bold;
+                        return Ok(Value::Null);
+                    }
+                    // 非 Windows / 缺少微软雅黑：保持当前内置字体，字重由合成加粗兜底。
+                    return Ok(Value::Null);
+                }
                 let bytes = load_font_by_name(&name)?;
-                cv.lock().unwrap().font = Some(Arc::from(bytes));
+                let mut g = cv.lock().unwrap();
+                g.font = Some(Arc::from(bytes));
+                g.bold_font = None;
                 Ok(Value::Null)
             }) as NasFunc,
         );
@@ -1121,6 +1450,50 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                     return Err(err("线条宽度必须大于0"));
                 }
                 cv.lock().unwrap().size = size;
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "字重".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::base::error::Result<Value> {
+                let w = match d.inputs.get(1) {
+                    Some(Value::Str(s)) => match s.trim().to_ascii_lowercase().as_str() {
+                        "normal" | "常规" => 400.0,
+                        "bold" | "粗体" => 700.0,
+                        _ => s.trim().parse::<f32>().unwrap_or(400.0),
+                    },
+                    other => v_float(other).unwrap_or(400.0) as f32,
+                };
+                cv.lock().unwrap().weight = w.clamp(100.0, 900.0);
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "粗体".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::base::error::Result<Value> {
+                let on = v_bool(d.inputs.get(1)).unwrap_or(true);
+                let mut g = cv.lock().unwrap();
+                g.weight = if on { 700.0 } else { 400.0 };
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "斜体".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::base::error::Result<Value> {
+                let on = v_bool(d.inputs.get(1)).unwrap_or(false);
+                cv.lock().unwrap().italic = on;
                 Ok(Value::Null)
             }) as NasFunc,
         );
@@ -1164,13 +1537,27 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                 let text = s_at(d, 3);
                 let rotate = v_float(d.inputs.get(4)).unwrap_or(0.0);
                 let mut g = cv.lock().unwrap();
-                let color = parse_color(d.inputs.get(5)).unwrap_or_else(|| g.brush());
+                let grad = parse_gradient(d.inputs.get(5));
+                let color = grad
+                    .as_ref()
+                    .map(|s| s[0])
+                    .or_else(|| parse_color(d.inputs.get(5)))
+                    .unwrap_or_else(|| g.brush());
                 let stroke = parse_color(d.inputs.get(6));
                 let stroke_width = v_float(d.inputs.get(7)).unwrap_or(2.0);
-                let custom = g.font.clone();
-                let font = canvas_font(&custom)?;
+                let (pick, weight) = pick_font(&g.font, &g.bold_font, g.weight);
+                let font = canvas_font(&pick)?;
                 let size = if g.size > 0.0 { g.size as f32 } else { 1.0 };
+                let italic = g.italic;
                 if rotate == 0.0 {
+                    if stroke.is_none() {
+                        if let Some(stops) = &grad {
+                            draw_text_gradient_into(
+                                &mut g.img, &font, size, &text, x, y, stops, weight, italic,
+                            )?;
+                            return Ok(Value::Null);
+                        }
+                    }
                     if let Some(sc) = stroke {
                         for dx in [-1i64, 0, 1] {
                             for dy in [-1i64, 0, 1] {
@@ -1185,11 +1572,13 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                                     x + dx as f64 * stroke_width,
                                     y + dy as f64 * stroke_width,
                                     sc,
+                                    weight,
+                                    italic,
                                 )?;
                             }
                         }
                     }
-                    draw_text_into(&mut g.img, &font, size, &text, x, y, color)?;
+                    draw_text_into(&mut g.img, &font, size, &text, x, y, color, weight, italic)?;
                 } else {
                     let (tw, th) = measure_text(&font, size, &text)?;
                     let ascent = font_ascent(&font, size)?;
@@ -1211,6 +1600,8 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                                     pad + dx as f64 * stroke_width,
                                     pad + ascent as f64 + dy as f64 * stroke_width,
                                     sc,
+                                    weight,
+                                    italic,
                                 )?;
                             }
                         }
@@ -1223,6 +1614,8 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                         pad as f64,
                         pad as f64 + ascent as f64,
                         color,
+                        weight,
+                        italic,
                     )?;
                     let rotated = rotate_rgba(&layer, rotate, Rgba([0, 0, 0, 0]));
                     overlay_rgba(&mut g.img, &rotated, x as i64, y as i64, 1.0);
@@ -1242,10 +1635,11 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                 let text = s_at(d, 3);
                 let mut g = cv.lock().unwrap();
                 let color = parse_color(d.inputs.get(4)).unwrap_or_else(|| g.brush());
-                let custom = g.font.clone();
-                let font = canvas_font(&custom)?;
+                let (pick, weight) = pick_font(&g.font, &g.bold_font, g.weight);
+                let font = canvas_font(&pick)?;
                 let size = if g.size > 0.0 { g.size as f32 } else { 1.0 };
-                draw_wrapped_text(&mut g.img, &font, size, &text, x, y, color)?;
+                let italic = g.italic;
+                draw_wrapped_text(&mut g.img, &font, size, &text, x, y, color, weight, italic)?;
                 Ok(Value::Null)
             }) as NasFunc,
         );
@@ -1411,6 +1805,12 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                 let (x, y) = (f_at(d, 1), f_at(d, 2));
                 let (w, h) = (f_at(d, 3), f_at(d, 4));
                 let radii = parse_radii(d.inputs.get(5), w, h);
+                if !stroke {
+                    if let Some(stops) = parse_gradient(d.inputs.get(6)) {
+                        draw_rounded_rect_gradient(&mut g.img, x, y, w, h, radii, &stops);
+                        return Ok(Value::Null);
+                    }
+                }
                 let c = parse_color(d.inputs.get(6)).unwrap_or_else(|| g.brush());
                 let lw = g.size as i64;
                 draw_rounded_rect(&mut g.img, x, y, w, h, radii, c, stroke, lw);
@@ -1547,33 +1947,45 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
             "图片".into(),
             Arc::new(move |d: &mut DicInputs| -> crate::base::error::Result<Value> {
                 let src_v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
-                let h_req = v_int(d.inputs.get(2)).filter(|v| *v > 0);
-                let w_req = v_int(d.inputs.get(3)).filter(|v| *v > 0);
+                let h_req = v_float(d.inputs.get(2)).filter(|v| *v > 0.0);
+                let w_req = v_float(d.inputs.get(3)).filter(|v| *v > 0.0);
                 let rot = v_float(d.inputs.get(4)).unwrap_or(0.0);
                 let radius = v_int(d.inputs.get(8)).unwrap_or(0);
-                let (x, y) = (f_at(d, 5) as i64, f_at(d, 6) as i64);
+                let xf = f_at(d, 5);
+                let yf = f_at(d, 6);
+                let x = xf.floor() as i64;
+                let y = yf.floor() as i64;
+                let subpixel = (xf - x as f64).abs() > 1e-9 || (yf - y as f64).abs() > 1e-9;
                 let alpha = v_float(d.inputs.get(7)).unwrap_or(1.0);
-                // 画布来源且无需缩放 / 旋转 / 圆角：直接借用源图叠加，省去逐帧整图克隆。
+                // 画布来源且无需旋转 / 圆角：直接借用源图叠加（支持浮点缩放 / 亚像素位移，免克隆与逐帧重采样）
                 if rot == 0.0 && radius <= 0 {
                     if let Some(src_canvas) = canvas_from_value(&src_v) {
                         if !Arc::ptr_eq(&src_canvas, &cv) {
                             let sg = src_canvas.lock().unwrap();
                             let (ow, oh) = (sg.img.width() as i64, sg.img.height() as i64);
-                            if w_req.unwrap_or(ow) == ow && h_req.unwrap_or(oh) == oh {
-                                let mut g = cv.lock().unwrap();
+                            let h = h_req.unwrap_or(oh as f64);
+                            let w = w_req.unwrap_or(ow as f64);
+                            let same_size = (w - ow as f64).abs() < 1e-9
+                                && (h - oh as f64).abs() < 1e-9;
+                            let mut g = cv.lock().unwrap();
+                            if same_size && !subpixel {
                                 overlay_rgba(&mut g.img, &sg.img, x, y, alpha);
-                                return Ok(Value::Null);
+                            } else {
+                                overlay_rgba_scaled(&mut g.img, &sg.img, xf, yf, w, h, alpha);
                             }
+                            return Ok(Value::Null);
                         }
                     }
                 }
                 let mut src = resolve_rgba(d, &src_v)?;
                 let (ow, oh) = (src.width() as i64, src.height() as i64);
-                let h = h_req.unwrap_or(oh);
-                let w = w_req.unwrap_or(ow);
+                let h_f = h_req.unwrap_or(oh as f64);
+                let w_f = w_req.unwrap_or(ow as f64);
+                let riw = (w_f.round() as i64).max(1);
+                let rih = (h_f.round() as i64).max(1);
                 // 目标尺寸与源图一致时跳过重采样；运行时缩放用双线性，避免逐帧 Lanczos3 卡顿。
-                if w != ow || h != oh {
-                    src = image::imageops::resize(&src, w as u32, h as u32, FilterType::Triangle);
+                if riw != ow || rih != oh {
+                    src = image::imageops::resize(&src, riw as u32, rih as u32, FilterType::Triangle);
                 }
                 if rot != 0.0 {
                     src = rotate_rgba(&src, rot, Rgba([0, 0, 0, 0]));
@@ -1581,8 +1993,13 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                 if radius > 0 {
                     src = apply_round_corners(&src, radius, Rgba([0, 0, 0, 0]));
                 }
+                let (sw, sh) = (src.width() as i64, src.height() as i64);
                 let mut g = cv.lock().unwrap();
-                overlay_rgba(&mut g.img, &src, x, y, alpha);
+                if !subpixel && sw == ow && sh == oh && sw == riw && sh == rih {
+                    overlay_rgba(&mut g.img, &src, x, y, alpha);
+                } else {
+                    overlay_rgba_scaled(&mut g.img, &src, xf, yf, sw as f64, sh as f64, alpha);
+                }
                 Ok(Value::Null)
             }) as NasFunc,
         );
@@ -1750,6 +2167,33 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                 let (x, y) = (i_at(d, 1), i_at(d, 2));
                 let c = parse_color(d.inputs.get(3)).unwrap_or_else(|| g.brush());
                 set_px(&mut g.img, x, y, c);
+                Ok(Value::Null)
+            }) as NasFunc,
+        );
+    }
+
+    {
+        let cv = canvas.clone();
+        m.insert(
+            "渐变着色".into(),
+            Arc::new(move |d: &mut DicInputs| -> crate::base::error::Result<Value> {
+                let stops = parse_gradient(d.inputs.get(1)).ok_or_else(|| err("渐变颜色格式不对"))?;
+                let phase = v_float(d.inputs.get(2)).unwrap_or(0.0) as f32;
+                let mut g = cv.lock().unwrap();
+                let w = g.img.width() as f32;
+                if w <= 0.0 {
+                    return Ok(Value::Null);
+                }
+                for (x, _y, px) in g.img.enumerate_pixels_mut() {
+                    if px[3] == 0 {
+                        continue;
+                    }
+                    let t = (phase + (x as f32 + 0.5) / w * 0.5).rem_euclid(1.0);
+                    let col = gradient_at(&stops, t);
+                    px[0] = col[0];
+                    px[1] = col[1];
+                    px[2] = col[2];
+                }
                 Ok(Value::Null)
             }) as NasFunc,
         );
@@ -1984,8 +2428,13 @@ fn parse_radii(v: Option<&Value>, w: f64, h: f64) -> [f64; 4] {
         Some(Value::Float(f)) => radii = [*f; 4],
         Some(Value::Int(n)) => radii = [*n as f64; 4],
         Some(Value::Str(s)) if !s.is_empty() => {
-            for (i, part) in s.split(',').take(4).enumerate() {
-                radii[i] = part.trim().parse::<f64>().unwrap_or(0.0);
+            let parts: Vec<&str> = s.split(',').map(|p| p.trim()).collect();
+            if parts.len() == 1 {
+                radii = [parts[0].parse::<f64>().unwrap_or(0.0); 4];
+            } else {
+                for (i, part) in parts.iter().take(4).enumerate() {
+                    radii[i] = part.parse::<f64>().unwrap_or(0.0);
+                }
             }
         }
         _ => {}
@@ -2001,17 +2450,7 @@ fn parse_radii(v: Option<&Value>, w: f64, h: f64) -> [f64; 4] {
     radii
 }
 
-fn draw_rounded_rect(
-    img: &mut RgbaImage,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    radii: [f64; 4],
-    c: Rgba<u8>,
-    stroke: bool,
-    lw: i64,
-) {
+fn rounded_rect_points(x: f64, y: f64, w: f64, h: f64, radii: [f64; 4]) -> Vec<(f64, f64)> {
     let (x0, y0, x1, y1) = (x, y, x + w, y + h);
     let r = radii;
     let mut pts: Vec<(f64, f64)> = Vec::new();
@@ -2027,11 +2466,40 @@ fn draw_rounded_rect(
     arc(x1 - r[1], y0 + r[1], r[1], pi * 1.5, pi * 2.0);
     arc(x1 - r[2], y1 - r[2], r[2], 0.0, pi * 0.5);
     arc(x0 + r[3], y1 - r[3], r[3], pi * 0.5, pi);
+    pts
+}
+
+fn draw_rounded_rect(
+    img: &mut RgbaImage,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    radii: [f64; 4],
+    c: Rgba<u8>,
+    stroke: bool,
+    lw: i64,
+) {
+    let pts = rounded_rect_points(x, y, w, h, radii);
     if stroke {
         draw_polygon(img, &pts, c, true, lw);
     } else {
         fill_polygon(img, &pts, c);
     }
+}
+
+/// 圆角矩形水平渐变填充（参考泡泡模块的渐变底色块）。
+fn draw_rounded_rect_gradient(
+    img: &mut RgbaImage,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    radii: [f64; 4],
+    stops: &[Rgba<u8>],
+) {
+    let pts = rounded_rect_points(x, y, w, h, radii);
+    fill_polygon_gradient(img, &pts, x, x + w, stops);
 }
 
 fn draw_ellipse(
@@ -2125,6 +2593,25 @@ fn draw_polygon(img: &mut RgbaImage, pts: &[(f64, f64)], c: Rgba<u8>, stroke: bo
 
 /// 扫描线填充多边形。
 fn fill_polygon(img: &mut RgbaImage, pts: &[(f64, f64)], c: Rgba<u8>) {
+    fill_polygon_with(img, pts, |_, _| c);
+}
+
+fn fill_polygon_gradient(
+    img: &mut RgbaImage,
+    pts: &[(f64, f64)],
+    x0: f64,
+    x1: f64,
+    stops: &[Rgba<u8>],
+) {
+    let span = (x1 - x0).max(1e-6);
+    fill_polygon_with(img, pts, |x, _| gradient_at(stops, ((x as f64 + 0.5 - x0) / span) as f32));
+}
+
+fn fill_polygon_with(
+    img: &mut RgbaImage,
+    pts: &[(f64, f64)],
+    color_at: impl Fn(i64, i64) -> Rgba<u8>,
+) {
     if pts.len() < 3 {
         return;
     }
@@ -2164,7 +2651,7 @@ fn fill_polygon(img: &mut RgbaImage, pts: &[(f64, f64)], c: Rgba<u8>) {
             let sx = xs[i].round() as i64;
             let ex = xs[i + 1].round() as i64;
             for x in sx..=ex {
-                set_px(img, x, y, c);
+                set_px(img, x, y, color_at(x, y));
             }
             i += 2;
         }
@@ -2675,6 +3162,8 @@ mod tests {
             10.0,
             50.0,
             Rgba([0, 0, 0, 255]),
+            400.0,
+            false,
         )
         .expect("画布文本绘制应成功");
         let changed = img
@@ -2682,6 +3171,29 @@ mod tests {
             .filter(|p| p[0] != 255 || p[1] != 255 || p[2] != 255)
             .count();
         assert!(changed > 0, "画布文本应至少绘制出若干像素");
+    }
+
+    #[test]
+    fn rounded_rect_single_string_radius_rounds_all_corners() {
+        let mut img = RgbaImage::from_pixel(20, 12, Rgba([0, 0, 0, 0]));
+        let radii = parse_radii(Some(&Value::Str("4".into())), 20.0, 12.0);
+        assert_eq!(radii, [4.0; 4]);
+        draw_rounded_rect(
+            &mut img,
+            0.0,
+            0.0,
+            20.0,
+            12.0,
+            radii,
+            Rgba([0, 255, 0, 255]),
+            false,
+            1,
+        );
+        assert_eq!(img.get_pixel(0, 0)[3], 0);
+        assert_eq!(img.get_pixel(19, 0)[3], 0);
+        assert_eq!(img.get_pixel(0, 11)[3], 0);
+        assert_eq!(img.get_pixel(19, 11)[3], 0);
+        assert!(img.get_pixel(10, 6)[3] > 0);
     }
 
     /// 画布图片字节直接输出：文本信封 ±img=…± 解开后应是真实的 8×8 PNG。

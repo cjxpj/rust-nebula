@@ -92,6 +92,11 @@ fn deepseek_pet_core_works() {
     );
     let peak_text = call(&dic, "峰谷文案", &["标准"]);
     assert!(peak_text.contains("后"), "峰谷文案异常：{peak_text}");
+    // 峰谷时段：工作日 9-12、14-18 为高峰；周末（周六/周日）全天谷价。
+    assert_eq!(call(&dic, "峰时态", &["0", "32400"]).trim(), "false");
+    assert_eq!(call(&dic, "峰时态", &["6", "32400"]).trim(), "false");
+    assert_eq!(call(&dic, "峰时态", &["1", "32400"]).trim(), "true");
+    assert_eq!(call(&dic, "峰时态", &["5", "64800"]).trim(), "false");
 
     // 右键菜单辅助：大小级换算、角色列表与样式表生成。
     assert_eq!(call(&dic, "大小转级", &["100"]).trim(), "10");
@@ -169,6 +174,7 @@ fn deepseek_pet_core_works() {
     let frags = call(&dic, "自定义片段列表", &[]);
     assert!(serde_json::from_str::<Value>(frags.trim()).is_ok(), "{frags}");
 
+    call(&dic, "弹出文字泡泡", &["hello", "每轮", "0", "{}"]);
     // 菜单按钮命中判定：默认 80%（300px 逻辑）时按钮固定 26×26、右边距 4px、顶部 40.55%+4px。
     assert_eq!(call(&dic, "菜单按钮内", &["283", "138"]).trim(), "true");
     assert_eq!(call(&dic, "菜单按钮内", &["100", "100"]).trim(), "false");
