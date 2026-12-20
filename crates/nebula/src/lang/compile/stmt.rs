@@ -90,7 +90,11 @@ impl Compiler {
                         && !a.key.contains('.')
                         && crate::runtime::core::value::is_static_var_name(&a.key)
                     {
-                        if fast_call_ok && a.value.starts_with('$') && a.value.ends_with('$') {
+                        if fast_call_ok
+                            && a.value.starts_with('$')
+                            && a.value.ends_with('$')
+                            && !a.value.starts_with("$引入 ")
+                        {
                             if let Some(args) = crate::runtime::exec::interp::whole_call_args(&a.value) {
                                 let mut in_ = Instr::new(Op::AssignCallFast);
                                 in_.line = line;
@@ -157,7 +161,12 @@ impl Compiler {
                         }
                     }
                 }
-                if fast_call_ok && text.starts_with('$') && text.ends_with('$') {
+                // 运行期 `$引入 <库名>$` 走叶子执行（同步等待库就绪），不能被函数调用快路径吞掉。
+                if fast_call_ok
+                    && text.starts_with('$')
+                    && text.ends_with('$')
+                    && !text.starts_with("$引入 ")
+                {
                     if let Some(args) = crate::runtime::exec::interp::whole_call_args(text) {
                         let mut in_ = Instr::new(Op::CallFast);
                         in_.line = line;

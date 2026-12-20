@@ -1,3 +1,5 @@
+#![cfg(feature = "notify")]
+
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

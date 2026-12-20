@@ -166,6 +166,38 @@ pub(super) fn register(
         }),
     );
     m.insert(
+        "按键".into(),
+        html_method(state.clone(), node, |st, d| {
+            Ok(Value::Bool(crate::builtins::ui_native::key_down(
+                st.window_id,
+                &d.inputs.string(1),
+            )))
+        }),
+    );
+    m.insert(
+        "鼠标位置".into(),
+        html_method(state.clone(), node, |st, _d| {
+            let (x, y) = crate::builtins::ui_native::pointer_position(st.window_id);
+            Ok(Value::Str(format!("{x},{y}")))
+        }),
+    );
+    m.insert(
+        "鼠标按下".into(),
+        html_method(state.clone(), node, |st, _d| {
+            Ok(Value::Bool(crate::builtins::ui_native::pointer_down(
+                st.window_id,
+            )))
+        }),
+    );
+    m.insert(
+        "是否打开".into(),
+        html_method(state.clone(), node, |st, _d| {
+            Ok(Value::Bool(crate::builtins::ui_native::is_open(
+                st.window_id,
+            )))
+        }),
+    );
+    m.insert(
         "设置吸附".into(),
         html_method(state.clone(), node, |st, d| {
             st.snap = flag_arg(d);

@@ -205,6 +205,7 @@ pub fn register() {
     });
 
     reg("执行词库函数", 2, true, |d| {
+        crate::runtime::dict::compiled::ensure_external_dic_allowed("执行词库函数")?;
         let path = d.inputs.string(1);
         if path.trim().is_empty() {
             return Ok(Value::Str(String::new()));
@@ -227,6 +228,7 @@ pub fn register() {
     });
 
     reg("执行网页词库文件", 1, false, |d| {
+        crate::runtime::dict::compiled::ensure_external_dic_allowed("执行网页词库文件")?;
         let path = crate::builtins::expand_at_path(&d.inputs.string(1));
         if path.trim().is_empty() {
             return Ok(Value::Str(String::new()));
@@ -238,6 +240,7 @@ pub fn register() {
     });
 
     reg("执行网页词库", 1, false, |d| {
+        crate::runtime::dict::compiled::ensure_external_dic_allowed("执行网页词库")?;
         let data = d.inputs.string(1);
         if data.is_empty() {
             return Ok(Value::Str(String::new()));
@@ -258,6 +261,7 @@ pub fn register() {
     });
 
     reg("编译词库", 1, false, |d| {
+        crate::runtime::dict::compiled::ensure_external_dic_allowed("编译词库")?;
         compile_dic(&d.inputs.string(1))
     });
 
@@ -332,6 +336,9 @@ fn exec_dic_func(
     let path = crate::builtins::expand_at_path(path);
     let mut dic = NebulaDic::from_file(&path)?;
     let root = d.v.root();
+    // 调用方根帧被临时借给子词库做作用域：执行入口会往根帧写 `_词库路径_`，
+    // 用完必须还原，否则调用方后续报错会被错误归属到被调词库文件。
+    let saved_path = root.get_raw("_词库路径_");
     dic.val.scope = root.clone();
     // 调用方根帧临时挂到目标库模块上：子库函数里 `%库目录%` / 库模块变量都能读到。
     // 但必须用完还原——直接把父帧换掉会让调用方自己的模块链断掉，之后它的
@@ -387,6 +394,10 @@ fn exec_dic_func(
         }
     }
     let out = crate::runtime::dict::runner::call_func_with_p(&dic, func, args, seed_p);
+    match saved_path {
+        Some(v) => root.set_raw("_词库路径_", v),
+        None => root.remove_key("_词库路径_"),
+    }
     if let Some(prev) = saved_parent {
         root.set_parent(prev);
     }
@@ -1336,6 +1347,7 @@ fn create_runner(d: &DicInputs) -> Value {
                 if data.is_empty() {
                     return Ok(Value::Str(String::new()));
                 }
+                crate::runtime::dict::compiled::ensure_external_dic_allowed("执行器执行词库")?;
                 let trigger = d.inputs.string_default(2, crate::runtime::core::model::MAIN_TRIGGER);
                 let isolate = isolation_on(&local);
                 let workdir = runner_workdir(&local);
@@ -1379,6 +1391,7 @@ fn create_runner(d: &DicInputs) -> Value {
         fn_map.insert(
             "执行文件".to_string(),
             Arc::new(move |d: &mut DicInputs| {
+                crate::runtime::dict::compiled::ensure_external_dic_allowed("执行器执行词库文件")?;
                 // 隔离执行时正文由 worker 读取，路径必须先展开成真实绝对路径。
                 let path = crate::builtins::expand_at_path(&d.inputs.string(1));
                 if path.trim().is_empty() {

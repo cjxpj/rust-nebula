@@ -3,8 +3,11 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+#[cfg(feature = "html")]
 use html5ever::parse_document;
+#[cfg(feature = "html")]
 use html5ever::tendril::TendrilSink;
+#[cfg(feature = "html")]
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
 use crate::base::error::Result;
@@ -18,7 +21,9 @@ pub fn register() {
     reg("延迟", 1, false, app_sleep);
     reg("重启", 0, false, restart_process);
 
+    #[cfg(feature = "html")]
     reg("HTML解析", 1, true, |d| html_parse(d, false));
+    #[cfg(feature = "html")]
     reg("HTML文本", 1, true, |d| html_parse(d, true));
     reg("HTML编码", 1, false, |d| {
         Ok(Value::Str(html_escape(&d.inputs.string(1))))
@@ -26,6 +31,7 @@ pub fn register() {
     reg("HTML解码", 1, false, |d| {
         Ok(Value::Str(html_unescape(&d.inputs.string(1))))
     });
+    #[cfg(feature = "markdown")]
     reg("MD转HTML", 1, false, markdown_to_html);
 }
 
@@ -176,6 +182,7 @@ fn restart_process(_d: &mut DicInputs) -> Result<Value> {
 }
 
 #[derive(serde::Serialize)]
+#[cfg(feature = "html")]
 struct HtmlAttrJson {
     #[serde(rename = "Namespace")]
     namespace: String,
@@ -186,6 +193,7 @@ struct HtmlAttrJson {
 }
 
 #[derive(serde::Serialize)]
+#[cfg(feature = "html")]
 struct HtmlNodeJson {
     #[serde(rename = "类型")]
     typ: String,
@@ -200,11 +208,13 @@ struct HtmlNodeJson {
 }
 
 /// 用 html5ever 解析为完整文档 DOM（自动补全 html/head/body）。
+#[cfg(feature = "html")]
 pub(crate) fn parse_html(input: &str) -> Result<RcDom> {
     Ok(parse_document(RcDom::default(), Default::default()).one(input))
 }
 
 /// 递归取节点内部所有文本。
+#[cfg(feature = "html")]
 pub(crate) fn inner_text(node: &Handle) -> String {
     if let NodeData::Text { contents } = &node.data {
         return contents.borrow().to_string();
@@ -216,6 +226,7 @@ pub(crate) fn inner_text(node: &Handle) -> String {
     s
 }
 
+#[cfg(feature = "html")]
 fn find_all_by_path(node: &Handle, path: &[String]) -> Vec<Handle> {
     if path.is_empty() {
         return vec![node.clone()];
@@ -231,6 +242,7 @@ fn find_all_by_path(node: &Handle, path: &[String]) -> Vec<Handle> {
     result
 }
 
+#[cfg(feature = "html")]
 fn is_text_only(node: &Handle) -> bool {
     !node
         .children
@@ -239,6 +251,7 @@ fn is_text_only(node: &Handle) -> bool {
         .any(|c| matches!(c.data, NodeData::Element { .. }))
 }
 
+#[cfg(feature = "html")]
 fn to_json_node(node: &Handle) -> HtmlNodeJson {
     let (typ, data) = match &node.data {
         NodeData::Document => ("未知", String::new()),
@@ -273,6 +286,7 @@ fn to_json_node(node: &Handle) -> HtmlNodeJson {
     }
 }
 
+#[cfg(feature = "html")]
 fn escape_go_json(s: String) -> String {
     s.replace('&', "\\u0026")
         .replace('<', "\\u003c")
@@ -281,18 +295,21 @@ fn escape_go_json(s: String) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
+#[cfg(feature = "html")]
 fn json_pretty<T: serde::Serialize>(v: &T) -> Result<String> {
     serde_json::to_string_pretty(v)
         .map(escape_go_json)
         .map_err(|e| err(format!("转换JSON时出错: {}", e)))
 }
 
+#[cfg(feature = "html")]
 fn json_compact<T: serde::Serialize>(v: &T) -> Result<String> {
     serde_json::to_string(v)
         .map(escape_go_json)
         .map_err(|e| err(format!("转换JSON时出错: {}", e)))
 }
 
+#[cfg(feature = "html")]
 fn marshal_result(node: &Handle) -> Result<String> {
     if is_text_only(node) {
         Ok(inner_text(node))
@@ -301,6 +318,7 @@ fn marshal_result(node: &Handle) -> Result<String> {
     }
 }
 
+#[cfg(feature = "html")]
 fn parse_path_and_query(doc: &Handle, path: &[String]) -> Result<String> {
     if let Some(last) = path.last() {
         if let Ok(idx) = last.parse::<i64>() {
@@ -323,6 +341,7 @@ fn parse_path_and_query(doc: &Handle, path: &[String]) -> Result<String> {
     json_pretty(&list)
 }
 
+#[cfg(feature = "html")]
 fn collect_path(inputs: &crate::runtime::core::inputs::Args, from: usize) -> Vec<String> {
     inputs.list[from.min(inputs.list.len())..]
         .iter()
@@ -333,6 +352,7 @@ fn collect_path(inputs: &crate::runtime::core::inputs::Args, from: usize) -> Vec
         .collect()
 }
 
+#[cfg(feature = "html")]
 fn html_parse(d: &mut DicInputs, text_mode: bool) -> Result<Value> {
     let dom = parse_html(&d.inputs.string(1))?;
     let path = collect_path(&d.inputs, 2);
@@ -352,6 +372,7 @@ fn html_parse(d: &mut DicInputs, text_mode: bool) -> Result<Value> {
     Ok(Value::Str(json_pretty(&to_json_node(&dom.document))?))
 }
 
+#[cfg(feature = "markdown")]
 fn markdown_to_html(d: &mut DicInputs) -> Result<Value> {
     let mut options = comrak::Options::default();
     options.render.r#unsafe = true;
@@ -408,7 +429,7 @@ const REPLACEMENT_TABLE: [char; 32] = [
 ];
 
 /// HTML 实体反转义：支持全量 HTML5 命名实体、数字实体与 Windows-1252 替换。
-fn html_unescape(s: &str) -> String {
+pub(crate) fn html_unescape(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
     }
@@ -532,6 +553,7 @@ mod tests {
         dic_run(&d, "main")
     }
 
+    #[cfg(feature = "html")]
     #[test]
     fn html_parse_path_returns_text_array() {
         let out =
@@ -539,18 +561,21 @@ mod tests {
         assert_eq!(out, "[\"a\",\"b\"]", "got {:?}", out);
     }
 
+    #[cfg(feature = "html")]
     #[test]
     fn html_text_returns_inner_text() {
         let out = run("\n[f]main\nh:<ul><li>a</li><li>b</li></ul>\n$HTML文本 %h%$\n");
         assert_eq!(out, "ab", "got {:?}", out);
     }
 
+    #[cfg(feature = "markdown")]
     #[test]
     fn markdown_to_html_basic() {
         let out = run("\n[f]main\n$MD转HTML **bold**$\n");
         assert_eq!(out, "<p><strong>bold</strong></p>\n", "got {:?}", out);
     }
 
+    #[cfg(feature = "markdown")]
     #[test]
     fn markdown_to_html_gfm_table() {
         let out = run("\n[f]main\nm:| a | b |~~| --- | --- |~~| 1 | 2 |\nm:$替换 %m% ~~ \"\\n\"$\n$MD转HTML %m%$\n");
@@ -559,6 +584,7 @@ mod tests {
         assert!(!out.contains("| --- |"), "got {:?}", out);
     }
 
+    #[cfg(feature = "markdown")]
     #[test]
     fn markdown_to_html_link_destination_space() {
         let plain = run("\n[f]main\n$MD转HTML [查看](#a b)$\n");

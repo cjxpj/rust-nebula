@@ -188,6 +188,22 @@ mod tests {
     }
 
     #[test]
+    fn window_polling_methods_default_on_unshown_window() {
+        let out = run(
+            "\n[f]main\nH:$创建窗口$\n开:$H.是否打开$\n左:$H.按键 左$\n位:$H.鼠标位置$\n按:$H.鼠标按下$\n%开%|%左%|%位%|%按%\n",
+        );
+        assert_eq!(out.trim(), "false|false|0,0|false");
+    }
+
+    #[test]
+    fn window_accepts_canvas_frame() {
+        let out = run(
+            "\n[f]main\nH:$创建窗口$\nc:$创建画布 4 4 #ff0000$\n_:$H.设置图像 %c%$\nok\n",
+        );
+        assert_eq!(out.trim(), "ok", "{out}");
+    }
+
+    #[test]
     fn new_controls_html() {
         let out = run(
             "\n[f]main\nH:$创建窗口$\n$H.设置复选框 \"自动更新\" 自动更新 true %函数@切换%$\n$H.设置下拉框 引擎 MySQL %函数@选库% MySQL PostgreSQL$\n$H.设置进度条 60 100$\n$H.获取 片段$\n\n[函数]切换\nok\n\n[函数]选库\nok\n",

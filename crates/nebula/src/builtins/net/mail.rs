@@ -907,10 +907,26 @@ fn parse_mail(uid: u32, raw: &[u8]) -> MailMessage {
     let mut html = String::new();
     collect_body(&headers, body, &mut text, &mut html, 0);
     if text.trim().is_empty() && !html.trim().is_empty() {
+        #[cfg(feature = "html")]
         if let Ok(dom) = crate::builtins::ext::parse_html(&html) {
             text = crate::builtins::ext::inner_text(&dom.document)
                 .trim()
                 .to_string();
+        }
+        // 未启用 html 解析时退化为去标签 + 实体解码，保证纯 HTML 邮件仍有可读正文。
+        #[cfg(not(feature = "html"))]
+        {
+            let mut plain = String::new();
+            let mut in_tag = false;
+            for ch in html.chars() {
+                match ch {
+                    '<' => in_tag = true,
+                    '>' => in_tag = false,
+                    _ if !in_tag => plain.push(ch),
+                    _ => {}
+                }
+            }
+            text = crate::builtins::ext::html_unescape(&plain).trim().to_string();
         }
     }
     MailMessage {

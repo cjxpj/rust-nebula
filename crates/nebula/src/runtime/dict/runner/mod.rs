@@ -223,6 +223,13 @@ impl NebulaDic {
         // 词条来源、库归属与相对引入都按它解析。
         let resolved = crate::runtime::dict::dic_paths::expand_at_path(path);
         let path = resolved.as_str();
+        // 字节码编译模式：已内嵌的入口 / 库入口直接取登记产物；其它外部源码词库不支持。
+        if !keep_tests {
+            if let Some(data) = crate::runtime::dict::compiled::lookup_compiled_dic(path) {
+                return Ok(NebulaDic::from_shared(path, data));
+            }
+            crate::runtime::dict::compiled::ensure_external_dic_allowed("从源码加载外部词库")?;
+        }
         // 热路径（路由 / 网页词库按请求加载）：文件指纹未变且内存缓存命中时直接复用，
         // 跳过全文读取、sha256 与词法分析。
         if !keep_tests && !crate::runtime::dict::imports::scoped_classes_active() {
@@ -333,6 +340,7 @@ impl NebulaDic {
 }
 
 mod cache;
+mod gate;
 mod init;
 mod prepare;
 mod exec;
@@ -355,11 +363,17 @@ use init::InitSnapshot;
 #[allow(unused_imports)]
 use init::init_cache;
 #[allow(unused_imports)]
-use init::init_libs_done;
-#[allow(unused_imports)]
-use init::entry_init_done;
-#[allow(unused_imports)]
 use init::flat_lib_entry;
+pub(crate) use gate::acquire_for_import;
+pub(crate) use gate::enter_task_holding;
+pub(crate) use gate::failure_of as lib_init_failure;
+pub(crate) use gate::task_holding_snapshot;
+#[allow(unused_imports)]
+use gate::acquire_for_run;
+#[allow(unused_imports)]
+use gate::is_ready;
+#[allow(unused_imports)]
+use gate::LibGuard;
 #[allow(unused_imports)]
 use init::lib_modules;
 pub use init::lib_name_of_path;

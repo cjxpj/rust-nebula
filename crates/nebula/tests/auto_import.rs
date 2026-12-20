@@ -50,6 +50,7 @@ fn builtin_sort_orders_objects_and_scalars() {
     );
 }
 
+#[cfg(feature = "image")]
 #[test]
 fn builtin_drawing_lib_uses_canvas() {
     init();
@@ -75,6 +76,7 @@ fn builtin_drawing_lib_uses_canvas() {
     common::assert_png(&out, 8, 8);
 }
 
+#[cfg(feature = "image")]
 #[test]
 fn builtin_qrcode_lib_returns_img_marker() {
     init();
@@ -84,6 +86,7 @@ fn builtin_qrcode_lib_returns_img_marker() {
 }
 
 /// 库函数返回的是原始图片字节，不是 `±img=…±` 文本信封。
+#[cfg(feature = "image")]
 #[test]
 fn image_library_function_returns_raw_bytes() {
     init();
@@ -105,6 +108,7 @@ fn image_library_function_returns_raw_bytes() {
 }
 
 /// 函数最后一行直接输出图片字节时，返回值同样是原始字节。
+#[cfg(feature = "image")]
 #[test]
 fn natural_end_image_function_returns_raw_bytes() {
     init();

@@ -11,10 +11,14 @@ name = "nebula_launcher"
 path = "src/lib.rs"
 
 [features]
-default = ["jit"]
+default = ["jit", "standard"]
 # 面板自动化宿主启用 Cranelift JIT；单文件运行器 / 打包器可用
 # `--no-default-features` 构建，避免把 JIT 链接进独立运行器。
 jit = ["nebula/jit"]
+# 发布预设：与 nebula 的 standard 对齐（pinyin / dns / mongodb / redis）。
+standard = ["nebula/standard"]
+# Android / 移动端完整能力（nebula 的 full 已吸收 standard）。
+full = ["nebula/full"]
 
 [[bin]]
 name = "nebula-launcher"

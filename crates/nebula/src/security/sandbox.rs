@@ -83,10 +83,16 @@ static CALL_RE: Lazy<Regex> =
 pub fn scan(content: &str) -> Vec<String> {
     let mut hit: HashSet<String> = HashSet::new();
     for line in content.split('\n') {
-        let line = match line.find("//") {
-            Some(i) => &line[..i],
-            None => line,
-        };
+        // 行注释以 `//` 开始，但 `ws://` / `http://` 这类 URL 里的 `//` 不是注释。
+        let bytes = line.as_bytes();
+        let mut cut = line.len();
+        for i in 0..bytes.len().saturating_sub(1) {
+            if bytes[i] == b'/' && bytes[i + 1] == b'/' && (i == 0 || bytes[i - 1] != b':') {
+                cut = i;
+                break;
+            }
+        }
+        let line = &line[..cut];
         for cap in CALL_RE.captures_iter(line) {
             if let Some(m) = cap.get(1) {
                 let mut it = m.as_str().split_whitespace();

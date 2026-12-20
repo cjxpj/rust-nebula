@@ -26,7 +26,7 @@ pub(crate) fn isolated_app_dir() -> PathBuf {
 /// 当前环境是否把删除虚拟化（删除返回成功但路径仍存在）。
 pub(crate) fn deletes_are_virtualized() -> bool {
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| !crate::data::db_pool::deletion_is_reliable(&std::env::temp_dir()))
+    *FLAG.get_or_init(|| !crate::base::fs::deletion_is_reliable(&std::env::temp_dir()))
 }
 
 /// 断言路径已被删除；当前环境把删除虚拟化时打印提示并跳过。

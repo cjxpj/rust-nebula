@@ -179,7 +179,7 @@ fn decode_str(s: &str) -> Option<RgbaImage> {
     None
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
 fn fetch_url(url: &str) -> Option<Vec<u8>> {
     let agent = crate::builtins::net::download_agent(url, 30).ok()?;
     let resp = agent.get(url).call().ok()?;
@@ -189,8 +189,8 @@ fn fetch_url(url: &str) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-/// wasm 目标无网络栈：网络图片下载恒失败（调用方按「下载失败」处理）。
-#[cfg(target_arch = "wasm32")]
+/// wasm 目标无网络栈，或未启用 http-client：网络图片下载恒失败（调用方按「下载失败」处理）。
+#[cfg(any(target_arch = "wasm32", not(feature = "http-client")))]
 fn fetch_url(_url: &str) -> Option<Vec<u8>> {
     None
 }
@@ -338,6 +338,32 @@ fn canvas_from_value(v: &Value) -> Option<Arc<Mutex<Canvas>>> {
         return c.local_value.native_arc()?.downcast::<Mutex<Canvas>>().ok();
     }
     None
+}
+
+/// 把画布快照成窗口图像数据（RGBA → BGRA）：`$窗口.设置图像$` 直接吃画布对象。
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+pub(crate) fn canvas_image_data(
+    v: &Value,
+) -> Option<Arc<crate::builtins::ui::model::ImageData>> {
+    let cv = canvas_from_value(v)?;
+    let g = cv.lock().unwrap();
+    let (w, h) = g.img.dimensions();
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 24_000_000 {
+        return None;
+    }
+    let raw = g.img.as_raw();
+    let mut bgra = vec![0u8; raw.len()];
+    for (dst, px) in bgra.chunks_exact_mut(4).zip(raw.chunks_exact(4)) {
+        dst[0] = px[2];
+        dst[1] = px[1];
+        dst[2] = px[0];
+        dst[3] = px[3];
+    }
+    Some(Arc::new(crate::builtins::ui::model::ImageData {
+        width: w,
+        height: h,
+        bgra,
+    }))
 }
 
 fn in_bounds(img: &RgbaImage, x: i64, y: i64) -> bool {
@@ -820,10 +846,10 @@ fn mosaic_region(img: &mut RgbaImage, x: i64, y: i64, w: i64, h: i64, block: i64
     }
 }
 
-/// 引擎内置字体（`assets/lib/font.ttf`），随引擎编译进二进制。
+/// 引擎内置字体（构建期由 `assets/font.ttf` 压缩内嵌），随引擎编译进二进制。
 #[cfg(not(target_arch = "wasm32"))]
 fn bundled_font(name: &str) -> Option<&'static [u8]> {
-    crate::LIB_ASSETS.get_file(name).map(|f| f.contents())
+    crate::bundled_font(name)
 }
 
 /// wasm 目标不内嵌 `assets/lib`：默认字体由宿主提供。
@@ -832,11 +858,18 @@ fn bundled_font(_name: &str) -> Option<&'static [u8]> {
     None
 }
 
-/// 按优先级读取默认字体字节：优先 private/ttf/font.ttf，其次 system/ttf/font.ttf，最后引擎内置字体。
+/// 按优先级读取默认字体字节：优先 private/ttf/font.ttf，其次 system/ttf/font.ttf，
+/// 再读已释放到数据目录 lib/font.ttf 的内置字体，最后回退内嵌压缩副本。
 fn read_default_font() -> Option<Vec<u8>> {
     let base = crate::base::paths::app_dir_path();
     std::fs::read(base.join("private/ttf").join("font.ttf"))
         .or_else(|_| std::fs::read(base.join("system/ttf").join("font.ttf")))
+        .or_else(|_| {
+            std::fs::read(
+                base.join(crate::base::paths::LIB_DIR_NAME)
+                    .join("font.ttf"),
+            )
+        })
         .ok()
         .or_else(|| bundled_font("font.ttf").map(|b| b.to_vec()))
 }
@@ -913,6 +946,11 @@ fn load_font_by_name(name: &str) -> crate::base::error::Result<Vec<u8>> {
     let base = crate::base::paths::app_dir_path();
     if let Ok(bytes) = std::fs::read(base.join("private/ttf").join(name))
         .or_else(|_| std::fs::read(base.join("system/ttf").join(name)))
+        .or_else(|_| {
+            std::fs::read(
+                base.join(crate::base::paths::LIB_DIR_NAME).join(name),
+            )
+        })
     {
         return Ok(bytes);
     }

@@ -1,3 +1,4 @@
+#![cfg(feature = "sqlite")]
 use nebula::{dic_run, init, NebulaDic};
 
 

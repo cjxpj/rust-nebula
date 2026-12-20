@@ -13,6 +13,11 @@ pub fn register() {
     reg("当前时间戳", 0, false, |_d| {
         Ok(Value::Str(Local::now().timestamp().to_string()))
     });
+    reg("高精度时间", 0, false, |_d| {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        let secs = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
+        Ok(Value::Str(format!("{secs:.6}")))
+    });
     reg("时间戳转时间", 2, false, timestamp_to_time);
     reg("时间转时间戳", 2, false, time_to_timestamp);
     reg("时间间隔", 1, false, time_since);

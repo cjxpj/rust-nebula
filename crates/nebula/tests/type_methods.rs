@@ -119,6 +119,7 @@ fn chained_call_is_reported() {
 }
 
 /// 图片转换类型方法：`$读文件$` 读二进制返回字节，`$a.转PNG 高 宽$` 缩放并输出目标格式。
+#[cfg(feature = "image")]
 #[test]
 fn image_convert_methods() {
     use base64::Engine as _;

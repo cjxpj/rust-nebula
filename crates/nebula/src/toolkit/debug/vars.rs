@@ -38,24 +38,61 @@ const INTERNAL_VARS: [&str; 4] = ["触发词", "触发", "行数", "库目录"];
 /// 函数作用域只含正在执行的函数帧（参数也在这个帧里）；顶层词条 / 触发词里
 /// 的赋值属于文件作用域，库模块里的变量属于库作用域，三者分开列出。
 pub fn scopes(ctx: &ExecCtx) -> Vec<ScopeSnapshot> {
+    scopes_with_limits(
+        ctx,
+        settings::DAP_VARS_MAX_DEPTH,
+        settings::DAP_VARS_MAX_PER_LEVEL,
+        usize::MAX,
+    )
+}
+
+/// 运行监听用的完整作用域快照：展开类实例 / 映射 / 列表内容（更深层数、更多项数、总量封顶）。
+pub fn scopes_detailed(ctx: &ExecCtx) -> Vec<ScopeSnapshot> {
+    scopes_with_limits(ctx, 8, 200, 4000)
+}
+
+fn scopes_with_limits(
+    ctx: &ExecCtx,
+    max_depth: usize,
+    max_per: usize,
+    budget: usize,
+) -> Vec<ScopeSnapshot> {
     let frame = &ctx.val.scope;
     let this = frame.self_class();
-    let mut out = vec![build_scope(
+    let mut limits = SnapLimits {
+        max_depth,
+        max_per,
+        remaining: budget,
+    };
+    let mut out = vec![build_scope_limited(
         &func_scope_name(frame),
         "func",
         visible_vars(frame.get_all()),
         this.as_ref(),
+        &mut limits,
     )];
     if let Some(file) = file_scope_of(frame) {
         let vars = visible_vars(file.get_all());
         if !vars.is_empty() {
-            out.push(build_scope("文件作用域变量", "file", vars, this.as_ref()));
+            out.push(build_scope_limited(
+                "文件作用域变量",
+                "file",
+                vars,
+                this.as_ref(),
+                &mut limits,
+            ));
         }
     }
     if let Some(module) = frame.nearest_module() {
         let vars = visible_vars(module.get_all());
         if !vars.is_empty() {
-            out.push(build_scope("库作用域变量", "lib", vars, this.as_ref()));
+            out.push(build_scope_limited(
+                "库作用域变量",
+                "lib",
+                vars,
+                this.as_ref(),
+                &mut limits,
+            ));
         }
     }
     out
@@ -118,9 +155,9 @@ pub fn scopes_from_maps(
     if !file.is_empty() {
         out.push(build_scope("文件作用域变量", "file", file, None));
     }
-    let lib: Vec<(String, Value)> = visible_vars(lib_vars.clone());
-    if !lib.is_empty() {
-        out.push(build_scope("库作用域变量", "lib", lib, None));
+    let lib_raw: Vec<(String, Value)> = visible_vars(lib_vars.clone());
+    if !lib_raw.is_empty() {
+        out.push(build_scope("库作用域变量", "lib", lib_raw, None));
     }
     out
 }
@@ -189,27 +226,65 @@ fn parse_set_value(ctx: &ExecCtx, text: &str) -> Result<Value, String> {
     Ok(Value::Str(text.to_string()))
 }
 
+#[derive(Clone, Copy)]
+struct SnapLimits {
+    max_depth: usize,
+    max_per: usize,
+    remaining: usize,
+}
+
+impl SnapLimits {
+    fn default_dap() -> SnapLimits {
+        SnapLimits {
+            max_depth: settings::DAP_VARS_MAX_DEPTH,
+            max_per: settings::DAP_VARS_MAX_PER_LEVEL,
+            remaining: usize::MAX,
+        }
+    }
+
+    fn take(&mut self) -> bool {
+        if self.remaining == 0 {
+            return false;
+        }
+        if self.remaining != usize::MAX {
+            self.remaining -= 1;
+        }
+        true
+    }
+}
+
 fn build_scope(
     name: &str,
     key: &str,
     vars: Vec<(String, Value)>,
     this: Option<&Arc<ClassInstance>>,
 ) -> ScopeSnapshot {
+    let mut limits = SnapLimits::default_dap();
+    build_scope_limited(name, key, vars, this, &mut limits)
+}
+
+fn build_scope_limited(
+    name: &str,
+    key: &str,
+    vars: Vec<(String, Value)>,
+    this: Option<&Arc<ClassInstance>>,
+    limits: &mut SnapLimits,
+) -> ScopeSnapshot {
     let total = vars.len();
+    let max_per = limits.max_per;
     let mut snap = ScopeSnapshot {
         name: name.to_string(),
         key: key.to_string(),
         vars: Vec::new(),
         note: None,
     };
-    for (var_name, value) in vars.into_iter().take(settings::DAP_VARS_MAX_PER_LEVEL) {
-        snap.vars.push(snapshot(&var_name, &value, 1, this));
+    for (var_name, value) in vars.into_iter().take(max_per) {
+        snap.vars.push(snapshot_limited(&var_name, &value, 1, this, limits));
     }
-    if total > settings::DAP_VARS_MAX_PER_LEVEL {
+    if total > max_per {
         snap.note = Some(format!(
             "变量较多（共 {} 个），只列出前 {} 个；请继续用断点缩小范围",
-            total,
-            settings::DAP_VARS_MAX_PER_LEVEL
+            total, max_per
         ));
     }
     snap
@@ -220,6 +295,16 @@ fn snapshot(
     value: &Value,
     depth: usize,
     this: Option<&Arc<ClassInstance>>,
+) -> VarSnapshot {
+    snapshot_limited(name, value, depth, this, &mut SnapLimits::default_dap())
+}
+
+fn snapshot_limited(
+    name: &str,
+    value: &Value,
+    depth: usize,
+    this: Option<&Arc<ClassInstance>>,
+    limits: &mut SnapLimits,
 ) -> VarSnapshot {
     let mut snap = VarSnapshot {
         name: name.to_string(),
@@ -234,6 +319,10 @@ fn snapshot(
         snap.note = Some("敏感字段不显示具体值".to_string());
         return snap;
     }
+    if !limits.take() {
+        snap.note = Some("变量内容过多，已省略部分项".to_string());
+        return snap;
+    }
     match value {
         Value::List(items) | Value::Tuple(items) => {
             snap.shown = format!("列表（{} 项）", items.len());
@@ -241,21 +330,23 @@ fn snapshot(
                 return snap;
             }
             snap.has_children = true;
-            if depth >= settings::DAP_VARS_MAX_DEPTH {
-                snap.note = Some(depth_note());
+            if depth >= limits.max_depth {
+                snap.note = Some(depth_note(limits.max_depth));
                 return snap;
             }
             let mut kids = Vec::new();
-            for (index, item) in items
-                .iter()
-                .take(settings::DAP_VARS_MAX_PER_LEVEL)
-                .enumerate()
-            {
-                kids.push(snapshot(&index.to_string(), item, depth + 1, this));
+            for (index, item) in items.iter().take(limits.max_per).enumerate() {
+                kids.push(snapshot_limited(
+                    &index.to_string(),
+                    item,
+                    depth + 1,
+                    this,
+                    limits,
+                ));
             }
             snap.children = kids;
-            if items.len() > settings::DAP_VARS_MAX_PER_LEVEL {
-                snap.note = Some(limit_note(items.len()));
+            if items.len() > limits.max_per {
+                snap.note = Some(limit_note(items.len(), limits.max_per));
             }
         }
         Value::Map(map) => {
@@ -264,17 +355,17 @@ fn snapshot(
                 return snap;
             }
             snap.has_children = true;
-            if depth >= settings::DAP_VARS_MAX_DEPTH {
-                snap.note = Some(depth_note());
+            if depth >= limits.max_depth {
+                snap.note = Some(depth_note(limits.max_depth));
                 return snap;
             }
             let mut kids = Vec::new();
-            for (key, item) in map.iter().take(settings::DAP_VARS_MAX_PER_LEVEL) {
-                kids.push(snapshot(key, item, depth + 1, this));
+            for (key, item) in map.iter().take(limits.max_per) {
+                kids.push(snapshot_limited(key, item, depth + 1, this, limits));
             }
             snap.children = kids;
-            if map.len() > settings::DAP_VARS_MAX_PER_LEVEL {
-                snap.note = Some(limit_note(map.len()));
+            if map.len() > limits.max_per {
+                snap.note = Some(limit_note(map.len(), limits.max_per));
             }
         }
         Value::Class(class) => {
@@ -288,21 +379,21 @@ fn snapshot(
                 return snap;
             }
             snap.has_children = true;
-            if depth >= settings::DAP_VARS_MAX_DEPTH {
-                snap.note = Some(depth_note());
+            if depth >= limits.max_depth {
+                snap.note = Some(depth_note(limits.max_depth));
                 return snap;
             }
             let mut kids = Vec::new();
-            for (key, item) in members.into_iter().take(settings::DAP_VARS_MAX_PER_LEVEL) {
-                kids.push(snapshot(&key, &item, depth + 1, this));
+            for (key, item) in members.into_iter().take(limits.max_per) {
+                kids.push(snapshot_limited(&key, &item, depth + 1, this, limits));
             }
             snap.children = kids;
         }
         Value::Error(error) => {
             snap.shown = error.text();
             snap.has_children = !error.details.is_empty();
-            if snap.has_children && depth >= settings::DAP_VARS_MAX_DEPTH {
-                snap.note = Some(depth_note());
+            if snap.has_children && depth >= limits.max_depth {
+                snap.note = Some(depth_note(limits.max_depth));
                 snap.has_children = false;
             }
         }
@@ -356,19 +447,12 @@ fn type_name(value: &Value) -> &'static str {
     }
 }
 
-fn depth_note() -> String {
-    format!(
-        "超过调试器深度限制（{} 层），请先继续运行再展开",
-        settings::DAP_VARS_MAX_DEPTH
-    )
+fn depth_note(max_depth: usize) -> String {
+    format!("超过深度限制（{} 层），仅展开到此", max_depth)
 }
 
-fn limit_note(total: usize) -> String {
-    format!(
-        "超过调试器每层上限（共 {} 项，最多显示 {} 项），请用分页参数 start/count 查看",
-        total,
-        settings::DAP_VARS_MAX_PER_LEVEL
-    )
+fn limit_note(total: usize, max_per: usize) -> String {
+    format!("超过每层上限（共 {} 项，最多显示 {} 项）", total, max_per)
 }
 
 /// 敏感字段名：命中后只显示脱敏占位，绝不把值写入日志或 trace。
@@ -586,6 +670,28 @@ mod tests {
             .expect("密码成员");
         assert_eq!(secret.shown, "<已脱敏>");
         assert_eq!(secret.note.as_deref(), Some("敏感字段不显示具体值"));
+    }
+
+    #[test]
+    fn detailed_snapshot_expands_nested_maps() {
+        let inner = map_var(vec![
+            ("甲", Value::Str("一".to_string())),
+            ("密码", Value::Str("secret".to_string())),
+        ]);
+        let outer = map_var(vec![("账号", inner)]);
+        let mut limits = SnapLimits {
+            max_depth: 8,
+            max_per: 200,
+            remaining: 4000,
+        };
+        let snap = snapshot_limited("数据", &outer, 1, None, &mut limits);
+        let inner_snap = &snap.children[0];
+        assert_eq!(inner_snap.name, "账号");
+        assert!(inner_snap.children.iter().any(|v| v.name == "甲" && v.shown == "一"));
+        assert!(inner_snap
+            .children
+            .iter()
+            .any(|v| v.name == "密码" && v.shown == "<已脱敏>"));
     }
 
     #[test]

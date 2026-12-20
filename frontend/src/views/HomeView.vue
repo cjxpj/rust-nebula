@@ -460,6 +460,8 @@
                   :key="tab.id"
                   :file-path="tab.path"
                   :active="tab.id === activeTabId"
+                  :focus-line="tab.revealLine || 0"
+                  :focus-token="tab.revealToken || 0"
                   @dirty-change="(dirty) => (tab.dirty = dirty)"
                 />
 
@@ -1915,23 +1917,32 @@ function fileTabId(path) {
   return 'file:' + path
 }
 
-// 打开文件标签：已打开则激活，否则新建。
+// 打开文件标签：已打开则激活，否则新建；line > 0 时让文件编辑器跳转到该行。
 // 数据库（含 -wal / -shm 附属文件）不进文本编辑器：文本方式读出来只有二进制提示，
 // 走数据库标签才是用户真正想看的表和数据。
-function openFile(path) {
+function openFile(path, line) {
   if (isDbOpenable(path)) {
     openDbBrowser(path)
     return
   }
   const id = fileTabId(path)
-  if (!tabById(id)) {
-    openTabs.value.push({
+  let tab = tabById(id)
+  if (!tab) {
+    tab = {
       id,
       type: 'file',
       path,
       name: path.split('/').pop() || path,
       dirty: false,
-    })
+      revealLine: 0,
+      revealToken: 0,
+    }
+    openTabs.value.push(tab)
+  }
+  const target = Number(line) || 0
+  if (target > 0) {
+    tab.revealLine = target
+    tab.revealToken = (tab.revealToken || 0) + 1
   }
   activateTab(id)
 }

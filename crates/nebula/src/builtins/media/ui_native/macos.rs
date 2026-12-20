@@ -371,11 +371,12 @@ impl ObjC {
             add("mouseDown:", cb_mouse_down as *const () as usize, "v@:@");
             add("mouseUp:", cb_mouse_up as *const () as usize, "v@:@");
             add("mouseDragged:", cb_mouse_dragged as *const () as usize, "v@:@");
+            add("mouseMoved:", cb_mouse_moved as *const () as usize, "v@:@");
             add("rightMouseDown:", cb_right_mouse_down as *const () as usize, "v@:@");
             add("scrollWheel:", cb_scroll_wheel as *const () as usize, "v@:@");
             add("keyDown:", cb_key_down as *const () as usize, "v@:@");
-            add("keyUp:", cb_noop as *const () as usize, "v@:@");
-            add("flagsChanged:", cb_noop as *const () as usize, "v@:@");
+            add("keyUp:", cb_key_up as *const () as usize, "v@:@");
+            add("flagsChanged:", cb_flags_changed as *const () as usize, "v@:@");
             add("setFrameSize:", cb_set_frame_size as *const () as usize, "v@:{CGSize=dd}");
             add("windowWillClose:", cb_window_will_close as *const () as usize, "v@:@");
             add("windowShouldClose:", cb_window_should_close as *const () as usize, "c@:@");
@@ -612,6 +613,7 @@ pub(crate) fn show(
     }
     let alive = Arc::new(AtomicBool::new(false));
     let cancelled = Arc::new(AtomicBool::new(false));
+    super::input::reset(id);
     reg.insert(id, alive.clone());
     drop(reg);
     let (reply_tx, reply_rx) = mpsc::channel();
@@ -711,8 +713,18 @@ pub(crate) fn close(id: u64) -> Result<()> {
     if let Some(alive) = registry().lock().unwrap().remove(&id) {
         alive.store(false, Ordering::SeqCst);
     }
+    super::input::remove(id);
     enqueue(Cmd::Close { id });
     Ok(())
+}
+
+/// 查询窗口是否仍处于打开状态。
+pub(crate) fn is_open(id: u64) -> bool {
+    registry()
+        .lock()
+        .unwrap()
+        .get(&id)
+        .is_some_and(|alive| alive.load(Ordering::SeqCst))
 }
 
 fn apply_command(api: &ObjC, cmd: Cmd) {
@@ -799,6 +811,7 @@ fn apply_command(api: &ObjC, cmd: Cmd) {
             }
         }
         Cmd::Close { id } => {
+            super::input::remove(id);
             let removed = windows().lock().unwrap().remove(&id);
             if let Some(mut win) = removed {
                 view_ids().lock().unwrap().remove(&(win.view as usize));
@@ -887,6 +900,7 @@ fn create_window(
             api.msg1_i8_void(window, "setMovableByWindowBackground:", 1);
         }
         api.msg1_i8_void(view, "setWantsLayer:", 1);
+        api.msg1_i8_void(window, "setAcceptsMouseMovedEvents:", 1);
         api.msg1_obj_void(window, "makeFirstResponder:", view);
         api.msg0_void(window, "center");
         let mut positioned = false;
@@ -1108,11 +1122,12 @@ fn cleanup_closed(api: &ObjC) {
             .collect();
         for id in ids {
             if let Some(win) = map.remove(&id) {
-                removed.push(win);
+                removed.push((id, win));
             }
         }
     }
-    for mut win in removed {
+    for (id, mut win) in removed {
+        super::input::remove(id);
         view_ids().lock().unwrap().remove(&(win.view as usize));
         win.alive.store(false, Ordering::SeqCst);
         unsafe {
@@ -1141,8 +1156,6 @@ unsafe extern "C" fn cb_is_flipped(_this: Id, _cmd: Sel) -> i8 {
 unsafe extern "C" fn cb_accepts(_this: Id, _cmd: Sel) -> i8 {
     1
 }
-
-unsafe extern "C" fn cb_noop(_this: Id, _cmd: Sel, _arg: Id) {}
 
 unsafe extern "C" fn cb_window_should_close(_this: Id, _cmd: Sel, _sender: Id) -> i8 {
     1
@@ -1278,6 +1291,8 @@ unsafe fn dispatch_mouse(view: Id, event: Id, down: bool) -> (u64, i32, i32) {
         .unwrap_or(0);
     let x = pt.x.round() as i32;
     let y = height - pt.y.round() as i32;
+    super::input::set_pointer(id, x, y);
+    super::input::set_pointer_down(id, down);
     let mut map = windows().lock().unwrap();
     if let Some(win) = map.get_mut(&id) {
         if down {
@@ -1338,12 +1353,58 @@ unsafe extern "C" fn cb_mouse_dragged(this: Id, _cmd: Sel, event: Id) {
     let pt = api.msg0_pt(event, "locationInWindow");
     let id = view_ids().lock().unwrap().get(&(this as usize)).copied();
     if let Some(id) = id {
+        let height = windows()
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|w| w.ui.height())
+            .unwrap_or(0);
+        let x = pt.x.round() as i32;
+        let y = height - pt.y.round() as i32;
+        super::input::set_pointer(id, x, y);
         if let Some(win) = windows().lock().unwrap().get_mut(&id) {
-            let x = pt.x.round() as i32;
-            let y = win.ui.height() - pt.y.round() as i32;
             win.ui.mouse_move(x, y);
         }
     }
+}
+
+/// 鼠标悬停移动：同步逻辑坐标供 `鼠标位置` 轮询，并驱动窗口悬停效果。
+unsafe extern "C" fn cb_mouse_moved(this: Id, _cmd: Sel, event: Id) {
+    let api = api!();
+    let pt = api.msg0_pt(event, "locationInWindow");
+    let id = view_ids().lock().unwrap().get(&(this as usize)).copied();
+    if let Some(id) = id {
+        let height = windows()
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|w| w.ui.height())
+            .unwrap_or(0);
+        let x = pt.x.round() as i32;
+        let y = height - pt.y.round() as i32;
+        super::input::set_pointer(id, x, y);
+        if let Some(win) = windows().lock().unwrap().get_mut(&id) {
+            win.ui.mouse_move(x, y);
+        }
+    }
+}
+
+/// 修饰键（shift / ctrl / alt）按下状态由 flagsChanged 下发，按修饰位同步到输入表。
+unsafe extern "C" fn cb_flags_changed(this: Id, _cmd: Sel, event: Id) {
+    let api = api!();
+    let id = view_ids().lock().unwrap().get(&(this as usize)).copied();
+    let Some(id) = id else {
+        return;
+    };
+    let key_code = api.msg0_u16(event, "keyCode");
+    let flags = api.msg0_u64(event, "modifierFlags");
+    let (label, bit) = match key_code {
+        56 | 60 => ("shift", 1u64 << 17),
+        59 | 62 => ("ctrl", 1u64 << 18),
+        58 | 61 => ("alt", 1u64 << 19),
+        _ => return,
+    };
+    super::input::set_key(id, label, flags & bit != 0);
 }
 
 unsafe extern "C" fn cb_scroll_wheel(this: Id, _cmd: Sel, event: Id) {
@@ -1361,6 +1422,44 @@ unsafe extern "C" fn cb_scroll_wheel(this: Id, _cmd: Sel, event: Id) {
     }
 }
 
+/// macOS 虚拟键码 → 规范按键名（ANSI 键位）。
+fn mac_key_label(code: u16) -> Option<&'static str> {
+    let name = match code {
+        123 => "left",
+        124 => "right",
+        125 => "down",
+        126 => "up",
+        49 => "space",
+        36 | 76 => "enter",
+        53 => "escape",
+        48 => "tab",
+        51 => "backspace",
+        117 => "delete",
+        56 | 60 => "shift",
+        58 | 61 => "alt",
+        59 | 62 => "ctrl",
+        0 => "a", 1 => "s", 2 => "d", 3 => "f", 4 => "h", 5 => "g", 6 => "z", 7 => "x",
+        8 => "c", 9 => "v", 11 => "b", 12 => "q", 13 => "w", 14 => "e", 15 => "r",
+        16 => "y", 17 => "t", 18 => "1", 19 => "2", 20 => "3", 21 => "4", 22 => "6",
+        23 => "5", 25 => "9", 26 => "7", 28 => "8", 29 => "0", 31 => "o", 32 => "u",
+        34 => "i", 35 => "p", 37 => "l", 38 => "j", 40 => "k", 45 => "n", 46 => "m",
+        _ => return None,
+    };
+    Some(name)
+}
+
+unsafe extern "C" fn cb_key_up(this: Id, _cmd: Sel, event: Id) {
+    let api = api!();
+    let id = view_ids().lock().unwrap().get(&(this as usize)).copied();
+    let Some(id) = id else {
+        return;
+    };
+    let key_code = api.msg0_u16(event, "keyCode");
+    if let Some(label) = mac_key_label(key_code) {
+        super::input::set_key(id, label, false);
+    }
+}
+
 unsafe extern "C" fn cb_key_down(this: Id, _cmd: Sel, event: Id) {
     let api = api!();
     let id = view_ids().lock().unwrap().get(&(this as usize)).copied();
@@ -1368,6 +1467,9 @@ unsafe extern "C" fn cb_key_down(this: Id, _cmd: Sel, event: Id) {
         return;
     };
     let key_code = api.msg0_u16(event, "keyCode");
+    if let Some(label) = mac_key_label(key_code) {
+        super::input::set_key(id, label, true);
+    }
     let flags = api.msg0_u64(event, "modifierFlags");
     let command_down = flags & (1 << 20) != 0;
     let key = match key_code {

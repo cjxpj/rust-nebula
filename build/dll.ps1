@@ -3,7 +3,7 @@
 
 Write-Step "打包dll：cargo build -p nebula --lib --release"
 $target = Use-TargetDir "win"
-cargo build -p nebula --lib --release
+cargo build -p nebula --lib --release --features standard
 Assert-Ok "cargo build nebula"
 
 New-Dir "dist/win"

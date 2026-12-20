@@ -1,3 +1,4 @@
+#![cfg(feature = "mysql")]
 //! S5：MySQL 默认 TLS，明文必须显式开关。
 use nebula::{dic_run, init, NebulaDic};
 

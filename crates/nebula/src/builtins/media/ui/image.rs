@@ -16,7 +16,17 @@ pub(crate) fn load_bundled_font() -> Option<ab_glyph::FontRef<'static>> {
         .get_or_init(|| {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let bytes: &'static [u8] = crate::LIB_ASSETS.get_file("font.ttf")?.contents();
+                // 优先使用首次启动释放到数据目录 lib/font.ttf 的文件，缺失时回退内嵌压缩字体。
+                let base = crate::base::paths::app_dir_path();
+                let released = std::fs::read(
+                    base.join(crate::base::paths::LIB_DIR_NAME).join("font.ttf"),
+                )
+                .ok()
+                .map(|b| Box::leak(b.into_boxed_slice()) as &'static [u8]);
+                let bytes: &'static [u8] = match released {
+                    Some(b) => b,
+                    None => crate::bundled_font("font.ttf")?,
+                };
                 ab_glyph::FontRef::try_from_slice(bytes).ok()
             }
             #[cfg(target_arch = "wasm32")]
@@ -143,7 +153,7 @@ pub(crate) fn resolve_image(src: &str) -> Option<Arc<ImageData>> {
     None
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
 fn fetch_remote_image(url: &str) -> Option<Arc<ImageData>> {
     let agent = crate::builtins::net::download_agent(url, 8).ok()?;
     let resp = agent.get(url).call().ok()?;
@@ -164,7 +174,7 @@ fn fetch_remote_image(url: &str) -> Option<Arc<ImageData>> {
     decode_image_bytes(&bytes)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", not(feature = "http-client")))]
 fn fetch_remote_image(_url: &str) -> Option<Arc<ImageData>> {
     None
 }

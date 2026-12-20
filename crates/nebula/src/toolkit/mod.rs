@@ -7,6 +7,7 @@ pub mod debug;
 pub mod format;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
+pub mod monitor;
 pub mod precompile;
 
 // 兼容旧分类入口 `nebula::toolkit::<模块>`。

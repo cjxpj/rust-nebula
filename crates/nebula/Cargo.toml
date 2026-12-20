@@ -36,9 +36,50 @@ jit = [
 # Android / 移动端入口（NebulaRun）：随 cdylib 一起导出。
 # zstd 只在该特性下的 sdk/android.rs 使用，挂到 full 上避免默认构建触发
 # Cargo 1.100 的 unused_dependencies 告警。
-full = ["dep:zstd"]
+# `full` 同时吸收 `standard`：Android 构建只传 `--features full`，避免遗漏标准能力。
+full = ["dep:zstd", "standard"]
 # Fuzz 支持：为 模糊测试/ 下的 cargo-fuzz 目标暴露薄包装；不开启时零成本、不新增依赖。
 fuzz-support = []
+# 可选重依赖：默认关闭，发布预设 `standard` 显式开启（见 build/ 发布脚本）。
+pinyin = ["dep:pinyin"]
+dns = ["dep:hickory-resolver"]
+mongodb = ["dep:mongodb"]
+redis = ["dep:redis"]
+# Markdown 转 HTML（comrak）：面板/静态站 .md 路由在关闭时降级为纯文本。
+markdown = ["dep:comrak"]
+# 目录监视（notify）：面板在关闭时跳过监视分支。
+notify = ["dep:notify"]
+# MySQL（mysql）：db.rs 已按后端拆分，关闭时返回明确的不支持错误。
+mysql = ["dep:mysql"]
+# SQLite（rusqlite 内嵌 SQLite）：db.rs 的 SQLite 后端、连接池与全局数据库。
+sqlite = ["dep:rusqlite"]
+# 图片 / 画布（image + ab_glyph）：图片编解码、画布类、类型方法「转PNG/转JPG/转ICO」与图表/绘图库。
+image = ["dep:image", "dep:ab_glyph"]
+# HTML 解析（html5ever + markup5ever_rcdom）：HTML解析 / HTML文本 与原生窗口 `设置原始`。
+html = ["dep:html5ever", "dep:markup5ever_rcdom"]
+# 原生窗口 UI（依赖 image + html）：创建窗口 / 屏幕尺寸 / 原生桌面渲染。
+ui = ["image", "html"]
+# HTTP 客户端（ureq）：访问 / 创建访问 / 下载文件 / 网络图片；WebSocket 客户端不受此开关影响。
+http-client = ["dep:ureq"]
+# 发布预设：全部发布产物启用（dll/so/mac/win/linux 构建脚本显式传 --features standard）。
+standard = [
+    "pinyin",
+    "dns",
+    "mongodb",
+    "redis",
+    "markdown",
+    "notify",
+    "mysql",
+    "sqlite",
+    "image",
+    "html",
+    "ui",
+    "http-client",
+]
+
+[build-dependencies]
+# 构建期把内嵌字体压缩为 gzip（见 build.rs），避免源码重复存放压缩副本。
+flate2.workspace = true
 
 [dependencies]
 regex.workspace = true
@@ -95,9 +136,9 @@ libc = "0.2"
 # 图片 / 画布字体 / 拼音：只在非 wasm 注册（体积占大头，wasm 产物裁掉）。
 # 对应的内置函数在 wasm 下不存在，调用会报「不是内置函数」。
 # 二维码不在这里：它只需要 `qrcode`，wasm 下也提供（返回模块矩阵）。
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "ico"] }
-ab_glyph = "0.2"
-pinyin = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "ico"], optional = true }
+ab_glyph = { version = "0.2", optional = true }
+pinyin = { version = "0.10", optional = true }
 # Cranelift JIT（可选编译；仅 `jit` 特性启用时参与构建）
 cranelift-codegen = { version = "0.136", optional = true }
 cranelift-frontend = { version = "0.136", optional = true }
@@ -113,31 +154,31 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 http = "1"
 bytes = "1"
 # HTTP 客户端（内置函数 `net` / 下载文件 / 网络图片）
-ureq = { version = "2", default-features = false, features = ["json", "tls"] }
+ureq = { version = "2", default-features = false, features = ["json", "tls"], optional = true }
 # SQLite（全局数据库 + `db` 内置函数）与 MySQL
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"], optional = true }
 # MongoDB（`创建mongodb` / `打开数据库 "mongodb"`）：同步 API 内部自带 tokio 运行时，
 # 内置函数保持同步；TLS 用纯 Rust 的 rustls，与项目其它网络能力一致。
-mongodb = { version = "3.2", default-features = false, features = ["sync", "rustls-tls", "dns-resolver", "compat-3-0-0"] }
+mongodb = { version = "3.2", default-features = false, features = ["sync", "rustls-tls", "dns-resolver", "compat-3-0-0"], optional = true }
 # Redis（`创建redis` / `打开数据库 "redis"`）：同步连接保持内置函数同步；
 # 关闭建连后的 CLIENT SETINFO 探测（兼容旧服务端）；TLS 同样走纯 Rust rustls。
-redis = { version = "0.32", default-features = false, features = ["acl", "streams", "geospatial", "script", "keep-alive", "disable-client-setinfo", "tls-rustls-webpki-roots"] }
+redis = { version = "0.32", default-features = false, features = ["acl", "streams", "geospatial", "script", "keep-alive", "disable-client-setinfo", "tls-rustls-webpki-roots"], optional = true }
 # 原生扩展加载（`.dll`/`.so`）
 libloading = "0.8"
 # Android 内置资源包解压（zstd 单归档）；只有 `full` 特性需要，见上方 features。
 zstd = { workspace = true, optional = true }
 # HTML 解析 / 文本提取
-html5ever = "0.39"
-markup5ever_rcdom = "0.39"
+html5ever = { version = "0.39", optional = true }
+markup5ever_rcdom = { version = "0.39", optional = true }
 # DNS 记录解析（内置函数 `解析域名` / `域名解析` / `DNS解析`）：同步 Resolver 读系统 DNS 配置，
 # 解析 LookupIP/CNAME/MX/NS/TXT/SRV/Addr。
-hickory-resolver = "0.26"
+hickory-resolver = { version = "0.26", optional = true }
 # Markdown 转 HTML
-comrak = "0.56"
+comrak = { version = "0.56", optional = true }
 # 通用套接字原语（词库实现二进制协议）：TLS 客户端 + PEM CA 解析。
 rustls-pemfile = "2"
 # 目录监视（`监视目录` + 句柄的 `停止`）：Windows ReadDirectoryChangesW、Linux inotify、macOS FSEvents。
-notify = "8"
+notify = { version = "8", optional = true }
 
 # WebSocket 客户端 + 邮件 SMTP 的 TLS 后端：
 #  - 桌面（Windows / macOS）：系统 TLS（native-tls → schannel / Security）；
@@ -149,12 +190,12 @@ tungstenite = { version = "0.24", features = ["native-tls"] }
 # 邮件 SMTP STARTTLS / 465 隐式 TLS
 native-tls = "0.2"
 # MySQL：桌面走系统 TLS（schannel / Security），无 OpenSSL 依赖。
-mysql = { version = "28", default-features = false, features = ["minimal", "native-tls"] }
+mysql = { version = "28", default-features = false, features = ["minimal", "native-tls"], optional = true }
 
 [target.'cfg(all(not(target_arch = "wasm32"), any(target_os = "linux", target_os = "android")))'.dependencies]
 tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 # Linux / Android 系统无 OpenSSL（Android 交叉编译也不便提供），MySQL 改用纯 Rust 的 rustls。
-mysql = { version = "28", default-features = false, features = ["minimal", "rustls-tls-ring"] }
+mysql = { version = "28", default-features = false, features = ["minimal", "rustls-tls-ring"], optional = true }
 webpki-roots = "0.26"
 
 # 仅 wasm 目标：`rand`/`uuid` 在 `wasm32-unknown-unknown` 上需要 JS 后端提供随机源。
@@ -238,3 +279,4 @@ harness = false
 [[bench]]
 name = "sqlite_concurrency"
 harness = false
+required-features = ["sqlite"]

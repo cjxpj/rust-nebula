@@ -73,7 +73,7 @@ pub fn register() {
 /// 生成二维码并拉伸覆盖整幅画布（`$绘图$.二维码` 用）。
 ///
 /// 入参是 `image` 的 `RgbaImage`，所以整块只在非 wasm 编译。
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "image", not(target_arch = "wasm32")))]
 pub fn draw_qr(img: &mut image::RgbaImage, text: &str) -> Result<(), EngineError> {
     let code = QrCode::new(text.as_bytes()).map_err(|_| crate::builtins::err("生成失败"))?;
     let modules = code.width() as i64;

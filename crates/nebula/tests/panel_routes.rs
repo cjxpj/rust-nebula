@@ -1,3 +1,4 @@
+#![cfg(feature = "sqlite")]
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};

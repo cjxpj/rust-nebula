@@ -50,6 +50,27 @@ fn main() {
         console_shim::run_child();
     }
 
+    // 字节码编译产物：优先于工具链子命令，直接作为应用启动。
+    match nebula_launcher::compile::read_compiled_self() {
+        Ok(Some(payload)) => {
+            let code = match run_compiled(payload) {
+                Ok(code) => code,
+                Err(e) => {
+                    eprintln!("启动失败：{e}");
+                    1
+                }
+            };
+            #[cfg(windows)]
+            console_shim::cleanup();
+            exit_flushing(code);
+        }
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("启动失败：{e}");
+            std::process::exit(1);
+        }
+    }
+
     // 语言工具链子命令（lsp / lint / fmt / doc / test / dap / repl / ext-sign …）：
     // 与 `nebula-cli` 共用同一份实现（`nebula_launcher::cli`）。发布物只带本可执行文件，
     // 插件靠 `NEBULA_PATH` 找到 nebula.dll 后按同目录定位到这里，不必再单独分发 nebula-cli。
@@ -125,7 +146,7 @@ fn run_cli_subcommand() -> Option<i32> {
     /// `cli::run` 认识的全部子命令；增删子命令时两处必须同步。
     const VERBS: &[&str] = &[
         "fmt", "format", "fix", "lint", "doc", "test", "lsp", "dap", "ext-sign", "ext-verify",
-        "types", "ts-type", "repl", "run",
+        "types", "ts-type", "repl", "run", "compile", "build",
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();
     let first = args.first()?;
@@ -284,17 +305,7 @@ fn run() -> Result<i32, String> {
     std::env::set_current_dir(&runpath).map_err(|e| format!("切换工作目录失败：{e}"))?;
 
     // 正常启动的窗口模式：启动隐藏开关 > 控制台壳子进程 > 普通控制台。
-    #[cfg(windows)]
-    if std::env::var_os("NEBULA_NO_CONSOLE_SHIM").is_none() {
-        if console_shim::start_hidden_enabled(&runpath) {
-            console_shim::enter_hidden_mode();
-        } else if should_attach_console_shim()
-            && !console_shim::is_debugger_attached()
-            && console_shim::owns_exclusive_console()
-        {
-            console_shim::attach();
-        }
-    }
+    enter_console_mode(&runpath);
     // 面板「在线终端」靠 stdout 管道把进程输出（词库裸文本、`$打印`、扩展库 printf）收进
     // 环形缓冲。必须在任何输出之前建立，否则漏掉的启动横幅就再也进不了缓冲。
     nebula::console::start_stdout_capture();
@@ -357,7 +368,80 @@ fn run() -> Result<i32, String> {
         })
         .map_err(|e| format!("启动线程创建失败：{e}"))?;
 
-    let mut startup_done = false;
+    wait_until_exit(Some(start_rx))?;
+    Ok(0)
+}
+
+/// 按需进入 Windows 窗口 / 控制台壳模式（其他平台为空操作）。
+fn enter_console_mode(runpath: &Path) {
+    #[cfg(windows)]
+    if std::env::var_os("NEBULA_NO_CONSOLE_SHIM").is_none() {
+        if console_shim::start_hidden_enabled(runpath) {
+            console_shim::enter_hidden_mode();
+        } else if should_attach_console_shim()
+            && !console_shim::is_debugger_attached()
+            && console_shim::owns_exclusive_console()
+        {
+            console_shim::attach();
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = runpath;
+}
+
+/// 启动字节码编译应用：不释放 pkg/start 源码，直接执行内嵌预编译产物。
+fn run_compiled(payload: nebula_launcher::compile::CompiledPayload) -> Result<i32, String> {
+    cleanup_old_exe();
+    let cwd = std::env::current_dir().map_err(|e| format!("读取当前目录失败：{e}"))?;
+    let mut runpath: Option<PathBuf> = None;
+    let mut debug = false;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--runpath" => {
+                let value = args.get(i + 1).ok_or("--runpath 缺少目录参数")?;
+                runpath = Some(PathBuf::from(nebula::util::expand_env_path(value)));
+                i += 2;
+            }
+            "--debug" => {
+                debug = true;
+                i += 1;
+            }
+            "-h" | "--help" => {
+                println!("Nebula 字节码编译应用（入口 {}）", payload.entry);
+                println!("--runpath <目录>  指定运行目录（数据根，默认当前工作目录）");
+                println!("--debug           开启引擎调试日志");
+                return Ok(0);
+            }
+            // 其余参数原样留给词库通过 `$程序参数$` 读取。
+            _ => i += 1,
+        }
+    }
+    let runpath = runpath
+        .or_else(|| nebula_launcher::settings::DATA_ROOT.map(PathBuf::from))
+        .unwrap_or(cwd);
+    std::fs::create_dir_all(&runpath).map_err(|e| format!("创建运行目录失败：{e}"))?;
+    if !writable(&runpath) {
+        return Err(format!(
+            "运行目录不可写：{}（可用 --runpath <目录> 指定）",
+            runpath.display()
+        ));
+    }
+    let runpath = absolutize(&runpath)?;
+    std::env::set_current_dir(&runpath).map_err(|e| format!("切换工作目录失败：{e}"))?;
+    enter_console_mode(&runpath);
+    nebula::console::start_stdout_capture();
+    nebula_launcher::compile::boot_compiled(&payload, &runpath, debug)?;
+    wait_until_exit(None)?;
+    Ok(0)
+}
+
+/// 等待启动完成并按服务状态 / 托盘事件退出；结束后统一停机。
+fn wait_until_exit(
+    startup_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+) -> Result<(), String> {
+    let mut startup_done = startup_rx.is_none();
     let mut idle = 0;
     #[cfg(target_os = "macos")]
     let mut last_tick = std::time::Instant::now();
@@ -387,12 +471,17 @@ fn run() -> Result<i32, String> {
             console_shim::ShimEvent::None => {}
         }
         if !startup_done {
-            match start_rx.try_recv() {
+            let rx = startup_rx.as_ref().expect("startup_rx 在启动完成前必定存在");
+            match rx.try_recv() {
                 Ok(Ok(())) => startup_done = true,
-                Ok(Err(e)) => return Err(e),
+                Ok(Err(e)) => {
+                    let _ = host::shutdown();
+                    return Err(e);
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => continue,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    return Err("启动线程异常退出".to_string())
+                    let _ = host::shutdown();
+                    return Err("启动线程异常退出".to_string());
                 }
             }
         }
@@ -408,7 +497,7 @@ fn run() -> Result<i32, String> {
     }
 
     let _ = host::shutdown();
-    Ok(0)
+    Ok(())
 }
 
 /// 释放内嵌的 `pkg/` 与 `start/` 到运行目录，原生库仍释放到启动器同目录。
@@ -464,6 +553,10 @@ fn extract_embedded(dir: &Path, native_dir: &Path) -> Result<Option<PathBuf>, St
     }
     for name in nebula_launcher::pkg::sync::cleanup_duplicate_libs(&dir.join("pkg")) {
         println!("[启动器] 清理重复旧库：{name}");
+    }
+    // 应用自带的 lib/ 随包释放（缺失时一次性释放，已有本地文件不覆盖）。
+    if !dir.join("lib").is_dir() {
+        bundle::ensure_extracted_subset(&entries, dir, "lib")?;
     }
 
     extract_native(&entries, native_dir)

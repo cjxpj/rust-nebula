@@ -16,6 +16,7 @@ pub mod program_info;
 pub mod cmd;
 pub mod info;
 pub mod memory;
+pub mod monitor;
 pub mod log;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ext;

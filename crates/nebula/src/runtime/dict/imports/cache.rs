@@ -39,11 +39,12 @@ pub(super) fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .map(|a| a.iter().filter_map(|x| x.as_i64()).collect())
             .unwrap_or_default()
     };
-    let compiled_lines = match j.get("code").and_then(|c| c.as_str()) {
+    // 预编译字节码同时挂到两个槽位：函数调用与词条入口都直接执行预编译指令，不再回退源码编译。
+    let compiled = match j.get("code").and_then(|c| c.as_str()) {
         Some(code) => std::sync::Arc::new(crate::runtime::core::model::CompiledBody::lazy(code.to_string())),
         None => std::sync::Arc::new(crate::runtime::core::model::CompiledBody::none()),
     };
-    let compiled = std::sync::Arc::new(crate::runtime::core::model::CompiledBody::none());
+    let compiled_lines = compiled.clone();
     let type_params = strs("type_params");
     BuildDic {
         trigger: j

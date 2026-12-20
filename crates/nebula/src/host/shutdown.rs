@@ -200,7 +200,9 @@ pub fn register_builtins() -> Result<()> {
     let outcome = ONCE.get_or_init(|| {
         register_builtin("database", PRIORITY_DATABASE, || {
             crate::builtins::db::close_all();
+            #[cfg(feature = "mongodb")]
             crate::builtins::mongo::close_all();
+            #[cfg(feature = "redis")]
             crate::builtins::redis::close_all();
             Ok(())
         })?;

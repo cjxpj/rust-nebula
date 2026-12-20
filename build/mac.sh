@@ -7,8 +7,8 @@ cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="$PWD/target/mac"
 
 echo "==> 构建引擎动态库 / 启动器 / 打包器"
-cargo build -p nebula --lib --release
-cargo build -p nebula-launcher --bin nebula-launcher --release
+cargo build -p nebula --lib --release --features standard
+cargo build -p nebula-launcher --bin nebula-launcher --release --features standard
 cargo build -p nebula-launcher --no-default-features --bin nebula-pack --release
 
 echo "==> 内嵌原生库：$CARGO_TARGET_DIR/release/libnebula.dylib"

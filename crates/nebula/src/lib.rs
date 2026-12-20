@@ -43,7 +43,7 @@ pub use lang::{
 pub(crate) use lang::decorator;
 
 pub use runtime::core::{decimal, inputs, model, value};
-pub use runtime::dict::{compile_cache, imports, pkg_index, runner};
+pub use runtime::dict::{compile_cache, compiled, imports, pkg_index, runner};
 pub use runtime::exec::{defer, interp, vm};
 pub use runtime::num::count;
 pub use runtime::render::{output_segments, template};
@@ -76,10 +76,12 @@ pub use security::{capability, limits, quota, sandbox, tenant};
 pub use security::extsign;
 
 pub use data::jsonschema;
-#[cfg(not(target_arch = "wasm32"))]
-pub use data::{db_pool, mysql_pool};
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
+pub use data::db_pool;
+#[cfg(all(feature = "mysql", not(target_arch = "wasm32")))]
+pub use data::mysql_pool;
 
-pub use toolkit::{coverage, debug, format, precompile};
+pub use toolkit::{coverage, debug, format, monitor, precompile};
 #[cfg(not(target_arch = "wasm32"))]
 pub use toolkit::{dap, lsp};
 #[cfg(not(target_arch = "wasm32"))]
@@ -127,7 +129,31 @@ static INIT: Once = Once::new();
 static LIB_ASSETS: include_dir::Dir<'_> =
     include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/lib");
 
+/// 内嵌字体的 gzip 副本（构建期由 `build.rs` 从 `assets/font.ttf` 生成）。
+#[cfg(not(target_arch = "wasm32"))]
+static BUNDLED_FONT_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/font.ttf.gz"));
+
+/// 读取内嵌资源：目前只有 `font.ttf`（解压一次后缓存为静态字节）。
+///
+/// 优先由调用方读数据目录 `lib/font.ttf`（`release_builtin_lib` 首次启动释放）；
+/// 这里只作为离线 / 只读目录下的兜底。
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn bundled_font(name: &str) -> Option<&'static [u8]> {
+    if name != "font.ttf" {
+        return None;
+    }
+    static FONT: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        use std::io::Read as _;
+        let mut out = Vec::with_capacity(3_200_000);
+        let mut dec = flate2::read::GzDecoder::new(BUNDLED_FONT_GZ);
+        dec.read_to_end(&mut out).ok().map(|_| out)
+    })
+    .as_deref()
+}
+
 /// 把内嵌库（`assets/lib/*.n`）中本地缺失的文件释放到 `dir`；已存在的文件不覆盖。
+/// 同时把压缩内嵌的 `font.ttf` 释放到 `dir/font.ttf`（首次启动解压一次）。
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn release_builtin_lib(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
@@ -145,6 +171,12 @@ pub(crate) fn release_builtin_lib(dir: &std::path::Path) -> std::io::Result<()> 
         }
         // 单个文件写失败不影响其余库加载：本地已有的文件照常参与自动引入。
         let _ = std::fs::write(&path, f.contents());
+    }
+    let font_path = dir.join("font.ttf");
+    if !font_path.exists() {
+        if let Some(bytes) = bundled_font("font.ttf") {
+            let _ = std::fs::write(&font_path, bytes);
+        }
     }
     Ok(())
 }

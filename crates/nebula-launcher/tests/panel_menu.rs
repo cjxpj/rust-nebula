@@ -222,7 +222,7 @@ fn pkg_panel_library_autostart_follows_config() {
     );
     assert!(set.contains("\"ok\""), "带面板库应允许开启自启动：{set}");
 
-    nebula::runner::call_func(&d, "启动自启库", &[]);
+    nebula::startup::boot_pkg_libraries();
     for _ in 0..50 {
         if marker.is_file() {
             break;

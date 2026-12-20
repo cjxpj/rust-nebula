@@ -1,6 +1,6 @@
 //! 全局广播函数：`[广播函数]名称` 注册后，`广播 $名称 数据$` 异步调用全部同名函数。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -90,12 +90,57 @@ fn leave_startup() {
     }
 }
 
+static OWNER_INFLIGHT: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+
+fn owner_inflight() -> &'static Mutex<HashMap<String, usize>> {
+    OWNER_INFLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn owner_add(owner: &str, delta: isize) {
+    let mut m = owner_inflight().lock().unwrap_or_else(|e| e.into_inner());
+    let cur = m.get(owner).copied().unwrap_or(0);
+    let next = if delta >= 0 {
+        cur.saturating_add(delta as usize)
+    } else {
+        cur.saturating_sub(delta.unsigned_abs())
+    };
+    if next == 0 {
+        m.remove(owner);
+    } else {
+        m.insert(owner.to_string(), next);
+    }
+}
+
+/// 指定库的启动广播处理器是否仍在执行。
+pub fn owner_startup_pending(owner: &str) -> bool {
+    owner_inflight()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(owner)
+        .copied()
+        .unwrap_or(0)
+        > 0
+}
+
+/// 等待指定库的启动广播处理器全部结束（用于保证管理面板路由注册优先完成）。
+pub fn wait_startup_owner(owner: &str, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while owner_startup_pending(owner) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// 处理器退出（含提前返回 / panic）时归还启动广播的在途计数。
-struct StartupGuard;
+struct StartupGuard {
+    owner: Option<String>,
+}
 
 impl Drop for StartupGuard {
     fn drop(&mut self) {
         leave_startup();
+        if let Some(owner) = &self.owner {
+            owner_add(owner, -1);
+        }
     }
 }
 
@@ -129,19 +174,22 @@ pub fn clear() {
     st.startup_emitted = false;
     st.startup_payload = None;
     drop(st);
-    #[cfg(not(target_arch = "wasm32"))]
-    crate::runtime::dict::startup::clear_started_libraries();
     // 启动窗口随新的启动词库重置；上一轮还在跑的处理线程仍计入在途，不会提前结束窗口。
     *STARTUP_START.lock().unwrap() = None;
     STARTUP_ACTIVE.store(false, Ordering::Release);
     STARTUP_MAIN_DONE.store(false, Ordering::Release);
+    owner_inflight().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// 派发单个广播处理器：启动广播先计入在途，线程启动失败时归还名额。
 fn spawn_handler(h: Handler, data: Value) {
     let startup = is_startup(&h.name);
+    let owner = h.owner.clone();
     if startup {
         STARTUP_INFLIGHT.fetch_add(1, Ordering::AcqRel);
+        if let Some(o) = &owner {
+            owner_add(o, 1);
+        }
     }
     let name = h.name.clone();
     let spawned = std::thread::Builder::new()
@@ -149,6 +197,9 @@ fn spawn_handler(h: Handler, data: Value) {
         .spawn(move || run_handler(h, data));
     if spawned.is_err() && startup {
         leave_startup();
+        if let Some(o) = &owner {
+            owner_add(o, -1);
+        }
     }
 }
 
@@ -260,7 +311,7 @@ pub fn emit(name: &str, data: &Value) -> usize {
 fn run_handler(h: Handler, data: Value) {
     // 计数在 emit 里加，这里只负责退出时归还。
     let _inflight = if is_startup(&h.name) {
-        Some(StartupGuard)
+        Some(StartupGuard { owner: h.owner.clone() })
     } else {
         None
     };

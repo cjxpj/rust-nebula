@@ -8,8 +8,10 @@ pub mod http;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod socket;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod proxy;
+#[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
 pub mod net;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "dns", not(target_arch = "wasm32")))]
 pub mod dns;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mail;

@@ -41,21 +41,20 @@ pub use g_codec::crypto;
 pub use g_codec::auth;
 pub use g_math::math;
 pub use g_math::rand;
-pub use g_math::table;
 pub use g_math::array;
 pub use g_io::file;
 pub use g_io::path;
 pub use g_io::zip;
 pub use g_io::archive;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "notify", not(target_arch = "wasm32")))]
 pub use g_io::watch;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_net::http;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_net::socket;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
 pub use g_net::net;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "dns", not(target_arch = "wasm32")))]
 pub use g_net::dns;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_net::mail;
@@ -69,9 +68,9 @@ pub use g_net::channel;
 pub use g_net::bot;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_data::db;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "mongodb", not(target_arch = "wasm32")))]
 pub use g_data::mongo;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "redis", not(target_arch = "wasm32")))]
 pub use g_data::redis;
 pub use g_data::config;
 pub use g_data::json;
@@ -79,12 +78,12 @@ pub use g_data::xml;
 pub use g_data::toml_doc;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_media::audio;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "image", not(target_arch = "wasm32")))]
 pub use g_media::image;
 pub use g_media::qr;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
 pub(crate) use g_media::ui;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
 pub(crate) use g_media::ui_native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_system::sys;
@@ -98,6 +97,7 @@ pub use g_system::cmd;
 pub use g_system::info;
 pub use g_system::memory;
 pub use g_system::log;
+pub use g_system::monitor;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_system::ext;
 #[cfg(not(target_arch = "wasm32"))]
@@ -115,7 +115,7 @@ pub use crate::runtime::registry::{
 /// 原生窗口主线程泵：macOS 需要宿主主线程周期性调用（启动器主循环已自动接入）；
 /// 其他平台无需调用，为空操作。
 pub fn ui_pump() {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "ui"))]
     {
         crate::builtins::ui_native::pump_main_thread();
     }
@@ -152,6 +152,7 @@ pub fn register_all() {
     archive::register();
     log::register();
     memory::register();
+    monitor::register();
     var::register();
     crate::security::tenant::register();
     flow::register();
@@ -161,7 +162,6 @@ pub fn register_all() {
     array::register();
     string::register();
     stream::register();
-    table::register();
     testing::register();
     regexp::register();
     json::register();
@@ -193,7 +193,7 @@ pub fn register_all() {
     background::register();
     #[cfg(not(target_arch = "wasm32"))]
     program_info::register();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
     image::register();
     #[cfg(not(target_arch = "wasm32"))]
     audio::register();
@@ -203,20 +203,26 @@ pub fn register_all() {
     {
         enums::register();
         channel::register();
+        #[cfg(feature = "http-client")]
         net::register();
         server::register();
         db::register();
+        #[cfg(feature = "mongodb")]
         mongo::register();
+        #[cfg(feature = "redis")]
         redis::register();
         debugrun::register();
         debug_session::register();
+        #[cfg(feature = "dns")]
         dns::register();
         ext::register();
+        #[cfg(feature = "ui")]
         ui::register();
         mail::register();
         http::register();
         session::register();
         socket::register();
+        #[cfg(feature = "notify")]
         watch::register();
     }
 }

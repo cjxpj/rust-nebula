@@ -27,20 +27,23 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows_sys::Win32::UI::Controls::EM_SETCUEBANNER;
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus, VK_END, VK_ESCAPE, VK_HOME,
-    VK_NEXT, VK_PRIOR, VK_RETURN, VK_TAB,
+    GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus, VK_BACK, VK_CONTROL, VK_DELETE,
+    VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN,
+    VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow,
-    DispatchMessageW, GetClientRect, GetCursorPos, GetParent, GetWindowLongPtrW,
-    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsWindow, LoadCursorW,
-    MsgWaitForMultipleObjectsEx, PeekMessageW,
+    BringWindowToTop, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, GetForegroundWindow, GetParent,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindow, LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW,
     PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetCursor,
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    SwitchToThisWindow,
     SystemParametersInfoW, TranslateMessage, UpdateLayeredWindow, CREATESTRUCTW, CS_HREDRAW,
     CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, ES_PASSWORD, GWLP_USERDATA, HTCLIENT, ICONINFO,
     ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, KillTimer, MINMAXINFO, MSG, MWMO_INPUTAVAILABLE,
@@ -48,9 +51,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, SW_SHOWNOACTIVATE, ULW_ALPHA,
     WM_APP,
     WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_QUIT, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_SETFONT, WM_TIMER,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_QUIT, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SETFONT, WM_TIMER,
     WM_SETICON, WM_SIZE, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_LAYERED,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
     WS_VSCROLL,
@@ -142,12 +145,13 @@ pub(crate) fn show(
     let title = title.to_string();
     let alive = Arc::new(AtomicBool::new(false));
     let alive_thread = alive.clone();
+    super::input::reset(id);
     let (tx, rx) = mpsc::channel::<WinCmd>();
     let (ready_tx, ready_rx) = mpsc::channel::<std::result::Result<isize, String>>();
     std::thread::Builder::new()
         .name(format!("nebula-window-{id}"))
         .spawn(move || {
-            let code = run_window(title, doc, width, height, action, rx, alive_thread, ready_tx);
+            let code = run_window(id, title, doc, width, height, action, rx, alive_thread, ready_tx);
             if code != 0 {
                 // 窗口线程异常（错误已在 ready 通道或日志中呈现）。
             }
@@ -193,6 +197,13 @@ pub(crate) fn update(id: u64, title: &str, doc: UiDoc, action: UiActionHandler) 
         .map_err(|_| err("窗口已关闭，请重新调用 $窗口.显示$"))?;
     wake_window(entry.hwnd);
     Ok(())
+}
+
+/// 查询窗口是否仍处于打开状态。
+pub(crate) fn is_open(id: u64) -> bool {
+    let reg = registry().lock().unwrap();
+    reg.get(&id)
+        .is_some_and(|entry| entry.alive.load(Ordering::SeqCst))
 }
 
 /// 移动已显示窗口到屏幕坐标（逻辑像素，左上角原点）。
@@ -279,6 +290,7 @@ impl Drop for LayerDib {
 }
 
 struct WinCtx {
+    id: u64,
     ui: SoftUi,
     action: UiActionHandler,
     rx: mpsc::Receiver<WinCmd>,
@@ -325,6 +337,7 @@ impl WinCtx {
 
 #[allow(clippy::too_many_arguments)]
 fn run_window(
+    id: u64,
     title: String,
     doc: UiDoc,
     width: i32,
@@ -398,6 +411,7 @@ fn run_window(
         let mut ui = SoftUi::new(doc, width.max(min_w), height.max(min_h));
         ui.set_scale(scale);
         let ctx = Box::new(WinCtx {
+            id,
             ui,
             action,
             rx,
@@ -454,6 +468,7 @@ fn run_window(
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         } else {
             ShowWindow(hwnd, SW_SHOW);
+            force_foreground(hwnd);
         }
         if topmost {
             SetWindowPos(
@@ -517,7 +532,7 @@ fn run_window(
                         apply_icon(hwnd, ctx);
                         if raise {
                             ShowWindow(hwnd, SW_SHOW);
-                            SetForegroundWindow(hwnd);
+                            force_foreground(hwnd);
                         }
                         sync_edit(hwnd, ctx);
                     }
@@ -765,6 +780,8 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_LBUTTONDOWN => {
             let (x, y) = logical_xy(ctx, lparam);
+            super::input::set_pointer(ctx.id, x, y);
+            super::input::set_pointer_down(ctx.id, true);
             let handler = ctx.action.clone();
             ctx.ui.emit_window_event("按下", x, y, Some(&handler));
             if ctx.draggable {
@@ -787,6 +804,8 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_LBUTTONUP => {
             let (x, y) = logical_xy(ctx, lparam);
+            super::input::set_pointer(ctx.id, x, y);
+            super::input::set_pointer_down(ctx.id, false);
             let handler = ctx.action.clone();
             if let Some(drag) = ctx.drag.take() {
                 ReleaseCapture();
@@ -861,6 +880,8 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_MOUSEMOVE => {
+            let (x, y) = logical_xy(ctx, lparam);
+            super::input::set_pointer(ctx.id, x, y);
             if let Some(mut drag) = ctx.drag.take() {
                 let mut pt = POINT::default();
                 GetCursorPos(&mut pt);
@@ -869,7 +890,6 @@ unsafe extern "system" fn wnd_proc(
                 if !drag.moved && dx * dx + dy * dy > 9 {
                     drag.moved = true;
                     let handler = ctx.action.clone();
-                    let (x, y) = logical_xy(ctx, lparam);
                     ctx.ui.emit_window_event("拖动开始", x, y, Some(&handler));
                 }
                 if drag.moved {
@@ -886,7 +906,6 @@ unsafe extern "system" fn wnd_proc(
                 ctx.drag = Some(drag);
                 return 0;
             }
-            let (x, y) = logical_xy(ctx, lparam);
             if ctx.ui.mouse_move(x, y) {
                 sync_edit(hwnd, ctx);
                 InvalidateRect(hwnd, std::ptr::null(), 0);
@@ -915,6 +934,9 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_KEYDOWN => {
+            if let Some(label) = key_label(wparam as u16) {
+                super::input::set_key(ctx.id, &label, true);
+            }
             let key = wparam as u16;
             let action = match key {
                 VK_PRIOR => Some(Key::Up),
@@ -941,6 +963,16 @@ unsafe extern "system" fn wnd_proc(
                 sync_edit(hwnd, ctx);
                 InvalidateRect(hwnd, std::ptr::null(), 0);
             }
+            0
+        }
+        WM_KEYUP => {
+            if let Some(label) = key_label(wparam as u16) {
+                super::input::set_key(ctx.id, &label, false);
+            }
+            0
+        }
+        WM_KILLFOCUS => {
+            super::input::clear_keys(ctx.id);
             0
         }
         WM_APP_WAKE => 0,
@@ -979,6 +1011,7 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_DESTROY => {
+            super::input::remove(ctx.id);
             KillTimer(hwnd, HOVER_TIMER_ID);
             ctx.destroy_edit(hwnd);
             ctx.destroy_icons();
@@ -994,6 +1027,53 @@ unsafe extern "system" fn wnd_proc(
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
+}
+
+/// 把新窗口提到前台并取得键盘焦点，避免从资源管理器启动后按键仍落在后台窗口。
+unsafe fn force_foreground(hwnd: HWND) {
+    let fg = GetForegroundWindow();
+    let fg_thread = if fg.is_null() {
+        0
+    } else {
+        GetWindowThreadProcessId(fg, std::ptr::null_mut())
+    };
+    let cur_thread = GetCurrentThreadId();
+    let attached = fg_thread != 0 && fg_thread != cur_thread;
+    if attached {
+        AttachThreadInput(cur_thread, fg_thread, 1);
+    }
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    if GetForegroundWindow() != hwnd {
+        SwitchToThisWindow(hwnd, 1);
+    }
+    SetFocus(hwnd);
+    if attached {
+        AttachThreadInput(cur_thread, fg_thread, 0);
+    }
+}
+
+/// 虚拟键码 → 规范按键名（字母 / 数字 / 方向键 / 常用功能键）。
+fn key_label(vk: u16) -> Option<String> {
+    let name = match vk {
+        VK_LEFT => "left".to_string(),
+        VK_RIGHT => "right".to_string(),
+        VK_UP => "up".to_string(),
+        VK_DOWN => "down".to_string(),
+        VK_SPACE => "space".to_string(),
+        VK_RETURN => "enter".to_string(),
+        VK_ESCAPE => "escape".to_string(),
+        VK_TAB => "tab".to_string(),
+        VK_BACK => "backspace".to_string(),
+        VK_DELETE => "delete".to_string(),
+        VK_SHIFT => "shift".to_string(),
+        VK_CONTROL => "ctrl".to_string(),
+        VK_MENU => "alt".to_string(),
+        0x30..=0x39 => ((vk as u8) as char).to_string(),
+        vk if (0x41..=0x5A).contains(&vk) => ((vk as u8) as char).to_ascii_lowercase().to_string(),
+        _ => return None,
+    };
+    Some(name)
 }
 
 /// 分层窗口上屏：把软件帧（直通 alpha BGRA）预乘后交给 UpdateLayeredWindow。

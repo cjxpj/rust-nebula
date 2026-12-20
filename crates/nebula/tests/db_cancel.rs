@@ -1,3 +1,4 @@
+#![cfg(feature = "sqlite")]
 //! 数据库查询的协作式取消（D1）。
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -84,6 +85,7 @@ try=错:
     assert!(out.contains("执行已取消"), "{out}");
 }
 
+#[cfg(feature = "mysql")]
 #[test]
 fn pre_cancelled_mysql_connect_fails_without_network() {
     let token = Arc::new(AtomicBool::new(true));

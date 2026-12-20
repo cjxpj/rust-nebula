@@ -336,3 +336,48 @@ fn injected_handler_overrides_parent_func_and_gets_executor_vars() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 注入函数执行完后必须还原调用方根帧的 `_词库路径_`：调用方后续报错应指向自己的词库文件。
+#[test]
+fn injected_function_restores_caller_source_path() {
+    let _guard = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    nebula::init();
+    let base = temp_dir("restorepath");
+    let app = base.join("data");
+    let lib = base.join("pkg").join("还原库");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(
+        lib.join("main.n"),
+        "\n[f]初始化\nf:[]\n\n[装饰器:f]机器人函数\n.f+:%f%\n\n@$机器人函数$\n[函数]打招呼\n你好\n",
+    )
+    .unwrap();
+    nebula::layout::set_app_dir_force(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+
+    // 用一个普通文件顶替目录，让用户词库里的 `$写文件` 触发写入失败。
+    std::fs::write(app.join("占位文件"), "x").unwrap();
+    let user = app.join("账号.n");
+    std::fs::write(
+        &user,
+        "\n测试\n甲:$打招呼$\n乙:$写文件 占位文件/child.txt x$\n%乙%\n",
+    )
+    .unwrap();
+    let user_path = user.to_string_lossy().replace('\\', "/");
+    let d = NebulaDic::from_text(
+        "入口.n",
+        &format!(
+            "$引入 还原库$\n\n[f]main\n执:$创建执行 独立$\n数:$执.注入函数 %f%$\n面:$执.执行文件 {user_path} 测试$\n$面.结果$\n"
+        ),
+    );
+    let out = dic_run(&d, "main");
+    assert!(
+        out.contains(&format!("[{user_path}]写文件(line:4)")),
+        "调用方后续报错应指向自己的词库文件：{out:?}"
+    );
+    assert!(
+        !out.contains("还原库"),
+        "报错不应错误归属到被注入的库文件：{out:?}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

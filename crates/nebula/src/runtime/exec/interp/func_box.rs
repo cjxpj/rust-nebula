@@ -12,11 +12,18 @@ pub(super) fn run_func_box(
     capture_err: bool,
 ) -> Value {
     debug_assert!(current_call_depth() > 0, "函数值调用必须经 funcs_impl 计数");
+    // 调用方词库根帧：用户函数值经库回调时仍要能访问引入的模块对象与全局变量。
+    let outer_root = crate::runtime::render::template::current_root();
+    let guard_root = if f.owner.is_some() {
+        ctx.val.root()
+    } else {
+        outer_root.clone().unwrap_or_else(|| ctx.val.root())
+    };
     // 函数体内 `%函数@名%` 应解析到该函数所属词库的函数表。
     let _func_index = crate::runtime::render::template::enter_func_index(
         ctx.dic.get_func_index(),
         ctx.dic.clone(),
-        ctx.val.root(),
+        guard_root,
     );
     let spec = crate::runtime::core::inputs::parse_param_spec(&f.params);
     // 声明了参数时与普通函数一致：多传实参报「参数数量错误」。
@@ -51,14 +58,21 @@ pub(super) fn run_func_box(
     if !f.self_name.is_empty() && funcv.get_raw(&f.self_name).is_none() {
         funcv.set(&f.self_name, Value::Func(f.clone()));
     }
-    let module_name = f
-        .owner
-        .as_deref()
-        .map(str::to_string)
-        .or_else(|| ctx.owner.as_deref().map(str::to_string))
-        .or_else(|| ctx_lib_name(ctx));
-    if let Some(owner) = module_name.as_deref() {
+    // 库函数值沿用自己的库模块；用户函数值优先挂到调用方词库根帧，保证回调能访问模块对象与全局变量。
+    let own_owner = f.owner.as_deref().map(str::to_string);
+    if let Some(owner) = own_owner.as_deref() {
         funcv.set_parent(Some(crate::runtime::dict::runner::lib_module(owner)));
+    } else if let Some(root) = outer_root.clone() {
+        funcv.set_parent(Some(root));
+    } else {
+        let module_name = ctx
+            .owner
+            .as_deref()
+            .map(str::to_string)
+            .or_else(|| ctx_lib_name(ctx));
+        if let Some(owner) = module_name.as_deref() {
+            funcv.set_parent(Some(crate::runtime::dict::runner::lib_module(owner)));
+        }
     }
     // 调用元变量与普通函数一致：函数名取调用点，`触发词` / `括号0` 为完整调用文本。
     let mut call_text = fname.to_string();
@@ -95,8 +109,15 @@ pub(super) fn run_func_box(
     let child = ctx.child_owned(funcv, false, f.owner.clone());
     let _dbg_src = crate::toolkit::debug::enter_source(&f.source_path);
     let _source = crate::runtime::dict::runner::enter_source_path(&f.source_path);
-    let _dbg_frame = DebugFrameGuard::enter(&f.default);
-    let _stack_frame = push_call_frame(&f.default, f.source_path.as_ref(), ctx.line());
+    // 词条函数值（%函数@名%）的 default 为空，帧名回退到词条真实名称。
+    let frame_name = match &f.body {
+        crate::runtime::core::model::FuncBody::Entry(entry) if f.default.trim().is_empty() => {
+            entry.trigger.as_str()
+        }
+        _ => f.default.as_str(),
+    };
+    let _dbg_frame = DebugFrameGuard::enter(frame_name);
+    let _stack_frame = push_call_frame(frame_name, f.source_path.as_ref(), ctx.line());
     let res = dic_run_instrs_boundary(&child, &f.compiled_instrs(ctx.dic.fold_env()));
     // 函数值体内的报错按普通函数调用的方式向调用方传播（`返回` 是正常收尾）。
     if child.stop() && !child.halted() {

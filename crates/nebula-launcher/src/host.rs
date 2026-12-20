@@ -146,6 +146,31 @@ pub fn run_start_dir(path: &str) -> HostResult {
     }
 }
 
+/// 执行内嵌字节码启动产物（字节码编译模式）：不读源码，直接执行已编译的启动词库。
+pub fn run_start_shared(
+    path: &str,
+    data: std::sync::Arc<nebula::model::BuildValue>,
+) -> HostResult {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("启动词库路径为空".to_string());
+    }
+    let mut guard = match state().lock() {
+        Ok(g) => g,
+        Err(_) => return Err("宿主状态锁已损坏".to_string()),
+    };
+    let Some(s) = guard.as_mut() else {
+        return Err("引擎尚未创建".to_string());
+    };
+    match s.engine.run_start_shared(path, data) {
+        Ok(out) => Ok(serde_json::json!({
+            "startup": path,
+            "output": out,
+        })),
+        Err(e) => Err(format!("启动词库执行失败：{}", e)),
+    }
+}
+
 /// 停止引擎。
 pub fn stop() -> HostResult {
     let mut guard = match state().lock() {

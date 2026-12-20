@@ -1,196 +1,44 @@
+#![allow(unused_imports)]
+#![cfg_attr(
+    not(any(feature = "sqlite", feature = "mysql")),
+    allow(dead_code)
+)]
+
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use indexmap::IndexMap;
-use mysql::consts::{ColumnFlags, ColumnType};
+#[cfg(feature = "mysql")]
 use mysql::prelude::Queryable;
-use mysql::{Params, Value as MysqlValue};
+use indexmap::IndexMap;
 use regex::Regex;
+#[cfg(feature = "sqlite")]
 use rusqlite::types::{Value as SqlValue, ValueRef};
+#[cfg(feature = "sqlite")]
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
 use super::{err, reg};
+#[cfg(feature = "sqlite")]
 use crate::data::db_pool::PooledConn;
 use crate::base::error::Result;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::model::{DicClass, NasFunc};
-use crate::data::mysql_pool::{self, Lease};
 use crate::runtime::core::value::convert::any_to_string;
 use crate::runtime::core::value::{ErrorValue, Val, Value};
 
-/// SQLite 会话：一条连接 + 事务/保存点状态，整体由句柄内的会话锁保护。
-///
-/// 连接在 打开数据库 时从池里取得，句柄关闭（或最后一个引用丢弃）时归还；
-/// 事务期间所有语句固定使用这一条连接，不会从池里另取。
-pub(crate) struct SqliteSession {
-    conn: SqliteConn,
-    /// 引擎当前是否持有一个最外层事务；用于区分「引擎自己的事务」与外部 SQL 直接
-    /// `BEGIN` / 提交失败后残留的无主事务（后者必须清理掉，不能当嵌套保存点）。
-    tx_active: bool,
-    /// 引擎自动保存点序号（嵌套事务用）。
-    savepoint_seq: u64,
-    /// 嵌套事务对应的保存点栈；空表示只有最外层 BEGIN。
-    tx_stack: Vec<String>,
-}
 
-/// 会话持有的连接：池化连接（文件库）或独立连接（:内存: 与单元测试）。
-enum SqliteConn {
-    Pooled(PooledConn),
-    Direct(Connection),
-}
-
-impl SqliteSession {
-    fn pooled(conn: PooledConn) -> SqliteSession {
-        SqliteSession {
-            conn: SqliteConn::Pooled(conn),
-            tx_active: false,
-            savepoint_seq: 0,
-            tx_stack: Vec::new(),
-        }
-    }
-
-    fn direct(conn: Connection) -> SqliteSession {
-        SqliteSession {
-            conn: SqliteConn::Direct(conn),
-            tx_active: false,
-            savepoint_seq: 0,
-            tx_stack: Vec::new(),
-        }
-    }
-
-    fn conn(&self) -> &Connection {
-        match &self.conn {
-            SqliteConn::Pooled(c) => c.conn(),
-            SqliteConn::Direct(c) => c,
-        }
-    }
-
-    /// 是否处于事务中（含引擎记录的嵌套层）。
-    fn in_tx(&self) -> bool {
-        !self.conn().is_autocommit() || !self.tx_stack.is_empty()
-    }
-
-    /// 开始事务；已在事务中时改用保存点实现嵌套（不报错、不换连接）。
-    ///
-    /// 连接在事务中、但引擎没有标记自己持有最外层事务时，说明这条事务没有归属（上一次
-    /// 最外层 COMMIT/ROLLBACK 报错后残留，或脚本用 `$执行 "BEGIN"$` 直接开启）。先回滚掉它：
-    /// 否则后续「提交事务」只会 `RELEASE SAVEPOINT` 并返回成功，数据留在无主事务里，
-    /// 连接归还时被整体回滚，表现为「提交成功但写入丢失」。
-    fn begin(&mut self) -> Result<()> {
-        if !self.conn().is_autocommit() && !self.tx_active {
-            {
-                let conn = self.conn();
-                conn.execute_batch("ROLLBACK")
-                    .map_err(|e| database_error(format!("清理残留事务失败：{e}")))?;
-            }
-            self.savepoint_seq = 0;
-            self.tx_stack.clear();
-            crate::host::logger::log(
-                crate::host::logger::Level::Debug,
-                "db",
-                "检测到未归属的事务，已回滚后重新开始",
-                &[],
-            );
-        }
-        if self.conn().is_autocommit() {
-            {
-                let conn = self.conn();
-                conn.execute_batch("BEGIN")
-                    .map_err(|e| database_error(format!("开始事务失败：{e}")))?;
-            }
-            self.tx_stack.clear();
-            self.savepoint_seq = 0;
-            self.tx_active = true;
-            return Ok(());
-        }
-        self.savepoint_seq += 1;
-        let name = format!("nebula_sp_{}", self.savepoint_seq);
-        {
-            let conn = self.conn();
-            conn.execute_batch(&format!("SAVEPOINT {name}"))
-                .map_err(|e| database_error(format!("开始事务失败：{e}")))?;
-        }
-        self.tx_stack.push(name);
-        Ok(())
-    }
-
-    /// 提交事务：嵌套层释放保存点，最外层提交。
-    ///
-    /// 提交失败时事务在 SQLite 里可能仍然开着，这里必须就地回滚并返回错误：把残留事务
-    /// 留给下一次「开始事务」，它会退化成保存点，让后续提交变成「返回成功但没落盘」。
-    fn commit(&mut self) -> Result<()> {
-        if self.conn().is_autocommit() {
-            self.tx_stack.clear();
-            self.tx_active = false;
-            return Err(database_error("没有活动事务"));
-        }
-        if let Some(name) = self.tx_stack.pop() {
-            let conn = self.conn();
-            if let Err(e) = conn.execute_batch(&format!("RELEASE SAVEPOINT {name}")) {
-                // 释放失败后保存点栈已不可信，清空；残留事务由下一次 begin 清理。
-                self.tx_stack.clear();
-                self.tx_active = false;
-                return Err(database_error(format!("提交事务失败：{e}")));
-            }
-            return Ok(());
-        }
-        let conn = self.conn();
-        match conn.execute_batch("COMMIT") {
-            Ok(()) => {
-                if !conn.is_autocommit() {
-                    // 驱动返回成功但事务没结束：回滚并报错，绝不把未落盘当成功。
-                    let _ = conn.execute_batch("ROLLBACK");
-                    self.tx_stack.clear();
-                    self.tx_active = false;
-                    return Err(database_error("提交事务失败：连接仍处于事务中，已回滚"));
-                }
-                self.tx_active = false;
-                Ok(())
-            }
-            Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                self.tx_stack.clear();
-                self.tx_active = false;
-                Err(database_error(format!("提交事务失败：{e}")))
-            }
-        }
-    }
-
-    /// 回滚事务：嵌套层回滚到保存点后释放，最外层整体回滚。
-    fn rollback(&mut self) -> Result<()> {
-        if self.conn().is_autocommit() {
-            self.tx_stack.clear();
-            self.tx_active = false;
-            return Err(database_error("没有活动事务"));
-        }
-        if let Some(name) = self.tx_stack.pop() {
-            let conn = self.conn();
-            if let Err(e) = conn.execute_batch(&format!("ROLLBACK TO SAVEPOINT {name}")) {
-                self.tx_stack.clear();
-                self.tx_active = false;
-                return Err(database_error(format!("回滚事务失败：{e}")));
-            }
-            if let Err(e) = conn.execute_batch(&format!("RELEASE SAVEPOINT {name}")) {
-                self.tx_stack.clear();
-                self.tx_active = false;
-                return Err(database_error(format!("回滚事务失败：{e}")));
-            }
-            return Ok(());
-        }
-        let conn = self.conn();
-        if let Err(e) = conn.execute_batch("ROLLBACK") {
-            self.tx_stack.clear();
-            self.tx_active = false;
-            return Err(database_error(format!("回滚事务失败：{e}")));
-        }
-        self.tx_active = false;
-        Ok(())
-    }
-}
+#[cfg(feature = "sqlite")]
+mod sqlite;
+#[cfg(feature = "sqlite")]
+use sqlite::*;
+#[cfg(feature = "mysql")]
+#[path = "db/mysql.rs"]
+mod mysql_backend;
+#[cfg(feature = "mysql")]
+use mysql_backend::*;
 
 /// 数据库句柄：一个句柄对应一条 SQLite 或 MySQL 连接。
 ///
@@ -198,19 +46,18 @@ impl SqliteSession {
 /// 查询时先升级 Weak 再释放表锁，同一句柄的并发由会话锁串行化，不同句柄之间互不阻塞。
 pub(crate) struct DbHandle {
     id: i64,
+    #[cfg(feature = "sqlite")]
     sqlite: Option<SqliteTarget>,
+    #[cfg(feature = "mysql")]
     mysql: Option<SessionLock<MysqlState>>,
     /// 该句柄占用的 MySQL 池键（不含密码明文）；非 MySQL 句柄为 None。
+    #[cfg(feature = "mysql")]
     mysql_key: Option<String>,
 }
 
-struct SqliteTarget {
-    session: SessionLock<SqliteSession>,
-    /// 池化连接的池；:内存: 数据库为 None。
-    pool: Option<Arc<crate::data::db_pool::SqlitePool>>,
-}
 
 impl DbHandle {
+    #[cfg(feature = "sqlite")]
     fn sqlite(session: SqliteSession, pool: Option<Arc<crate::data::db_pool::SqlitePool>>) -> DbHandle {
         DbHandle {
             id: next_handle_id(),
@@ -218,19 +65,24 @@ impl DbHandle {
                 session: SessionLock::new(session),
                 pool,
             }),
+            #[cfg(feature = "mysql")]
             mysql: None,
+            #[cfg(feature = "mysql")]
             mysql_key: None,
         }
     }
 
     /// 独立连接句柄（:内存: 数据库与单元测试）。
+    #[cfg(feature = "sqlite")]
     fn direct(conn: Connection) -> DbHandle {
         DbHandle::sqlite(SqliteSession::direct(conn), None)
     }
 
+    #[cfg(feature = "mysql")]
     fn mysql(state: MysqlState, key: String) -> DbHandle {
         DbHandle {
             id: next_handle_id(),
+            #[cfg(feature = "sqlite")]
             sqlite: None,
             mysql: Some(SessionLock::new(state)),
             mysql_key: Some(key),
@@ -238,11 +90,13 @@ impl DbHandle {
     }
 
     /// 该句柄占用的 MySQL 池键（不是 MySQL 句柄时为 None）。
+    #[cfg(feature = "mysql")]
     fn mysql_pool_key(&self) -> Option<&str> {
         self.mysql_key.as_deref()
     }
 
     /// 该句柄占用的连接池键（:内存: 为 None）。
+    #[cfg(feature = "sqlite")]
     fn pool_key(&self) -> Option<crate::data::db_pool::PoolKey> {
         let target = self.sqlite.as_ref()?;
         target.pool.as_ref().map(|p| p.key().clone())
@@ -307,32 +161,6 @@ impl<T> SessionLock<T> {
 /// 同一线程重入同一连接的错误文案。
 const CONN_REENTRY: &str = "数据库连接重入：事务块内不能嵌套使用同一连接";
 
-struct MysqlState {
-    /// 从有界连接池借出的连接；句柄关闭时归还（事务中先回滚）。
-    conn: Lease<mysql::Conn>,
-    db_name: String,
-    /// 是否处于显式事务中；MySQL 没有 SQLite 的 is_autocommit 查询。
-    in_tx: bool,
-}
-
-impl Drop for MysqlState {
-    fn drop(&mut self) {
-        if !self.in_tx {
-            return;
-        }
-        // 绝不复用脏连接：句柄关闭时仍在事务中，先回滚再归还。
-        let _ = self.conn.exec_drop("ROLLBACK", ());
-        crate::host::logger::log(
-            crate::host::logger::Level::Error,
-            "mysql_pool",
-            &format!(
-                "MySQL 连接归还时仍有未提交事务，已强制回滚：{}",
-                self.conn.label()
-            ),
-            &[],
-        );
-    }
-}
 
 const DB_HANDLE_KEY: &str = "_db_句柄_";
 const DB_KIND_KEY: &str = "_db_类型_";
@@ -342,60 +170,6 @@ fn cancel_check() -> Result<()> {
     crate::base::cancel::check().map_err(database_error)
 }
 
-/// SQLite 进度回调的检查间隔（SQLite 虚拟机指令数）。
-const CANCEL_PROGRESS_OPS: std::os::raw::c_int = 1000;
-
-/// SQLite 进度回调：已取消时返回非 0，SQLite 用 SQLITE_INTERRUPT 终止当前语句。
-unsafe extern "C" fn cancel_progress(_: *mut std::os::raw::c_void) -> std::os::raw::c_int {
-    if crate::base::cancel::is_cancelled() {
-        1
-    } else {
-        0
-    }
-}
-
-/// 语句执行期间的 SQLite 进度回调守卫；Drop 清除回调，后续查询不受影响。
-///
-/// rusqlite 0.32 的 `Connection::progress_handler` 需要 `hooks` 特性，本 crate 未启用，
-/// 这里直接调用其底层 C API（与 rusqlite hooks 的实现一致）。
-struct SqliteCancelGuard {
-    db: *mut rusqlite::ffi::sqlite3,
-}
-
-impl SqliteCancelGuard {
-    fn install(conn: &Connection) -> Self {
-        // SAFETY: handle() 只返回连接持有的 sqlite3 指针；guard 存活期间连接由
-        // 句柄的会话锁独占且不会关闭。回调不捕获状态，只读线程局部取消令牌。
-        let db = unsafe { conn.handle() };
-        unsafe {
-            rusqlite::ffi::sqlite3_progress_handler(
-                db,
-                CANCEL_PROGRESS_OPS,
-                Some(cancel_progress),
-                std::ptr::null_mut(),
-            );
-        }
-        Self { db }
-    }
-}
-
-impl Drop for SqliteCancelGuard {
-    fn drop(&mut self) {
-        // SAFETY: db 来自 install()，guard 存活期间连接未关闭。
-        unsafe {
-            rusqlite::ffi::sqlite3_progress_handler(self.db, 0, None, std::ptr::null_mut());
-        }
-    }
-}
-
-/// SQLite 语句是否被 SQLITE_INTERRUPT 打断（进度回调返回非 0 的唯一结果）。
-fn is_sqlite_interrupt(e: &rusqlite::Error) -> bool {
-    matches!(
-        e,
-        rusqlite::Error::SqliteFailure(code, _)
-            if code.code == rusqlite::ErrorCode::OperationInterrupted
-    )
-}
 
 /// 从参数值解析数据库句柄 id：整数句柄（旧式）或 打开sqlite/创建mysql 返回的对象。
 fn db_handle_id(v: &Value) -> Option<i64> {
@@ -413,35 +187,7 @@ fn db_handle_id(v: &Value) -> Option<i64> {
     }
 }
 
-/// 在 sqlite 句柄上执行闭包（未找到句柄时报「未打开数据库」）。
-///
-/// 句柄表只在查找时加锁：换出 Arc 后立即释放表锁，查询不会被别的句柄阻塞。
-/// 连接是固定的：句柄自 打开数据库 起就持有同一条连接，事务中的语句不会从池里另取。
-fn with_sqlite<T>(id: i64, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-    with_sqlite_session(id, |s| f(s.conn()))
-}
 
-/// 在 sqlite 会话上执行闭包（事务/保存点操作需要读写会话状态）。
-fn with_sqlite_session<T>(id: i64, f: impl FnOnce(&mut SqliteSession) -> Result<T>) -> Result<T> {
-    let Some(h) = handle_arc(id) else {
-        return Err(err("未打开数据库"));
-    };
-    let Some(target) = h.sqlite.as_ref() else {
-        return Err(err("未打开数据库"));
-    };
-    target.session.with(f)
-}
-
-/// 在 mysql 句柄上执行闭包（未找到句柄时报「未找到MySQL连接」）。
-fn with_mysql<T>(id: i64, f: impl FnOnce(&mut MysqlState) -> Result<T>) -> Result<T> {
-    let Some(h) = handle_arc(id) else {
-        return Err(err("未找到MySQL连接"));
-    };
-    let Some(session) = h.mysql.as_ref() else {
-        return Err(err("未找到MySQL连接"));
-    };
-    session.with(f)
-}
 
 const DB_HANDLE_PRUNE_LIMIT: usize = 256;
 
@@ -484,6 +230,7 @@ fn close_handle(id: i64) -> bool {
 }
 
 /// 该池键是否还有其它活着的句柄。
+#[cfg(feature = "sqlite")]
 fn pool_key_in_use(key: &crate::data::db_pool::PoolKey) -> bool {
     handles()
         .lock()
@@ -494,6 +241,7 @@ fn pool_key_in_use(key: &crate::data::db_pool::PoolKey) -> bool {
 }
 
 /// 该 MySQL 池键是否还有其它活着的句柄。
+#[cfg(feature = "mysql")]
 fn mysql_key_in_use(key: &str) -> bool {
     handles()
         .lock()
@@ -503,18 +251,30 @@ fn mysql_key_in_use(key: &str) -> bool {
         .any(|h| h.mysql_pool_key() == Some(key))
 }
 
+/// SQLite 池键类型（未启用 sqlite 时占位为空类型）。
+#[cfg(feature = "sqlite")]
+type SqlitePoolKey = crate::data::db_pool::PoolKey;
+#[cfg(not(feature = "sqlite"))]
+type SqlitePoolKey = ();
+
 /// 句柄对象归还连接后，清掉对应库已无人使用的空闲连接。
-fn close_unused_pools(sqlite: Option<crate::data::db_pool::PoolKey>, mysql: Option<String>) {
+fn close_unused_pools(sqlite: Option<SqlitePoolKey>, mysql: Option<String>) {
+    #[cfg(feature = "sqlite")]
     if let Some(key) = sqlite {
         if !pool_key_in_use(&key) {
             crate::data::db_pool::close_idle_for(&key);
         }
     }
+    #[cfg(not(feature = "sqlite"))]
+    let _ = sqlite;
+    #[cfg(feature = "mysql")]
     if let Some(key) = mysql {
         if !mysql_key_in_use(&key) {
             crate::data::mysql_pool::close_idle_for(&key);
         }
     }
+    #[cfg(not(feature = "mysql"))]
+    let _ = mysql;
 }
 
 /// 关闭全部数据库连接（停机钩子调用）：清空句柄表并关闭池中的空闲连接，返回句柄数。
@@ -529,7 +289,9 @@ pub(crate) fn close_all() -> usize {
     };
     let count = drained.len();
     drop(drained);
+    #[cfg(feature = "sqlite")]
     let _ = crate::data::db_pool::close_all_idle();
+    #[cfg(feature = "mysql")]
     let _ = crate::data::mysql_pool::close_all_idle();
     count
 }
@@ -543,159 +305,6 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// 当前词库路径（_词库路径_ 为原始键，须用 get_raw 读取）。
-fn dic_path_of(d: &DicInputs) -> String {
-    match d.v.root().get_raw("_词库路径_") {
-        Some(Value::Str(s)) => s,
-        _ => String::new(),
-    }
-}
-
-/// 词库根目录：取 _词库路径_ 的父目录，缺失时用当前工作目录。
-fn dic_root_dir(d: &DicInputs) -> PathBuf {
-    let p = dic_path_of(d);
-    if !p.is_empty() {
-        if let Some(parent) = Path::new(&p).parent() {
-            if !parent.as_os_str().is_empty() {
-                return parent.to_path_buf();
-            }
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-}
-
-/// 账号数据库目录：词库位于账号目录内时取 <账号>/<账号数据库目录>（由宿主的账号布局下发），
-/// 否则退化为 `<词库根>/_data/database`（11-22 从 `<词库根>/database` 收进来）。
-fn database_dir(d: &DicInputs) -> PathBuf {
-    let dic_path = dic_path_of(d);
-    if let Some(account) = crate::base::paths::account_root_of(&dic_path) {
-        return Path::new(&account).join(crate::base::paths::account_layout().database_dir);
-    }
-    let root = dic_root_dir(d);
-    let target = root.join("_data").join("database");
-    adopt_legacy_database(&root.join("database"), &target);
-    target
-}
-
-/// 老部署的 `<词库根>/database` 整体搬进 `_data`：同盘 rename 瞬间完成，
-/// 跨盘失败就退回复制，保证经济 / 账号数据不丢。
-fn adopt_legacy_database(legacy: &Path, target: &Path) {
-    if target.exists() || !legacy.is_dir() {
-        return;
-    }
-    if let Some(parent) = target.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if std::fs::rename(legacy, target).is_err() {
-        let _ = copy_tree(legacy, target);
-    }
-}
-
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let dst = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_tree(&entry.path(), &dst)?;
-        } else {
-            std::fs::copy(entry.path(), &dst)?;
-        }
-    }
-    Ok(())
-}
-
-/// 打开文件库连接（走连接池的建连路径，保证池内外 pragma 一致）。
-fn open_sqlite(path: &Path) -> rusqlite::Result<Connection> {
-    crate::data::db_pool::open_connection(path)
-}
-
-fn open_memory() -> rusqlite::Result<Connection> {
-    let conn = Connection::open_in_memory()?;
-    let _ = conn.busy_timeout(Duration::from_millis(5000));
-    crate::data::db_pool::apply_pragmas(&conn, false);
-    Ok(conn)
-}
-
-/// 解析「读sqlite / 写sqlite / 打开sqlite」的数据库路径。
-///
-/// 绝对路径原样使用（启动词库用它连接数据目录里的全局 data.db）；相对路径限定在账号数据库目录内。
-fn resolve_sqlite_path(d: &DicInputs, raw: &str) -> Result<PathBuf> {
-    if raw.is_empty() {
-        return Err(err("数据库名不能为空"));
-    }
-    let p = Path::new(raw);
-    if p.is_absolute() {
-        return Ok(p.to_path_buf());
-    }
-    if p.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(err(format!("路径越界（超出数据库目录）：{}", raw)));
-    }
-    let base = database_dir(d);
-    std::fs::create_dir_all(&base)
-        .map_err(|_| err(format!("数据库目录不可用，拒绝访问：{}", raw)))?;
-    Ok(base.join(raw))
-}
-
-/// 确保键值表存在（`读sqlite` / `写sqlite` 的 fs_files 语义）。
-fn ensure_fs_table(conn: &Connection, table: &str) -> rusqlite::Result<()> {
-    let sql = format!(
-        "CREATE TABLE IF NOT EXISTS \"{}\" (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)",
-        table
-    );
-    conn.execute(&sql, [])?;
-    Ok(())
-}
-
-fn fs_upsert(conn: &Connection, table: &str, key: &str, data: &str) -> rusqlite::Result<()> {
-    let sql = format!(
-        "INSERT INTO \"{}\" (key, data, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
-        table
-    );
-    conn.execute(
-        &sql,
-        params_from_iter([
-            SqlValue::Text(key.to_string()),
-            SqlValue::Text(data.to_string()),
-            SqlValue::Integer(now_secs()),
-        ]),
-    )?;
-    Ok(())
-}
-
-fn fs_read(conn: &Connection, table: &str, key: &str) -> Option<String> {
-    let sql = format!("SELECT data FROM \"{}\" WHERE key=?1", table);
-    conn.query_row(
-        &sql,
-        params_from_iter([SqlValue::Text(key.to_string())]),
-        |row| Ok(cell_to_string(row.get_ref(0)?)),
-    )
-    .ok()
-}
-
-fn fs_keys(conn: &Connection, table: &str) -> Vec<String> {
-    let sql = format!("SELECT key FROM \"{}\"", table);
-    let mut out = Vec::new();
-    if let Ok(mut stmt) = conn.prepare(&sql) {
-        if let Ok(mut rows) = stmt.query([]) {
-            while let Ok(Some(row)) = rows.next() {
-                if let Ok(v) = row.get_ref(0) {
-                    out.push(cell_to_string(v));
-                }
-            }
-        }
-    }
-    out
-}
-
-fn cell_to_string(v: ValueRef<'_>) -> String {
-    match v {
-        ValueRef::Null => String::new(),
-        ValueRef::Integer(i) => i.to_string(),
-        ValueRef::Real(f) => crate::base::util::fmt_float(f),
-        ValueRef::Text(b) | ValueRef::Blob(b) => String::from_utf8_lossy(b).into_owned(),
-    }
-}
 
 fn str_list_json(items: Vec<String>) -> Value {
     Value::Str(any_to_string(&Value::list(
@@ -714,413 +323,23 @@ fn normalize_table_name(name: &str) -> Result<String> {
     }
 }
 
-/// mysql 值 → 单行文本（列表/键名用）。
-fn mysql_value_text(v: &MysqlValue) -> String {
-    match v {
-        MysqlValue::NULL => String::new(),
-        MysqlValue::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
-        MysqlValue::Int(i) => i.to_string(),
-        MysqlValue::UInt(u) => u.to_string(),
-        MysqlValue::Float(f) => crate::base::util::fmt_float(*f as f64),
-        MysqlValue::Double(f) => crate::base::util::fmt_float(*f),
-        MysqlValue::Date(..) | MysqlValue::Time(..) => format!("{:?}", v),
-    }
-}
 
-/// 确保 MySQL 表存在。
-fn ensure_mysql_table(conn: &mut mysql::Conn, table: &str) -> Result<()> {
-    let sql = format!(
-        "CREATE TABLE IF NOT EXISTS `{}` (`key` VARCHAR(255) PRIMARY KEY, `data` LONGTEXT NOT NULL, `updated_at` BIGINT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
-        table
-    );
-    conn.query_drop(&sql).map_err(|e| err(e.to_string()))
-}
 
-fn sqlite_method_write(d: &mut DicInputs, id: i64) -> Result<Value> {
-    cancel_check()?;
-    let raw_table = d.inputs.string(1);
-    let key = d.inputs.string(2);
-    let data = d.inputs.string(3);
-    if key.is_empty() {
-        return Err(err("文件名不能为空"));
-    }
-    let table = normalize_table_name(&raw_table)?;
-    with_sqlite(id, |conn| {
-        ensure_fs_table(conn, &table).map_err(|e| err(e.to_string()))?;
-        fs_upsert(conn, &table, &key, &data).map_err(|e| err(e.to_string()))
-    })?;
-    Ok(Value::Str(String::new()))
-}
-
-fn sqlite_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
-    cancel_check()?;
-    let n = d.inputs.len();
-    let raw_table = d.inputs.string(1);
-    let key = d.inputs.string(2);
-    let default = d.inputs.string(3);
-    with_sqlite(id, |conn| {
-        if n == 0 {
-            let mut stmt = conn
-                .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-                .map_err(|e| err(e.to_string()))?;
-            let names: Vec<String> = stmt
-                .query_map([], |r| r.get::<_, String>(0))
-                .map_err(|e| err(e.to_string()))?
-                .filter_map(|r| r.ok())
-                .collect();
-            return Ok(str_list_json(names));
-        }
-        if n == 1 {
-            let Ok(table) = normalize_table_name(&raw_table) else {
-                return Ok(str_list_json(Vec::new()));
-            };
-            return Ok(str_list_json(fs_keys(conn, &table)));
-        }
-        let Ok(table) = normalize_table_name(&raw_table) else {
-            return Ok(Value::Str(default));
-        };
-        match fs_read(conn, &table, &key) {
-            Some(v) => Ok(Value::Str(v)),
-            None => Ok(Value::Str(default)),
-        }
-    })
-}
-
-/// 沙箱下禁止会越过数据库文件边界的 SQL 语句。
-#[cfg(test)]
-mod sql_guard_tests {
-    use super::sqlite_sql_denied;
-
-    #[test]
-    fn denies_cross_file_sql_in_sandbox() {
-        assert_eq!(
-            sqlite_sql_denied("ATTACH DATABASE '/tmp/x' AS x"),
-            Some("ATTACH")
-        );
-        assert_eq!(sqlite_sql_denied("  vacuum into '/tmp/x'"), Some("VACUUM"));
-        assert_eq!(
-            sqlite_sql_denied("SELECT load_extension('x')"),
-            Some("load_extension")
-        );
-        assert_eq!(sqlite_sql_denied("SELECT * FROM t"), None);
-    }
-}
-
-fn sqlite_sql_denied(sql: &str) -> Option<&'static str> {
-    let mut word = String::new();
-    let check = |w: &str| -> Option<&'static str> {
-        match w {
-            "ATTACH" => Some("ATTACH"),
-            "DETACH" => Some("DETACH"),
-            "VACUUM" => Some("VACUUM"),
-            "LOAD_EXTENSION" => Some("load_extension"),
-            _ => None,
-        }
-    };
-    for ch in sql.chars().chain(std::iter::once(' ')) {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
-            word.push(ch.to_ascii_uppercase());
-        } else if !word.is_empty() {
-            if let Some(hit) = check(&word) {
-                return Some(hit);
-            }
-            word.clear();
-        }
-    }
-    None
-}
-
-fn sqlite_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
-    cancel_check()?;
-    let raw_sql = d.inputs.string(1);
-    let set = database_bind_set(d, 2).map_err(database_error)?;
-    let (sql, vals) = prepare_binds(&raw_sql, set).map_err(database_error)?;
-    if crate::security::sandbox::active() {
-        if let Some(hit) = sqlite_sql_denied(&sql) {
-            return Err(database_error(format!("沙箱模式禁止执行 SQL：{hit}")));
-        }
-    }
-    with_sqlite(id, |conn| {
-        let _cancel = SqliteCancelGuard::install(conn);
-        let affected = conn
-            .execute(&sql, params_from_iter(vals.iter().map(sql_value)))
-            .map_err(|e| sqlite_stmt_error("执行失败", &e))?;
-        let mut m = IndexMap::new();
-        m.insert("影响行数".to_string(), Value::Int(affected as i64));
-        m.insert(
-            "最后插入ID".to_string(),
-            Value::Int(conn.last_insert_rowid()),
-        );
-        Ok(Value::map(m))
-    })
-}
-
-fn sqlite_method_query(d: &mut DicInputs, id: i64) -> Result<Value> {
-    cancel_check()?;
-    let raw_sql = d.inputs.string(1);
-    let set = database_bind_set(d, 2).map_err(database_error)?;
-    let (sql, vals) = prepare_binds(&raw_sql, set).map_err(database_error)?;
-    if crate::security::sandbox::active() {
-        if let Some(hit) = sqlite_sql_denied(&sql) {
-            return Err(database_error(format!("沙箱模式禁止执行 SQL：{hit}")));
-        }
-    }
-    with_sqlite(id, |conn| {
-        let _cancel = SqliteCancelGuard::install(conn);
-        let mut stmt = conn
-            .prepare(&sql)
-            .map_err(|e| sqlite_stmt_error("查询失败", &e))?;
-        if stmt.column_count() == 0 {
-            return Err(database_error("查询语句没有返回列"));
-        }
-        let cols: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
-        let mut rows = stmt
-            .query(params_from_iter(vals.iter().map(sql_value)))
-            .map_err(|e| sqlite_stmt_error("查询失败", &e))?;
-        let mut out = Vec::new();
-        while let Some(row) = rows
-            .next()
-            .map_err(|e| sqlite_stmt_error("读取查询结果失败", &e))?
-        {
-            let mut m = IndexMap::new();
-            for (i, c) in cols.iter().enumerate() {
-                let v = row
-                    .get_ref(i)
-                    .map_err(|e| sqlite_stmt_error("读取查询结果失败", &e))?;
-                m.insert(c.clone(), cell_to_value(v));
-            }
-            out.push(Value::map(m));
-        }
-        Ok(Value::list(out))
-    })
-}
-
-fn sqlite_method_delete(d: &mut DicInputs, id: i64) -> Result<Value> {
-    cancel_check()?;
-    let key = d.inputs.string(1);
-    with_sqlite(id, |conn| {
-        ensure_fs_table(conn, "fs_files").map_err(|e| err(e.to_string()))?;
-        conn.execute(
-            "DELETE FROM \"fs_files\" WHERE key=?1",
-            params_from_iter([SqlValue::Text(key.clone())]),
-        )
-        .map_err(|e| err(e.to_string()))?;
-        Ok(Value::Str(String::new()))
-    })
-}
-
-fn mysql_method_ping(_d: &mut DicInputs, id: i64) -> Result<Value> {
-    let ok = with_mysql(id, |st| Ok(st.conn.ping().is_ok())).unwrap_or(false);
-    Ok(Value::Bool(ok))
-}
-
-fn mysql_method_switch_db(d: &mut DicInputs, id: i64) -> Result<Value> {
-    let name = d.inputs.string(1);
-    with_mysql(id, |st| {
-        st.db_name = name;
-        Ok(Value::Str(String::new()))
-    })
-}
-
-fn mysql_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
-    let (db_name, raw_sql, bind_start) = mysql_method_args(d);
-    let set = database_bind_set(d, bind_start).map_err(database_error)?;
-    let (sql, vals) = prepare_binds(&raw_sql, set).map_err(database_error)?;
-    let params: Vec<MysqlValue> = vals.iter().map(mysql_value).collect();
-    let out = with_mysql(id, |st| {
-        mysql_select_db(st, &db_name);
-        st.conn
-            .exec_drop(&sql, Params::Positional(params))
-            .map_err(|e| database_error(format!("执行失败：{e}")))?;
-        let mut m = IndexMap::new();
-        m.insert(
-            "影响行数".to_string(),
-            Value::Int(st.conn.affected_rows() as i64),
-        );
-        m.insert(
-            "最后插入ID".to_string(),
-            Value::Int(st.conn.last_insert_id() as i64),
-        );
-        Ok(Value::map(m))
-    })?;
-    cancel_check()?;
-    Ok(out)
-}
-
-fn mysql_method_query(d: &mut DicInputs, id: i64) -> Result<Value> {
-    let (db_name, raw_sql, bind_start) = mysql_method_args(d);
-    let set = database_bind_set(d, bind_start).map_err(database_error)?;
-    let (sql, vals) = prepare_binds(&raw_sql, set).map_err(database_error)?;
-    let params: Vec<MysqlValue> = vals.iter().map(mysql_value).collect();
-    let out = with_mysql(id, |st| {
-        mysql_select_db(st, &db_name);
-        let rows = st
-            .conn
-            .exec_iter(&sql, Params::Positional(params))
-            .map_err(|e| database_error(format!("查询失败：{e}")))?;
-        let mut out = Vec::new();
-        for row in rows {
-            let r = row.map_err(|e| database_error(format!("读取查询结果失败：{e}")))?;
-            let cols: Vec<(String, ColumnType, ColumnFlags)> = r
-                .columns()
-                .iter()
-                .map(|c| (c.name_str().to_string(), c.column_type(), c.flags()))
-                .collect();
-            let values = r.unwrap();
-            let mut m = IndexMap::new();
-            for (i, (name, ty, flags)) in cols.iter().enumerate() {
-                let v = values.get(i).cloned().unwrap_or(MysqlValue::NULL);
-                m.insert(name.clone(), mysql_cell_to_value(&v, *ty, *flags));
-            }
-            out.push(Value::map(m));
-        }
-        Ok(Value::list(out))
-    })?;
-    cancel_check()?;
-    Ok(out)
-}
-
-/// 解析 mysql 对象方法的 (库名, SQL, 参数起始下标)。
-fn mysql_method_args(d: &DicInputs) -> (String, String, usize) {
-    if d.inputs.len() >= 2 {
-        (d.inputs.string(1), d.inputs.string(2), 3)
-    } else {
-        (String::new(), d.inputs.string(1), 2)
-    }
-}
-
-/// 切换到方法里指定的库（空串保持当前库）。
-fn mysql_select_db(st: &mut MysqlState, db_name: &str) {
-    if !db_name.is_empty() {
-        st.db_name = db_name.to_string();
-    }
-    if !st.db_name.is_empty() {
-        let db = st.db_name.clone();
-        let _ = st.conn.select_db(&db);
-    }
-}
-
-fn mysql_method_write(d: &mut DicInputs, id: i64) -> Result<Value> {
-    cancel_check()?;
-    let raw_table = d.inputs.string(1);
-    let key = d.inputs.string(2);
-    let data = d.inputs.string(3);
-    with_mysql(id, |st| {
-        if st.db_name.is_empty() {
-            return Err(err(
-                "未设置数据库，请先使用 mysql.切换数据库 或 mysql.执行 指定数据库名",
-            ));
-        }
-        if raw_table.is_empty() {
-            return Err(err("表单名不能为空"));
-        }
-        if key.is_empty() {
-            return Err(err("键不能为空"));
-        }
-        let table = normalize_table_name(&raw_table)?;
-        let db = st.db_name.clone();
-        let _ = st.conn.select_db(&db);
-        ensure_mysql_table(&mut st.conn, &table)?;
-        let sql = format!(
-            "INSERT INTO `{}` (`key`, `data`, `updated_at`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `data`=VALUES(`data`), `updated_at`=VALUES(`updated_at`)",
-            table
-        );
-        st.conn
-            .exec_drop(
-                &sql,
-                Params::Positional(vec![
-                    MysqlValue::from(key),
-                    MysqlValue::from(data),
-                    MysqlValue::from(now_secs()),
-                ]),
-            )
-            .map_err(|e| err(e.to_string()))?;
-        Ok(Value::Str(String::new()))
-    })
-}
-
-fn mysql_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
-    cancel_check()?;
-    let n = d.inputs.len();
-    let raw_table = d.inputs.string(1);
-    let key = d.inputs.string(2);
-    let default = d.inputs.string(3);
-    with_mysql(id, |st| {
-        if st.db_name.is_empty() {
-            return Err(err(
-                "未设置数据库，请先使用 mysql.切换数据库 或 mysql.执行 指定数据库名",
-            ));
-        }
-        let db = st.db_name.clone();
-        let _ = st.conn.select_db(&db);
-        if n == 0 {
-            let mut tables: Vec<String> = Vec::new();
-            if let Ok(result) = st.conn.query_iter("SHOW TABLES") {
-                for row in result.flatten() {
-                    if let Some(v) = row.unwrap().into_iter().next() {
-                        tables.push(mysql_value_text(&v));
-                    }
-                }
-            }
-            return Ok(str_list_json(tables));
-        }
-        if n == 1 {
-            let Ok(table) = normalize_table_name(&raw_table) else {
-                return Ok(str_list_json(Vec::new()));
-            };
-            let sql = format!("SELECT `key` FROM `{}`", table);
-            let mut keys: Vec<String> = Vec::new();
-            if let Ok(result) = st.conn.query_iter(&sql) {
-                for row in result.flatten() {
-                    if let Some(v) = row.unwrap().into_iter().next() {
-                        keys.push(mysql_value_text(&v));
-                    }
-                }
-            }
-            return Ok(str_list_json(keys));
-        }
-        let Ok(table) = normalize_table_name(&raw_table) else {
-            return Ok(Value::Str(default));
-        };
-        let sql = format!("SELECT `data` FROM `{}` WHERE `key`=?", table);
-        match st
-            .conn
-            .exec_first::<String, _, _>(&sql, Params::Positional(vec![MysqlValue::from(key)]))
-        {
-            Ok(Some(v)) => Ok(Value::Str(v)),
-            _ => Ok(Value::Str(default)),
-        }
-    })
-}
-
-fn mysql_method_delete(d: &mut DicInputs, id: i64) -> Result<Value> {
-    cancel_check()?;
-    let key = d.inputs.string(1);
-    with_mysql(id, |st| {
-        if st.db_name.is_empty() {
-            return Err(err(
-                "未设置数据库，请先使用 mysql.切换数据库 或 mysql.执行 指定数据库名",
-            ));
-        }
-        let db = st.db_name.clone();
-        let _ = st.conn.select_db(&db);
-        ensure_mysql_table(&mut st.conn, "fs_files")?;
-        st.conn
-            .exec_drop(
-                "DELETE FROM `fs_files` WHERE `key`=?",
-                Params::Positional(vec![MysqlValue::from(key)]),
-            )
-            .map_err(|e| err(e.to_string()))?;
-        Ok(Value::Str(String::new()))
-    })
-}
 
 /// 关闭：解除登记并释放对象持有的连接。
 fn db_method_close(d: &mut DicInputs, id: i64) -> Result<Value> {
     let keys = d.v.scope.self_class().and_then(|inst| {
         let native = inst.local_value.native_arc()?;
         let handle = native.downcast::<DbHandle>().ok()?;
-        let keys = (handle.pool_key(), handle.mysql_key.clone());
+        #[cfg(feature = "sqlite")]
+        let sqlite = handle.pool_key();
+        #[cfg(not(feature = "sqlite"))]
+        let sqlite: Option<SqlitePoolKey> = None;
+        #[cfg(feature = "mysql")]
+        let mysql = handle.mysql_key.clone();
+        #[cfg(not(feature = "mysql"))]
+        let mysql: Option<String> = None;
+        let keys = (sqlite, mysql);
         inst.local_value.clear_native();
         // 显式丢弃对象持有的强引用：连接归还池后再清理空闲连接。
         drop(handle);
@@ -1134,235 +353,7 @@ fn db_method_close(d: &mut DicInputs, id: i64) -> Result<Value> {
     Ok(Value::Bool(removed))
 }
 
-/// 构建 sqlite 面对象（方法闭包捕获同一句柄 id，对象持有句柄强引用）。
-fn build_sqlite_class(handle: Arc<DbHandle>) -> Value {
-    let id = handle.id;
-    let mut m: HashMap<String, NasFunc> = HashMap::new();
-    m.insert(
-        "写".to_string(),
-        Arc::new(move |d: &mut DicInputs| sqlite_method_write(d, id)),
-    );
-    m.insert(
-        "读".to_string(),
-        Arc::new(move |d: &mut DicInputs| sqlite_method_read(d, id)),
-    );
-    m.insert(
-        "查询".to_string(),
-        Arc::new(move |d: &mut DicInputs| sqlite_method_query(d, id)),
-    );
-    m.insert(
-        "执行".to_string(),
-        Arc::new(move |d: &mut DicInputs| sqlite_method_exec(d, id)),
-    );
-    m.insert(
-        "开始事务".to_string(),
-        Arc::new(move |_d: &mut DicInputs| begin_transaction(id, DbKind::Sqlite)),
-    );
-    m.insert(
-        "提交事务".to_string(),
-        Arc::new(move |_d: &mut DicInputs| commit_transaction(id, DbKind::Sqlite)),
-    );
-    m.insert(
-        "回滚事务".to_string(),
-        Arc::new(move |_d: &mut DicInputs| rollback_transaction(id, DbKind::Sqlite)),
-    );
-    m.insert(
-        "事务状态".to_string(),
-        Arc::new(move |_d: &mut DicInputs| transaction_state(id, DbKind::Sqlite)),
-    );
-    m.insert(
-        "保存点".to_string(),
-        Arc::new(move |d: &mut DicInputs| {
-            let name = d.inputs.string(1);
-            savepoint(id, DbKind::Sqlite, &name, SavepointOp::Create)
-        }),
-    );
-    m.insert(
-        "回滚保存点".to_string(),
-        Arc::new(move |d: &mut DicInputs| {
-            let name = d.inputs.string(1);
-            savepoint(id, DbKind::Sqlite, &name, SavepointOp::RollbackTo)
-        }),
-    );
-    m.insert(
-        "释放保存点".to_string(),
-        Arc::new(move |d: &mut DicInputs| {
-            let name = d.inputs.string(1);
-            savepoint(id, DbKind::Sqlite, &name, SavepointOp::Release)
-        }),
-    );
-    m.insert(
-        "迁移".to_string(),
-        Arc::new(move |d: &mut DicInputs| {
-            let dir = d.inputs.string(1);
-            if dir.trim().is_empty() {
-                return Err(database_error("迁移目录为空"));
-            }
-            migrate_sqlite(d, id, &dir)
-        }),
-    );
-    m.insert(
-        "删除文件".to_string(),
-        Arc::new(move |d: &mut DicInputs| sqlite_method_delete(d, id)),
-    );
-    m.insert(
-        "删除文件夹".to_string(),
-        Arc::new(move |d: &mut DicInputs| sqlite_method_delete(d, id)),
-    );
-    m.insert(
-        "关闭".to_string(),
-        Arc::new(move |d: &mut DicInputs| db_method_close(d, id)),
-    );
-    let local = Val::arc();
-    local.set(DB_HANDLE_KEY, Value::Int(id));
-    local.set_raw(DB_KIND_KEY, Value::Str("sqlite".to_string()));
-    local.set_native(handle);
-    Value::Class(Arc::new(DicClass {
-        local_value: local,
-        dic_funcs: Arc::new(HashMap::new()),
-        fn_map: Arc::new(m),
-    }))
-}
 
-/// 构建 mysql 面对象（方法闭包捕获同一句柄 id，对象持有句柄强引用）。
-fn build_mysql_class(handle: Arc<DbHandle>) -> Value {
-    let id = handle.id;
-    let mut m: HashMap<String, NasFunc> = HashMap::new();
-    m.insert(
-        "PING".to_string(),
-        Arc::new(move |d: &mut DicInputs| mysql_method_ping(d, id)),
-    );
-    m.insert(
-        "查询".to_string(),
-        Arc::new(move |d: &mut DicInputs| mysql_method_query(d, id)),
-    );
-    m.insert(
-        "执行".to_string(),
-        Arc::new(move |d: &mut DicInputs| mysql_method_exec(d, id)),
-    );
-    m.insert(
-        "开始事务".to_string(),
-        Arc::new(move |_d: &mut DicInputs| begin_transaction(id, DbKind::Mysql)),
-    );
-    m.insert(
-        "提交事务".to_string(),
-        Arc::new(move |_d: &mut DicInputs| commit_transaction(id, DbKind::Mysql)),
-    );
-    m.insert(
-        "回滚事务".to_string(),
-        Arc::new(move |_d: &mut DicInputs| rollback_transaction(id, DbKind::Mysql)),
-    );
-    m.insert(
-        "事务状态".to_string(),
-        Arc::new(move |_d: &mut DicInputs| transaction_state(id, DbKind::Mysql)),
-    );
-    m.insert(
-        "切换数据库".to_string(),
-        Arc::new(move |d: &mut DicInputs| mysql_method_switch_db(d, id)),
-    );
-    m.insert(
-        "写".to_string(),
-        Arc::new(move |d: &mut DicInputs| mysql_method_write(d, id)),
-    );
-    m.insert(
-        "读".to_string(),
-        Arc::new(move |d: &mut DicInputs| mysql_method_read(d, id)),
-    );
-    m.insert(
-        "删除文件".to_string(),
-        Arc::new(move |d: &mut DicInputs| mysql_method_delete(d, id)),
-    );
-    m.insert(
-        "删除文件夹".to_string(),
-        Arc::new(move |d: &mut DicInputs| mysql_method_delete(d, id)),
-    );
-    m.insert(
-        "关闭".to_string(),
-        Arc::new(move |d: &mut DicInputs| db_method_close(d, id)),
-    );
-    let local = Val::arc();
-    local.set(DB_HANDLE_KEY, Value::Int(id));
-    local.set_raw(DB_KIND_KEY, Value::Str("mysql".to_string()));
-    local.set_native(handle);
-    Value::Class(Arc::new(DicClass {
-        local_value: local,
-        dic_funcs: Arc::new(HashMap::new()),
-        fn_map: Arc::new(m),
-    }))
-}
-
-/// MySQL TLS 模式。默认 verify-full：加密 + 校验证书链 + 校验主机名。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MysqlTlsMode {
-    VerifyFull,
-    VerifyCa,
-    Disabled,
-}
-
-impl MysqlTlsMode {
-    /// 池键与日志里的稳定名字（不随输入别名变化）。
-    fn as_str(self) -> &'static str {
-        match self {
-            MysqlTlsMode::VerifyFull => "verify-full",
-            MysqlTlsMode::VerifyCa => "verify-ca",
-            MysqlTlsMode::Disabled => "disabled",
-        }
-    }
-}
-
-/// 解析创建mysql 的第 4 个参数。空值表示默认 verify-full；显式写 disabled 即允许明文。
-fn parse_mysql_tls_mode(raw: &str) -> Result<MysqlTlsMode> {
-    let mode = raw.trim().to_ascii_lowercase();
-    match mode.as_str() {
-        "" | "verify-full" | "verify_full" | "full" | "strict" => Ok(MysqlTlsMode::VerifyFull),
-        "verify-ca" | "verify_ca" | "ca" => Ok(MysqlTlsMode::VerifyCa),
-        "disabled" | "disable" | "off" | "none" | "plaintext" => Ok(MysqlTlsMode::Disabled),
-        other => Err(err(format!(
-            "未知的 MySQL TLS 模式：{}（支持 verify-full、verify-ca、disabled）",
-            other
-        ))),
-    }
-}
-
-/// 根据模式与可选根证书生成 SslOpts；None 表示不启用 TLS（仅 disabled）。
-fn mysql_ssl_opts(mode: MysqlTlsMode, root_cert: &str) -> Option<mysql::SslOpts> {
-    if mode == MysqlTlsMode::Disabled {
-        return None;
-    }
-    let mut ssl = mysql::SslOpts::default();
-    let root = root_cert.trim();
-    if !root.is_empty() {
-        ssl = ssl.with_root_cert_path(Some(std::path::PathBuf::from(root)));
-    }
-    if mode == MysqlTlsMode::VerifyCa {
-        // 仍然校验证书链，但跳过主机名匹配；用于证书 SAN 与连接地址不一致的旧部署。
-        ssl = ssl.with_danger_skip_domain_validation(true);
-    }
-    Some(ssl)
-}
-
-/// 拆分 MySQL 地址：host / host:port / [IPv6]:port / 裸 IPv6。端口默认 3306。
-fn mysql_host_port(raw: &str) -> (String, u16) {
-    let s = raw.trim();
-    if let Some(rest) = s.strip_prefix('[') {
-        if let Some(end) = rest.find(']') {
-            let host = rest[..end].to_string();
-            let port = rest[end + 1..]
-                .strip_prefix(':')
-                .and_then(|p| p.parse::<u16>().ok())
-                .unwrap_or(3306);
-            return (host, port);
-        }
-    }
-    if s.matches(':').count() == 1 {
-        if let Some((h, p)) = s.rsplit_once(':') {
-            if let Ok(port) = p.parse::<u16>() {
-                return (h.to_string(), port);
-            }
-        }
-    }
-    (s.to_string(), 3306)
-}
 
 /// 按驱动错误文本归类，保证唯一约束/外键/超时/断连有稳定类型。
 fn classify_database_error(msg: &str) -> &'static str {
@@ -1600,6 +591,7 @@ fn prepare_binds(sql: &str, set: BindSet) -> std::result::Result<(String, Vec<Bi
     }
 }
 
+#[cfg(feature = "sqlite")]
 fn sql_value(b: &Bind) -> SqlValue {
     match b {
         Bind::Null => SqlValue::Null,
@@ -1610,58 +602,8 @@ fn sql_value(b: &Bind) -> SqlValue {
     }
 }
 
-fn mysql_value(b: &Bind) -> MysqlValue {
-    match b {
-        Bind::Null => MysqlValue::NULL,
-        Bind::Int(i) => MysqlValue::Int(*i),
-        Bind::Float(f) => MysqlValue::Double(*f),
-        Bind::Text(s) => MysqlValue::from(s.clone()),
-        Bind::Bytes(v) => MysqlValue::Bytes(v.clone()),
-    }
-}
 
-/// 语句执行错误：被取消（SQLITE_INTERRUPT）时统一返回「执行已取消」，其它错误保留动作前缀。
-fn sqlite_stmt_error(action: &str, e: &rusqlite::Error) -> crate::base::error::EngineError {
-    if is_sqlite_interrupt(e) {
-        database_error("执行已取消")
-    } else {
-        database_error(format!("{action}：{e}"))
-    }
-}
 
-fn cell_to_value(v: ValueRef<'_>) -> Value {
-    match v {
-        ValueRef::Null => Value::Null,
-        ValueRef::Integer(i) => Value::Int(i),
-        ValueRef::Real(f) => Value::Float(f),
-        ValueRef::Text(b) => Value::Str(String::from_utf8_lossy(b).into_owned()),
-        ValueRef::Blob(b) => Value::Bytes(Arc::new(b.to_vec())),
-    }
-}
-
-fn mysql_cell_to_value(v: &MysqlValue, ty: ColumnType, flags: ColumnFlags) -> Value {
-    match v {
-        MysqlValue::NULL => Value::Null,
-        MysqlValue::Bytes(b) => {
-            // TEXT 与 BLOB 在驱动里都是 Bytes，用列上的 BINARY/BLOB 标记区分。
-            let binary = flags.contains(ColumnFlags::BINARY_FLAG)
-                || matches!(ty, ColumnType::MYSQL_TYPE_GEOMETRY);
-            if binary {
-                Value::Bytes(Arc::new(b.clone()))
-            } else {
-                Value::Str(String::from_utf8_lossy(b).into_owned())
-            }
-        }
-        MysqlValue::Int(i) => Value::Int(*i),
-        MysqlValue::UInt(u) => match i64::try_from(*u) {
-            Ok(i) => Value::Int(i),
-            Err(_) => Value::Float(*u as f64),
-        },
-        MysqlValue::Float(f) => Value::Float(*f as f64),
-        MysqlValue::Double(f) => Value::Float(*f),
-        MysqlValue::Date(..) | MysqlValue::Time(..) => Value::Str(mysql_value_text(v)),
-    }
-}
 fn db_kind(v: &Value) -> std::result::Result<DbKind, String> {
     let Value::Class(c) = v else {
         return Err("数据库句柄无效".to_string());
@@ -1677,52 +619,22 @@ fn db_kind(v: &Value) -> std::result::Result<DbKind, String> {
     }
 }
 
-fn open_sqlite_value(d: &DicInputs, raw: &str, fail: &str) -> Result<Value> {
-    let in_memory = raw.is_empty() || raw == ":内存:" || raw.eq_ignore_ascii_case(":memory:");
-    if in_memory {
-        return match open_memory() {
-            Ok(c) => Ok(build_sqlite_class(store_handle(DbHandle::direct(c)))),
-            Err(_) => Ok(Value::Str(fail.to_string())),
-        };
-    }
-    let path = Path::new(raw);
-    let full = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        let base = database_dir(d);
-        base.join(raw)
-    };
-    // 文件库的每条句柄独占一条池化连接，事务固定在这条连接上。
-    match crate::data::db_pool::acquire_for(&full) {
-        Ok(conn) => {
-            let pool = Arc::clone(conn.pool());
-            Ok(build_sqlite_class(store_handle(DbHandle::sqlite(
-                SqliteSession::pooled(conn),
-                Some(pool),
-            ))))
-        }
-        Err(e) => {
-            crate::host::logger::log(
-                crate::host::logger::Level::Warn,
-                "db",
-                &format!("打开数据库失败：{e}"),
-                &[],
-            );
-            Ok(Value::Str(fail.to_string()))
-        }
-    }
-}
 
 const MAX_MIGRATION_BYTES: u64 = 1024 * 1024;
 const MAX_MIGRATIONS: usize = 1000;
 
+#[cfg_attr(not(feature = "sqlite"), allow(unused_variables))]
 fn begin_transaction(id: i64, kind: DbKind) -> Result<Value> {
     match kind {
+        #[cfg(feature = "sqlite")]
         DbKind::Sqlite => with_sqlite_session(id, |s| {
             // 已在事务中时退化为保存点，事务期间始终固定这一条连接。
             s.begin()?;
             Ok(Value::Bool(true))
         }),
+        #[cfg(not(feature = "sqlite"))]
+        DbKind::Sqlite => Err(database_error("当前构建未启用 sqlite 支持")),
+        #[cfg(feature = "mysql")]
         DbKind::Mysql => with_mysql(id, |st| {
             if st.in_tx {
                 return Err(database_error("事务已开启"));
@@ -1733,15 +645,22 @@ fn begin_transaction(id: i64, kind: DbKind) -> Result<Value> {
             st.in_tx = true;
             Ok(Value::Bool(true))
         }),
+        #[cfg(not(feature = "mysql"))]
+        DbKind::Mysql => Err(database_error("当前构建未启用 mysql 支持")),
     }
 }
 
+#[cfg_attr(not(feature = "sqlite"), allow(unused_variables))]
 fn commit_transaction(id: i64, kind: DbKind) -> Result<Value> {
     match kind {
+        #[cfg(feature = "sqlite")]
         DbKind::Sqlite => with_sqlite_session(id, |s| {
             s.commit()?;
             Ok(Value::Bool(true))
         }),
+        #[cfg(not(feature = "sqlite"))]
+        DbKind::Sqlite => Err(database_error("当前构建未启用 sqlite 支持")),
+        #[cfg(feature = "mysql")]
         DbKind::Mysql => with_mysql(id, |st| {
             if !st.in_tx {
                 return Err(database_error("没有活动事务"));
@@ -1752,15 +671,22 @@ fn commit_transaction(id: i64, kind: DbKind) -> Result<Value> {
             st.in_tx = false;
             Ok(Value::Bool(true))
         }),
+        #[cfg(not(feature = "mysql"))]
+        DbKind::Mysql => Err(database_error("当前构建未启用 mysql 支持")),
     }
 }
 
+#[cfg_attr(not(feature = "sqlite"), allow(unused_variables))]
 fn rollback_transaction(id: i64, kind: DbKind) -> Result<Value> {
     match kind {
+        #[cfg(feature = "sqlite")]
         DbKind::Sqlite => with_sqlite_session(id, |s| {
             s.rollback()?;
             Ok(Value::Bool(true))
         }),
+        #[cfg(not(feature = "sqlite"))]
+        DbKind::Sqlite => Err(database_error("当前构建未启用 sqlite 支持")),
+        #[cfg(feature = "mysql")]
         DbKind::Mysql => with_mysql(id, |st| {
             if !st.in_tx {
                 return Err(database_error("没有活动事务"));
@@ -1771,6 +697,8 @@ fn rollback_transaction(id: i64, kind: DbKind) -> Result<Value> {
             st.in_tx = false;
             Ok(Value::Bool(true))
         }),
+        #[cfg(not(feature = "mysql"))]
+        DbKind::Mysql => Err(database_error("当前构建未启用 mysql 支持")),
     }
 }
 
@@ -1799,10 +727,17 @@ fn tx_target(v: &Value) -> Result<(i64, DbKind)> {
     Ok((id, kind))
 }
 
+#[cfg_attr(not(feature = "sqlite"), allow(unused_variables))]
 fn transaction_state(id: i64, kind: DbKind) -> Result<Value> {
     match kind {
+        #[cfg(feature = "sqlite")]
         DbKind::Sqlite => with_sqlite_session(id, |s| Ok(Value::Bool(s.in_tx()))),
+        #[cfg(not(feature = "sqlite"))]
+        DbKind::Sqlite => Err(database_error("当前构建未启用 sqlite 支持")),
+        #[cfg(feature = "mysql")]
         DbKind::Mysql => with_mysql(id, |st| Ok(Value::Bool(st.in_tx))),
+        #[cfg(not(feature = "mysql"))]
+        DbKind::Mysql => Err(database_error("当前构建未启用 mysql 支持")),
     }
 }
 
@@ -1841,6 +776,7 @@ fn valid_savepoint_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
+#[cfg_attr(not(feature = "sqlite"), allow(unused_variables))]
 fn savepoint(id: i64, kind: DbKind, name: &str, op: SavepointOp) -> Result<Value> {
     if !valid_savepoint_name(name) {
         return Err(database_error(
@@ -1849,6 +785,7 @@ fn savepoint(id: i64, kind: DbKind, name: &str, op: SavepointOp) -> Result<Value
     }
     let sql = op.sql(name);
     match kind {
+        #[cfg(feature = "sqlite")]
         DbKind::Sqlite => with_sqlite_session(id, |s| {
             if s.conn().is_autocommit() {
                 return Err(database_error("没有活动事务"));
@@ -1858,6 +795,9 @@ fn savepoint(id: i64, kind: DbKind, name: &str, op: SavepointOp) -> Result<Value
                 .map_err(|e| database_error(format!("{}失败：{e}", op.action())))?;
             Ok(Value::Bool(true))
         }),
+        #[cfg(not(feature = "sqlite"))]
+        DbKind::Sqlite => Err(database_error("当前构建未启用 sqlite 支持")),
+        #[cfg(feature = "mysql")]
         DbKind::Mysql => with_mysql(id, |st| {
             if !st.in_tx {
                 return Err(database_error("没有活动事务"));
@@ -1867,15 +807,19 @@ fn savepoint(id: i64, kind: DbKind, name: &str, op: SavepointOp) -> Result<Value
                 .map_err(|e| database_error(format!("{}失败：{e}", op.action())))?;
             Ok(Value::Bool(true))
         }),
+        #[cfg(not(feature = "mysql"))]
+        DbKind::Mysql => Err(database_error("当前构建未启用 mysql 支持")),
     }
 }
 
+#[cfg(feature = "sqlite")]
 struct MigrationFile {
     version: String,
     sql: String,
     checksum: String,
 }
 
+#[cfg(feature = "sqlite")]
 fn load_migrations(d: &DicInputs, raw: &str) -> Result<Vec<MigrationFile>> {
     let base = Path::new(raw);
     let dir = if base.is_absolute() {
@@ -1945,232 +889,88 @@ fn load_migrations(d: &DicInputs, raw: &str) -> Result<Vec<MigrationFile>> {
     Ok(out)
 }
 
-fn migrate_sqlite(d: &DicInputs, id: i64, raw: &str) -> Result<Value> {
-    cancel_check()?;
-    let files = load_migrations(d, raw)?;
-    with_sqlite(id, |conn| {
-        cancel_check()?;
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS _nebula_migrations (
-                 version TEXT PRIMARY KEY,
-                 applied_at TEXT NOT NULL,
-                 checksum TEXT NOT NULL
-             )",
-        )
-        .map_err(|e| database_error(format!("创建迁移记录表失败：{e}")))?;
-        let mut applied = 0i64;
-        for m in files {
-            cancel_check()?;
-            let old: Option<String> = conn
-                .query_row(
-                    "SELECT checksum FROM _nebula_migrations WHERE version = ?1",
-                    params![&m.version],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(|e| database_error(format!("读取迁移记录失败：{e}")))?;
-            if let Some(old) = old {
-                if old != m.checksum {
-                    return Err(database_error(format!(
-                        "迁移 {} 的内容已变更（校验和不一致）",
-                        m.version
-                    )));
-                }
-                continue;
-            }
-            conn.execute_batch("BEGIN IMMEDIATE")
-                .map_err(|e| database_error(format!("开始迁移事务失败：{e}")))?;
-            let outcome: std::result::Result<(), rusqlite::Error> = {
-                // 只在迁移语句执行期间安装进度回调；ROLLBACK/COMMIT 前已清理，保证收尾不被取消打断。
-                let _cancel = SqliteCancelGuard::install(conn);
-                (|| {
-                    conn.execute_batch(&m.sql)?;
-                    conn.execute(
-                        "INSERT INTO _nebula_migrations(version, applied_at, checksum) VALUES(?1, ?2, ?3)",
-                        params![&m.version, now_secs().to_string(), &m.checksum],
-                    )?;
-                    Ok(())
-                })()
-            };
-            if let Err(e) = outcome {
-                let _ = conn.execute_batch("ROLLBACK");
-                if is_sqlite_interrupt(&e) {
-                    return Err(database_error("执行已取消"));
-                }
-                return Err(database_error(format!("迁移 {} 失败：{e}", m.version)));
-            }
-            if let Err(e) = conn.execute_batch("COMMIT") {
-                let _ = conn.execute_batch("ROLLBACK");
-                return Err(database_error(format!("提交迁移 {} 失败：{e}", m.version)));
-            }
-            applied += 1;
-        }
-        Ok(Value::Int(applied))
-    })
+
+/// `打开数据库` 支持的后端列表（按已启用的 feature 拼接，用于错误提示）。
+fn supported_db_kinds() -> String {
+    #[allow(unused_mut)]
+    let mut kinds: Vec<&str> = Vec::new();
+    #[cfg(feature = "sqlite")]
+    kinds.push("sqlite");
+    #[cfg(feature = "mysql")]
+    kinds.push("mysql");
+    #[cfg(feature = "mongodb")]
+    kinds.push("mongodb");
+    #[cfg(feature = "redis")]
+    kinds.push("redis");
+    if kinds.is_empty() {
+        "（当前构建未启用数据库后端）".to_string()
+    } else {
+        kinds.join("、")
+    }
 }
 
 pub fn register() {
     crate::runtime::dict::tx::install(tx_begin, tx_commit, tx_rollback);
-    reg("打开sqlite", 2, false, |d| {
-        let raw = d.inputs.string(1);
-        let fail = d.inputs.string_default(2, "打开失败");
-        open_sqlite_value(d, &raw, &fail)
-    });
+    #[cfg(feature = "sqlite")]
+    register_sqlite();
 
     reg("打开数据库", 3, false, |d| {
         let kind = d.inputs.string(1).trim().to_ascii_lowercase();
+        #[cfg_attr(not(feature = "sqlite"), allow(unused_variables))]
         let raw = d.inputs.string(2);
+        #[cfg_attr(not(feature = "sqlite"), allow(unused_variables))]
         let fail = d.inputs.string_default(3, "打开失败");
         if kind.is_empty() || kind == "sqlite" {
-            open_sqlite_value(d, &raw, &fail)
+            #[cfg(feature = "sqlite")]
+            {
+                open_sqlite_value(d, &raw, &fail)
+            }
+            #[cfg(not(feature = "sqlite"))]
+            {
+                Err(database_error(
+                    "当前构建未启用 sqlite 支持（需启用 feature = \"sqlite\"）",
+                ))
+            }
         } else if kind == "mongodb" || kind == "mongo" {
-            super::mongo::open(&raw, "", &fail)
+            #[cfg(feature = "mongodb")]
+            {
+                super::mongo::open(&raw, "", &fail)
+            }
+            #[cfg(not(feature = "mongodb"))]
+            {
+                Err(database_error(format!(
+                    "当前构建未启用 mongodb 支持（需启用 feature = \"mongodb\"）：{kind}"
+                )))
+            }
         } else if kind == "redis" {
-            super::redis::open(&raw, "", "", &fail)
+            #[cfg(feature = "redis")]
+            {
+                super::redis::open(&raw, "", "", &fail)
+            }
+            #[cfg(not(feature = "redis"))]
+            {
+                Err(database_error(
+                    "当前构建未启用 redis 支持（需启用 feature = \"redis\"）",
+                ))
+            }
         } else {
             Err(database_error(format!(
-                "不支持的数据库类型：{kind}（当前支持 sqlite、mysql、mongodb、redis）"
+                "不支持的数据库类型：{kind}（当前支持 {}）",
+                supported_db_kinds()
             )))
         }
     });
 
-    reg("创建mysql", 5, false, |d| {
-        // 取消发生在建连之前时直接失败，不发起网络连接。
-        cancel_check()?;
-        let user = d.inputs.string(1);
-        let pass = d.inputs.string(2);
-        let host = d.inputs.string(3);
-        if user.is_empty() || host.is_empty() {
-            return Err(err("MySQL参数未设置：账号或地址为空"));
-        }
-        let (host, port) = mysql_host_port(&host);
-        let tls_raw = d.inputs.string_default(4, "");
-        let root_cert = d.inputs.string_default(5, "");
-        let mode = parse_mysql_tls_mode(&tls_raw)?;
-        if mode == MysqlTlsMode::Disabled && !root_cert.trim().is_empty() {
-            return Err(err("MySQL TLS 已 disabled，不能再指定根证书"));
-        }
-        if !root_cert.trim().is_empty() && !std::path::Path::new(root_cert.trim()).is_file() {
-            return Err(err(format!("MySQL根证书不存在：{}", root_cert)));
-        }
-        let cert = root_cert.trim();
-        let key = mysql_pool::mysql_key(
-            &host,
-            port,
-            &user,
-            &pass,
-            mode.as_str(),
-            (!cert.is_empty()).then_some(cert),
-        );
-        // 池里没有空闲连接时才真正建连；密码只作为指纹进入池键。
-        let open = || {
-            let opts = mysql::OptsBuilder::new()
-                .ip_or_hostname(Some(host.as_str()))
-                .tcp_port(port)
-                .user(Some(user.as_str()))
-                .pass(Some(pass.as_str()))
-                .ssl_opts(mysql_ssl_opts(mode, &root_cert));
-            mysql::Conn::new(opts).map_err(|e| format!("MySQL连接失败：{}", e))
-        };
-        let conn = mysql_pool::acquire_mysql(&key, &open).map_err(err)?;
-        Ok(build_mysql_class(store_handle(DbHandle::mysql(
-            MysqlState {
-                conn,
-                db_name: String::new(),
-                in_tx: false,
-            },
-            key,
-        ))))
-    });
-
-    reg("读sqlite", 3, false, |d| {
-        let raw = d.inputs.string(1);
-        let path = resolve_sqlite_path(d, &raw)?;
-        let conn = match open_sqlite(&path) {
-            Ok(c) => c,
-            Err(_) => return Ok(Value::Str(d.inputs.string(3))),
-        };
-        if d.inputs.len_ok(&["1"]) {
-            return Ok(str_list_json(fs_keys(&conn, FS_TABLE)));
-        }
-        let key = d.inputs.string(2);
-        let default = d.inputs.string(3);
-        match fs_read(&conn, FS_TABLE, &key) {
-            Some(v) => Ok(Value::Str(v)),
-            None => Ok(Value::Str(default)),
-        }
-    });
-
-    reg("写sqlite", 3, false, |d| {
-        let raw = d.inputs.string(1);
-        let path = resolve_sqlite_path(d, &raw)?;
-        let conn = match open_sqlite(&path) {
-            Ok(c) => c,
-            Err(_) => return Ok(Value::Str(String::new())),
-        };
-        if ensure_fs_table(&conn, FS_TABLE).is_err() {
-            return Ok(Value::Int(0));
-        }
-        let key = d.inputs.string(2);
-        if key.is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        let data = d.inputs.string(3);
-        fs_upsert(&conn, FS_TABLE, &key, &data).map_err(|e| err(e.to_string()))?;
-        Ok(Value::Str(String::new()))
-    });
+    #[cfg(feature = "mysql")]
+    register_mysql();
 }
 
-#[cfg(test)]
-mod mysql_tls_tests {
-    use super::*;
-
-    #[test]
-    fn tls_mode_defaults_to_verify_full() {
-        assert_eq!(parse_mysql_tls_mode("").unwrap(), MysqlTlsMode::VerifyFull);
-        assert_eq!(
-            parse_mysql_tls_mode("verify-full").unwrap(),
-            MysqlTlsMode::VerifyFull
-        );
-        assert_eq!(
-            parse_mysql_tls_mode("verify-ca").unwrap(),
-            MysqlTlsMode::VerifyCa
-        );
-    }
-
-    #[test]
-    fn plaintext_is_dictionary_controlled() {
-        assert_eq!(
-            parse_mysql_tls_mode("disabled").unwrap(),
-            MysqlTlsMode::Disabled
-        );
-        assert!(parse_mysql_tls_mode("bogus").is_err());
-    }
-
-    #[test]
-    fn ssl_options_follow_mode_and_root_cert() {
-        let full = mysql_ssl_opts(MysqlTlsMode::VerifyFull, "").unwrap();
-        assert!(!full.skip_domain_validation());
-        assert!(!full.accept_invalid_certs());
-        let ca = mysql_ssl_opts(MysqlTlsMode::VerifyCa, "C:/ca.pem").unwrap();
-        assert!(ca.skip_domain_validation());
-        assert_eq!(ca.root_cert_path(), Some(std::path::Path::new("C:/ca.pem")));
-        assert!(mysql_ssl_opts(MysqlTlsMode::Disabled, "").is_none());
-    }
-
-    #[test]
-    fn host_port_supports_ipv4_ipv6_and_defaults() {
-        assert_eq!(mysql_host_port("db:3307"), ("db".to_string(), 3307));
-        assert_eq!(mysql_host_port("db"), ("db".to_string(), 3306));
-        assert_eq!(mysql_host_port("[::1]:3308"), ("::1".to_string(), 3308));
-        assert_eq!(mysql_host_port("::1"), ("::1".to_string(), 3306));
-    }
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(feature = "sqlite")]
     fn tmp_db(tag: &str) -> String {
         let mut p = std::env::temp_dir();
         p.push(format!("nebula_db_test_{}_{}.db", std::process::id(), tag));
@@ -2206,11 +1006,15 @@ mod tests {
         assert_eq!(classify_database_error("no such table: t"), "数据库");
     }
 
+    #[cfg(feature = "sqlite")]
     use crate::runtime::core::inputs::Args;
+    #[cfg(feature = "sqlite")]
     use crate::runtime::core::model::{BuildValue, SingleValue};
+    #[cfg(feature = "sqlite")]
     use crate::runtime::core::value::DicVal;
 
     /// 构造一次对象方法调用的入参（list[0] 为方法名占位，用户参数从索引 1 起）。
+    #[cfg(feature = "sqlite")]
     fn method_inputs(args: &[&str]) -> DicInputs {
         let mut list = vec!["方法".to_string()];
         list.extend(args.iter().map(|s| s.to_string()));
@@ -2223,6 +1027,7 @@ mod tests {
     }
 
     /// 取对象方法闭包并调用，返回文本结果。
+    #[cfg(feature = "sqlite")]
     fn call_method(class: &Value, name: &str, args: &[&str]) -> Result<String> {
         let Value::Class(c) = class else {
             panic!("非 Class");
@@ -2232,6 +1037,7 @@ mod tests {
         f(&mut di).map(|v| any_to_string(&v))
     }
 
+    #[cfg(feature = "sqlite")]
     #[test]
     fn sqlite_object_methods_roundtrip() {
         let path = tmp_db("objmethods");
@@ -2283,6 +1089,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(feature = "sqlite")]
     #[test]
     fn sqlite_object_supports_query_and_transactions() {
         let path = tmp_db("objtx");
@@ -2326,6 +1133,7 @@ mod tests {
         assert_eq!(lock.with(|v| Ok(*v)).unwrap(), 2);
     }
 
+    #[cfg(feature = "sqlite")]
     #[test]
     fn nested_session_transaction_uses_savepoints() {
         let mut s = SqliteSession::direct(Connection::open_in_memory().unwrap());

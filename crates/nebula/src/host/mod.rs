@@ -17,7 +17,6 @@ pub use crate::base::config;
 pub use crate::base::fs::tempdir;
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::{
-    data::mysql_pool,
     net::{
         http as httpd,
         http::{http_types, multipart, session, tls},
@@ -25,3 +24,5 @@ pub use crate::{
     },
     runtime::dict::startup,
 };
+#[cfg(all(feature = "mysql", not(target_arch = "wasm32")))]
+pub use crate::data::mysql_pool;

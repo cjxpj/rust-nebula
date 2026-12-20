@@ -14,7 +14,7 @@ if (-not (Test-Path $so -PathType Leaf)) {
 
 Write-Step "构建 Linux 启动器与打包器"
 $target = Use-TargetDir "linux"
-cargo zigbuild --target x86_64-unknown-linux-gnu -p nebula-launcher --bin nebula-launcher --release
+cargo zigbuild --target x86_64-unknown-linux-gnu -p nebula-launcher --bin nebula-launcher --release --features standard
 Assert-Ok "cargo zigbuild nebula-launcher"
 cargo build -p nebula-launcher --no-default-features --bin nebula-pack --release
 Assert-Ok "cargo build nebula-pack"

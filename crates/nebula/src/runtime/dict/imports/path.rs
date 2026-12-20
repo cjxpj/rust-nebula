@@ -113,7 +113,9 @@ pub(super) fn owner_from_root(root: &Path, abs: &Path) -> Option<String> {
     }
     let rel = to_slash(&rel_from(&root, &abs).to_string_lossy());
     let first = rel.split('/').find(|s| !s.is_empty())?;
-    if root.join(first).join("main.n").is_file() {
+    if root.join(first).join("main.n").is_file()
+        || crate::runtime::dict::compiled::is_compiled_library(first)
+    {
         return Some(first.to_string());
     }
     None
@@ -249,6 +251,7 @@ pub fn ensure_within_private(rel_path: &str, private_rel: &str) -> Result<()> {
             normalize_abs(&crate::base::paths::pkg_root()),
             normalize_abs(&crate::base::paths::cloud_pkg_root()),
             normalize_abs(&abs_base.join(Path::new(crate::base::paths::LIB_DIR_NAME))),
+            normalize_abs(&abs_base.join("start")),
         ] {
             if is_within(&shared, &abs_target) {
                 if path_has_reparse_point(&shared, &abs_target)? {

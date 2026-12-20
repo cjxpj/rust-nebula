@@ -191,6 +191,7 @@ impl<'a> Runtime for Interp<'a> {
 
     fn cover(&mut self, line: i64, _pc: usize) {
         crate::toolkit::coverage::hit(self.ctx.owner.as_deref(), line);
+        crate::toolkit::monitor::on_line(self.ctx, line);
         if !crate::toolkit::debug::attached() {
             return;
         }
@@ -801,6 +802,11 @@ use runs::return_type_error_bind;
 use runs::handle_func_error;
 #[allow(unused_imports)]
 use runs::handle_error_value;
+
+/// 运行器在解释执行之外（如库初始化就绪门闩）报错时复用统一的错误写入路径。
+pub(crate) fn report_runner_error(ctx: &ExecCtx, name: &str, err: &str) -> String {
+    runs::handle_func_error(ctx, name, err, false)
+}
 #[allow(unused_imports)]
 use type_method::split_member_call;
 #[allow(unused_imports)]

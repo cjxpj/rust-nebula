@@ -93,37 +93,12 @@ pub(crate) fn apply_pragmas(conn: &Connection, file_backed: bool) {
             .path()
             .and_then(|p| Path::new(p).parent().map(|d| d.to_path_buf()));
         let mode = match dir {
-            Some(dir) if !deletion_is_reliable(&dir) => "TRUNCATE",
+            Some(dir) if !crate::base::fs::deletion_is_reliable(&dir) => "TRUNCATE",
             _ => "WAL",
         };
         let _ = conn.pragma_update(None, "journal_mode", mode);
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
     }
-}
-
-/// 目录内「创建 → 删除 → 确认不存在」是否正常。
-///
-/// 某些受限文件系统 / 沙箱环境下 `DeleteFile` 返回成功但目录项仍在，
-/// SQLite 会把残留的 rollback journal 当成热日志。探测结果按目录缓存。
-pub(crate) fn deletion_is_reliable(dir: &Path) -> bool {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let key = dir.to_path_buf();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(v) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-        return *v;
-    }
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let probe = dir.join(format!(".nebula_unlink_probe_{}_{}", std::process::id(), n));
-    let ok = std::fs::write(&probe, b"probe").is_ok()
-        && std::fs::remove_file(&probe).is_ok()
-        && !probe.exists();
-    let _ = std::fs::remove_file(&probe);
-    cache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key, ok);
-    ok
 }
 
 /// 一个数据库文件对应的连接池。

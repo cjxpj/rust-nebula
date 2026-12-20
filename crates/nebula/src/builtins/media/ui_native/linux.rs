@@ -35,12 +35,14 @@ const KEY_RELEASE: c_int = 3;
 const BUTTON_PRESS: c_int = 4;
 const BUTTON_RELEASE: c_int = 5;
 const MOTION_NOTIFY: c_int = 6;
+const FOCUS_OUT: c_int = 10;
 const EXPOSE: c_int = 12;
 const CONFIGURE_NOTIFY: c_int = 22;
 const CLIENT_MESSAGE: c_int = 33;
 
 const EXPOSURE_MASK: c_long = 1 << 15;
 const STRUCTURE_NOTIFY_MASK: c_long = 1 << 17;
+const FOCUS_CHANGE_MASK: c_long = 1 << 21;
 const BUTTON_PRESS_MASK: c_long = 1 << 2;
 const BUTTON_RELEASE_MASK: c_long = 1 << 3;
 const POINTER_MOTION_MASK: c_long = 1 << 6;
@@ -61,6 +63,13 @@ const XK_PAGE_DOWN: c_ulong = 0xff56;
 const XK_END: c_ulong = 0xff57;
 const XK_KP_ENTER: c_ulong = 0xff8d;
 const XK_DELETE: c_ulong = 0xffff;
+const XK_SHIFT_L: c_ulong = 0xffe1;
+const XK_SHIFT_R: c_ulong = 0xffe2;
+const XK_CONTROL_L: c_ulong = 0xffe3;
+const XK_CONTROL_R: c_ulong = 0xffe4;
+const XK_ALT_L: c_ulong = 0xffe9;
+const XK_ALT_R: c_ulong = 0xffea;
+const XK_SPACE: c_ulong = 0x0020;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -424,6 +433,7 @@ pub(crate) fn show(
     let title = title.to_string();
     let alive = Arc::new(AtomicBool::new(false));
     let alive_thread = alive.clone();
+    super::input::reset(id);
     let (tx, rx) = mpsc::channel::<Cmd>();
     let window_slot = Arc::new(Mutex::new(0u64));
     let window_slot_thread = window_slot.clone();
@@ -432,6 +442,7 @@ pub(crate) fn show(
         .name(format!("nebula-window-{id}"))
         .spawn(move || {
             run_window(
+                id,
                 title,
                 doc,
                 width,
@@ -529,8 +540,16 @@ pub(crate) fn close(id: u64) -> Result<()> {
     Ok(())
 }
 
+/// 查询窗口是否仍处于打开状态。
+pub(crate) fn is_open(id: u64) -> bool {
+    let reg = registry().lock().unwrap();
+    reg.get(&id)
+        .is_some_and(|entry| entry.alive.load(Ordering::SeqCst))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_window(
+    id: u64,
     title: String,
     doc: UiDoc,
     width: i32,
@@ -608,6 +627,7 @@ fn run_window(
             window,
             EXPOSURE_MASK
                 | STRUCTURE_NOTIFY_MASK
+                | FOCUS_CHANGE_MASK
                 | BUTTON_PRESS_MASK
                 | BUTTON_RELEASE_MASK
                 | POINTER_MOTION_MASK
@@ -738,12 +758,37 @@ fn run_window(
                                 std::ptr::null_mut(),
                             )
                         };
+                        if let Some(label) = key_label(keysym) {
+                            super::input::set_key(id, &label, true);
+                        }
                         handle_key(&mut ui, keysym, &buf, len);
+                    }
+                    KEY_RELEASE => {
+                        let key_ev = &mut ev as *mut XEvent as *mut XKeyEvent;
+                        let mut buf = [0 as c_char; 32];
+                        let mut keysym: c_ulong = 0;
+                        let _ = unsafe {
+                            (api.lookup_string)(
+                                key_ev,
+                                buf.as_mut_ptr(),
+                                buf.len() as c_int,
+                                &mut keysym,
+                                std::ptr::null_mut(),
+                            )
+                        };
+                        if let Some(label) = key_label(keysym) {
+                            super::input::set_key(id, &label, false);
+                        }
+                    }
+                    FOCUS_OUT => {
+                        super::input::clear_keys(id);
                     }
                     BUTTON_PRESS => {
                         let b = unsafe { &*(&ev as *const XEvent as *const XButtonEvent) };
+                        super::input::set_pointer(id, b.x, b.y);
                         match b.button {
                             1 => {
+                                super::input::set_pointer_down(id, true);
                                 ui.emit_window_event("按下", b.x, b.y, Some(&action));
                                 if draggable {
                                     drag = Some(((b.x_root, b.y_root), win_pos, false));
@@ -764,7 +809,9 @@ fn run_window(
                     }
                     BUTTON_RELEASE => {
                         let b = unsafe { &*(&ev as *const XEvent as *const XButtonEvent) };
+                        super::input::set_pointer(id, b.x, b.y);
                         if b.button == 1 {
+                            super::input::set_pointer_down(id, false);
                             if let Some((_, _start, moved)) = drag.take() {
                                 if moved {
                                     ui.emit_window_event(
@@ -787,6 +834,7 @@ fn run_window(
                     }
                     MOTION_NOTIFY => {
                         let m = unsafe { &*(&ev as *const XEvent as *const XMotionEvent) };
+                        super::input::set_pointer(id, m.x, m.y);
                         if let Some((origin, start, moved)) = drag {
                             let dx = m.x_root - origin.0;
                             let dy = m.y_root - origin.1;
@@ -884,6 +932,7 @@ fn run_window(
         }
 
         alive.store(false, Ordering::SeqCst);
+        super::input::remove(id);
         if !image.is_null() {
             (api.destroy_image)(image);
         }
@@ -1008,6 +1057,32 @@ fn apply_title(api: &X11, display: *mut XDisplay, window: XWindow, title: &str) 
         let c = CString::new(title.replace('\0', "")).unwrap_or_default();
         (api.store_name)(display, window, c.as_ptr());
     }
+}
+
+/// X11 keysym → 规范按键名（字母 / 数字 / 方向键 / 常用功能键）。
+fn key_label(keysym: c_ulong) -> Option<String> {
+    let name = match keysym {
+        XK_LEFT => "left".to_string(),
+        XK_RIGHT => "right".to_string(),
+        XK_UP => "up".to_string(),
+        XK_DOWN => "down".to_string(),
+        XK_SPACE => "space".to_string(),
+        XK_RETURN | XK_KP_ENTER => "enter".to_string(),
+        XK_ESCAPE => "escape".to_string(),
+        XK_TAB => "tab".to_string(),
+        XK_BACKSPACE => "backspace".to_string(),
+        XK_DELETE => "delete".to_string(),
+        XK_SHIFT_L | XK_SHIFT_R => "shift".to_string(),
+        XK_CONTROL_L | XK_CONTROL_R => "ctrl".to_string(),
+        XK_ALT_L | XK_ALT_R => "alt".to_string(),
+        0x30..=0x39 => char::from_u32(keysym as u32)?.to_string(),
+        0x41..=0x5a | 0x61..=0x7a => {
+            let ch = char::from_u32(keysym as u32)?.to_ascii_lowercase();
+            ch.to_string()
+        }
+        _ => return None,
+    };
+    Some(name)
 }
 
 fn handle_key(ui: &mut SoftUi, keysym: c_ulong, buf: &[c_char], len: c_int) {

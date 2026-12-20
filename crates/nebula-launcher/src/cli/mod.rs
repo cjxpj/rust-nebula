@@ -1,6 +1,7 @@
 //! 子命令分类入口：语言工具（fmt / fix / lint / doc / types）、测试、调试器（lsp / dap / repl）、
 //! 扩展签名。`run` 只做参数分发，各子命令实现放在同名模块。
 
+mod compile;
 mod dap;
 mod doc;
 mod files;
@@ -36,6 +37,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         "types" | "ts-type" => types::cmd_types(&args[1..]),
         "repl" => repl::cmd_repl(&args[1..]),
         "run" => run::cmd_run(&args[1..]),
+        "compile" | "build" => compile::cmd_compile(&args[1..]),
         "-h" | "--help" | "help" => {
             print_help();
             Ok(0)
@@ -61,6 +63,7 @@ fn print_help() {
     println!("      nebula types [--name 名称] '<类型表达式>'");
     println!("      nebula repl [--history <文件>] [--no-history] [--sandbox]");
     println!("      nebula run <文件.n> [触发词]");
+    println!("      nebula compile <应用目录> --out <exe> [--mode bytecode|interpreter] [--runner <exe>] [--dll <文件>] [--force] [--store] [--json]");
     println!("  --check        只检查，不写回（fmt / fix / doc）；fix 发现可修正项、doc 发现漂移时退出码为 1");
     println!("  --web          把所有文件按网页词库（.wn）处理");
     println!("  --n / --wn     只检查 .n 词库 / .wn 网页词库");

@@ -293,6 +293,7 @@ mod imp {
     }
 
     /// 把 RGBA 像素编码成 PNG 字节。
+    #[cfg(feature = "image")]
     fn encode_png(w: u32, h: u32, rgba: Vec<u8>) -> Option<Vec<u8>> {
         let img = image::RgbaImage::from_raw(w, h, rgba)?;
         let mut out = Vec::new();
@@ -300,6 +301,12 @@ mod imp {
             .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
             .ok()?;
         Some(out)
+    }
+
+    /// 未启用 `image`：不把系统图标位图编码为 PNG，调用方按空图标处理。
+    #[cfg(not(feature = "image"))]
+    fn encode_png(_w: u32, _h: u32, _rgba: Vec<u8>) -> Option<Vec<u8>> {
+        None
     }
 }
 
@@ -718,11 +725,12 @@ mod imp {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, windows, feature = "image"))]
 mod tests {
     use super::*;
 
     /// 程序信息应包含文件元信息与 PNG 图标原始字节。
+    #[cfg(feature = "image")]
     #[test]
     fn program_info_contains_icon() {
         let exe = std::env::current_exe().expect("缺少当前可执行文件路径");

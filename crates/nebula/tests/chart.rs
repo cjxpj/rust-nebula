@@ -1,3 +1,4 @@
+#![cfg(feature = "image")]
 mod common;
 
 use base64::Engine as _;

@@ -10,6 +10,7 @@
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod engine;
+mod input;
 #[cfg(windows)]
 mod windows;
 #[cfg(any(target_os = "linux", test))]
@@ -18,15 +19,36 @@ mod linux;
 mod macos;
 
 #[cfg(windows)]
-pub(crate) use windows::{close, move_window, screen_size, show, update};
+pub(crate) use windows::{close, is_open, move_window, screen_size, show, update};
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{close, move_window, screen_size, show, update};
+pub(crate) use linux::{close, is_open, move_window, screen_size, show, update};
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{close, move_window, screen_size, show, update, pump_main_thread};
+pub(crate) use macos::{close, is_open, move_window, screen_size, show, update, pump_main_thread};
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) fn screen_size() -> Option<(i32, i32)> {
     None
+}
+
+/// 窗口是否仍处于打开状态（词库循环查询用）。
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub(crate) fn is_open(_id: u64) -> bool {
+    false
+}
+
+/// 查询窗口当前是否按下了指定按键。
+pub(crate) fn key_down(id: u64, key: &str) -> bool {
+    input::key_down(id, key)
+}
+
+/// 读取窗口鼠标逻辑坐标。
+pub(crate) fn pointer_position(id: u64) -> (i32, i32) {
+    input::pointer(id)
+}
+
+/// 查询窗口鼠标左键是否按下。
+pub(crate) fn pointer_down(id: u64) -> bool {
+    input::pointer_down(id)
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]

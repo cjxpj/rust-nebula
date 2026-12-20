@@ -431,6 +431,8 @@ pub(super) fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     let dic_arc = ctx.dic.clone();
     let root_val = ctx.val.root();
     let owner_ctx = ctx.owner.clone();
+    // 异步 `#:` 体同样继承初始化栈，任务体运行期 `$引入` 可参与依赖等待与环检测。
+    let holding = crate::runtime::dict::runner::task_holding_snapshot();
     let body = move || {
         let _func_index = crate::runtime::render::template::enter_func_index(
             func_index,
@@ -438,6 +440,7 @@ pub(super) fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
             root_val,
         );
         let _owner = crate::runtime::render::template::enter_owner(owner_ctx);
+        let _holding = crate::runtime::dict::runner::enter_task_holding(holding);
         let _session = session
             .as_ref()
             .map(|vars| crate::runtime::core::value::enter_session_scope(vars.clone()));
@@ -526,6 +529,8 @@ pub(super) fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) -> A
     let root_val = ctx.val.root();
     let owner_ctx = ctx.owner.clone();
     let stop_token = token.clone();
+    // 库初始化期间创建的任务继承初始化栈：任务体运行期 `$引入` 仍能识别所属库并参与环检测。
+    let holding = crate::runtime::dict::runner::task_holding_snapshot();
     let handle = crate::runtime::state::task::TaskHandle::new(
         token.clone(),
         Box::new(move || {
@@ -535,6 +540,7 @@ pub(super) fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) -> A
                 root_val,
             );
             let _owner = crate::runtime::render::template::enter_owner(owner_ctx);
+            let _holding = crate::runtime::dict::runner::enter_task_holding(holding);
             let _session = session
                 .as_ref()
                 .map(|vars| crate::runtime::core::value::enter_session_scope(vars.clone()));

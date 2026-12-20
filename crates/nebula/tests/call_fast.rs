@@ -66,10 +66,13 @@ fn leaked_pointer_prevents_frame_reuse() {
 fn assign_var_copies_values() {
     assert_eq!(run_main("\n[f]main\na:5\nb:%a%\n%b%"), "5");
     assert_eq!(run_main("\n[f]main\nb:%无此变量%\n%b%"), "%无此变量%");
-    assert_eq!(
-        run_main("\n[f]main\nc:$创建画布 2 2$\nd:%c%\n$d.尺寸$|$d.取像素 0 0$"),
-        "2,2|#000000"
-    );
+    #[cfg(feature = "image")]
+    {
+        assert_eq!(
+            run_main("\n[f]main\nc:$创建画布 2 2$\nd:%c%\n$d.尺寸$|$d.取像素 0 0$"),
+            "2,2|#000000"
+        );
+    }
 }
 
 /// 整段调用里「实参就是一个 %变量%」时按槽直读，未定义仍保留字面量。

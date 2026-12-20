@@ -95,6 +95,7 @@ $引入 我的库$
 | `nebula.exe dap` | 调试适配器（断点、单步、变量查看） |
 | `nebula.exe repl` | 交互式执行 |
 | `nebula.exe run` | 执行单个词库文件的触发词（供原生扩展按 `plugin.json` 拉起） |
+| `nebula.exe compile <应用目录> --out <exe>` | 编译独立可执行文件：`--mode bytecode` 预编译字节码内嵌（体积小、启动快，不支持外部词库创建执行）；`--mode interpreter` 内嵌完整解释器与资源，保留全部生态 |
 | `nebula.exe ext-sign` / `ext-verify` | 原生扩展签名与校验 |
 | `nebula.exe types` | 解析并检查类型表达式 |
 | `nebula.exe install` / `list` / `remove` / `sync` / `pack` | 库管理：列出、安装、删除、同步、打包 |

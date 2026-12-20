@@ -7,5 +7,5 @@ pub mod file;
 pub mod path;
 pub mod zip;
 pub mod archive;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "notify", not(target_arch = "wasm32")))]
 pub mod watch;

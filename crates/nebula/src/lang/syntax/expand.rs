@@ -253,6 +253,11 @@ pub fn expand_end_blocks_full(
             continue;
         }
         if t.starts_with("//") {
+            // 头部预编译指令（`//@资源` / `//@一次性资源` / `//@注册` 等）必须保留，
+            // 否则文件里一旦出现块语法，指令就会被块展开丢掉。
+            if t.starts_with("//@") {
+                out.push(raw.clone());
+            }
             continue;
         }
         // `[JSON]` 正文：原样保留声明行，避免内联结构声明块被当成运行时对象块改写。

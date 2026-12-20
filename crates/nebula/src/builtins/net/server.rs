@@ -709,6 +709,7 @@ fn set_route(srv: &Arc<HttpServer>, d: &mut DicInputs) -> Result<Value> {
         // 路径先登记：默认文件由 `pkg/初始化` 在启动词库执行完毕后加载，首个请求前就绪。
         srv.set_router_dic(Some(raw));
     } else {
+        crate::runtime::dict::compiled::ensure_external_dic_allowed("从源码创建路由词库")?;
         let lines = crate::base::util::split_lines(raw.as_bytes());
         let bv = crate::lang::parser::build_dic("服务器", &lines);
         match crate::runtime::dict::imports::marshal_build_value(&bv) {
@@ -1943,10 +1944,10 @@ type WsClientSocket = WebSocket<MaybeTlsStream<std::net::TcpStream>>;
 /// 建立 WS 客户端连接：按对象代理策略（专用 / 跟随全局 / 直连）先走 HTTP CONNECT 隧道，再在其上做 TLS / WS 握手。
 fn ws_dial(
     request: tungstenite::http::Request<()>,
-    proxy_mode: &super::net::ProxyMode,
+    proxy_mode: &super::proxy::ProxyMode,
 ) -> Result<(WsClientSocket, tungstenite::handshake::client::Response)> {
     let url = request.uri().to_string();
-    let proxy = super::net::ws_proxy_raw(proxy_mode, &url)?;
+    let proxy = super::proxy::ws_proxy_raw(proxy_mode, &url)?;
     let Some(proxy) = proxy else {
         return tungstenite::connect(request)
             .map_err(|e| EngineError::new(format!("WS连接：{}", e)));
@@ -2085,7 +2086,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
         inject: HashMap::new(),
         proto_hb_ms: 0,
         proto_hb_timeout_ms: 0,
-        proxy: super::net::ProxyMode::Inherit,
+        proxy: super::proxy::ProxyMode::Inherit,
     }));
     let rx_slot = Arc::new(Mutex::new(Some(rx)));
     let started = Arc::new(AtomicBool::new(false));
@@ -2157,7 +2158,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
         fn_map.insert(
             "设置代理".to_string(),
             Arc::new(move |d: &mut DicInputs| {
-                let mode = super::net::proxy_mode_from_raw(&d.inputs.string(1))?;
+                let mode = super::proxy::proxy_mode_from_raw(&d.inputs.string(1))?;
                 cfg.lock().unwrap().proxy = mode;
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
@@ -2168,7 +2169,7 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
         fn_map.insert(
             "清除代理".to_string(),
             Arc::new(move |_d: &mut DicInputs| {
-                cfg.lock().unwrap().proxy = super::net::ProxyMode::Off;
+                cfg.lock().unwrap().proxy = super::proxy::ProxyMode::Off;
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
@@ -2375,7 +2376,7 @@ struct WsClientCfg {
     /// 超过该毫秒收不到任何帧即判定为死链；0 随心跳关闭。
     proto_hb_timeout_ms: u64,
     /// 代理策略：默认跟随全局，可用 `设置代理` 改成本连接专用或强制直连。
-    proxy: super::net::ProxyMode,
+    proxy: super::proxy::ProxyMode,
 }
 
 /// 把底层套接字切为非阻塞（MaybeTlsStream 为非穷尽枚举）。
@@ -2533,7 +2534,7 @@ fn ws_client_auto(
     inbox: Arc<WsInbox>,
     inject: String,
     cfg: Arc<Mutex<WsClientCfg>>,
-    proxy: super::net::ProxyMode,
+    proxy: super::proxy::ProxyMode,
 ) {
     let _close_guard = WsInboxCloseGuard(inbox.clone());
     let mut retry = 0u32;
@@ -2784,6 +2785,9 @@ fn load_ws_dic(
     tx: &std::sync::mpsc::Sender<WsClientCmd>,
     inject: &str,
 ) -> Option<NebulaDic> {
+    if crate::runtime::dict::compiled::bytecode_only() {
+        return None;
+    }
     let content = crate::runtime::dict::imports::read_app_text(path)?;
     let mut dic = NebulaDic::from_text(path, &content);
     if !inject.trim().is_empty() {

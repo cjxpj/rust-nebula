@@ -1,0 +1,7 @@
+{
+  "title": "运行监听",
+  "icon": "Monitor",
+  "group": "设置",
+  "order": 11,
+  "page": "index.html"
+}

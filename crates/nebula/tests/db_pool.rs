@@ -1,3 +1,4 @@
+#![cfg(feature = "sqlite")]
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 

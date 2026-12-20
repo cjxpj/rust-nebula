@@ -163,7 +163,8 @@ pub(super) fn register(
     m.insert(
         "设置图像".into(),
         html_method(state.clone(), node, |st, d| {
-            st.image = match d.inputs.get(1) {
+            st.image = match d.inputs.get(1).cloned() {
+                Some(v @ Value::Class(_)) => crate::builtins::image::canvas_image_data(&v),
                 Some(Value::Bytes(b)) => decode_image_bytes(b.as_slice()),
                 Some(Value::Str(s)) => {
                     let s = s.trim();

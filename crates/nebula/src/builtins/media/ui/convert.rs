@@ -52,8 +52,13 @@ pub(crate) fn build_ui_doc(st: &HtmlState) -> UiDoc {
         }
     }
     if let Some(data) = &st.image {
+        // 实时画面按原始像素尺寸占位，避免被普通图片的 640 高度上限缩放。
+        let mut style = UiStyle::default();
+        style.width = Some(data.width.min(i32::MAX as u32) as i32);
+        style.height = Some(data.height.min(i32::MAX as u32) as i32);
         doc.widgets.push(UiWidget {
             kind: UiKind::Image,
+            style,
             image: Some(UiImage {
                 src: String::new(),
                 alt: String::new(),
@@ -780,6 +785,22 @@ mod tests {
                 direction: crate::builtins::ui::model::WindowDirection::Left,
             })
         );
+    }
+
+    #[test]
+    fn realtime_image_widget_keeps_pixel_size() {
+        let mut st = HtmlState::fragment();
+        let (w, h) = (16u32, 700u32);
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&w.to_le_bytes());
+        raw.extend_from_slice(&h.to_le_bytes());
+        raw.resize(8 + (w * h * 4) as usize, 0);
+        st.image = crate::builtins::ui::image::raw_image_data(&raw);
+        let doc = build_ui_doc(&st);
+        let img = &doc.widgets[0];
+        assert!(matches!(img.kind, UiKind::Image));
+        assert_eq!(img.style.width, Some(w as i32));
+        assert_eq!(img.style.height, Some(h as i32));
     }
 
     #[test]

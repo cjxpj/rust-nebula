@@ -172,7 +172,7 @@ pub(crate) fn lib_root_of(dic_path: &str) -> Option<String> {
             continue;
         };
         let cand = path_join(dir_name, &owner);
-        if lib_dir_here(&cand) {
+        if lib_dir_here(&cand) || crate::runtime::dict::compiled::is_compiled_library(&owner) {
             return Some(cand);
         }
     }

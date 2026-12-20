@@ -84,6 +84,11 @@ fn current_dic() -> Option<Arc<BuildValue>> {
     CURRENT_DIC.with(|c| c.borrow().clone())
 }
 
+/// 当前词库的作用域根帧（供函数值回调沿用调用方词库的根帧）。
+pub(crate) fn current_root() -> Option<Arc<Val>> {
+    CURRENT_ROOT.with(|c| c.borrow().clone())
+}
+
 #[derive(Clone, Debug)]
 pub enum Seg {
     Lit(String),

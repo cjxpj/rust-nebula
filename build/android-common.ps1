@@ -41,7 +41,7 @@ function Build-AndroidStaticLib([string]$NdkPath, [string]$RustTarget, [string]$
     Set-Item -Path "env:AR_$lower" -Value (Join-Path $toolBin "llvm-ar.exe")
 
     Write-Step "编译静态库 $RustTarget（$Abi）"
-    cargo rustc -p nebula --features full --release --lib --target $RustTarget --crate-type staticlib
+    cargo rustc -p nebula --features full,standard --release --lib --target $RustTarget --crate-type staticlib
     Assert-Ok "cargo rustc $RustTarget"
     Copy-Item "$target/$RustTarget/release/libnebula.a" "android/app/src/main/cpp/prebuilt/$Abi/libnebula.a" -Force
 }

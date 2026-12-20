@@ -631,6 +631,11 @@ pub(super) fn merge_import_value_opts(
     }
     // 装饰器收集的函数指针列表随引入合并：引入方在自己的 `[f]初始化` 之后还原成函数值。
     merge_deco_vars(&mut pkg.deco_vars, &z.deco_vars);
+    // 编译期资源随文件 / 目录包合并，启动文件夹与多文件库同样能读取 `//@资源` / `//@一次性资源`。
+    for (name, value) in z.resources {
+        pkg.resources.entry(name).or_insert(value);
+    }
+    pkg.once_resources.extend(z.once_resources);
     pkg.refresh_has_classes();
     pkg.class_values = std::sync::OnceLock::new();
 }

@@ -8,7 +8,7 @@ if (-not (Test-Command "cargo-zigbuild")) {
 
 Write-Step "打包so：cargo zigbuild --target x86_64-unknown-linux-gnu -p nebula --lib --release"
 $target = Use-TargetDir "linux"
-cargo zigbuild --target x86_64-unknown-linux-gnu -p nebula --lib --release
+cargo zigbuild --target x86_64-unknown-linux-gnu -p nebula --lib --release --features standard
 Assert-Ok "cargo zigbuild nebula"
 
 New-Dir "dist/linux/sdk"

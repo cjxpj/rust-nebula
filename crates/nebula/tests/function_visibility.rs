@@ -328,3 +328,18 @@ fn multi_name_private_function_stays_owned() {
     let d2 = NebulaDic::from_text("t.n", "*:$引入 VisMultiPriv$\n\n[f]main\n$私有别名$\n");
     assert_eq!(dic_run(&d2, "main"), "$私有别名$");
 }
+
+/// 引入方函数值被库回调时，仍能访问引入方的根作用域（模块对象与初始化变量）。
+#[test]
+fn library_callback_keeps_importer_root_scope() {
+    write_lib(
+        "VisCbRoot",
+        "\n[公开函数]取值\n库值\n\n[公开函数]调用 处理值\n$处理值$\n",
+    );
+    let d = NebulaDic::from_text(
+        "t.n",
+        "$引入 VisCbRoot$\n\n[f]初始化\n计数:7\n\n[f]main\n$VisCbRoot.调用 %函数@回调%$\n\n[函数]回调\n值:$VisCbRoot.取值$\n回调%计数%:%值%\n",
+    );
+    let out = dic_run(&d, "main");
+    assert!(out.contains("回调7:库值"), "回调应保留调用方根作用域：{out:?}");
+}

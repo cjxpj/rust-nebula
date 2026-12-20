@@ -34,6 +34,8 @@ const runRequest = inject('runRequest', null)
 const props = defineProps({
   filePath: { type: String, default: '' },
   active: { type: Boolean, default: true },
+  focusLine: { type: Number, default: 0 },
+  focusToken: { type: Number, default: 0 },
 })
 const emit = defineEmits(['dirty-change'])
 const singleMode = computed(() => !!props.filePath)
@@ -1396,7 +1398,10 @@ function onEditorReady(editor) {
       renderBreakpointHover(onGlyph && e.target.position ? e.target.position.lineNumber : 0)
     }),
     editor.onMouseLeave(() => renderBreakpointHover(0)),
-    editor.onDidChangeModel(() => renderBreakpoints()),
+    editor.onDidChangeModel(() => {
+      renderBreakpoints()
+      if (pendingRevealLine) nextTick(() => applyPendingReveal())
+    }),
   ]
   editor.addAction({
     id: 'fm.runFile',
@@ -1405,7 +1410,37 @@ function onEditorReady(editor) {
     run: () => runShortcut(),
   })
   renderBreakpoints()
+  if (pendingRevealLine) nextTick(() => applyPendingReveal())
 }
+
+// 打开文件标签并跳转到指定行（面板页面通过 nebula.openFile(path, line) 触发）。
+let pendingRevealLine = 0
+let lastRevealToken = -1
+
+function editorForReveal() {
+  if (isMobile.value) return mobileMonaco.value?.getEditor?.() || null
+  return debugEditor || monacoRef.value?.getEditor?.() || null
+}
+
+function applyPendingReveal() {
+  if (!singleMode.value) return
+  if (!props.active || !pendingRevealLine) return
+  if (activeTab.value?.loading) return
+  const editor = editorForReveal()
+  if (!editor) return
+  const model = editor.getModel()
+  if (!model) return
+  const maxLine = model.getLineCount()
+  const target = Math.max(1, Math.min(pendingRevealLine, maxLine))
+  editor.revealLineInCenter(target)
+  editor.setPosition({ lineNumber: target, column: 1 })
+  editor.focus()
+  pendingRevealLine = 0
+}
+
+
+
+
 
 // ================= 运行词库（编辑区「保存」左侧按钮） =================
 const runLoading = ref(false)
@@ -1578,6 +1613,25 @@ function isTabOpen(path) {
 function activateTab(path) {
   activeTabPath.value = path
 }
+
+// 面板页面点击运行记录标题时，打开文件并定位到执行行。
+watch(
+  () => [props.focusToken, props.focusLine, props.active, activeTab.value?.loading],
+  () => {
+    if (!singleMode.value) return
+    const line = Number(props.focusLine) || 0
+    if (!line || !props.active) return
+    const token = Number(props.focusToken) || 0
+    if (token !== lastRevealToken) {
+      lastRevealToken = token
+      pendingRevealLine = line
+    }
+    if (pendingRevealLine && !activeTab.value?.loading) {
+      nextTick(() => applyPendingReveal())
+    }
+  },
+  { immediate: true },
+)
 
 // ================= 实时预编译检查 =================
 const DIC_CHECK_DEBOUNCE = 700

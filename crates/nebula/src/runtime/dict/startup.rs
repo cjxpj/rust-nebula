@@ -1,62 +1,34 @@
 //! 启动词库执行入口，以及启动器在默认文件就绪后的库载入。
 
-use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Arc;
 
 use crate::base::error::{EngineError, Result};
+use crate::runtime::core::model::BuildValue;
 use crate::runtime::core::value::Value;
 
-static STARTED_LIBS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-
-fn started_libs() -> &'static Mutex<HashSet<String>> {
-    STARTED_LIBS.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-/// 清空已动态启动的库记录（启动词库重跑 / 测试复位）。
-pub fn clear_started_libraries() {
-    started_libs()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
-}
-
-/// 运行期 `$引入 <库名>$`：编译库入口（写编译缓存）、执行 `[f]初始化` 并登记 `[广播函数]`。
-/// 已被 `$引入` 或已载入过直接跳过，避免重复初始化与广播。
+/// 运行期 `$引入 <库名>$`：等待目标库就绪（或编译并执行其 `[f]初始化`），再登记 `[广播函数]`。
+/// 同一库并发被引入时只有一个线程执行初始化，其余线程等待其完成；循环依赖直接报错。
 pub fn import_library_runtime(name: &str) -> Result<()> {
     let name = name.trim();
     if !safe_lib_name(name) {
         return Err(EngineError::new(format!("非法的库名：{name}")));
     }
-    if crate::runtime::dict::runner::lib_entry_initialized(name)
-        || crate::runtime::dict::imports::imported_libs().iter().any(|(n, _)| n == name)
-    {
+    let Some(claim) = crate::runtime::dict::runner::acquire_for_import(name)? else {
         return Ok(());
-    }
-    if !started_libs()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(name.to_string())
-    {
-        return Ok(());
-    }
+    };
     let entry = crate::base::paths::lib_dir(name).join("main.n");
     if !entry.is_file() {
-        started_libs()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(name);
-        return Err(EngineError::new(format!("库不存在或缺少 main.n：{name}")));
+        let msg = format!("库不存在或缺少 main.n：{name}");
+        claim.fail(&msg);
+        return Err(EngineError::new(msg));
     }
     crate::runtime::dict::pkg_index::ensure_imported_library_indexed(name, &crate::base::paths::lib_dir(name));
     let path = entry.to_string_lossy().into_owned();
     let dic = match crate::runtime::dict::runner::NebulaDic::from_file(&path) {
         Ok(d) => d,
         Err(e) => {
-            started_libs()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(name);
+            claim.fail(&e.message);
             return Err(e);
         }
     };
@@ -67,20 +39,22 @@ pub fn import_library_runtime(name: &str) -> Result<()> {
                 crate::lang::diagnostic::code::IMPORT_FAILED | crate::lang::diagnostic::code::IMPORT_ERROR
             )
     }) {
-        started_libs()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(name);
         let at = if w.file.is_empty() {
             String::new()
         } else {
             format!("（{}:{}）", w.file, w.line)
         };
-        return Err(EngineError::new(format!("引入库失败：{}{}", w.text, at)));
+        let msg = format!("引入库失败：{}{}", w.text, at);
+        claim.fail(&msg);
+        return Err(EngineError::new(msg));
     }
     // 触发词给一个不可能命中的哨兵：只执行库入口的 `[f]初始化` 与头部中间件。
     crate::runtime::dict::runner::dic_run(&dic, "\u{1}");
+    if let Some(msg) = crate::runtime::dict::runner::lib_init_failure(name) {
+        return Err(EngineError::new(msg));
+    }
     crate::runtime::state::broadcast::register_from_dic(&dic);
+    claim.finish();
     Ok(())
 }
 
@@ -98,6 +72,12 @@ pub fn run_start_dir(dir: &Path) -> Result<String> {
     let pkg = crate::runtime::dict::imports::build_dic_from_dir(dir)?;
     let main_path = dir.join("main.n").to_string_lossy().into_owned();
     let dic = crate::runtime::dict::runner::NebulaDic::from_build_value(&main_path, pkg);
+    run_prepared(&dic)
+}
+
+/// 执行内嵌的字节码启动产物（字节码编译模式：不读源码，直接按入口路径执行已编译 BuildValue）。
+pub fn run_start_shared(path: &str, data: Arc<BuildValue>) -> Result<String> {
+    let dic = crate::runtime::dict::runner::NebulaDic::from_shared(path, data);
     run_prepared(&dic)
 }
 
@@ -119,7 +99,14 @@ fn run_prepared(dic: &crate::runtime::dict::runner::NebulaDic) -> Result<String>
     crate::runtime::state::broadcast::begin_startup_phase();
     let out = crate::runtime::dict::runner::dic_run(dic, "main");
     crate::runtime::state::broadcast::end_startup_phase();
+    // 引擎统一加载 pkg 库：管理面板优先完成启动，其余自启库各自异步初始化。
+    boot_pkg_libraries();
     Ok(out)
+}
+
+/// 引擎加载 pkg 下自启库：管理面板优先同步就绪，其余勾选自启用的库各自独立线程异步启动。
+pub fn boot_pkg_libraries() {
+    crate::runtime::dict::lib_boot::boot_pkg_libraries();
 }
 
 /// 引入错误直接终止启动：缺库（含库内嵌套引入）不能静默跳过，否则运行期才炸。

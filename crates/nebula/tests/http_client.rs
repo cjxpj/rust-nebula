@@ -1,3 +1,4 @@
+#![cfg(feature = "http-client")]
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};

@@ -28,9 +28,15 @@ _#:$自动检测更新$
 // 目录结构变化推给资源管理器；内容写入推给已打开的编辑器按路径重载，前端不再轮询磁盘。
 // 第 4 参开启内容监听，第 5 参排除运行时高频写入（数据库 / 私有系统文件），避免推送刷屏。
 // 句柄必须存进库作用域（.监视）：直接被丢弃时监视对象析构，监听线程会在下一个周期退出。
-.监视:$!监视目录 %函数@文件变化% %工作目录% .git,target,node_modules,.trae,.dic_cache true database,private/system$
-如果:%程序目录%!=%工作目录%
-    .程序监视:$!监视目录 %函数@文件变化% %程序目录% .git,target,node_modules,.trae,.dic_cache true database,private/system$
+// 构建未启用 notify 时没有 `$监视目录$`，跳过监视分支（面板仍可正常使用，仅不再主动推送变化）。
+监视能力:$函数签名$
+监视位:$查找字 %监视能力% 监视目录$
+如果:%监视位%>=0
+    .监视:$!监视目录 %函数@文件变化% %工作目录% .git,target,node_modules,.trae,.dic_cache true database,private/system$
+    如果:%程序目录%!=%工作目录%
+        .程序监视:$!监视目录 %函数@文件变化% %程序目录% .git,target,node_modules,.trae,.dic_cache true database,private/system$
+    如果尾
+如果尾
 
 // ---------------------------------------------------------------------------
 // 协议入口

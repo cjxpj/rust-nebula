@@ -1,4 +1,5 @@
 //! Redis 内置函数回归：用进程内最小 RESP2 服务端验证连接、读写、错误分类与失败默认值。
+#![cfg(feature = "redis")]
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};

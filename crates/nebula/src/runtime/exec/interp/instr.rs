@@ -1,6 +1,8 @@
 use super::*;
 
 pub(super) fn dic_run_instrs_inner(ctx: &ExecCtx, instrs: &[Instr], skip_line: Option<bool>) -> String {
+    // 运行监听守卫：开启时登记当前执行帧、当前行与运行变量，关闭时为空操作。
+    let _monitor = crate::toolkit::monitor::enter(ctx);
     // `%名%` 的 `[变量]` / `[公开变量]` 按当前词条所属库判定可见性。
     let _owner = crate::runtime::render::template::enter_owner(ctx.owner.clone());
     ctx.output.clear();

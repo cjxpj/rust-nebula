@@ -11,19 +11,6 @@ pub(super) fn init_cache() -> &'static Mutex<HashMap<String, InitSnapshot>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 已执行过初始化的库名（进程级）：库入口 [f]初始化 只执行一次，之后全局共享。
-pub(super) fn init_libs_done() -> &'static Mutex<HashSet<String>> {
-    static C: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    C.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-/// 已执行过初始化的平铺库入口（进程级）：直接执行库入口文件（机器人重载 / 沙箱回调）时，
-/// 入口里的 `[f]初始化` 与库首次引入时是同一份，不能再执行一遍。
-pub(super) fn entry_init_done() -> &'static Mutex<HashSet<String>> {
-    static C: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    C.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
 /// 路径是否为平铺库入口（`pkg/<库名>/main.n`）：是则返回库名。
 /// 子包入口（如 `pkg/管理面板/配置/main.n`）返回 None：它们是库内模块，随会话词库按需重新初始化。
 pub(super) fn flat_lib_entry(path: &str) -> Option<String> {
@@ -121,28 +108,18 @@ pub fn lib_module_get(name: &str) -> Option<Arc<Val>> {
 
 /// 库入口的 `[f]初始化` 是否已执行过（`$引入` 与直接启动入口都会登记）。
 pub fn lib_entry_initialized(name: &str) -> bool {
-    entry_init_done()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .contains(name)
+    super::gate::is_ready(name)
 }
 
 /// 清空「库已初始化 / 模块作用域」记录（热重载 / 测试用），使库入口 [f]初始化 可再次执行。
 pub fn clear_lib_init_done() {
-    #[cfg(not(target_arch = "wasm32"))]
-    crate::runtime::dict::startup::clear_started_libraries();
-    if let Ok(mut g) = init_libs_done().lock() {
-        g.clear();
-    }
-    if let Ok(mut g) = entry_init_done().lock() {
-        g.clear();
-    }
     if let Ok(mut g) = lib_modules().lock() {
         g.clear();
     }
     if let Ok(mut g) = init_cache().lock() {
         g.clear();
     }
+    super::gate::reset();
     #[cfg(not(target_arch = "wasm32"))]
     {
         crate::extension::extloader::close_all();

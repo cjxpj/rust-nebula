@@ -1,5 +1,218 @@
 use super::*;
 
+struct LibInitGroup {
+    lib: String,
+    headers: Vec<Arc<crate::runtime::core::model::BuildDic>>,
+    inits: Vec<Arc<crate::runtime::core::model::BuildDic>>,
+}
+
+/// 初始化被中断时取可读原因（优先取解释器写入的 `报错`）。
+fn init_halt_reason(ctx: &ExecCtx) -> String {
+    if ctx.cancelled() {
+        return "执行已取消".to_string();
+    }
+    if let Some(Value::Error(ev)) = ctx.val.get("报错") {
+        let text = ev.text();
+        if !text.is_empty() {
+            return text;
+        }
+    }
+    if let Some(Value::Error(ev)) = ctx.val.root().get("报错") {
+        let text = ev.text();
+        if !text.is_empty() {
+            return text;
+        }
+    }
+    "库初始化中断".to_string()
+}
+
+fn append_output(out: &mut String, o: &str) {
+    if o.is_empty() {
+        return;
+    }
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out.push_str(o);
+}
+
+/// 词条是否属于指定库（库入口自身的初始化或包内文件）。
+fn lib_owns_init_entry(lib: &str, entry: &crate::runtime::core::model::BuildDic) -> bool {
+    entry.source_lib.as_deref() == Some(lib)
+        || flat_lib_entry(&entry.source_path).as_deref() == Some(lib)
+}
+
+/// 库源码头部声明的直接依赖库名（仅编译期 `$引入`，用于初始化排序）。
+fn direct_lib_deps(lib: &str) -> Vec<String> {
+    let dir = crate::base::paths::lib_dir(lib);
+    let dir_text = dir.to_string_lossy().into_owned();
+    let mut deps: Vec<String> = Vec::new();
+    for file in crate::runtime::dict::imports::package_entry_files(&dir_text) {
+        let Some(bytes) = crate::runtime::dict::imports::read_app_bytes(&file) else {
+            continue;
+        };
+        let lines = crate::base::util::split_lines(&bytes);
+        let end = match crate::lang::syntax::first_blank_outside_block(&lines) {
+            Some(0) => 0,
+            Some(i) => i,
+            None => {
+                if crate::lang::syntax::first_head_like_line(&lines) {
+                    lines.len()
+                } else {
+                    0
+                }
+            }
+        };
+        for line in lines.iter().take(end) {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with("//") {
+                continue;
+            }
+            if let Some((_, target)) = crate::lang::parser::parse_import_line(t) {
+                let target = target.trim();
+                if target.starts_with("@/") {
+                    continue;
+                }
+                if let Some(name) = crate::runtime::dict::imports::lib_target_name(target) {
+                    if name != lib && !deps.contains(&name) {
+                        deps.push(name);
+                    }
+                }
+            }
+        }
+    }
+    deps
+}
+
+/// 按库归并初始化词条（组内头部先于 `[f]初始化`），并按源码依赖拓扑排序。
+fn group_lib_inits(
+    libs: &[(String, Arc<crate::runtime::core::model::BuildDic>, bool)],
+) -> Vec<LibInitGroup> {
+    let mut groups: Vec<LibInitGroup> = Vec::new();
+    let mut seen: HashSet<(String, bool, String)> = HashSet::new();
+    for (lib, entry, is_header) in libs {
+        let body_hash = crate::runtime::dict::imports::dic_hash_bytes(entry.text.join("\n").as_bytes());
+        if !seen.insert((lib.clone(), *is_header, body_hash)) {
+            continue;
+        }
+        if !groups.iter().any(|g| &g.lib == lib) {
+            groups.push(LibInitGroup {
+                lib: lib.clone(),
+                headers: Vec::new(),
+                inits: Vec::new(),
+            });
+        }
+        let g = groups.iter_mut().find(|g| &g.lib == lib).unwrap();
+        if *is_header {
+            g.headers.push(entry.clone());
+        } else {
+            g.inits.push(entry.clone());
+        }
+    }
+    if groups.len() <= 1 {
+        return groups;
+    }
+    let n = groups.len();
+    let names: Vec<String> = groups.iter().map(|g| g.lib.clone()).collect();
+    let mut indeg = vec![0usize; n];
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for i in 0..n {
+        for dep in direct_lib_deps(&names[i]) {
+            if let Some(j) = names.iter().position(|name| *name == dep) {
+                if j != i && !adj[j].contains(&i) {
+                    adj[j].push(i);
+                    indeg[i] += 1;
+                }
+            }
+        }
+    }
+    let mut slots: Vec<Option<LibInitGroup>> = groups.into_iter().map(Some).collect();
+    let mut done = vec![false; n];
+    let mut ordered = Vec::with_capacity(n);
+    loop {
+        let Some(i) = (0..n).find(|&i| !done[i] && indeg[i] == 0) else {
+            break;
+        };
+        done[i] = true;
+        ordered.push(slots[i].take().unwrap());
+        for &j in &adj[i] {
+            indeg[j] = indeg[j].saturating_sub(1);
+        }
+    }
+    // 源码成环时保留原顺序，运行期等待门闩会给出明确的循环依赖错误。
+    for i in 0..n {
+        if !done[i] {
+            ordered.push(slots[i].take().unwrap());
+        }
+    }
+    ordered
+}
+
+/// 执行根词库自身的 `[f]初始化` 词条（同文件去重，可被中断）。
+fn run_init_entries(
+    ctx: &mut ExecCtx,
+    entries: &[Arc<crate::runtime::core::model::BuildDic>],
+    out: &mut String,
+) -> bool {
+    let mut seen: HashSet<String> = HashSet::new();
+    for entry in entries {
+        let src = entry.source_path.to_string();
+        if !src.is_empty() && !seen.insert(src) {
+            continue;
+        }
+        ctx.owner = entry.owner.clone();
+        let o = dic_run_entry(ctx, entry);
+        append_output(out, &o);
+        if ctx.cancelled() || ctx.stop() {
+            return false;
+        }
+    }
+    true
+}
+
+/// 按依赖顺序执行引入库的初始化；同一库由就绪门闩保证只执行一次。
+fn run_lib_groups(
+    ctx: &mut ExecCtx,
+    groups: &[LibInitGroup],
+    outer_scope: &Arc<Val>,
+    out: &mut String,
+) -> bool {
+    for group in groups {
+        let lib = &group.lib;
+        let guard = match super::gate::acquire_for_run(lib) {
+            Ok(Some(g)) => g,
+            Ok(None) => continue,
+            Err(e) => {
+                crate::runtime::exec::interp::report_runner_error(ctx, "引入", &e.message);
+                return false;
+            }
+        };
+        ensure_lib_extensions(lib);
+        let dir = crate::base::paths::lib_dir(lib);
+        let dir_text = dir.to_string_lossy().into_owned();
+        let mut halted = false;
+        for entry in group.headers.iter().chain(group.inits.iter()) {
+            ctx.owner = entry.owner.clone();
+            let module = lib_module(lib);
+            module.set("库目录", Value::Str(dir_text.clone()));
+            ctx.val.scope = module;
+            let o = dic_run_entry(ctx, entry);
+            ctx.val.scope = outer_scope.clone();
+            append_output(out, &o);
+            if ctx.cancelled() || ctx.stop() {
+                halted = true;
+                break;
+            }
+        }
+        if halted {
+            guard.fail(&init_halt_reason(ctx));
+            return false;
+        }
+        guard.finish();
+    }
+    true
+}
+
 pub(super) fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
     let inits = ctx.dic.lifecycle_entries(INIT_TRIGGER);
     let libs = ctx.dic.lib_init_entries();
@@ -20,76 +233,55 @@ pub(super) fn run_init_once(ctx: &mut ExecCtx, d: &NebulaDic) -> String {
         return snap.out.clone();
     }
 
-    let mut out = String::new();
-    // 引入库把各入口的 `[f]初始化` 并进同一词库：按并入顺序在同一个变量
-    // 作用域里逐个执行；同一个文件被多条引入链重复带入时只执行一次。
-    let mut seen: HashSet<String> = HashSet::new();
-    for entry in inits {
-        let src = entry.source_path.to_string();
-        if !src.is_empty() && !seen.insert(src.clone()) {
-            continue;
-        }
-        // 直接执行库入口文件（重载 / 沙箱）时，[f]初始化 与库首次引入时是同一份，只跑一次。
-        if let Some(lib) = flat_lib_entry(&src) {
-            if !entry_init_done().lock().unwrap().insert(lib) {
-                continue;
-            }
-        }
-        ctx.owner = entry.owner.clone();
-        let o = dic_run_entry(ctx, &entry);
-        if !o.is_empty() {
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out.push_str(&o);
-        }
-        if ctx.cancelled() || ctx.stop() {
-            break;
-        }
-    }
+    let groups = group_lib_inits(&libs);
     let outer_p = ctx.val.scope.clone();
-    // 先跑各库头部（顶层变量 / [JSON] 结构体常量），再跑库 [f]初始化：
-    // 初始化里的函数调用会用到头部的结构体常量，头部词条在解析时排在文件末尾，不能只按原顺序。
-    let mut ordered: Vec<(String, Arc<crate::runtime::core::model::BuildDic>, bool)> = libs
-        .iter()
-        .filter(|(_, _, is_header)| *is_header)
-        .cloned()
-        .collect();
-    ordered.extend(libs.iter().filter(|(_, _, is_header)| !*is_header).cloned());
-    for (lib, entry, is_header) in ordered {
-        ensure_lib_extensions(&lib);
-        let body_hash = crate::runtime::dict::imports::dic_hash_bytes(entry.text.join("\n").as_bytes());
-        let done_key = if is_header {
-            format!("{}::header::{}", lib, body_hash)
-        } else {
-            format!("{}::{}", lib, body_hash)
-        };
-        if !init_libs_done().lock().unwrap().insert(done_key) {
-            continue;
-        }
-        // 库入口的初始化已经跑过：之后直接执行该入口文件（重载 / 沙箱）时不再重复。
-        if !is_header {
-            entry_init_done().lock().unwrap().insert(lib.clone());
-        }
-        let dir = crate::base::paths::lib_dir(&lib);
-        let dir_text = dir.to_string_lossy().into_owned();
-        ctx.owner = entry.owner.clone();
-        let module = lib_module(&lib);
-        module.set("库目录", Value::Str(dir_text));
-        ctx.val.scope = module.clone();
-        let o = dic_run_entry(ctx, &entry);
-        ctx.val.scope = outer_p.clone();
-        if !o.is_empty() {
-            if !out.is_empty() {
-                out.push('\n');
+    let mut out = String::new();
+    let root_lib = flat_lib_entry(&d.path);
+
+    if let Some(root) = root_lib {
+        // 直接加载库入口：先初始化它依赖的库，再执行自身 `[f]初始化`。
+        match super::gate::acquire_for_run(&root) {
+            Err(e) => {
+                crate::runtime::exec::interp::report_runner_error(ctx, "引入", &e.message);
+                return out;
             }
-            out.push_str(&o);
+            Ok(None) => {}
+            Ok(Some(guard)) => {
+                ensure_lib_extensions(&root);
+                if !run_lib_groups(ctx, &groups, &outer_p, &mut out) {
+                    guard.fail(&init_halt_reason(ctx));
+                    return out;
+                }
+                let own: Vec<_> = inits
+                    .iter()
+                    .filter(|e| lib_owns_init_entry(&root, e))
+                    .cloned()
+                    .collect();
+                if !run_init_entries(ctx, &own, &mut out) {
+                    guard.fail(&init_halt_reason(ctx));
+                    return out;
+                }
+                guard.finish();
+            }
         }
-        if ctx.cancelled() || ctx.stop() {
-            break;
+        let others: Vec<_> = inits
+            .iter()
+            .filter(|e| !lib_owns_init_entry(&root, e))
+            .cloned()
+            .collect();
+        if !run_init_entries(ctx, &others, &mut out) {
+            return out;
+        }
+    } else {
+        // 启动词库等普通词库：自身初始化先执行（数据目录等全局变量要先于各库初始化），再跑库初始化。
+        if !run_init_entries(ctx, &inits, &mut out) {
+            return out;
+        }
+        if !run_lib_groups(ctx, &groups, &outer_p, &mut out) {
+            return out;
         }
     }
-    if ctx.cancelled() {
+    if ctx.cancelled() || ctx.stop() {
         return out;
     }
     let mut snap_vars = ctx.val.root().clone_deep().get_all();

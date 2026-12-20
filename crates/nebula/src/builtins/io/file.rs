@@ -519,7 +519,7 @@ fn copy_path(src: &str, dst: &str) -> std::io::Result<()> {
 }
 
 #[derive(Default)]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
 struct DlState {
     progress: f64,
     speed: f64,
@@ -529,7 +529,7 @@ struct DlState {
     error: String,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
 fn do_download(url: &str, save: &str) -> DlState {
     const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
     let agent = match crate::builtins::net::download_agent(url, 120) {
@@ -596,7 +596,7 @@ fn do_download(url: &str, save: &str) -> DlState {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
 fn dl_class(state: Arc<Mutex<DlState>>) -> Value {
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
     {
@@ -1276,7 +1276,7 @@ pub fn register() {
         }
     });
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
     reg("下载文件", 4, false, |d| {
         if !d.inputs.len_ok(&["2", "3", "4"]) {
             return Err(err("参数数量错误"));

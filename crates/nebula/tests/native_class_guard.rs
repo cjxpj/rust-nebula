@@ -117,27 +117,33 @@ fn native_classes_respect_sandbox_before_method_body() {
     }
 
     // 4. SQLite 打开沙箱外路径：函数分发表守卫。
-    for src in [
-        format!("[f]main\n$打开sqlite {}$", outside.join("x.db").display()),
-        format!(
-            "[f]main\n$打开数据库 sqlite {}$",
-            outside.join("x.db").display()
-        ),
-    ] {
-        let out = run(&src);
-        assert!(
-            out.contains("沙箱模式禁止访问路径"),
-            "SQLite 打开沙箱外路径未被拒绝，输出={out:?}"
-        );
+    #[cfg(feature = "sqlite")]
+    {
+        for src in [
+            format!("[f]main\n$打开sqlite {}$", outside.join("x.db").display()),
+            format!(
+                "[f]main\n$打开数据库 sqlite {}$",
+                outside.join("x.db").display()
+            ),
+        ] {
+            let out = run(&src);
+            assert!(
+                out.contains("沙箱模式禁止访问路径"),
+                "SQLite 打开沙箱外路径未被拒绝，输出={out:?}"
+            );
+        }
+        assert!(!outside.join("x.db").exists());
     }
-    assert!(!outside.join("x.db").exists());
 
     // 5. HTTP 访问内网 URL：函数分发表守卫。
-    let out = run("[f]main\n$访问 http://127.0.0.1:8080/$");
-    assert!(
-        out.contains("沙箱模式禁止访问网络地址"),
-        "HTTP 内网 URL 未被拒绝，输出={out:?}"
-    );
+    #[cfg(feature = "http-client")]
+    {
+        let out = run("[f]main\n$访问 http://127.0.0.1:8080/$");
+        assert!(
+            out.contains("沙箱模式禁止访问网络地址"),
+            "HTTP 内网 URL 未被拒绝，输出={out:?}"
+        );
+    }
 
     // 6. 未登记的原生方法默认拒绝，不能静默放行。
     let out = run(&format!(

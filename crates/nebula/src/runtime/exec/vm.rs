@@ -486,7 +486,7 @@ pub(crate) fn run_with<R: Runtime>(
             }
             Op::LoopFast => {
                 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-                if rt.jit_loop(in_) {
+                if !crate::toolkit::monitor::active() && rt.jit_loop(in_) {
                     // 停在循环出口的 ScopePop 上：循环变量作用域必须由它弹出。
                     pc = in_.end as isize;
                     continue;
@@ -524,9 +524,9 @@ pub(crate) fn run_with<R: Runtime>(
                     rt.set_line(b.line);
                 }
                 // LoopFast 把循环体压成一条指令，正常执行不经过主循环的 cover 钩子。
-                // 调试器挂载时必须手动补行事件，且必须逐条在“执行前”上报，
-                // 否则断点看到的是整轮开始前的旧变量值。
-                let traced = crate::toolkit::debug::attached();
+                // 调试器挂载或运行监听开启时必须手动补行事件，且必须逐条在“执行前”上报，
+                // 否则断点 / 运行监听看到的是整轮开始前的旧变量值。
+                let traced = crate::toolkit::debug::attached() || crate::toolkit::monitor::active();
                 loop {
                     if rt.stop() {
                         if !live {

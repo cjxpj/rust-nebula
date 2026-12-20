@@ -33,8 +33,15 @@
 否则如果:%文件后缀%==.md
     $设置头部 Content-Type text/html;charset=UTF-8$
     文件数据:$读文件 %网站根目录%%访问路径%$
+    md函数表:$函数签名$
+    md位:$查找字 %md函数表% MD转HTML$
+    如果:%md位%<0
+        md页:<pre>$HTML编码 %文件数据%$</pre>
+    否则
+        md页:$MD转HTML %文件数据%$
+    如果尾
     <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/4.0.0/github-markdown.min.css"></head><body>
-    <article class="markdown-body">$MD转HTML %文件数据%$</article></body></html>
+    <article class="markdown-body">%md页%</article></body></html>
 否则如果:%文件后缀%==.txt
     $读文件 %网站根目录%%访问路径%$
 否则

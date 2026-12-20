@@ -10,5 +10,5 @@ pub mod worker;
 pub mod worker_client;
 
 // 兼容旧分类入口 `nebula::extension::<模块>`。
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
 pub use crate::data::db_pool;

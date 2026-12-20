@@ -87,6 +87,19 @@ impl Engine {
         Ok(out)
     }
 
+    /// 执行内嵌字节码启动产物（字节码编译模式）：不读源码，直接执行已编译的启动词库。
+    pub fn run_start_shared(
+        &self,
+        path: &str,
+        data: std::sync::Arc<crate::runtime::core::model::BuildValue>,
+    ) -> Result<String> {
+        let out = crate::runtime::dict::startup::run_start_shared(path, data)?;
+        if !out.trim().is_empty() {
+            log_line(out.trim_end());
+        }
+        Ok(out)
+    }
+
     /// 默认文件就绪后载入启动库：导入、执行各库初始化、广播 `服务器启动`。
     pub fn boot_libraries(&self, libs: &[String], server_addr: &str) -> Result<String> {
         let out = crate::runtime::dict::startup::boot_libraries(libs, server_addr)?;

@@ -197,12 +197,13 @@ function onFrameLoad() {
           console.error('打开沙箱失败:', e)
         }
       },
-      // 在面板顶部打开（或激活）文件标签，路径相对数据目录
-      openFile(path) {
+      // 在面板顶部打开（或激活）文件标签，路径相对数据目录；line 可选，跳转到指定行
+      openFile(path, line) {
         const p = String(path || '').trim()
         if (!p || !openFile) return false
         try {
-          openFile(p)
+          const target = Number(line) || 0
+          openFile(p, target > 0 ? target : undefined)
           return true
         } catch (e) {
           console.error('打开文件标签失败:', e)

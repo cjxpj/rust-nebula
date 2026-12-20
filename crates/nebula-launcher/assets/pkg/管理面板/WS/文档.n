@@ -575,7 +575,13 @@ g路:$JSON解析 %g定% file$
 如果:%g题%==
     g题:$文件名 %g文%$
 如果尾
-g页:$MD转HTML %g原%$
+g函数:$函数签名$
+g位:$查找字 %g函数% MD转HTML$
+如果:%g位%<0
+    g页:<pre class="markdown-body">$HTML编码 %g原%$</pre>
+否则
+    g页:$MD转HTML %g原%$
+如果尾
 g组:$文档分组 %g文%$
 @{
     content::%g页%
