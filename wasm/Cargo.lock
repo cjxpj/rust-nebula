@@ -2223,7 +2223,7 @@ checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
 
 [[package]]
 name = "nebula"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "ab_glyph",
  "aes",
@@ -2287,6 +2287,7 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "webpki-roots 0.26.11",
+ "windows-registry",
  "windows-sys 0.61.2",
  "x25519-dalek",
  "zip",
