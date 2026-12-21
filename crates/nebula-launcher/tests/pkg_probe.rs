@@ -69,6 +69,37 @@ fn pkg_manager_functions_probe() {
     assert!(out2.contains("\"ok\""), "删库失败：{out2}");
     assert!(!lib.exists(), "临时库目录未删除");
 
+    // 自启动 = null：面板不显示勾选（autoStartDeclared=false）、配置表即使有 true 也不启用，且拒绝开启。
+    let null_lib = assets.join("pkg").join("_pkgtest_null");
+    let _ = std::fs::remove_dir_all(&null_lib);
+    std::fs::create_dir_all(&null_lib).unwrap();
+    std::fs::write(null_lib.join("main.n"), "[f]main\nok\n").unwrap();
+    std::fs::write(
+        null_lib.join("nebula.ini"),
+        "名称 = _pkgtest_null\n版本 = 0.0.1\n自启动 = null\n",
+    )
+    .unwrap();
+    let null_cfg = app.join("private/system/config/库管理.json");
+    std::fs::write(&null_cfg, r#"{"_pkgtest_null":true}"#).unwrap();
+    let listed_null = nebula::runner::call_func(&d, "库列表", &[]);
+    let lnv: serde_json::Value = serde_json::from_str(&listed_null).unwrap();
+    let null_item = lnv["libs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["name"].as_str() == Some("_pkgtest_null"))
+        .expect("库列表缺少 null 声明库");
+    assert_eq!(null_item["autoStartDeclared"].as_bool(), Some(false), "{listed_null}");
+    assert_eq!(null_item["autoStart"].as_bool(), Some(false), "{listed_null}");
+    let null_set = nebula::runner::call_func(
+        &d,
+        "设置库自启动",
+        &[r#"{"name":"_pkgtest_null","enabled":true}"#.to_string()],
+    );
+    assert!(null_set.contains("不支持自启动"), "应拒绝开启不支持自启动的库：{null_set}");
+    let _ = std::fs::remove_dir_all(&null_lib);
+    let _ = std::fs::remove_file(&null_cfg);
+
     // 管理面板路由登记后按库管理勾选表加载自启动库：执行库初始化。
     let auto_lib = assets.join("pkg").join("_autostart_probe");
     let _ = std::fs::remove_dir_all(&auto_lib);

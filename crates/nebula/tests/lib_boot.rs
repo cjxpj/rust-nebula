@@ -78,9 +78,15 @@ fn engine_boots_panel_first_then_other_libs_async_each() {
         "名称 = DisabledD\n版本 = 1.0.0\n自启动 = false\n",
         "\n[f]初始化\n$写文件 %库目录%/started 1$\n",
     );
+    let unsupported = write_lib(
+        &base,
+        "UnsupportedU",
+        "名称 = UnsupportedU\n版本 = 1.0.0\n自启动 = null\n",
+        "\n[f]初始化\n$写文件 %库目录%/started 1$\n",
+    );
     fs::write(
         app.join("private/system/config/库管理.json"),
-        r#"{"OtherC":true}"#,
+        r#"{"OtherC":true,"UnsupportedU":true}"#,
     )
     .unwrap();
 
@@ -126,6 +132,10 @@ fn engine_boots_panel_first_then_other_libs_async_each() {
     assert!(
         !disabled.join("started").is_file(),
         "关闭自启动的库不应被引擎加载"
+    );
+    assert!(
+        !unsupported.join("started").is_file(),
+        "自启动 = null 的库不应被引擎加载（即使配置表里写着 true）"
     );
     let table = fs::read_to_string(app.join("private/system/config/库管理.json")).unwrap_or_default();
     let v: serde_json::Value = serde_json::from_str(&table).unwrap_or_else(|e| panic!("配置无效：{e}：{table}"));

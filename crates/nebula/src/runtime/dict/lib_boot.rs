@@ -48,6 +48,14 @@ fn json_on(v: &Value) -> bool {
     }
 }
 
+/// nebula.ini 的 `自启动` 声明为 `null` 时代表该库不支持自启动：忽略配置表，永不自动加载。
+fn autostart_unsupported(dir: &Path) -> bool {
+    fs::read_to_string(dir.join("nebula.ini"))
+        .ok()
+        .and_then(|t| ini_value(&t, "自启动"))
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("null"))
+}
+
 /// 库管理自启配置文件路径：`<数据目录>/<私有目录>/system/config/库管理.json`。
 fn config_path() -> PathBuf {
     let mut path = crate::base::paths::app_dir_path();
@@ -94,6 +102,9 @@ fn auto_start_libs() -> Vec<String> {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
+        if autostart_unsupported(&dir) {
+            continue;
+        }
         let on = match table.get(&name) {
             Some(v) => json_on(v),
             None => {
@@ -134,6 +145,9 @@ pub fn lib_enabled(name: &str) -> bool {
     }
     let dir = crate::base::paths::lib_dir(name);
     if !dir.join("main.n").is_file() {
+        return false;
+    }
+    if autostart_unsupported(&dir) {
         return false;
     }
     let table = read_table(&config_path());

@@ -494,6 +494,7 @@ const mergedLibs = computed(() => {
     cloudVersion: '',
     hasUpdate: false,
     autoStart: !!lib.autoStart,
+    autoStartDeclared: !!lib.autoStartDeclared,
     docs: !!lib.docs,
   }))
   const byName = new Map(rows.map((row) => [row.name, row]))
@@ -563,9 +564,9 @@ const searchedLibs = computed(() => {
   return list
 })
 
-// 可开关自启动的库：本地已安装且不是管理面板（面板由引擎固定优先启动）。
+// 可开关自启动的库：本地已安装、声明了 自启动（true / false），且不是管理面板（面板由引擎固定优先启动）。
 function canAutoStart(lib) {
-  return !!lib.local && lib.name !== '管理面板'
+  return !!lib.local && lib.name !== '管理面板' && !!lib.autoStartDeclared
 }
 
 // 分类标签与各自数量：全部 / 已安装 / 可下载 / 自启动（自启动数量按可开关的全部库统计）。
