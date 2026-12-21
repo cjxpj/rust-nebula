@@ -64,7 +64,7 @@ fn collect_n_files(dir: &Path, out: &mut Vec<PathBuf>) {
             return;
         }
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || name == "target" {
+        if name.starts_with('.') || name.starts_with('_') || name == "target" {
             continue;
         }
         let Ok(md) = fs::symlink_metadata(e.path()) else {

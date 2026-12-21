@@ -272,6 +272,10 @@ fn collect_files(dir: &Path) -> Vec<PathBuf> {
         };
         for e in rd.flatten() {
             let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name.starts_with('_') {
+                continue;
+            }
             let Ok(md) = std::fs::symlink_metadata(&p) else {
                 continue;
             };
@@ -292,6 +296,10 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dst)?;
     for e in std::fs::read_dir(src)? {
         let e = e?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name.starts_with('_') {
+            continue;
+        }
         let from = e.path();
         let to = dst.join(e.file_name());
         let md = std::fs::symlink_metadata(&from)?;
@@ -404,6 +412,28 @@ mod tests {
         .unwrap();
         std::fs::write(pkg.join("演示库").join("main.n"), "\n[f]main\n").unwrap();
         assert!(sync_packages(&pkg, &pkg).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `_` 前缀目录（如库的 `_测试/`）不随内置库释放到用户数据目录。
+    #[test]
+    fn sync_skips_underscore_test_dir() {
+        let base = temp_dir("underscore");
+        let src = base.join("src-pkg");
+        let dst = base.join("dst-pkg");
+        let dir = src.join("演示库");
+        let tests = dir.join("_测试");
+        std::fs::create_dir_all(&tests).unwrap();
+        std::fs::write(dir.join("nebula.ini"), "名称 = 演示库\n版本 = 1.0.0\n").unwrap();
+        std::fs::write(dir.join("main.n"), "\n[公开函数]问候\n你好\n").unwrap();
+        std::fs::write(tests.join("模块.n"), "\n[测试]甲\n$断言 相等 1 1$\n").unwrap();
+
+        assert_eq!(sync_packages(&src, &dst), vec!["演示库"]);
+        assert!(dst.join("演示库").join("main.n").is_file());
+        assert!(
+            !dst.join("演示库").join("_测试").exists(),
+            "_测试 不应被释放到目标 pkg"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

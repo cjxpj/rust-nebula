@@ -734,7 +734,7 @@ pub(crate) fn collect_package_files(
             .to_str()
             .map(|s| s.to_string())
             .ok_or_else(|| format!("包内含非 UTF-8 文件名：{}", entry.path().display()))?;
-        if name == ".git" || name == ".github" {
+        if name == ".git" || name == ".github" || name.starts_with('_') {
             continue;
         }
         let path = entry.path();

@@ -1636,6 +1636,13 @@ fn extract_zip<R: Read + Seek>(zf: &mut zip::ZipArchive<R>, dest: &Path) -> Resu
                 String::from_utf8_lossy(entry.name_raw())
             ));
         }
+        // `_` 开头的条目是库内测试 / 私有辅助（如 `_测试/`），不随安装落入 pkg/。
+        if rel.components().any(|c| {
+            let s = c.as_os_str().to_string_lossy();
+            s.starts_with('_') || s == ".git" || s == ".github"
+        }) {
+            continue;
+        }
         let target = dest.join(rel);
         if entry.is_dir() {
             fs::create_dir_all(&target).map_err(|e| e.to_string())?;
@@ -1696,7 +1703,7 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<(), String> {
     for e in rd {
         let e = e.map_err(|e| e.to_string())?;
         let name = e.file_name().to_string_lossy().into_owned();
-        if name == ".git" || name == ".github" {
+        if name == ".git" || name == ".github" || name.starts_with('_') {
             continue;
         }
         let from = e.path();

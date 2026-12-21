@@ -98,6 +98,10 @@ fn dir_stats(dir: &Path) -> (usize, u64) {
             continue;
         };
         for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name.starts_with('_') {
+                continue;
+            }
             let p = e.path();
             let Ok(md) = std::fs::symlink_metadata(&p) else {
                 continue;

@@ -62,14 +62,21 @@ pub(super) fn file_name_is_main(path: &str) -> bool {
 /// 目录是否按「词库包」整体编译：含 main.n，且是库根（有 nebula.ini）或库内子包目录（无 nebula.ini）。
 /// 库根与子包都按包语义合并同目录全部顶层 .n；`_` / `.` 开头的文件是独立执行入口，不参与合并。
 pub fn is_package_dir(dir: &str) -> bool {
+    let base = dir.rsplit(['/', '\\']).next().unwrap_or(dir);
+    let parent = entry_parent(dir);
+    let under_library =
+        !parent.is_empty() && app_file_exists(&path_join(&parent, "nebula.ini"));
+    // 库内 `_` / `.` 开头目录（如 `_测试`）是私有辅助，不作子包；pkg 根下名为 `_xxx` 的库仍正常识别。
+    if base.starts_with('.') || (base.starts_with('_') && under_library) {
+        return false;
+    }
     if !lib_dir_here(dir) {
         return false;
     }
     if app_file_exists(&path_join(dir, "nebula.ini")) {
         return true;
     }
-    let parent = entry_parent(dir);
-    !parent.is_empty() && app_file_exists(&path_join(&parent, "nebula.ini"))
+    under_library
 }
 
 /// 包目录下参与合并的顶层 .n：跳过 `.` / `_` 开头的文件，main.n 排最前。

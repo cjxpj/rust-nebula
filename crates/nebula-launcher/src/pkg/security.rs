@@ -239,7 +239,7 @@ fn collect_n_files(dir: &Path, out: &mut Vec<PathBuf>) {
     };
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || name == "target" {
+        if name.starts_with('.') || name.starts_with('_') || name == "target" {
             continue;
         }
         let path = entry.path();

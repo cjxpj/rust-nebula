@@ -17,6 +17,18 @@ use super::print_help;
 
 const CHILD_RESULT_PREFIX: &str = "NEBULA_TEST_RESULT ";
 
+/// 库内测试文件的程序目录要指回其所属库根（`pkg/` 或 `cloud-pkg/` 的父目录），
+/// 否则词库里的 `@/` 与短名库引入会按可执行文件旁的 pkg/ 解析而找不到源码。
+fn set_program_dir_for(path: &std::path::Path) {
+    if let Some(dir) = nebula::layout::program_dir_for_path(path) {
+        nebula::layout::set_program_dir(&dir.to_string_lossy());
+    } else if let Ok(cwd) = std::env::current_dir() {
+        if cwd.join("pkg").is_dir() {
+            nebula::layout::set_program_dir(&cwd.to_string_lossy());
+        }
+    }
+}
+
 #[derive(Clone)]
 struct TestJob {
     file: PathBuf,
@@ -165,7 +177,14 @@ pub(super) fn cmd_test(args: &[String]) -> Result<i32, String> {
 
     let mut files = Vec::new();
     for t in &targets {
-        collect_files(t, &mut files)?;
+        // 库根下的 `_测试` 是约定的模块测试目录：直接跑库时优先只收集它，
+        // 不重复编译发布用的兄弟词库；没有该目录时仍按原方式递归收集。
+        let test_dir = t.join("_测试");
+        if t.is_dir() && test_dir.is_dir() {
+            collect_files(&test_dir, &mut files)?;
+        } else {
+            collect_files(t, &mut files)?;
+        }
     }
     files.sort();
     files.dedup();
@@ -176,6 +195,7 @@ pub(super) fn cmd_test(args: &[String]) -> Result<i32, String> {
     nebula::init();
     let mut test_jobs: Vec<TestJob> = Vec::new();
     for path in &files {
+        set_program_dir_for(path);
         let display = path.display().to_string();
         let text = path.to_string_lossy().to_string();
         let dic = NebulaDic::from_file_with_tests(&text).map_err(|e| format!("{display}：{e}"))?;
@@ -185,9 +205,10 @@ pub(super) fn cmd_test(args: &[String]) -> Result<i32, String> {
                     continue;
                 }
             }
-            let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+            // 保留原路径交给子进程：Windows 的 canonicalize 会带 `\\?\` 前缀，
+            // lib_root_of / `@/` 解析按普通绝对路径比对时会失去库根。
             test_jobs.push(TestJob {
-                file,
+                file: path.clone(),
                 display: display.clone(),
                 name,
             });
@@ -339,6 +360,7 @@ fn cmd_test_run_one(args: &[String]) -> Result<i32, String> {
         .ok_or_else(|| "--run-one 缺少测试名".to_string())?;
     let coverage = args.iter().any(|a| a == "--coverage");
     nebula::init();
+    set_program_dir_for(std::path::Path::new(file));
 
     let dic = match NebulaDic::from_file_with_tests(file) {
         Ok(d) => d,
