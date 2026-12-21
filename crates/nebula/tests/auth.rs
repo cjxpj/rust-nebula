@@ -49,7 +49,7 @@ bad:$动态口令校验 JBSWY3DPEHPK3PXP 000000$
 fn password_hash_verify() {
     let src = r#"
 [f]main
-h:$密码哈希 正确密码 1000$
+h:$密码哈希 正确密码$
 ok:$密码校验 正确密码 %h%$
 bad:$密码校验 错误密码 %h%$
 %ok%

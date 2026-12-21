@@ -33,10 +33,10 @@ fn global_variables_are_visible_across_threads() {
 
 #[test]
 fn empty_password_hash_never_verifies() {
-    let out = run("\n[f]main\n$密码校验 pw pbkdf2_sha256:1000::$", "main");
+    let out = run("\n[f]main\nh:\n$密码校验 pw %h%$", "main");
     assert!(
         out.contains("false"),
-        "空盐空摘要的口令校验未拒绝，输出={out:?}"
+        "空口令哈希未拒绝，输出={out:?}"
     );
 }
 

@@ -157,6 +157,50 @@ fn start_library_runs_init_and_registers_broadcast() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// 库已加载 / 库已启用：前者看运行期初始化，后者看自启动配置，两者互不替代。
+#[test]
+fn lib_loaded_builtin_reflects_init_state() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("lib_loaded");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    let lib = pkg.join("已加载库");
+    let enabled = pkg.join("已启用库");
+    for d in [&app, &lib, &enabled] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(lib.join("main.n"), "\n[f]初始化\n.就绪:true\n").unwrap();
+    std::fs::write(enabled.join("main.n"), "\n[f]初始化\n.就绪:true\n").unwrap();
+    std::fs::write(enabled.join("nebula.ini"), "名称 = 已启用库\n自启动 = true\n").unwrap();
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::layout::set_app_dir_force(&app.to_string_lossy());
+    nebula::runner::clear_lib_init_done();
+    let d = nebula::NebulaDic::from_text(
+        "probe.n",
+        "\n[函数]检查 名\n果:$库已加载 \"%名%\"$\n%果%\n\n[函数]启用 名\n果:$库已启用 \"%名%\"$\n%果%\n",
+    );
+    let before = nebula::runner::call_func(&d, "检查", &["已加载库".to_string()]);
+    assert_eq!(before.trim(), "false", "未加载时应为 false：{before}");
+    let missing = nebula::runner::call_func(&d, "检查", &["不存在库".to_string()]);
+    assert_eq!(missing.trim(), "false", "不存在的库应为 false：{missing}");
+    let enabled_loaded = nebula::runner::call_func(&d, "检查", &["已启用库".to_string()]);
+    assert_eq!(
+        enabled_loaded.trim(),
+        "false",
+        "已启用但未加载应为 false：{enabled_loaded}"
+    );
+    let on = nebula::runner::call_func(&d, "启用", &["已启用库".to_string()]);
+    assert_eq!(on.trim(), "true", "自启动为 true 的库应视为已启用：{on}");
+    let off = nebula::runner::call_func(&d, "启用", &["已加载库".to_string()]);
+    assert_eq!(off.trim(), "false", "没写自启动的库不应视为已启用：{off}");
+    nebula::startup::import_library_runtime("已加载库").expect("引入库失败");
+    let after = nebula::runner::call_func(&d, "检查", &["已加载库".to_string()]);
+    assert_eq!(after.trim(), "true", "加载后应为 true：{after}");
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// 函数正文里的运行期 `$引入 <库名>$` 应执行目标库的 `[f]初始化`（安装后热载靠它即时生效）。
 #[test]
 fn runtime_import_in_body_runs_library_init() {

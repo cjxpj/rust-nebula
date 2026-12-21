@@ -1256,6 +1256,10 @@ fn dic_ws_panel_basic_protocol() {
     let lock_file = root.join("private/system/filelock.json");
     let store = fs::read_to_string(&lock_file).expect("锁表没落盘");
     assert!(store.contains("files"), "锁表格式不对：{store}");
+    assert!(
+        store.contains("$argon2id$"),
+        "锁口令应以 Argon2id 哈希落盘：{store}"
+    );
     let (_, err) = c.request("file_read", json!({ "path": "private/locked.txt" }));
     assert_eq!(err["error"], json!("file_locked"), "锁住的文件应拒绝读取");
     let (_, err) = c.request(

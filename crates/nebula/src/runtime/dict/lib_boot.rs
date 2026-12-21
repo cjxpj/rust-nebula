@@ -125,6 +125,30 @@ fn auto_start_libs() -> Vec<String> {
     libs.into_iter().collect()
 }
 
+/// 指定库是否启用（库管理勾选，缺省取 nebula.ini 的 `自启动`）。只读，不补写默认值。
+/// 与 `auto_start_libs` 同一套合并口径，供词库查询「这个库下次启动会不会被加载」。
+pub fn lib_enabled(name: &str) -> bool {
+    let name = name.trim();
+    if name.is_empty() {
+        return false;
+    }
+    let dir = crate::base::paths::lib_dir(name);
+    if !dir.join("main.n").is_file() {
+        return false;
+    }
+    let table = read_table(&config_path());
+    match table.get(name) {
+        Some(v) => json_on(v),
+        None => {
+            let decl = fs::read_to_string(dir.join("nebula.ini"))
+                .ok()
+                .and_then(|t| ini_value(&t, "自启动"))
+                .unwrap_or_default();
+            !decl.trim().is_empty() && parse_on(&decl)
+        }
+    }
+}
+
 fn ensure_panel_first() {
     let panel = crate::base::paths::pkg_root().join(PANEL_LIB);
     if !panel.join("main.n").is_file() {

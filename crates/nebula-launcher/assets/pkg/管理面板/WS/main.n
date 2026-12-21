@@ -225,7 +225,7 @@ sk0:$JSON解析 %请求数据% 参数0$
     如果是:pkg_remove
         $删库 %请求数据%$
     如果是:pkg_set_autostart
-        $设置自启动 %请求数据%$
+        $设置库自启动 %请求数据%$
     如果是:get_sys_status
         $系统状态$
     如果是:restart_server

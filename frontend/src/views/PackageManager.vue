@@ -2,20 +2,43 @@
   <div class="package-manager">
     <!-- 筛选、搜索与操作 -->
     <section class="pm-controls">
-      <div class="pm-tabs" role="tablist" aria-label="插件分类">
-        <button
-          v-for="tab in categoryTabs"
-          :key="tab.value"
-          type="button"
-          class="pm-tab"
-          :class="{ 'is-active': category === tab.value }"
-          role="tab"
-          :aria-selected="category === tab.value"
-          @click="category = tab.value"
+      <div class="pm-filters">
+        <div class="pm-tabs" role="tablist" aria-label="插件分类">
+          <button
+            v-for="tab in categoryTabs"
+            :key="tab.value"
+            type="button"
+            class="pm-tab"
+            :class="{ 'is-active': category === tab.value }"
+            role="tab"
+            :aria-selected="category === tab.value"
+            @click="category = tab.value"
+          >
+            <span>{{ tab.label }}</span>
+            <span class="pm-tab-count">{{ tab.count }}</span>
+          </button>
+        </div>
+        <!-- 自启动分类下再按启用状态过滤：全部可开关 / 已启用 / 未启用 -->
+        <div
+          v-if="category === 'autostart'"
+          class="pm-tabs pm-tabs-sub"
+          role="tablist"
+          aria-label="自启动状态"
         >
-          <span>{{ tab.label }}</span>
-          <span class="pm-tab-count">{{ tab.count }}</span>
-        </button>
+          <button
+            v-for="tab in autoStartTabs"
+            :key="tab.value"
+            type="button"
+            class="pm-tab"
+            :class="{ 'is-active': autoStartScope === tab.value }"
+            role="tab"
+            :aria-selected="autoStartScope === tab.value"
+            @click="autoStartScope = tab.value"
+          >
+            <span>{{ tab.label }}</span>
+            <span class="pm-tab-count">{{ tab.count }}</span>
+          </button>
+        </div>
       </div>
       <div class="pm-controls-right">
         <ElInput v-model="keyword" class="search-input" placeholder="搜索插件名称、目录或描述…" clearable>
@@ -175,7 +198,7 @@
                   @click="remove(lib.name)"
                 />
                 <div
-                  v-if="lib.local && lib.autoStartDeclared"
+                  v-if="canAutoStart(lib)"
                   class="autostart"
                   title="自启动：下次启动应用时自动引入并执行该插件"
                 >
@@ -412,6 +435,8 @@ function writeCategory(v) {
 }
 const category = ref(readCategory())
 watch(category, writeCategory)
+// 自启动分类的状态过滤：all = 全部可开关 / on = 已启用 / off = 未启用。
+const autoStartScope = ref('all')
 const queueVisible = ref(false)
 // 抽屉宽度：窄视口退成 92%，避免固定宽度在手机上溢出。
 const viewportWidth = ref(window.innerWidth)
@@ -538,7 +563,12 @@ const searchedLibs = computed(() => {
   return list
 })
 
-// 分类标签与各自数量：全部 / 已安装 / 可下载 / 自启动。
+// 可开关自启动的库：本地已安装且不是管理面板（面板由引擎固定优先启动）。
+function canAutoStart(lib) {
+  return !!lib.local && lib.name !== '管理面板'
+}
+
+// 分类标签与各自数量：全部 / 已安装 / 可下载 / 自启动（自启动数量按可开关的全部库统计）。
 const categoryTabs = computed(() => {
   const base = searchedLibs.value
   return [
@@ -552,17 +582,32 @@ const categoryTabs = computed(() => {
     {
       label: '自启动',
       value: 'autostart',
-      count: base.filter((lib) => lib.local && lib.autoStart).length,
+      count: base.filter(canAutoStart).length,
     },
   ]
 })
 
-// 在基础列表上按当前分类过滤。
+// 自启动分类下的状态过滤标签与数量。
+const autoStartTabs = computed(() => {
+  const base = searchedLibs.value.filter(canAutoStart)
+  return [
+    { label: '全部', value: 'all', count: base.length },
+    { label: '已启用', value: 'on', count: base.filter((lib) => lib.autoStart).length },
+    { label: '未启用', value: 'off', count: base.filter((lib) => !lib.autoStart).length },
+  ]
+})
+
+// 在基础列表上按当前分类与自启动状态过滤。
 const filteredLibs = computed(() => {
   const list = searchedLibs.value
   if (category.value === 'installed') return list.filter((lib) => lib.local)
   if (category.value === 'downloadable') return list.filter((lib) => lib.cloud && !lib.local)
-  if (category.value === 'autostart') return list.filter((lib) => lib.local && lib.autoStart)
+  if (category.value === 'autostart') {
+    const autoList = list.filter(canAutoStart)
+    if (autoStartScope.value === 'on') return autoList.filter((lib) => lib.autoStart)
+    if (autoStartScope.value === 'off') return autoList.filter((lib) => !lib.autoStart)
+    return autoList
+  }
   return list
 })
 
@@ -604,7 +649,7 @@ function attachLoadMoreObserver() {
 }
 
 // 筛选条件变化后从第一批重新开始。
-watch([keyword, category, showCloud], () => {
+watch([keyword, category, showCloud, autoStartScope], () => {
   visibleCount.value = BATCH_SIZE
 })
 
@@ -619,13 +664,21 @@ watch(hasMore, async (more) => {
 })
 
 const hasFilter = computed(
-  () => !!keyword.value.trim() || category.value !== 'all' || !showCloud.value
+  () =>
+    !!keyword.value.trim() ||
+    category.value !== 'all' ||
+    !showCloud.value ||
+    (category.value === 'autostart' && autoStartScope.value !== 'all')
 )
 
 const emptyTitle = computed(() => {
   if (keyword.value.trim()) return '没有找到匹配的插件'
   if (category.value === 'downloadable') return '没有可下载的云端插件'
-  if (category.value === 'autostart') return '没有启用自启动的插件'
+  if (category.value === 'autostart') {
+    if (autoStartScope.value === 'on') return '没有已启用自启动的插件'
+    if (autoStartScope.value === 'off') return '所有可自启动的插件都已启用'
+    return '没有可设置自启动的插件'
+  }
   if (!showCloud.value) return '本地没有插件'
   return '还没有可用插件'
 })
@@ -635,7 +688,11 @@ const emptyHint = computed(() => {
   if (category.value === 'downloadable') {
     return cloudLibs.value.length ? '所有云端插件都已下载到本地' : '点击右上角刷新按钮从云端同步插件索引'
   }
-  if (category.value === 'autostart') return '在本地插件卡片上勾选「自启动」即可启用'
+  if (category.value === 'autostart') {
+    if (autoStartScope.value === 'on') return '在插件卡片上打开自启动开关即可启用'
+    if (autoStartScope.value === 'off') return '关闭插件卡片上的自启动开关即可恢复未启用'
+    return '安装本地插件后即可在卡片上开关自启动'
+  }
   if (!showCloud.value) return '勾选「显示云端插件」看看能下载什么'
   return '可以从仓库安装一个插件，或稍后刷新列表'
 })
@@ -643,6 +700,7 @@ const emptyHint = computed(() => {
 function clearFilters() {
   keyword.value = ''
   category.value = 'all'
+  autoStartScope.value = 'all'
   showCloud.value = true
 }
 
@@ -1207,6 +1265,14 @@ onUnmounted(() => {
   justify-content: space-between;
 }
 
+.pm-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
 .pm-tabs {
   display: inline-flex;
   gap: 4px;
@@ -1215,6 +1281,17 @@ onUnmounted(() => {
   overflow-x: auto;
   background: var(--el-fill-color-light);
   border-radius: 12px;
+}
+
+/* 自启动状态过滤：与主分类标签区分，用描边样式的小一号标签 */
+.pm-tabs-sub {
+  background: transparent;
+  border: 1px solid var(--el-border-color-light);
+}
+
+.pm-tabs-sub .pm-tab {
+  padding: 5px 10px;
+  font-size: 12px;
 }
 
 .pm-tab {

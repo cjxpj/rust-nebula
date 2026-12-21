@@ -66,6 +66,9 @@ fn panel_menu_includes_builtin_and_library_items() {
     nebula::init();
     let (assets, app) = prepare("menu");
 
+    // 左侧菜单只收录运行期已加载的库：按引擎启动流程先引入 BeerFrp。
+    nebula::startup::import_library_runtime("BeerFrp").expect("引入 BeerFrp 失败");
+
     let d = panel_dic(&assets);
     nebula::runner::dic_run(&d, "main");
     let v = parse_menu(&d);
@@ -121,7 +124,7 @@ fn pkg_panel_menu_scans_library_folders() {
     std::fs::create_dir_all(custom.join("管理面板").join("页面")).unwrap();
     std::fs::write(
         custom.join("main.n"),
-        "\n[f]初始化\n返回 true\n",
+        "\n[f]初始化\n就绪:true\n",
     )
     .unwrap();
     std::fs::write(custom.join("管理面板").join("页面").join("menu.json"), r#"{"title":"自定义","icon":"Cpu","group":"设置","parent":"工具","order":33}"#).unwrap();
@@ -130,7 +133,7 @@ fn pkg_panel_menu_scans_library_folders() {
 
     let bare = pkg.join("无菜单库");
     std::fs::create_dir_all(bare.join("管理面板").join("页面")).unwrap();
-    std::fs::write(bare.join("main.n"), "\n[f]初始化\n返回 true\n").unwrap();
+    std::fs::write(bare.join("main.n"), "\n[f]初始化\n就绪:true\n").unwrap();
     std::fs::write(bare.join("管理面板").join("页面").join("index.html"), "<div>默认</div>").unwrap();
 
     let no_page = pkg.join("无页面库");
@@ -138,7 +141,31 @@ fn pkg_panel_menu_scans_library_folders() {
     std::fs::write(no_page.join("main.n"), "\n[f]初始化\n返回 true\n").unwrap();
     std::fs::write(no_page.join("注册管理面板.n"), "[函数]状态\n{}\n").unwrap();
 
+    // 有页面但未加载的库：事件没登记，不应出现在左侧菜单。
+    let unloaded = pkg.join("未加载库");
+    std::fs::create_dir_all(unloaded.join("管理面板").join("页面")).unwrap();
+    std::fs::write(unloaded.join("main.n"), "\n[f]初始化\n返回 true\n").unwrap();
+    std::fs::write(
+        unloaded.join("管理面板").join("页面").join("index.html"),
+        "<div>未加载</div>",
+    )
+    .unwrap();
+
+    // 勾选了自启动的库：初始化线程还没跑完也要显示菜单（启动瞬间不能缺项）。
+    let enabled = pkg.join("已启用库");
+    std::fs::create_dir_all(enabled.join("管理面板").join("页面")).unwrap();
+    std::fs::write(enabled.join("main.n"), "\n[f]初始化\n就绪:true\n").unwrap();
+    std::fs::write(enabled.join("nebula.ini"), "名称 = 已启用库\n自启动 = true\n").unwrap();
+    std::fs::write(
+        enabled.join("管理面板").join("页面").join("index.html"),
+        "<div>已启用</div>",
+    )
+    .unwrap();
+
     nebula::layout::set_program_dir(&app.to_string_lossy());
+    // 自定义库 / 无菜单库按引擎启动流程引入后才登记菜单；未加载库保持未引入。
+    nebula::startup::import_library_runtime("自定义库").expect("引入 自定义库 失败");
+    nebula::startup::import_library_runtime("无菜单库").expect("引入 无菜单库 失败");
     let d = panel_dic(&app);
     nebula::runner::dic_run(&d, "main");
     let v = parse_menu(&d);
@@ -167,6 +194,13 @@ fn pkg_panel_menu_scans_library_folders() {
     assert_eq!(b["htmlFile"].as_str(), Some("pkg/无菜单库/管理面板/页面/index.html"), "{v}");
     assert!(b.get("docLib").is_none(), "没有 管理面板/文档/ 的库不应带 docLib：{v}");
     assert!(items.iter().all(|it| it["id"].as_str() != Some("lib-无页面库")), "没有页面不应生成菜单：{v}");
+    assert!(
+        items.iter().all(|it| it["id"].as_str() != Some("lib-未加载库")),
+        "未加载的库不应生成菜单：{v}"
+    );
+    let e = find("lib-已启用库");
+    assert_eq!(e["title"].as_str(), Some("已启用库"), "{v}");
+    assert_eq!(e["source"].as_str(), Some("library"), "{v}");
 
     let _ = std::fs::remove_dir_all(&app);
 }
@@ -211,13 +245,13 @@ fn pkg_panel_library_autostart_follows_config() {
     assert!(item.get("autoStartLocked").is_none(), "库列表不应再输出 autoStartLocked：{listed}");
     let set = nebula::runner::call_func(
         &d,
-        "设置自启动",
+        "设置库自启动",
         &[r#"{"name":"带面板库","enabled":false}"#.to_string()],
     );
     assert!(set.contains("\"ok\""), "带面板库应允许关闭自启动：{set}");
     let set = nebula::runner::call_func(
         &d,
-        "设置自启动",
+        "设置库自启动",
         &[r#"{"name":"带面板库","enabled":true}"#.to_string()],
     );
     assert!(set.contains("\"ok\""), "带面板库应允许开启自启动：{set}");

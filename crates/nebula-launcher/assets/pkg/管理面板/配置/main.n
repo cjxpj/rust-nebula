@@ -133,6 +133,9 @@ $全局变量 面板文档内容 %nc新列%$
 $存文档表$
 
 // 库面板菜单：遍历 pkg/<库名>/管理面板/页面/，把带页面的库转成左侧菜单项。
+// 只收录已启用（库管理勾选自启动）或运行期已加载的库：没启用的库不会登记面板事件，
+// 打开页面只会得到「未知的接口类型」，因此不提前占左侧菜单；已启用的库即使初始化线程
+// 还没跑完也照常显示，避免启动瞬间菜单缺项。
 // menu.json 可选，字段 title / icon / group / parent / order / page；缺省为库名、Box、设置、100、index.html。
 // 库内存在 管理面板/文档/ 时给菜单项加 docLib（库名），供面板右键「查看文档」打开该库文档页。
 // parent 为自定义一级侧边栏分组名，由前端聚合成一级图标。
@@ -144,69 +147,77 @@ $存文档表$
     lb目:%lbi项.dir%
     如果:%lb目%==true
         lb名:%lbi项.name%
-        lb甲:$拼路径 %根% %lb名%$
-        lb页目:$拼路径 %lb甲% 管理面板/页面$
-        lb有:$存在文件夹 %lb页目%$
-        如果:%lb有%==true
-            lb题:%lb名%
-            lb标:Box
-            lb组:设置
-            lb亲:
-            lb序:100
-            lb页:index.html
-            lb配文:
-            lb配有:$存在文件 %lb页目%/menu.json$
-            如果:%lb配有%==true
-                lb配文:$读文件 %lb页目%/menu.json$
-            如果尾
-            lb判:$JSON判断 %lb配文%$
-            如果:%lb判%==true
-                lb题2:$JSON解析 %lb配文% title$
-                如果:%lb题2%!=
-                    lb题:%lb题2%
+        lb载:$库已加载 "%lb名%"$
+        lb启:$库已启用 "%lb名%"$
+        lb显:false
+        如果:%lb载%==true||%lb启%==true
+            lb显:true
+        如果尾
+        如果:%lb显%==true
+            lb甲:$拼路径 %根% %lb名%$
+            lb页目:$拼路径 %lb甲% 管理面板/页面$
+            lb有:$存在文件夹 %lb页目%$
+            如果:%lb有%==true
+                lb题:%lb名%
+                lb标:Box
+                lb组:设置
+                lb亲:
+                lb序:100
+                lb页:index.html
+                lb配文:
+                lb配有:$存在文件 %lb页目%/menu.json$
+                如果:%lb配有%==true
+                    lb配文:$读文件 %lb页目%/menu.json$
                 如果尾
-                lb标2:$JSON解析 %lb配文% icon$
-                如果:%lb标2%!=
-                    lb标:%lb标2%
+                lb判:$JSON判断 %lb配文%$
+                如果:%lb判%==true
+                    lb题2:$JSON解析 %lb配文% title$
+                    如果:%lb题2%!=
+                        lb题:%lb题2%
+                    如果尾
+                    lb标2:$JSON解析 %lb配文% icon$
+                    如果:%lb标2%!=
+                        lb标:%lb标2%
+                    如果尾
+                    lb组2:$JSON解析 %lb配文% group$
+                    如果:%lb组2%!=
+                        lb组:%lb组2%
+                    如果尾
+                    lb亲2:$JSON解析 %lb配文% parent$
+                    如果:%lb亲2%!=
+                        lb亲:%lb亲2%
+                    如果尾
+                    lb序2:$JSON解析 %lb配文% order$
+                    如果:%lb序2%!=
+                        lb序:%lb序2%
+                    如果尾
+                    lb页2:$JSON解析 %lb配文% page$
+                    如果:%lb页2%!=
+                        lb页:%lb页2%
+                    如果尾
                 如果尾
-                lb组2:$JSON解析 %lb配文% group$
-                如果:%lb组2%!=
-                    lb组:%lb组2%
+                lb页路:$拼路径 %lb页目% %lb页%$
+                lb页有:$存在文件 %lb页路%$
+                如果:%lb页有%==true
+                    lb址:pkg/%lb名%/管理面板/页面/%lb页%
+                    lb档:$存在文件夹 %lb甲%/管理面板/文档$
+                    lb新:@{
+                        id::lib-%lb名%
+                        title:%lb题%
+                        icon:%lb标%
+                        group:%lb组%
+                        order:%lb序%
+                        htmlFile:%lb址%
+                        source::library
+                    }
+                    如果:%lb亲%!=
+                        lb新.parent:%lb亲%
+                    如果尾
+                    如果:%lb档%==true
+                        lb新.docLib:%lb名%
+                    如果尾
+                    列+:%lb新%
                 如果尾
-                lb亲2:$JSON解析 %lb配文% parent$
-                如果:%lb亲2%!=
-                    lb亲:%lb亲2%
-                如果尾
-                lb序2:$JSON解析 %lb配文% order$
-                如果:%lb序2%!=
-                    lb序:%lb序2%
-                如果尾
-                lb页2:$JSON解析 %lb配文% page$
-                如果:%lb页2%!=
-                    lb页:%lb页2%
-                如果尾
-            如果尾
-            lb页路:$拼路径 %lb页目% %lb页%$
-            lb页有:$存在文件 %lb页路%$
-            如果:%lb页有%==true
-                lb址:pkg/%lb名%/管理面板/页面/%lb页%
-                lb档:$存在文件夹 %lb甲%/管理面板/文档$
-                lb新:@{
-                    id::lib-%lb名%
-                    title:%lb题%
-                    icon:%lb标%
-                    group:%lb组%
-                    order:%lb序%
-                    htmlFile:%lb址%
-                    source::library
-                }
-                如果:%lb亲%!=
-                    lb新.parent:%lb亲%
-                如果尾
-                如果:%lb档%==true
-                    lb新.docLib:%lb名%
-                如果尾
-                列+:%lb新%
             如果尾
         如果尾
     如果尾

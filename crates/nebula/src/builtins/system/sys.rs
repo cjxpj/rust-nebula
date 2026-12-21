@@ -23,7 +23,26 @@ pub(crate) fn mark_start() {
 }
 
 pub fn register() {
-    // SHA256：返回小写十六进制。文件锁口令哈希沿用这套算法，换算法会让旧锁打不开。
+    // 库已加载：库入口 [f]初始化 已执行（启动词库 $引入 或按库管理勾选自启动加载）时返回 true。
+    // 只查运行期状态，不读磁盘、不触发加载；库不存在或尚未加载返回 false。
+    reg("库已加载", 1, false, |d| {
+        let name = d.inputs.string(1);
+        Ok(Value::Bool(
+            !name.trim().is_empty()
+                && crate::runtime::dict::runner::lib_entry_initialized(name.trim()),
+        ))
+    });
+
+    // 库已启用：库管理里勾选了自启动（缺省读 nebula.ini 的 自启动），下次启动会被引擎加载。
+    // 只读配置，不触发加载；用于面板在库尚未加载完时也能稳定生成左侧菜单。
+    reg("库已启用", 1, false, |d| {
+        let name = d.inputs.string(1);
+        Ok(Value::Bool(
+            !name.trim().is_empty() && crate::runtime::dict::lib_boot::lib_enabled(name.trim()),
+        ))
+    });
+
+    // SHA256：返回小写十六进制摘要，用于通用校验/缓存键，不用于口令存储；口令请用 $密码哈希$。
     reg("SHA256", 1, false, |d| {
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(d.inputs.string(1).as_bytes());

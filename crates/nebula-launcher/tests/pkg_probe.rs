@@ -43,7 +43,7 @@ fn pkg_manager_functions_probe() {
     assert_eq!(item["autoStart"].as_bool(), Some(true), "应读取自启动字段：{listed}");
     let set = nebula::runner::call_func(
         &d,
-        "设置自启动",
+        "设置库自启动",
         &[r#"{"name":"_pkgtest","enabled":false}"#.to_string()],
     );
     eprintln!("AUTOSTART={set}");
