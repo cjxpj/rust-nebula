@@ -42,6 +42,20 @@ pub fn register() {
         ))
     });
 
+    // 回收库：运行期按库名关闭并自动完全回收该库登记的事件、路由、函数、扩展、缓存等。
+    // 加载库用运行期 `$引入 <库名>$`（与启动时自启动加载同一套库初始化语义）。
+    // 失败写引擎日志并返回 false。管理面板由引擎固定持有，拒绝回收。
+    reg("回收库", 1, false, |d| {
+        let name = d.inputs.string(1);
+        match crate::runtime::dict::lib_boot::unload_library(&name) {
+            Ok(()) => Ok(Value::Bool(true)),
+            Err(e) => {
+                eprintln!("[插件] 回收库 {} 失败：{}", name.trim(), e.message);
+                Ok(Value::Bool(false))
+            }
+        }
+    });
+
     // SHA256：返回小写十六进制摘要，用于通用校验/缓存键，不用于口令存储；口令请用 $密码哈希$。
     reg("SHA256", 1, false, |d| {
         use sha2::{Digest, Sha256};

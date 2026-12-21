@@ -381,6 +381,21 @@ pub fn remove(path: &str, main_hash: &str) {
     inner().lock().unwrap().entries.remove(&cache_key(path, main_hash));
 }
 
+/// 淘汰归属某个库的全部内存编译缓存条目（运行期回收库时释放常驻的 `Arc<BuildValue>`）。
+/// 返回被淘汰的条目数。
+pub fn evict_library(name: &str) -> usize {
+    let name = name.trim();
+    if name.is_empty() {
+        return 0;
+    }
+    let mut g = inner().lock().unwrap();
+    let before = g.entries.len();
+    g.entries.retain(|_, e| {
+        crate::runtime::dict::runner::lib_name_of_path(&e.path).as_deref() != Some(name)
+    });
+    before - g.entries.len()
+}
+
 /// 写入内存层（新编译产物 `persisted=false`，磁盘命中产物 `persisted=true`）。
 pub fn insert(
     path: &str,

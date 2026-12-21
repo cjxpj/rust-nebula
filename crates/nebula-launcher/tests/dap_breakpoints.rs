@@ -320,7 +320,7 @@ fn log_point_outputs_and_continues() {
 
 #[test]
 fn exception_breakpoint_stops_with_text() {
-    let source = "\n[f]main\n$通道发送 \"通道#9999\" 甲$\n尾\n";
+    let source = "\n[f]main\n$选择通道 \"通道#9999\" 0$\n尾\n";
     let (mut adapter, dir, _program) = start("exc", source);
     let (response, _) = adapter.request(
         "setExceptionBreakpoints",
@@ -345,7 +345,7 @@ fn exception_breakpoint_stops_with_text() {
 
 #[test]
 fn uncaught_filter_ignores_caught_errors() {
-    let source = "\n[f]main\ntry=错:\n    $通道发送 \"通道#9999\" 甲$\n结束\n尾\n";
+    let source = "\n[f]main\ntry=错:\n    $选择通道 \"通道#9999\" 0$\n结束\n尾\n";
     let (mut adapter, dir, _program) = start("uncaught", source);
     let (response, _) = adapter.request(
         "setExceptionBreakpoints",

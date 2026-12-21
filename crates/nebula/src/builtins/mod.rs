@@ -233,6 +233,15 @@ pub(crate) fn err(msg: impl Into<String>) -> EngineError {
     EngineError::new(msg)
 }
 
+/// 当前执行上下文所属的库名：按根帧 `_词库路径_` 的归属推断，非库词条（启动词库 / 测试）为 None。
+/// 路由、事件监听、机器人等注册处记下归属，运行期 `$回收库$` 时按 owner 自动回收。
+pub(crate) fn current_lib_owner(d: &crate::runtime::core::inputs::DicInputs) -> Option<String> {
+    match d.v.root().get_raw("_词库路径_") {
+        Some(Value::Str(p)) => crate::runtime::dict::runner::lib_name_of_path(&p),
+        _ => None,
+    }
+}
+
 /// 回调真值：布尔 / 数值按值判断，文本按 `false` / `0` / `null` / 空串为假。
 ///
 /// 注意这与表达式 `[...]` 的真值（`count.rs::truthy`，PHP 风格、文本不 trim）不同：

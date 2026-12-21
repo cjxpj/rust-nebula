@@ -302,11 +302,20 @@ pub fn program_dir_for_path(path: &Path) -> Option<PathBuf> {
     None
 }
 
-/// 平铺库名 → 程序目录 pkg 下的库目录。
+/// 平铺库名 → 程序目录 pkg 下的库目录；源码树里未安装到 pkg 时回退 cloud-pkg。
 pub fn lib_dir(name: &str) -> PathBuf {
     let mut p = pkg_root();
     for seg in name.split(['/', '\\']).filter(|s| !s.is_empty()) {
         p.push(seg);
+    }
+    if !p.exists() {
+        let mut c = cloud_pkg_root();
+        for seg in name.split(['/', '\\']).filter(|s| !s.is_empty()) {
+            c.push(seg);
+        }
+        if c.exists() {
+            return c;
+        }
     }
     p
 }

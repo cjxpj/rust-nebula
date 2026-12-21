@@ -51,6 +51,8 @@ pub use runtime::state::{channel, pool, shared_state, task};
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime::dict::startup;
 #[cfg(not(target_arch = "wasm32"))]
+pub use runtime::dict::lib_boot;
+#[cfg(not(target_arch = "wasm32"))]
 pub use runtime::state::{broadcast, runtime_bus};
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
 pub use runtime::exec::jit;

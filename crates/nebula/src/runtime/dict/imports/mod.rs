@@ -149,6 +149,8 @@ use load::IMPORTED_LIBS;
 #[allow(unused_imports)]
 use load::imported_libs_slot;
 pub use load::imported_libs;
+pub use load::remove_imported_lib;
+pub use load::clear_imported_libs;
 #[allow(unused_imports)]
 use load::record_imported_lib;
 #[allow(unused_imports)]

@@ -109,6 +109,7 @@ fn register_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize)
     let path = d.inputs.string(base + 1);
     let target = d.inputs.get_cloned(base + 2);
     let tenant_raw = d.inputs.string_default(base + 4, "");
+    let owner = crate::builtins::current_lib_owner(d);
     if method.trim().is_empty() || path.trim().is_empty() {
         return Err(EngineError::new(
             "注册路由：方法 / 路径 / 词库文件 不能为空",
@@ -157,7 +158,7 @@ fn register_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize)
         }
     };
     routes.unregister(&method, &path);
-    routes.register(
+    routes.register_owned(
         &method,
         &path,
         Arc::new(move |req: &HttpRequest| {
@@ -169,6 +170,7 @@ fn register_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize)
             }
             handler(req)
         }),
+        owner.as_deref(),
     );
     Ok(Value::Str(String::new()))
 }
@@ -748,6 +750,8 @@ struct WsState {
     protocols: Vec<String>,
     /// 该路由是否允许协商 permessage-deflate；创建时跟随 settings::WS_DEFLATE，可被对象方法覆盖。
     allow_deflate: bool,
+    /// 注册该 WS 路由的库名；重注册（改路径 / 改子协议等）沿用原归属，供卸载库按 owner 清理。
+    owner: Option<String>,
     /// 协议级自动心跳的 Ping 间隔毫秒；0 表示关闭（默认关闭）。
     hb_ms: u64,
     /// 超过该毫秒收不到任何帧即关闭连接；0 随心跳关闭。
@@ -885,7 +889,8 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
     let protocols = parse_ws_protocols(d.inputs.get_cloned(4))?;
 
     // 会话词库只登记路径：默认模板由 `pkg/初始化` 加载，引擎不再按缺失自动释放。
-    let state = install_ws_route(routes, &addr, session, cors, protocols.clone());
+    let owner = crate::builtins::current_lib_owner(d);
+    let state = install_ws_route(routes, &addr, session, cors, protocols.clone(), owner);
     let allow_deflate = crate::host::settings::bool_of("WS_DEFLATE", crate::host::settings::WS_DEFLATE);
 
     let local = Val::arc();
@@ -1068,6 +1073,7 @@ fn install_ws_route(
     session: WsSession,
     cors: bool,
     protocols: Vec<String>,
+    owner: Option<String>,
 ) -> Arc<Mutex<WsState>> {
     let allow_deflate = crate::host::settings::bool_of("WS_DEFLATE", crate::host::settings::WS_DEFLATE);
     let state = Arc::new(Mutex::new(WsState {
@@ -1076,6 +1082,7 @@ fn install_ws_route(
         cors,
         protocols,
         allow_deflate,
+        owner,
         hb_ms: 0,
         hb_timeout_ms: 0,
     }));
@@ -1101,17 +1108,22 @@ fn register_ws_method(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
         true
     };
     let protocols = parse_ws_protocols(d.inputs.get_cloned(4))?;
-    install_ws_route(routes, &path, session, cors, protocols);
+    let owner = crate::builtins::current_lib_owner(d);
+    install_ws_route(routes, &path, session, cors, protocols, owner);
     Ok(Value::Str(String::new()))
 }
 
 /// 在路由表登记一个 WS 监听路径，连接建立后按当前会话入口执行词库 / 函数值。
 fn register_ws_route(routes: &Arc<RouteRegistry>, path: &str, state: Arc<Mutex<WsState>>) {
-    let (protocols, allow_deflate) = {
+    let (protocols, allow_deflate, owner) = {
         let guard = state.lock().unwrap();
-        (guard.protocols.clone(), guard.allow_deflate)
+        (
+            guard.protocols.clone(),
+            guard.allow_deflate,
+            guard.owner.clone(),
+        )
     };
-    routes.register_ws_full(
+    routes.register_ws_owned(
         path,
         Arc::new(move |conn: WsConn, req: &HttpRequest| {
             let session = state.lock().unwrap().session.clone();
@@ -1120,6 +1132,7 @@ fn register_ws_route(routes: &Arc<RouteRegistry>, path: &str, state: Arc<Mutex<W
         }),
         protocols,
         allow_deflate,
+        owner.as_deref(),
     );
 }
 

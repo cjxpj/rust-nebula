@@ -3,14 +3,14 @@ $引入 @/WS$
 [测试]锁键归一化
 果:$锁键 /a//./B/c.txt$
 $断言 相等 %果% a/b/c.txt$
-果2:$锁键 /
-$断言 相等 %果2% 
+果2:$锁键 /$
+$断言 相等 %果2% $
 
 [测试]锁表默认值
 目录:$创建临时目录 锁表$
 $设置工作目录 %目录%$
 表:$锁表$
-$断言 包含 %表% files
+$断言 包含 %表% files$
 
 [测试]文件锁口令哈希与解锁
 目录:$创建临时目录 锁测试$
@@ -18,19 +18,19 @@ $设置工作目录 %目录%$
 设:{"path":"private/a.txt","password":"pw"}
 _:$设文件锁 %设%$
 表:$读文件 private/system/filelock.json$
-位:$查找字 %表% argon2id
-$断言 大于等于 %位% 0
+位:$查找字 %表% argon2id$
+$断言 大于等于 %位% 0$
 
 错:{"path":"private/a.txt","password":"bad"}
 r:$解锁文件 %错%$
-坏位:$查找字 %r% lock_password_invalid
-$断言 大于等于 %坏位% 0
+坏位:$查找字 %r% lock_password_invalid$
+$断言 大于等于 %坏位% 0$
 
 好:{"path":"private/a.txt","password":"pw"}
 r2:$解锁文件 %好%$
-$断言 相等 %r2% {}
+$断言 相等 %r2% {}$
 
 移:{"path":"private/a.txt"}
 _:$移文件锁 %移%$
 表2:$读文件 private/system/filelock.json$
-$断言 不包含 %表2% private/a.txt
+$断言 不包含 %表2% private/a.txt$

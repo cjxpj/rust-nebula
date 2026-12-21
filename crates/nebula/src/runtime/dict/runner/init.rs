@@ -128,3 +128,29 @@ pub fn clear_lib_init_done() {
         }
     }
 }
+
+/// 移除单个库的初始化 / 模块作用域记录（运行期卸载库用）。
+///
+/// 与 [clear_lib_init_done] 的区别：只针对一个库，其它库的运行状态保持不变。
+/// 原生扩展由调用方单独 `close_lib`，这里只清运行期标记，使该库下次引入时重新扫描扩展。
+pub fn clear_lib_runtime(name: &str) {
+    if let Ok(mut g) = lib_modules().lock() {
+        g.remove(name);
+    }
+    // init_cache 的 key 是词库入口路径（fingerprint = d.path），不是库名：
+    // 按该库目录前缀过滤，确保库内所有 .n 的初始化快照都被清掉。
+    let dir = format!(
+        "{}/",
+        crate::base::paths::lib_dir(name).to_string_lossy().replace('\\', "/")
+    );
+    if let Ok(mut g) = init_cache().lock() {
+        g.retain(|k, _| !k.replace('\\', "/").starts_with(&dir));
+    }
+    super::gate::remove(name);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Ok(mut g) = ext_loaded_libs().lock() {
+            g.remove(name);
+        }
+    }
+}

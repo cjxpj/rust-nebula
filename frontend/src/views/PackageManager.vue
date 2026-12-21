@@ -200,7 +200,7 @@
                 <div
                   v-if="canAutoStart(lib)"
                   class="autostart"
-                  title="自启动：下次启动应用时自动引入并执行该插件"
+                  title="自启动：立即在当前进程加载或关闭该插件，并在下次启动时自动生效"
                 >
                   <ElSwitch
                     size="small"
@@ -1170,7 +1170,7 @@ async function cancelTask(task) {
   }
 }
 
-// 设置自启动：改写库的 nebula.ini，下次启动时由引擎自动引入执行。
+// 设置自启动：写勾选配置（下次启动生效），并让服务端立即在当前进程加载 / 关闭该插件。
 async function setAutoStart(lib, enabled) {
   const name = lib?.name
   if (!name || autoStartBusy.value === name) return
@@ -1186,7 +1186,15 @@ async function setAutoStart(lib, enabled) {
     libs.value = libs.value.map((item) =>
       item.name === name ? { ...item, autoStart: !!enabled } : item
     )
-    ElMessage.success((enabled ? '已启用自启动：' : '已关闭自启动：') + (lib.title || name))
+    const verb = enabled ? '已启用' : '已关闭'
+    // immediate 为 false 表示配置已保存但运行期装卸失败（如库初始化报错），需明确提示重启。
+    if (res.immediate === false) {
+      ElMessage.warning(
+        `${verb}自启动：${lib.title || name}（配置已保存，但当前进程未能即时生效，重启后生效）`
+      )
+    } else {
+      ElMessage.success(`${verb}并即时生效：${lib.title || name}`)
+    }
   } catch (e) {
     console.error('设置自启动失败:', e)
     ElMessage.error('设置自启动失败：' + (e?.message || e))

@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use crate::base::error::{EngineError, Result};
+
 const PANEL_LIB: &str = "管理面板";
 const PANEL_WAIT: Duration = Duration::from_secs(30);
 
@@ -198,4 +200,34 @@ pub fn boot_pkg_libraries() {
         }
         spawn_library(name);
     }
+}
+
+/// 运行期回收库：按库粒度自动完全回收该库产生的一切运行期状态（`$回收库$` 的实现）。
+///
+/// 回收项：事件监听、机器人 / 外部词库 / 定时任务、HTTP / WS 路由、广播处理器、
+/// 私有函数、原生扩展、初始化标记与模块作用域、导入记录、编译缓存的常驻产物。
+/// 这些都是按注册时的库归属（`owner`）定位的，调用方无需逐项注销。
+/// 管理面板不允许回收。已经在执行的广播 / 请求线程持有快照，会自然结束，不被强行打断。
+/// 回收后再次运行期 `$引入 <库名>$` 会重新初始化并重新登记。
+pub fn unload_library(name: &str) -> Result<()> {
+    let name = name.trim();
+    if !crate::runtime::dict::startup::safe_lib_name(name) {
+        return Err(EngineError::new(format!("非法的库名：{name}")));
+    }
+    if name == PANEL_LIB {
+        return Err(EngineError::new("管理面板由引擎固定加载，不能关闭"));
+    }
+    // 与加载共用一把锁，避免同库的加载线程与卸载交错导致半加载状态。
+    let _guard = BOOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // 先回收运行时总线登记：停止机器人回调可能仍要调用本库词库 / 私有函数，放在卸载前面。
+    crate::runtime::state::runtime_bus::unregister_owner(name);
+    crate::net::http::routes().unregister_owner(name);
+    crate::runtime::state::broadcast::unregister_owner(name);
+    crate::builtins::unregister_owner(name);
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::extension::extloader::close_lib(name);
+    crate::runtime::dict::runner::clear_lib_runtime(name);
+    crate::runtime::dict::imports::remove_imported_lib(name);
+    crate::runtime::dict::compile_cache::evict_library(name);
+    Ok(())
 }

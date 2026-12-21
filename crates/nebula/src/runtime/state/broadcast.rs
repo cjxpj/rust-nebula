@@ -167,6 +167,16 @@ fn state() -> &'static Mutex<BroadcastState> {
     STATE.get_or_init(|| Mutex::new(BroadcastState::default()))
 }
 
+/// 注销某个库登记的全部广播函数（运行期卸载库用）。
+///
+/// 只移除注册表里的处理器，不打断已经在执行的业务线程：那些线程持有快照，
+/// 会正常跑完并自行归还启动在途计数。与 `unregister_owner` 等清理原语配套，
+/// 让库关闭后不再被后续广播触发。
+pub fn unregister_owner(owner: &str) {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    st.handlers.retain(|h| h.owner.as_deref() != Some(owner));
+}
+
 /// 清空注册表（启动词库重新执行前调用，避免旧进程状态残留）。
 pub fn clear() {
     let mut st = state().lock().unwrap();

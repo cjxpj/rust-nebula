@@ -1,66 +1,17 @@
-//! 共享状态原语的内置函数：锁、原子整数、字典、可变列表、令牌桶限流器。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::base::error::Result;
 use crate::runtime::core::inputs::DicInputs;
-use crate::runtime::state::shared_state::{self, AtomicHandle, DictHandle, LimiterHandle, ListHandle, LockHandle};
+use crate::runtime::core::model::{DicClass, NasFunc};
 use crate::runtime::core::value::convert::any_to_string;
-use crate::runtime::core::value::Value;
+use crate::runtime::core::value::{Val, Value};
+use crate::runtime::state::shared_state;
+use crate::runtime::state::shared_state::{AtomicHandle, DictHandle, LimiterHandle, ListHandle, LockHandle};
 
 use super::err;
-
-/// 取出第 index 个参数对应的锁句柄。
-fn lock_handle(d: &DicInputs, index: usize) -> Result<Arc<LockHandle>> {
-    let text = d.inputs.string(index);
-    shared_state::lookup_lock(&text)
-        .ok_or_else(|| err(format!("需要锁句柄（形如 锁#1），实际为：{}", shown(&text))))
-}
-
-/// 取出第 index 个参数对应的原子句柄。
-fn atomic_handle(d: &DicInputs, index: usize) -> Result<Arc<AtomicHandle>> {
-    let text = d.inputs.string(index);
-    shared_state::lookup_atomic(&text).ok_or_else(|| {
-        err(format!(
-            "需要原子句柄（形如 原子#1），实际为：{}",
-            shown(&text)
-        ))
-    })
-}
-
-/// 取出第 index 个参数对应的字典句柄。
-fn dict_handle(d: &DicInputs, index: usize) -> Result<Arc<DictHandle>> {
-    let text = d.inputs.string(index);
-    shared_state::lookup_dict(&text).ok_or_else(|| {
-        err(format!(
-            "需要字典句柄（形如 字典#1），实际为：{}",
-            shown(&text)
-        ))
-    })
-}
-
-/// 取出第 index 个参数对应的限流器句柄。
-fn limiter_handle(d: &DicInputs, index: usize) -> Result<Arc<LimiterHandle>> {
-    let text = d.inputs.string(index);
-    shared_state::lookup_limiter(&text).ok_or_else(|| {
-        err(format!(
-            "需要限流器句柄（形如 限流器#1），实际为：{}",
-            shown(&text)
-        ))
-    })
-}
-
-/// 取出第 index 个参数对应的列表句柄。
-fn list_handle(d: &DicInputs, index: usize) -> Result<Arc<ListHandle>> {
-    let text = d.inputs.string(index);
-    shared_state::lookup_list(&text).ok_or_else(|| {
-        err(format!(
-            "需要列表句柄（形如 列表#1），实际为：{}",
-            shown(&text)
-        ))
-    })
-}
 
 /// 读第 index 个参数的浮点数。
 fn float_arg(d: &DicInputs, index: usize) -> Result<f64> {
@@ -80,7 +31,7 @@ fn float_arg(d: &DicInputs, index: usize) -> Result<f64> {
     }
 }
 
-/// 错误信息里展示的句柄文本。
+/// 错误信息里展示的文本。
 fn shown(text: &str) -> String {
     if text.trim().is_empty() {
         "空".to_string()
@@ -141,211 +92,194 @@ fn timeout_arg(d: &DicInputs, index: usize) -> Result<Option<Duration>> {
     Ok(Some(Duration::from_millis(ms as u64)))
 }
 
-/// 创建锁：返回 `锁#N`。
+/// 把句柄与对象方法包装成脚本对象；原生句柄随对象值存活。
+fn handle_object(
+    kind: &str,
+    handle: Arc<dyn std::any::Any + Send + Sync>,
+    methods: HashMap<String, NasFunc>,
+) -> Value {
+    let local = Val::arc();
+    local.set_class_name(Some(kind.to_string()));
+    local.set_native(handle);
+    Value::Class(Arc::new(DicClass {
+        local_value: local,
+        dic_funcs: Arc::new(HashMap::new()),
+        fn_map: Arc::new(methods),
+    }))
+}
+
+/// 注册一个对象方法。
+fn method(
+    methods: &mut HashMap<String, NasFunc>,
+    name: &str,
+    f: impl Fn(&mut DicInputs) -> Result<Value> + Send + Sync + 'static,
+) {
+    methods.insert(name.to_string(), Arc::new(f) as NasFunc);
+}
+
+/// 创建锁：返回带「加锁 / 尝试加锁 / 解锁」方法的锁对象。
 fn create_lock(_d: &mut DicInputs) -> Result<Value> {
-    let handle = shared_state::create_lock().map_err(|e| err(e))?;
-    Ok(Value::Str(handle.display()))
+    let handle = shared_state::create_lock();
+    let mut methods: HashMap<String, NasFunc> = HashMap::new();
+    {
+        let h: Arc<LockHandle> = handle.clone();
+        method(&mut methods, "加锁", move |d| {
+            let timeout = timeout_arg(d, 1)?;
+            let got = h.acquire(timeout).map_err(err)?;
+            Ok(Value::Bool(got))
+        });
+    }
+    {
+        let h = handle.clone();
+        method(&mut methods, "尝试加锁", move |_d| {
+            Ok(Value::Bool(h.try_acquire()))
+        });
+    }
+    {
+        let h = handle.clone();
+        method(&mut methods, "解锁", move |_d| {
+            h.release().map_err(err)?;
+            Ok(Value::Bool(true))
+        });
+    }
+    Ok(handle_object("锁", handle, methods))
 }
 
-/// 加锁 锁 [超时毫秒]：拿到返回 "true"，超时返回 "false"。
-fn acquire_lock(d: &mut DicInputs) -> Result<Value> {
-    let handle = lock_handle(d, 1)?;
-    let timeout = timeout_arg(d, 2)?;
-    let got = handle.acquire(timeout).map_err(|e| err(e))?;
-    Ok(Value::Bool(got))
-}
-
-/// 尝试加锁 锁：不等待，返回 "true" / "false"。
-fn try_lock(d: &mut DicInputs) -> Result<Value> {
-    let handle = lock_handle(d, 1)?;
-    Ok(Value::Bool(handle.try_acquire()))
-}
-
-/// 解锁 锁：返回 "true"；未持有时报错。
-fn release_lock(d: &mut DicInputs) -> Result<Value> {
-    let handle = lock_handle(d, 1)?;
-    handle.release().map_err(|e| err(e))?;
-    Ok(Value::Bool(true))
-}
-
-/// 创建原子 [初值]：返回 `原子#N`，初值缺省 0。
+/// 创建原子 [初值]：返回带「读 / 写 / 加 / 交换 / 比较并交换」方法的原子对象，初值缺省 0。
 fn create_atomic(d: &mut DicInputs) -> Result<Value> {
     let initial = int_arg(d, 1, 0)?;
-    let handle = shared_state::create_atomic(initial).map_err(|e| err(e))?;
-    Ok(Value::Str(handle.display()))
+    let handle = shared_state::create_atomic(initial);
+    let mut methods: HashMap<String, NasFunc> = HashMap::new();
+    {
+        let h: Arc<AtomicHandle> = handle.clone();
+        method(&mut methods, "读", move |_d| Ok(Value::Int(h.load())));
+    }
+    {
+        let h = handle.clone();
+        method(&mut methods, "写", move |d| {
+            let value = required_int(d, 1)?;
+            h.store(value);
+            Ok(Value::Bool(true))
+        });
+    }
+    {
+        let h = handle.clone();
+        method(&mut methods, "加", move |d| {
+            let delta = int_arg(d, 1, 1)?;
+            Ok(Value::Int(h.add(delta).map_err(err)?))
+        });
+    }
+    {
+        let h = handle.clone();
+        method(&mut methods, "交换", move |d| {
+            let value = required_int(d, 1)?;
+            Ok(Value::Int(h.swap(value)))
+        });
+    }
+    {
+        let h = handle.clone();
+        method(&mut methods, "比较并交换", move |d| {
+            let expected = required_int(d, 1)?;
+            let new = required_int(d, 2)?;
+            Ok(Value::Bool(h.compare_exchange(expected, new)))
+        });
+    }
+    Ok(handle_object("原子", handle, methods))
 }
 
-/// 原子读 原子：返回当前值。
-fn atomic_read(d: &mut DicInputs) -> Result<Value> {
-    let handle = atomic_handle(d, 1)?;
-    Ok(Value::Int(handle.load()))
-}
-
-/// 原子写 原子 值：返回 "true"。
-fn atomic_write(d: &mut DicInputs) -> Result<Value> {
-    let handle = atomic_handle(d, 1)?;
-    let value = required_int(d, 2)?;
-    handle.store(value);
-    Ok(Value::Bool(true))
-}
-
-/// 原子加 原子 [增量]：返回加完后的值，增量缺省 1。
-fn atomic_add(d: &mut DicInputs) -> Result<Value> {
-    let handle = atomic_handle(d, 1)?;
-    let delta = int_arg(d, 2, 1)?;
-    Ok(Value::Int(handle.add(delta).map_err(|e| err(e))?))
-}
-
-/// 原子交换 原子 值：返回旧值。
-fn atomic_swap(d: &mut DicInputs) -> Result<Value> {
-    let handle = atomic_handle(d, 1)?;
-    let value = required_int(d, 2)?;
-    Ok(Value::Int(handle.swap(value)))
-}
-
-/// 原子比较并交换 原子 期望 新值：返回 "true" / "false"。
-fn atomic_compare_exchange(d: &mut DicInputs) -> Result<Value> {
-    let handle = atomic_handle(d, 1)?;
-    let expected = required_int(d, 2)?;
-    let new = required_int(d, 3)?;
-    Ok(Value::Bool(handle.compare_exchange(expected, new)))
-}
-
-/// 创建字典：返回 `字典#N`。
+/// 创建字典：返回带读写等方法的并发字典对象。
 fn create_dict(_d: &mut DicInputs) -> Result<Value> {
-    let handle = shared_state::create_dict().map_err(|e| err(e))?;
-    Ok(Value::Str(handle.display()))
-}
-
-/// 字典读 字典 键 [默认值]：键不存在时返回默认值（缺省空文本）。
-fn dict_read(d: &mut DicInputs) -> Result<Value> {
-    let dict = dict_handle(d, 1)?;
-    let key = d.inputs.string(2);
-    if key.is_empty() {
-        return Err(err("字典读：键不能为空"));
+    let handle = shared_state::create_dict();
+    let mut methods: HashMap<String, NasFunc> = HashMap::new();
+    {
+        let h: Arc<DictHandle> = handle.clone();
+        method(&mut methods, "读", move |d| {
+            let key = d.inputs.string(1);
+            if key.is_empty() {
+                return Err(err("字典.读：键不能为空"));
+            }
+            match h.get(&key) {
+                Some(value) => Ok(value),
+                None if d.inputs.len() >= 2 => Ok(d.inputs.get_cloned(2)),
+                None => Ok(Value::Str(String::new())),
+            }
+        });
     }
-    match dict.get(&key) {
-        Some(value) => Ok(value),
-        None if d.inputs.len() >= 3 => Ok(d.inputs.get_cloned(3)),
-        None => Ok(Value::Str(String::new())),
+    {
+        let h = handle.clone();
+        method(&mut methods, "写", move |d| {
+            let key = d.inputs.string(1);
+            if key.is_empty() {
+                return Err(err("字典.写：键不能为空"));
+            }
+            h.set(key, d.inputs.get_cloned(2));
+            Ok(Value::Bool(true))
+        });
     }
-}
-
-/// 字典写 字典 键 值：返回 "true"。
-fn dict_write(d: &mut DicInputs) -> Result<Value> {
-    let dict = dict_handle(d, 1)?;
-    let key = d.inputs.string(2);
-    if key.is_empty() {
-        return Err(err("字典写：键不能为空"));
+    {
+        let h = handle.clone();
+        method(&mut methods, "删", move |d| {
+            let key = d.inputs.string(1);
+            if key.is_empty() {
+                return Err(err("字典.删：键不能为空"));
+            }
+            Ok(Value::Bool(h.remove(&key)))
+        });
     }
-    dict.set(key, d.inputs.get_cloned(3));
-    Ok(Value::Bool(true))
-}
-
-/// 字典删 字典 键：返回 "true" / "false"。
-fn dict_remove(d: &mut DicInputs) -> Result<Value> {
-    let dict = dict_handle(d, 1)?;
-    let key = d.inputs.string(2);
-    if key.is_empty() {
-        return Err(err("字典删：键不能为空"));
+    {
+        let h = handle.clone();
+        method(&mut methods, "存在", move |d| {
+            let key = d.inputs.string(1);
+            if key.is_empty() {
+                return Err(err("字典.存在：键不能为空"));
+            }
+            Ok(Value::Bool(h.contains(&key)))
+        });
     }
-    Ok(Value::Bool(dict.remove(&key)))
-}
-
-/// 字典存在 字典 键：返回 "true" / "false"。
-fn dict_contains(d: &mut DicInputs) -> Result<Value> {
-    let dict = dict_handle(d, 1)?;
-    let key = d.inputs.string(2);
-    if key.is_empty() {
-        return Err(err("字典存在：键不能为空"));
+    {
+        let h = handle.clone();
+        method(&mut methods, "键", move |_d| {
+            Ok(Value::Str(
+                serde_json::to_string(&h.keys()).unwrap_or_else(|_| "[]".to_string()),
+            ))
+        });
     }
-    Ok(Value::Bool(dict.contains(&key)))
-}
-
-/// 字典键 字典：返回 JSON 数组文本（按插入顺序）。
-fn dict_keys(d: &mut DicInputs) -> Result<Value> {
-    let dict = dict_handle(d, 1)?;
-    Ok(Value::Str(
-        serde_json::to_string(&dict.keys()).unwrap_or_else(|_| "[]".to_string()),
-    ))
-}
-
-/// 字典长度 字典：返回键数量。
-fn dict_len(d: &mut DicInputs) -> Result<Value> {
-    let dict = dict_handle(d, 1)?;
-    Ok(Value::Int(dict.len() as i64))
-}
-
-/// 字典清空 字典：返回 "true"。
-fn dict_clear(d: &mut DicInputs) -> Result<Value> {
-    let dict = dict_handle(d, 1)?;
-    dict.clear();
-    Ok(Value::Bool(true))
-}
-
-/// 字典全部 字典：返回 JSON 对象文本。
-fn dict_all(d: &mut DicInputs) -> Result<Value> {
-    let dict = dict_handle(d, 1)?;
-    let mut object = serde_json::Map::new();
-    for (key, value) in dict.snapshot() {
-        object.insert(key, crate::runtime::core::value::convert::value_to_json(&value));
+    {
+        let h = handle.clone();
+        method(&mut methods, "长度", move |_d| Ok(Value::Int(h.len() as i64)));
     }
-    Ok(Value::Str(serde_json::Value::Object(object).to_string()))
-}
-
-/// 字典原子加 字典 键 [增量]：返回加完后的值，增量缺省 1。
-fn dict_add(d: &mut DicInputs) -> Result<Value> {
-    let dict = dict_handle(d, 1)?;
-    let key = d.inputs.string(2);
-    if key.is_empty() {
-        return Err(err("字典原子加：键不能为空"));
+    {
+        let h = handle.clone();
+        method(&mut methods, "清空", move |_d| {
+            h.clear();
+            Ok(Value::Bool(true))
+        });
     }
-    let delta = int_arg(d, 3, 1)?;
-    Ok(Value::Int(dict.add(&key, delta).map_err(|e| err(e))?))
-}
-
-/// 创建列表 [容量]：返回 `列表#N`，容量只影响预分配、不限制长度。
-fn create_list(d: &mut DicInputs) -> Result<Value> {
-    let capacity = int_arg(d, 1, 0)?;
-    if capacity < 0 || capacity as u128 > shared_state::MAX_LIST_CAPACITY as u128 {
-        return Err(err(format!(
-            "容量需要 0 到 {} 之间的整数",
-            shared_state::MAX_LIST_CAPACITY
-        )));
+    {
+        let h = handle.clone();
+        method(&mut methods, "全部", move |_d| {
+            let mut object = serde_json::Map::new();
+            for (key, value) in h.snapshot() {
+                object.insert(
+                    key,
+                    crate::runtime::core::value::convert::value_to_json(&value),
+                );
+            }
+            Ok(Value::Str(serde_json::Value::Object(object).to_string()))
+        });
     }
-    let handle = shared_state::create_list(capacity as usize).map_err(|e| err(e))?;
-    Ok(Value::Str(handle.display()))
-}
-
-/// 列表追加 列表 值...：返回追加后的长度。
-fn list_extend(d: &mut DicInputs) -> Result<Value> {
-    let handle = list_handle(d, 1)?;
-    if d.inputs.len() < 2 {
-        return Err(err("列表追加：缺少要追加的值"));
+    {
+        let h = handle.clone();
+        method(&mut methods, "原子加", move |d| {
+            let key = d.inputs.string(1);
+            if key.is_empty() {
+                return Err(err("字典.原子加：键不能为空"));
+            }
+            let delta = int_arg(d, 2, 1)?;
+            Ok(Value::Int(h.add(&key, delta).map_err(err)?))
+        });
     }
-    let values = (2..=d.inputs.len())
-        .map(|i| append_value(d.inputs.get_cloned(i)))
-        .collect();
-    Ok(Value::Int(handle.extend(values) as i64))
-}
-
-/// 列表取 列表 索引：支持负索引（-1 为最后一个）。
-fn list_get(d: &mut DicInputs) -> Result<Value> {
-    let handle = list_handle(d, 1)?;
-    let index = required_int(d, 2)?;
-    handle.get(index).map_err(|e| err(e))
-}
-
-/// 列表长度 列表：返回元素个数。
-fn list_len(d: &mut DicInputs) -> Result<Value> {
-    let handle = list_handle(d, 1)?;
-    Ok(Value::Int(handle.len() as i64))
-}
-
-/// 列表完成 列表：返回 JSON 数组快照，句柄可以继续追加。
-fn list_finish(d: &mut DicInputs) -> Result<Value> {
-    let handle = list_handle(d, 1)?;
-    Ok(Value::Str(any_to_string(&Value::list(handle.snapshot()))))
+    Ok(handle_object("字典", handle, methods))
 }
 
 /// 追加值：能按 JSON 解析的文本存结构，其余保持文本。
@@ -359,7 +293,50 @@ fn append_value(value: Value) -> Value {
     }
 }
 
-/// 创建限流器 速率 [容量]：返回 `限流器#N`，容量缺省取速率（至少 1）。
+/// 创建列表 [容量]：返回带「追加 / 取 / 长度 / 完成」方法的可变列表对象。
+fn create_list(d: &mut DicInputs) -> Result<Value> {
+    let capacity = int_arg(d, 1, 0)?;
+    if capacity < 0 || capacity as u128 > shared_state::MAX_LIST_CAPACITY as u128 {
+        return Err(err(format!(
+            "容量需要 0 到 {} 之间的整数",
+            shared_state::MAX_LIST_CAPACITY
+        )));
+    }
+    let handle = shared_state::create_list(capacity as usize).map_err(err)?;
+    let mut methods: HashMap<String, NasFunc> = HashMap::new();
+    {
+        let h: Arc<ListHandle> = handle.clone();
+        method(&mut methods, "追加", move |d| {
+            if d.inputs.len() < 1 {
+                return Err(err("列表.追加：缺少要追加的值"));
+            }
+            let values = (1..=d.inputs.len())
+                .map(|i| append_value(d.inputs.get_cloned(i)))
+                .collect();
+            Ok(Value::Int(h.extend(values) as i64))
+        });
+    }
+    {
+        let h = handle.clone();
+        method(&mut methods, "取", move |d| {
+            let index = required_int(d, 1)?;
+            h.get(index).map_err(err)
+        });
+    }
+    {
+        let h = handle.clone();
+        method(&mut methods, "长度", move |_d| Ok(Value::Int(h.len() as i64)));
+    }
+    {
+        let h = handle.clone();
+        method(&mut methods, "完成", move |_d| {
+            Ok(Value::Str(any_to_string(&Value::list(h.snapshot()))))
+        });
+    }
+    Ok(handle_object("列表", handle, methods))
+}
+
+/// 创建限流器 速率 [容量]：返回带「限流 / 状态」方法的令牌桶对象，容量缺省取速率（至少 1）。
 fn create_limiter(d: &mut DicInputs) -> Result<Value> {
     let rate = float_arg(d, 1)?;
     let capacity = if d.inputs.len() >= 2 {
@@ -367,67 +344,42 @@ fn create_limiter(d: &mut DicInputs) -> Result<Value> {
     } else {
         rate.max(1.0)
     };
-    let handle = shared_state::create_limiter(rate, capacity).map_err(|e| err(e))?;
-    Ok(Value::Str(handle.display()))
-}
-
-/// 限流 限流器 [令牌数]：取到返回 "true"，取不到返回 "false"。
-fn limiter_take(d: &mut DicInputs) -> Result<Value> {
-    let limiter = limiter_handle(d, 1)?;
-    let tokens = if d.inputs.len() >= 2 {
-        float_arg(d, 2)?
-    } else {
-        1.0
-    };
-    if !tokens.is_finite() || tokens <= 0.0 {
-        return Err(err("限流：令牌数必须大于 0"));
+    let handle = shared_state::create_limiter(rate, capacity).map_err(err)?;
+    let mut methods: HashMap<String, NasFunc> = HashMap::new();
+    {
+        let h: Arc<LimiterHandle> = handle.clone();
+        method(&mut methods, "限流", move |d| {
+            let tokens = if d.inputs.len() >= 1 {
+                float_arg(d, 1)?
+            } else {
+                1.0
+            };
+            if !tokens.is_finite() || tokens <= 0.0 {
+                return Err(err("限流：令牌数必须大于 0"));
+            }
+            Ok(Value::Bool(h.take(tokens)))
+        });
     }
-    Ok(Value::Bool(limiter.take(tokens)))
-}
-
-/// 限流器状态 限流器：返回 {剩余,容量,速率} JSON 文本。
-fn limiter_status(d: &mut DicInputs) -> Result<Value> {
-    let limiter = limiter_handle(d, 1)?;
-    let (left, capacity, rate) = limiter.snapshot();
-    let body = serde_json::json!({
-        "剩余": left,
-        "容量": capacity,
-        "速率": rate,
-    });
-    Ok(Value::Str(body.to_string()))
+    {
+        let h = handle.clone();
+        method(&mut methods, "状态", move |_d| {
+            let (left, capacity, rate) = h.snapshot();
+            let body = serde_json::json!({
+                "剩余": left,
+                "容量": capacity,
+                "速率": rate,
+            });
+            Ok(Value::Str(body.to_string()))
+        });
+    }
+    Ok(handle_object("限流器", handle, methods))
 }
 
 /// 注册共享状态相关的内置函数。
 pub fn register() {
-    super::reg("创建锁", 1, false, create_lock);
-    super::reg("加锁", 3, false, acquire_lock);
-    super::reg("尝试加锁", 2, false, try_lock);
-    super::reg("解锁", 2, false, release_lock);
-
-    super::reg("创建原子", 2, false, create_atomic);
-    super::reg("原子读", 2, false, atomic_read);
-    super::reg("原子写", 3, false, atomic_write);
-    super::reg("原子加", 3, false, atomic_add);
-    super::reg("原子交换", 3, false, atomic_swap);
-    super::reg("原子比较并交换", 4, false, atomic_compare_exchange);
-
+    super::reg("创建锁", 0, false, create_lock);
+    super::reg("创建原子", 1, false, create_atomic);
     super::reg("创建字典", 0, false, create_dict);
-    super::reg("字典读", 3, false, dict_read);
-    super::reg("字典写", 3, false, dict_write);
-    super::reg("字典删", 2, false, dict_remove);
-    super::reg("字典存在", 2, false, dict_contains);
-    super::reg("字典键", 1, false, dict_keys);
-    super::reg("字典长度", 1, false, dict_len);
-    super::reg("字典清空", 1, false, dict_clear);
-    super::reg("字典全部", 1, false, dict_all);
-    super::reg("字典原子加", 3, false, dict_add);
     super::reg("创建列表", 1, false, create_list);
-    super::reg("列表追加", 2, true, list_extend);
-    super::reg("列表取", 2, false, list_get);
-    super::reg("列表长度", 1, false, list_len);
-    super::reg("列表完成", 1, false, list_finish);
-
     super::reg("创建限流器", 2, false, create_limiter);
-    super::reg("限流", 2, false, limiter_take);
-    super::reg("限流器状态", 1, false, limiter_status);
 }

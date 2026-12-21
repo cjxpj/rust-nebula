@@ -24,6 +24,20 @@ pub(super) fn record_imported_lib(name: &str, entry: &str) {
     }
 }
 
+/// 移除某个库的引入记录（运行期卸载库用），使该库下次被 `$引入` 时重新走编译/初始化。
+pub fn remove_imported_lib(name: &str) {
+    if let Ok(mut v) = imported_libs_slot().lock() {
+        v.retain(|(n, _)| n != name);
+    }
+}
+
+/// 清空全部引入记录（启动词库重新执行前调用）。
+pub fn clear_imported_libs() {
+    if let Ok(mut v) = imported_libs_slot().lock() {
+        v.clear();
+    }
+}
+
 /// 库入口带进来的生命周期词条改名：初始化 → 库初始化::<库名>、 头部代码（@头部）→ 库初始化::<库名>::中间件。
 pub(super) fn transform_lib_entry(pkg: &mut BuildValue, lib_name: &str) {
     pkg.is_lib = true;

@@ -168,7 +168,7 @@ pub fn boot_libraries(libs: &[String], server_addr: &str) -> Result<String> {
 }
 
 /// 库名只允许平铺裸名（不含路径分隔符），禁止路径逃逸与命令注入。
-fn safe_lib_name(name: &str) -> bool {
+pub(crate) fn safe_lib_name(name: &str) -> bool {
     !name.is_empty()
         && name == name.trim()
         && !name.contains(['/', '\\'])

@@ -310,6 +310,14 @@ pub fn reset() {
     HOLDING.with(|s| s.borrow_mut().clear());
 }
 
+/// 移除单个库的生命周期状态（运行期卸载库用），使下次引入可重新初始化。
+pub fn remove(name: &str) {
+    let mut g = lock_gate();
+    g.states.remove(name);
+    // 其它库若正等待本库，清掉对应的等待边，避免悬挂引用。
+    g.waiting.retain(|_, target| target != name);
+}
+
 /// 异步任务创建时的初始化栈快照：任务里运行期 `$引入` 要能识别它代表哪个库。
 pub fn task_holding_snapshot() -> Vec<String> {
     holding_snapshot()

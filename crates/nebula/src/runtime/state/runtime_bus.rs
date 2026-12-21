@@ -644,17 +644,37 @@ pub fn broadcast(type_name: &str, data: &serde_json::Value) {
 
 pub type EventListener = Arc<dyn Fn(&serde_json::Value) -> Option<serde_json::Value> + Send + Sync>;
 
-fn event_listeners_slot() -> &'static Mutex<HashMap<String, EventListener>> {
-    static L: OnceLock<Mutex<HashMap<String, EventListener>>> = OnceLock::new();
+/// 一条事件监听登记：库归属 + 监听闭包。
+///
+/// 闭包往往捕获了 `Arc<BuildValue>`（detached 词库）与整条作用域链；回收库时
+/// 必须按 owner 摘掉，否则既会继续响应已回收库的事件，也会让这些词库常驻内存。
+struct EventListenerEntry {
+    owner: Option<String>,
+    listener: EventListener,
+}
+
+fn event_listeners_slot() -> &'static Mutex<HashMap<String, EventListenerEntry>> {
+    static L: OnceLock<Mutex<HashMap<String, EventListenerEntry>>> = OnceLock::new();
     L.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// 订阅事件（游戏引擎式的 on）：同名事件后注册者覆盖先注册者，便于库重载时刷新监听。
 pub fn on(event: &str, listener: EventListener) {
+    on_owned(event, None, listener);
+}
+
+/// 带库归属的订阅：`owner` 非空时，`unregister_owner` 会按库回收这条监听。
+pub fn on_owned(event: &str, owner: Option<&str>, listener: EventListener) {
     event_listeners_slot()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(event.to_string(), listener);
+        .insert(
+            event.to_string(),
+            EventListenerEntry {
+                owner: owner.map(str::to_string),
+                listener,
+            },
+        );
 }
 
 /// 取消订阅。
@@ -671,11 +691,78 @@ pub fn emit(event: &str, data: &serde_json::Value) -> Vec<serde_json::Value> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(event)
-        .cloned();
+        .map(|e| e.listener.clone());
     match listener {
         Some(f) => f(data).into_iter().collect(),
         None => Vec::new(),
     }
+}
+
+/// 运行期回收库时回收运行时总线里属于该库的全部登记：事件监听、机器人、外部词库与定时任务。
+///
+/// 返回回收的条目总数。事件监听闭包捕获了 detached 词库与作用域链，机器人 / 外部词库
+/// 的登记也引用该库路径，不回收会残留回调并阻塞相关内存回收。空 owner 不匹配任何条目。
+pub fn unregister_owner(owner: &str) -> usize {
+    let owner = owner.trim();
+    if owner.is_empty() {
+        return 0;
+    }
+    let mut removed = 0usize;
+
+    // 事件监听：必须是按 owner 摘掉的条目，避免别的库或引擎注册的同名事件被误删。
+    {
+        let mut map = event_listeners_slot()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let before = map.len();
+        map.retain(|_, e| e.owner.as_deref() != Some(owner));
+        removed += before - map.len();
+    }
+
+    // 机器人：管理词库落在该库目录里的条目；先摘出再释放锁（stop 回调可能重入注册表）。
+    let bots: Vec<BotEntry> = {
+        let mut g = bots_slot().lock().unwrap_or_else(|e| e.into_inner());
+        let keys: Vec<String> = g
+            .iter()
+            .filter(|(_, e)| owner_of_path(&e.admin).as_deref() == Some(owner))
+            .map(|(k, _)| k.clone())
+            .collect();
+        keys.into_iter().filter_map(|k| g.remove(&k)).collect()
+    };
+    removed += bots.len();
+    for e in bots {
+        (e.stop)();
+    }
+
+    // 外部词库映射：键是注册时的文件路径。
+    {
+        let mut g = extra_dics_slot()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let before = g.len();
+        g.retain(|k, _| owner_of_path(k).as_deref() != Some(owner));
+        removed += before - g.len();
+    }
+
+    // 定时任务：dic 落在该库目录里的任务移除并落盘。
+    load_tasks();
+    let changed = {
+        let mut list = tasks_slot().lock().unwrap_or_else(|e| e.into_inner());
+        let before = list.len();
+        list.retain(|t| owner_of_path(&t.dic).as_deref() != Some(owner));
+        removed += before - list.len();
+        list.len() != before
+    };
+    if changed {
+        let _ = save_tasks();
+    }
+
+    removed
+}
+
+/// 路径所属的库名（不在 pkg 库目录内返回 None）。
+fn owner_of_path(path: &str) -> Option<String> {
+    crate::runtime::dict::runner::lib_name_of_path(path)
 }
 
 /// 广播一条通知（登录事件、IP 黑名单变更、安装进度等）。
@@ -1129,5 +1216,37 @@ mod tests {
         assert!(extra_dics("/acct/extra_b").is_empty());
         set_extra_dics("", vec![("v".to_string(), "r".to_string())]);
         assert!(extra_dics("").is_empty());
+    }
+
+    /// 按 owner 回收只摘掉该库登记的监听，其它库与无归属的监听不受影响。
+    #[test]
+    fn unregister_owner_reclaims_only_owned_listeners() {
+        let _g = LOCK.lock().unwrap();
+        let path = temp_file("owner");
+        reset_for_test(&path);
+
+        on_owned(
+            "owned_evt",
+            Some("LibOwner"),
+            Arc::new(|_| Some(serde_json::json!({ "by": "owner" }))),
+        );
+        on_owned(
+            "other_evt",
+            Some("OtherLib"),
+            Arc::new(|_| Some(serde_json::json!({ "by": "other" }))),
+        );
+        on_owned(
+            "free_evt",
+            None,
+            Arc::new(|_| Some(serde_json::json!({ "by": "free" }))),
+        );
+
+        assert_eq!(unregister_owner("LibOwner"), 1);
+        assert!(emit("owned_evt", &serde_json::json!({})).is_empty(), "应回收本库监听");
+        assert!(!emit("other_evt", &serde_json::json!({})).is_empty(), "其它库监听应保留");
+        assert!(!emit("free_evt", &serde_json::json!({})).is_empty(), "无归属监听应保留");
+
+        off("other_evt");
+        off("free_evt");
     }
 }

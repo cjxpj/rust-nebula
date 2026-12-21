@@ -407,7 +407,7 @@ pub(super) fn run_task_method(
             if let Err(e) = task.execute() {
                 return Some(Value::Str(handle_func_error(ctx, method, &e, capture_err)));
             }
-            Some(Value::Str(task.display()))
+            Some(Value::Task(task.clone()))
         }
         "等待" => {
             let timeout_ms = match method_args.get(1) {

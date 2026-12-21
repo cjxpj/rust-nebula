@@ -67,25 +67,55 @@ pub struct WsRouteMatch {
     pub allow_deflate: bool,
 }
 
+/// 一条 HTTP 路由：方法、路径、处理器，以及注册它的库归属（`None` = 引擎/宿主直接注册）。
+struct HttpRoute {
+    method: String,
+    path: String,
+    handler: HttpHandler,
+    owner: Option<String>,
+}
+
+/// 一条 WebSocket 路由：路径、处理器、子协议、压缩开关与库归属。
+struct WsRoute {
+    path: String,
+    handler: WsHandler,
+    protocols: Vec<String>,
+    allow_deflate: bool,
+    owner: Option<String>,
+}
+
 #[derive(Default)]
 pub struct RouteRegistry {
     // 读多写少：查找只持读锁，注册 / 注销 / 列表才拿写锁，避免并发请求互相排队。
-    routes: RwLock<Vec<(String, String, HttpHandler)>>,
-    ws_routes: RwLock<Vec<(String, WsHandler, Vec<String>, bool)>>,
+    routes: RwLock<Vec<HttpRoute>>,
+    ws_routes: RwLock<Vec<WsRoute>>,
 }
 
 impl RouteRegistry {
     pub fn register(&self, method: &str, path: &str, handler: HttpHandler) {
+        self.register_owned(method, path, handler, None);
+    }
+
+    /// 注册 HTTP 路由并记录库归属；`owner` 供 `unregister_owner` 在卸载库时按库清理。
+    pub fn register_owned(
+        &self,
+        method: &str,
+        path: &str,
+        handler: HttpHandler,
+        owner: Option<&str>,
+    ) {
         // 注册点捕获当前能力作用域：请求线程重新进入，跨线程也不丢策略（只收窄，不放宽）。
         let scope = crate::security::capability::ScopeSnapshot::capture();
         let handler: HttpHandler = Arc::new(move |req: &HttpRequest| {
             let _scope = scope.enter();
             handler(req)
         });
-        self.routes
-            .write()
-            .unwrap()
-            .push((method.to_uppercase(), path.to_string(), handler));
+        self.routes.write().unwrap().push(HttpRoute {
+            method: method.to_uppercase(),
+            path: path.to_string(),
+            handler,
+            owner: owner.map(str::to_string),
+        });
     }
 
     /// 注册 WebSocket 路由（按路径匹配，与 HTTP 方法无关）。
@@ -117,16 +147,31 @@ impl RouteRegistry {
         protocols: Vec<String>,
         allow_deflate: bool,
     ) {
+        self.register_ws_owned(path, handler, protocols, allow_deflate, None);
+    }
+
+    /// 注册 WebSocket 路由并记录库归属；`owner` 供 `unregister_owner` 按库清理。
+    pub fn register_ws_owned(
+        &self,
+        path: &str,
+        handler: WsHandler,
+        protocols: Vec<String>,
+        allow_deflate: bool,
+        owner: Option<&str>,
+    ) {
         // 与 HTTP 路由一致：注册点捕获能力作用域，握手线程重新进入。
         let scope = crate::security::capability::ScopeSnapshot::capture();
         let handler: WsHandler = Arc::new(move |conn: crate::net::ws::WsConn, req: &HttpRequest| {
             let _scope = scope.enter();
             handler(conn, req)
         });
-        self.ws_routes
-            .write()
-            .unwrap()
-            .push((path.to_string(), handler, protocols, allow_deflate));
+        self.ws_routes.write().unwrap().push(WsRoute {
+            path: path.to_string(),
+            handler,
+            protocols,
+            allow_deflate,
+            owner: owner.map(str::to_string),
+        });
     }
 
     /// 注销一个 HTTP 路由（精确匹配方法 + 路径，忽略大小写；method 传 * 仅匹配通配注册）。
@@ -135,15 +180,30 @@ impl RouteRegistry {
         self.routes
             .write()
             .unwrap()
-            .retain(|(m, p, _)| !(*m == method && p == path));
+            .retain(|r| !(r.method == method && r.path == path));
     }
 
     /// 注销一个 WebSocket 路由（精确匹配路径）。
     pub fn unregister_ws(&self, path: &str) {
+        self.ws_routes.write().unwrap().retain(|r| r.path != path);
+    }
+
+    /// 注销某个库登记的全部 HTTP 与 WebSocket 路由（运行期卸载库用）。
+    ///
+    /// 只清带相同 owner 的条目：引擎 / 宿主直接注册的路由（owner 为 `None`）与其它库
+    /// 的路由不受影响。空 owner 不匹配任何条目，避免误清无归属路由。
+    pub fn unregister_owner(&self, owner: &str) {
+        if owner.is_empty() {
+            return;
+        }
+        self.routes
+            .write()
+            .unwrap()
+            .retain(|r| r.owner.as_deref() != Some(owner));
         self.ws_routes
             .write()
             .unwrap()
-            .retain(|(p, _, _, _)| p != path);
+            .retain(|r| r.owner.as_deref() != Some(owner));
     }
 
     /// 查找 WebSocket 路由：精确匹配优先，其次参数路由，最后前缀匹配。
@@ -154,27 +214,27 @@ impl RouteRegistry {
     /// 查找 WebSocket 路由，附带路径参数与声明的子协议。
     pub fn find_ws_route(&self, path: &str) -> Option<WsRouteMatch> {
         let routes = self.ws_routes.read().unwrap();
-        let make = |(_, h, p, d): &(String, WsHandler, Vec<String>, bool), params| WsRouteMatch {
-            handler: h.clone(),
+        let make = |entry: &WsRoute, params| WsRouteMatch {
+            handler: entry.handler.clone(),
             params,
-            protocols: p.clone(),
-            allow_deflate: *d,
+            protocols: entry.protocols.clone(),
+            allow_deflate: entry.allow_deflate,
         };
         for entry in routes.iter() {
-            if entry.0 == path {
+            if entry.path == path {
                 return Some(make(entry, HashMap::new()));
             }
         }
         for entry in routes.iter() {
-            if entry.0.contains(':') && !entry.0.ends_with('*') {
-                if let Some(params) = match_pattern(&entry.0, path) {
+            if entry.path.contains(':') && !entry.path.ends_with('*') {
+                if let Some(params) = match_pattern(&entry.path, path) {
                     return Some(make(entry, params));
                 }
             }
         }
         for entry in routes.iter() {
-            if entry.0.ends_with('*') {
-                if let Some(params) = match_pattern(&entry.0, path) {
+            if entry.path.ends_with('*') {
+                if let Some(params) = match_pattern(&entry.path, path) {
                     return Some(make(entry, params));
                 }
             }
@@ -212,14 +272,14 @@ impl RouteRegistry {
     pub fn allowed_methods(&self, path: &str) -> Vec<String> {
         let routes = self.routes.read().unwrap();
         let mut out: Vec<String> = Vec::new();
-        for (m, p, _) in routes.iter() {
-            if match_pattern(p, path).is_none() {
+        for r in routes.iter() {
+            if match_pattern(&r.path, path).is_none() {
                 continue;
             }
-            if m == "*" {
+            if r.method == "*" {
                 return vec!["*".to_string()];
             }
-            out.push(m.clone());
+            out.push(r.method.clone());
         }
         if out.is_empty() {
             return out;
@@ -240,7 +300,7 @@ impl RouteRegistry {
             .read()
             .unwrap()
             .iter()
-            .map(|(m, p, _)| (m.clone(), p.clone()))
+            .map(|r| (r.method.clone(), r.path.clone()))
             .collect()
     }
 }
@@ -250,26 +310,26 @@ fn method_matches(route_method: &str, want: &str) -> bool {
 }
 
 fn find_in(
-    routes: &[(String, String, HttpHandler)],
+    routes: &[HttpRoute],
     method: &str,
     path: &str,
 ) -> Option<(HttpHandler, HashMap<String, String>)> {
-    for (m, p, h) in routes {
-        if method_matches(m, method) && p == path {
-            return Some((h.clone(), HashMap::new()));
+    for r in routes {
+        if method_matches(&r.method, method) && r.path == path {
+            return Some((r.handler.clone(), HashMap::new()));
         }
     }
-    for (m, p, h) in routes {
-        if method_matches(m, method) && p.contains(':') && !p.ends_with('*') {
-            if let Some(params) = match_pattern(p, path) {
-                return Some((h.clone(), params));
+    for r in routes {
+        if method_matches(&r.method, method) && r.path.contains(':') && !r.path.ends_with('*') {
+            if let Some(params) = match_pattern(&r.path, path) {
+                return Some((r.handler.clone(), params));
             }
         }
     }
-    for (m, p, h) in routes {
-        if method_matches(m, method) && p.ends_with('*') {
-            if let Some(params) = match_pattern(p, path) {
-                return Some((h.clone(), params));
+    for r in routes {
+        if method_matches(&r.method, method) && r.path.ends_with('*') {
+            if let Some(params) = match_pattern(&r.path, path) {
+                return Some((r.handler.clone(), params));
             }
         }
     }
@@ -350,5 +410,31 @@ mod tests {
         let r = RouteRegistry::default();
         r.register("GET", "/page", handler("page"));
         assert!(r.find("HEAD", "/page").is_some());
+    }
+
+    fn ws_handler() -> WsHandler {
+        Arc::new(move |_conn: crate::net::ws::WsConn, _req: &HttpRequest| {})
+    }
+
+    #[test]
+    fn unregister_owner_removes_only_owned_http_and_ws_routes() {
+        let r = RouteRegistry::default();
+        r.register("GET", "/engine", handler("engine"));
+        r.register_owned("GET", "/a", handler("a"), Some("LibA"));
+        r.register_owned("GET", "/b", handler("b"), Some("LibB"));
+        r.register_ws_owned("/ws-a", ws_handler(), Vec::new(), false, Some("LibA"));
+        r.register_ws_owned("/ws-b", ws_handler(), Vec::new(), false, Some("LibB"));
+
+        r.unregister_owner("LibA");
+        assert!(r.find("GET", "/a").is_none(), "LibA 的 HTTP 路由应被清掉");
+        assert!(r.find_ws("/ws-a").is_none(), "LibA 的 WS 路由应被清掉");
+        assert!(r.find("GET", "/b").is_some(), "其它库的路由不受影响");
+        assert!(r.find_ws("/ws-b").is_some(), "其它库的 WS 路由不受影响");
+        assert!(r.find("GET", "/engine").is_some(), "无归属路由不受影响");
+
+        // 空 owner 不应误清无归属路由。
+        r.unregister_owner("");
+        assert!(r.find("GET", "/engine").is_some());
+        assert!(r.find("GET", "/b").is_some());
     }
 }

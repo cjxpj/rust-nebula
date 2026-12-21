@@ -391,6 +391,7 @@ use init::set_lib_dir_var;
 pub use init::lib_module_get;
 pub use init::lib_entry_initialized;
 pub use init::clear_lib_init_done;
+pub use init::clear_lib_runtime;
 #[allow(unused_imports)]
 use prepare::Prepared;
 pub use prepare::RunCancel;

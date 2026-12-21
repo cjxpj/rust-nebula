@@ -19,6 +19,15 @@ fn task_is_not_executed_until_method_call() {
 }
 
 #[test]
+fn execute_returns_task_object() {
+    let src = "[f]main\n异步=t:$计算 1 + 1$\n返:$t.执行$\n状态:$返.状态$\n值:$返.等待 2000$\n状态=%状态% 值=%值%\n";
+    let out = run_src(src);
+    assert!(out.contains("状态=运行") || out.contains("状态=成功"), "output was {out:?}");
+    assert!(out.contains("值=2"), "output was {out:?}");
+    assert!(!out.contains("任务#"), "output was {out:?}");
+}
+
+#[test]
 fn wait_before_execute_reports_clear_error() {
     let src = "[f]main\n异步=t:$计算 1 + 1$\ntry=错:\n    $t.等待 100$\n结束\n错误=%错.信息%\n状态=$t.状态$\n";
     let out = run_src(src);

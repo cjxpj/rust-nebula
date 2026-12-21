@@ -152,6 +152,8 @@ fn register_event() {
         "监听".to_string(),
         method(|d| {
             let event = d.inputs.string(1);
+            // 记下注册监听的库归属：回收库时按 owner 摘掉监听（闭包捕获了 detached 词库与作用域链）。
+            let owner = crate::builtins::current_lib_owner(d);
             if let Value::Func(func) = d.inputs.get_cloned(2) {
                 let name = event.clone();
                 let dic = Arc::new(d.dic.detached());
@@ -179,7 +181,7 @@ fn register_event() {
                         Err(e) => Some(serde_json::json!({ "status": "error", "error": e })),
                     }
                 });
-                runtime_bus::on(&event, listener);
+                runtime_bus::on_owned(&event, owner.as_deref(), listener);
                 return Ok(Value::Str(String::new()));
             }
             if let Value::Ptr(p) = d.inputs.get_cloned(2) {
@@ -187,7 +189,7 @@ fn register_event() {
                 let listener: runtime_bus::EventListener = Arc::new(move |data| {
                     listener_value(&crate::runtime::dict::runner::ptr_run_event(&p, &name, data))
                 });
-                runtime_bus::on(&event, listener);
+                runtime_bus::on_owned(&event, owner.as_deref(), listener);
                 return Ok(Value::Str(String::new()));
             }
             let path = crate::builtins::expand_at_path(&d.inputs.string(2));
@@ -202,7 +204,7 @@ fn register_event() {
             let listener_event = event.clone();
             let listener: runtime_bus::EventListener =
                 Arc::new(move |data| run_listener(&path, &trigger, &listener_event, data));
-            runtime_bus::on(&event, listener);
+            runtime_bus::on_owned(&event, owner.as_deref(), listener);
             Ok(Value::Str(String::new()))
         }),
     );

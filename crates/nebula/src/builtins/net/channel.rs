@@ -1,15 +1,16 @@
-//! 通道内置函数：创建、发送、接收、关闭、选择。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 
 use crate::base::cancel;
-use crate::runtime::state::channel::{self, Channel};
 use crate::base::error::Result;
 use crate::runtime::core::inputs::DicInputs;
-use crate::runtime::core::value::Value;
+use crate::runtime::core::model::{DicClass, NasFunc};
+use crate::runtime::core::value::{Val, Value};
+use crate::runtime::state::channel::{self, Channel};
 
 use super::err;
 
@@ -23,30 +24,18 @@ enum Timeout {
     Wait(Duration),
 }
 
-/// 取出第 index 个参数对应的通道，非通道文本给出清晰错误。
-fn handle(d: &DicInputs, index: usize) -> Result<Arc<Channel>> {
-    handle_text(&d.inputs.string(index))
-}
-
-/// 按文本找通道。
-fn handle_text(text: &str) -> Result<Arc<Channel>> {
-    channel::lookup(text).ok_or_else(|| {
-        let shown = if text.trim().is_empty() {
-            "空".to_string()
-        } else {
-            text.to_string()
-        };
-        err(format!("需要通道句柄（形如 通道#1），实际为：{}", shown))
-    })
-}
-
 /// 读超时毫秒：缺省一直等，0 只尝试一次，负数报错。
 fn timeout(d: &DicInputs, index: usize) -> Result<Timeout> {
     if d.inputs.len() < index {
         return Ok(Timeout::Forever);
     }
     let text = d.inputs.string(index);
-    let text = text.trim();
+    timeout_from_text(&text)
+}
+
+/// 解析超时毫秒文本。
+fn timeout_from_text(raw: &str) -> Result<Timeout> {
+    let text = raw.trim();
     if text.is_empty() {
         return Ok(Timeout::Forever);
     }
@@ -88,75 +77,158 @@ fn capacity(d: &DicInputs) -> Result<usize> {
     Ok(n as usize)
 }
 
-/// 创建通道 [容量]：返回 `通道#N`。
+/// 从脚本值里取通道句柄：只认通道对象。
+fn channel_of(value: &Value) -> Option<Arc<Channel>> {
+    let Value::Class(class) = value else {
+        return None;
+    };
+    class.local_value.native_arc()?.downcast::<Channel>().ok()
+}
+
+/// 注册一个对象方法。
+fn method(
+    methods: &mut HashMap<String, NasFunc>,
+    name: &str,
+    f: impl Fn(&mut DicInputs) -> Result<Value> + Send + Sync + 'static,
+) {
+    methods.insert(name.to_string(), Arc::new(f) as NasFunc);
+}
+
+/// 构造通道对象：发送 / 接收 / 关闭都走对象方法。
+fn channel_object(channel: Arc<Channel>) -> Value {
+    let mut methods: HashMap<String, NasFunc> = HashMap::new();
+    {
+        let ch = channel.clone();
+        method(&mut methods, "发送", move |d| {
+            let text = d.inputs.string(1);
+            match timeout(d, 2)? {
+                Timeout::Attempt => {
+                    if ch.try_send(text).map_err(err)? {
+                        Ok(Value::Bool(true))
+                    } else {
+                        Err(err("通道已满"))
+                    }
+                }
+                Timeout::Forever => {
+                    ch.send(text, None).map_err(err)?;
+                    Ok(Value::Bool(true))
+                }
+                Timeout::Wait(limit) => {
+                    ch.send(text, Some(limit)).map_err(err)?;
+                    Ok(Value::Bool(true))
+                }
+            }
+        });
+    }
+    {
+        let ch = channel.clone();
+        method(&mut methods, "接收", move |d| {
+            let text = match timeout(d, 1)? {
+                Timeout::Attempt => ch.try_recv().map_err(err)?,
+                Timeout::Forever => ch.recv(None).map_err(err)?,
+                Timeout::Wait(limit) => ch.recv(Some(limit)).map_err(err)?,
+            };
+            Ok(Value::Str(text.unwrap_or_default()))
+        });
+    }
+    {
+        let ch = channel.clone();
+        method(&mut methods, "关闭", move |_d| {
+            ch.close();
+            Ok(Value::Bool(true))
+        });
+    }
+    let local = Val::arc();
+    local.set_class_name(Some("通道".to_string()));
+    local.set_native(channel);
+    Value::Class(Arc::new(DicClass {
+        local_value: local,
+        dic_funcs: Arc::new(HashMap::new()),
+        fn_map: Arc::new(methods),
+    }))
+}
+
+/// 创建通道 [容量]：返回通道对象。
 fn create_channel(d: &mut DicInputs) -> Result<Value> {
     let capacity = capacity(d)?;
-    let channel = channel::create(capacity).map_err(|e| err(e))?;
-    Ok(Value::Str(channel.display()))
+    Ok(channel_object(channel::create(capacity)))
 }
 
-/// 通道发送 通道 值 [超时毫秒]：成功返回 "true"。
-fn send(d: &mut DicInputs) -> Result<Value> {
-    let channel = handle(d, 1)?;
-    let text = d.inputs.string(2);
-    match timeout(d, 3)? {
-        Timeout::Attempt => {
-            let sent = channel.try_send(text).map_err(|e| err(e))?;
-            if sent {
-                Ok(Value::Bool(true))
-            } else {
-                Err(err("通道已满"))
+/// 从参数里收集通道对象：支持多个通道参数、列表 / 参数组，以及末尾可选超时毫秒。
+fn select_args(d: &DicInputs) -> Result<(Vec<(Value, Arc<Channel>)>, Timeout)> {
+    let count = d.inputs.len();
+    if count == 0 {
+        return Err(err("需要通道（如 %通道%）"));
+    }
+    let mut channels: Vec<(Value, Arc<Channel>)> = Vec::new();
+    let mut timeout = Timeout::Forever;
+    let push_channel = |value: Value, channels: &mut Vec<(Value, Arc<Channel>)>| -> Result<()> {
+        let handle = channel_of(&value).ok_or_else(|| {
+            err(format!(
+                "需要通道对象，实际为：{}",
+                shown_value(&value)
+            ))
+        })?;
+        channels.push((value, handle));
+        Ok(())
+    };
+    for index in 1..=count {
+        let value = d.inputs.get_cloned(index);
+        match &value {
+            Value::List(items) | Value::Tuple(items) => {
+                if index != count && !channels.is_empty() {
+                    return Err(err("通道列表后面不能再写其它参数"));
+                }
+                for item in items.iter() {
+                    push_channel(item.clone(), &mut channels)?;
+                }
+            }
+            Value::Class(_) => push_channel(value, &mut channels)?,
+            _ => {
+                if index != count {
+                    return Err(err(format!(
+                        "需要通道对象，实际为：{}",
+                        shown_value(&value)
+                    )));
+                }
+                let text = match &value {
+                    Value::Str(text) => text.clone(),
+                    other => crate::runtime::core::value::convert::any_to_string(other),
+                };
+                timeout = timeout_from_text(&text)?;
             }
         }
-        Timeout::Forever => {
-            channel.send(text, None).map_err(|e| err(e))?;
-            Ok(Value::Bool(true))
-        }
-        Timeout::Wait(limit) => {
-            channel.send(text, Some(limit)).map_err(|e| err(e))?;
-            Ok(Value::Bool(true))
-        }
+    }
+    if channels.is_empty() {
+        return Err(err("需要至少一个通道对象"));
+    }
+    Ok((channels, timeout))
+}
+
+/// 错误信息里展示的值文本。
+fn shown_value(value: &Value) -> String {
+    match value {
+        Value::Str(text) if text.trim().is_empty() => "空".to_string(),
+        Value::Str(text) => text.clone(),
+        other => crate::runtime::core::value::convert::any_to_string(other),
     }
 }
 
-/// 通道接收 通道 [超时毫秒]：没数据返回空串。
-fn recv(d: &mut DicInputs) -> Result<Value> {
-    let channel = handle(d, 1)?;
-    let text = match timeout(d, 2)? {
-        Timeout::Attempt => channel.try_recv().map_err(|e| err(e))?,
-        Timeout::Forever => channel.recv(None).map_err(|e| err(e))?,
-        Timeout::Wait(limit) => channel.recv(Some(limit)).map_err(|e| err(e))?,
-    };
-    Ok(Value::Str(text.unwrap_or_default()))
-}
-
-/// 关闭通道 通道：返回 "true"。
-fn close(d: &mut DicInputs) -> Result<Value> {
-    let channel = handle(d, 1)?;
-    channel.close();
-    Ok(Value::Bool(true))
-}
-
-/// 选择通道 通道列表 [超时毫秒]：返回第一个有数据的通道。
+/// 选择通道 通道...（或通道列表） [超时毫秒]：返回第一个有数据的通道与值。
 fn select(d: &mut DicInputs) -> Result<Value> {
-    let texts = handles(d, 1)?;
-    let mut channels = Vec::with_capacity(texts.len());
-    for text in &texts {
-        channels.push(handle_text(text)?);
-    }
-    let timeout = timeout(d, 2)?;
+    let (channels, timeout) = select_args(d)?;
     let deadline = match timeout {
         Timeout::Wait(limit) => Some(Instant::now() + limit),
         _ => None,
     };
     loop {
-        for (index, channel) in channels.iter().enumerate() {
-            if let Some(text) = channel.try_recv().map_err(|e| err(e))? {
-                return Ok(selected(&texts[index], &text));
+        for (value, channel) in &channels {
+            if let Some(text) = channel.try_recv().map_err(err)? {
+                return Ok(selected(value.clone(), &text));
             }
         }
-        if channels.iter().all(|channel| channel.is_closed()) {
-            return Ok(selected("", ""));
+        if channels.iter().all(|(_, channel)| channel.is_closed()) {
+            return Ok(selected(Value::Str(String::new()), ""));
         }
         if cancel::is_cancelled() {
             return Err(err("执行已取消"));
@@ -170,69 +242,20 @@ fn select(d: &mut DicInputs) -> Result<Value> {
             }
             Timeout::Forever => {}
         }
-        crate::security::quota::sleep_ms(10).map_err(|e| err(e))?;
+        crate::security::quota::sleep_ms(10).map_err(err)?;
     }
 }
 
-/// 选择结果的形状：`{通道, 值}`。
-fn selected(channel: &str, text: &str) -> Value {
+/// 选择结果的形状：`{通道, 值}`，通道字段保留通道对象本身。
+fn selected(channel: Value, text: &str) -> Value {
     let mut map = IndexMap::new();
-    map.insert("通道".to_string(), Value::Str(channel.to_string()));
+    map.insert("通道".to_string(), channel);
     map.insert("值".to_string(), Value::Str(text.to_string()));
     Value::map(map)
-}
-
-/// 读通道列表：Value::List、JSON 数组字符串或逗号分隔文本。
-fn handles(d: &DicInputs, index: usize) -> Result<Vec<String>> {
-    let items = match d.inputs.get(index) {
-        Some(Value::List(items)) | Some(Value::Tuple(items)) => items
-            .iter()
-            .map(|item| match item {
-                Value::Str(text) => text.clone(),
-                other => crate::runtime::core::value::convert::any_to_string(other),
-            })
-            .collect(),
-        Some(other) => split_list(&match other {
-            Value::Str(text) => text.clone(),
-            other => crate::runtime::core::value::convert::any_to_string(other),
-        })?,
-        None => return Err(err("需要通道列表（如 通道#1,通道#2）")),
-    };
-    if items.is_empty() {
-        return Err(err("需要通道列表（如 通道#1,通道#2）"));
-    }
-    Ok(items)
-}
-
-/// 逗号分隔文本或 JSON 数组 → 通道句柄列表。
-fn split_list(text: &str) -> Result<Vec<String>> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(Vec::new());
-    }
-    if text.starts_with('[') {
-        let items: Vec<serde_json::Value> = serde_json::from_str(text)
-            .map_err(|_| err(format!("通道列表需要 JSON 数组，实际为：{}", text)))?;
-        return Ok(items
-            .iter()
-            .map(|item| match item {
-                serde_json::Value::String(text) => text.clone(),
-                other => other.to_string(),
-            })
-            .collect());
-    }
-    Ok(text
-        .split([',', '，'])
-        .map(|item| item.trim().to_string())
-        .filter(|item| !item.is_empty())
-        .collect())
 }
 
 /// 注册通道相关的内置函数。
 pub fn register() {
     super::reg("创建通道", 2, false, create_channel);
-    super::reg("通道发送", 3, false, send);
-    super::reg("通道接收", 2, false, recv);
-    super::reg("关闭通道", 1, false, close);
-    super::reg("选择通道", 2, false, select);
+    super::reg("选择通道", 1, true, select);
 }

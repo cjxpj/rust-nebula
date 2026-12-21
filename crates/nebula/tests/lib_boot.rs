@@ -148,3 +148,231 @@ fn engine_boots_panel_first_then_other_libs_async_each() {
     }
     let _ = fs::remove_dir_all(&base);
 }
+
+/// 运行期加载 / 回收：运行期 `$引入`（`import_library_runtime`）立即初始化并登记广播，
+/// `回收库`（`unload_library`）清理初始化状态与广播处理器，之后可再次加载。用于面板自启动开关即时生效。
+#[test]
+fn runtime_load_and_unload_lib_is_effective_and_idempotent() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("hotplug");
+    let app = base.join("data");
+    fs::create_dir_all(app.join("private/system/config")).unwrap();
+
+    let lib = write_lib(
+        &base,
+        "HotPlug",
+        "名称 = HotPlug\n版本 = 1.0.0\n自启动 = false\n",
+        concat!(
+            "\n[f]初始化\n",
+            "$写文件 %库目录%/init 1$\n",
+            "\n[广播函数]服务器启动 服务器\n",
+            "$写文件 %库目录%/broadcast 1$\n",
+        ),
+    );
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::broadcast::clear();
+    nebula::runner::clear_lib_init_done();
+    nebula::imports::clear_imported_libs();
+    assert!(!nebula::runner::lib_entry_initialized("HotPlug"));
+
+    // 首次运行期加载：初始化体同步执行（写 init 标记），并登记启动广播处理器。
+    nebula::startup::import_library_runtime("HotPlug").expect("运行期加载应成功");
+    assert!(nebula::runner::lib_entry_initialized("HotPlug"), "加载后库应处于已初始化");
+    assert!(lib.join("init").is_file(), "加载应同步执行库 [f]初始化");
+    let handlers_loaded = nebula::broadcast::count();
+    assert!(handlers_loaded >= 1, "加载应登记广播处理器");
+
+    // 幂等：重复加载不报错、不新增广播处理器。
+    nebula::startup::import_library_runtime("HotPlug").expect("重复加载应幂等成功");
+    assert_eq!(
+        nebula::broadcast::count(),
+        handlers_loaded,
+        "重复加载不应重复登记广播处理器"
+    );
+
+    // 卸载：初始化状态与广播处理器都被清理。
+    nebula::lib_boot::unload_library("HotPlug").expect("运行期卸载应成功");
+    assert!(!nebula::runner::lib_entry_initialized("HotPlug"), "卸载后不应处于已初始化");
+    assert!(nebula::broadcast::count() < handlers_loaded, "卸载应移除广播处理器");
+
+    // 卸载后可再次加载并重新初始化（init_cache 已清，初始化体会重跑并写回标记）。
+    fs::remove_file(lib.join("init")).unwrap();
+    nebula::startup::import_library_runtime("HotPlug").expect("卸载后应可再次加载");
+    assert!(nebula::runner::lib_entry_initialized("HotPlug"));
+    assert!(lib.join("init").is_file(), "重新加载应再次执行库 [f]初始化");
+
+    // 清理，避免影响其它串行测试。
+    nebula::lib_boot::unload_library("HotPlug").ok();
+    nebula::broadcast::clear();
+    nebula::runner::clear_lib_init_done();
+    nebula::imports::clear_imported_libs();
+    for s in nebula::httpd::all() {
+        s.close();
+    }
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// 运行期卸载库：按 owner 清理该库注册的 HTTP / WS 路由，不影响其它库与无归属路由；
+/// 重新加载后路由应重新登记。
+#[test]
+fn runtime_unload_removes_owned_routes() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("hotplug-routes");
+    let app = base.join("data");
+    fs::create_dir_all(app.join("private/system/config")).unwrap();
+
+    let _lib = write_lib(
+        &base,
+        "RoutePlug",
+        "名称 = RoutePlug\n版本 = 1.0.0\n自启动 = false\n",
+        concat!(
+            "\n[f]初始化\n",
+            "$注册路由 GET /hotplug-route %函数@处理%$\n",
+            "$创建WS /hotplug-ws %函数@会话%$\n",
+            "\n[函数]处理\n",
+            "route-ok\n",
+            "\n[函数]会话\n",
+            "ws-ok\n",
+        ),
+    );
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::broadcast::clear();
+    nebula::runner::clear_lib_init_done();
+    nebula::imports::clear_imported_libs();
+
+    let routes = nebula::httpd::routes();
+    let engine_handler: nebula::HttpHandler =
+        std::sync::Arc::new(|_req: &nebula::HttpRequest| nebula::HttpResponse::text("engine"));
+    routes.register("GET", "/engine-route", engine_handler);
+
+    nebula::startup::import_library_runtime("RoutePlug").expect("运行期加载应成功");
+    assert!(
+        routes
+            .list()
+            .iter()
+            .any(|(m, p)| m == "GET" && p == "/hotplug-route"),
+        "加载后应登记 HTTP 路由，实际 {:?}",
+        routes.list()
+    );
+    assert!(routes.find_ws("/hotplug-ws").is_some(), "加载后应登记 WS 路由");
+
+    nebula::lib_boot::unload_library("RoutePlug").expect("运行期卸载应成功");
+    assert!(
+        !routes
+            .list()
+            .iter()
+            .any(|(m, p)| m == "GET" && p == "/hotplug-route"),
+        "卸载后库的 HTTP 路由应被清理，实际 {:?}",
+        routes.list()
+    );
+    assert!(routes.find_ws("/hotplug-ws").is_none(), "卸载后库的 WS 路由应被清理");
+    assert!(
+        routes.find("GET", "/engine-route").is_some(),
+        "无归属路由不应被误清"
+    );
+
+    nebula::startup::import_library_runtime("RoutePlug").expect("卸载后应可再次加载");
+    assert!(
+        routes
+            .list()
+            .iter()
+            .any(|(m, p)| m == "GET" && p == "/hotplug-route"),
+        "重新加载应重新登记 HTTP 路由"
+    );
+
+    nebula::lib_boot::unload_library("RoutePlug").ok();
+    routes.unregister("GET", "/engine-route");
+    nebula::broadcast::clear();
+    nebula::runner::clear_lib_init_done();
+    nebula::imports::clear_imported_libs();
+    for s in nebula::httpd::all() {
+        s.close();
+    }
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// 回收库时引擎自动回收事件监听与定时任务，避免闭包持有已卸载词库造成内存泄漏。
+#[test]
+fn runtime_unload_reclaims_event_listeners_and_tasks() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("hotplug-events");
+    let app = base.join("data");
+    fs::create_dir_all(app.join("private/system/config")).unwrap();
+
+    let lib = write_lib(
+        &base,
+        "EventPlug",
+        "名称 = EventPlug\n版本 = 1.0.0\n自启动 = false\n",
+        concat!(
+            "\n[f]初始化\n",
+            "事:new $事件$\n",
+            "$事.监听 hotplug_event %函数@处理%$\n",
+            "\n[函数]处理\n",
+            "{\"ok\":true}\n",
+        ),
+    );
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::broadcast::clear();
+    nebula::runner::clear_lib_init_done();
+    nebula::imports::clear_imported_libs();
+
+    nebula::startup::import_library_runtime("EventPlug").expect("运行期加载应成功");
+    assert!(
+        !nebula::runtime_bus::emit("hotplug_event", &serde_json::json!({})).is_empty(),
+        "加载后应登记事件监听"
+    );
+    let dic_path = lib.join("main.n").to_string_lossy().replace('\\', "/");
+    let task_id =
+        nebula::runtime_bus::add_task_scheduled(&dic_path, "main", "h", false, false, true)
+            .expect("应能登记定时任务");
+    assert!(
+        nebula::runtime_bus::list_tasks().iter().any(|t| t.id == task_id),
+        "定时任务应已登记"
+    );
+
+    nebula::lib_boot::unload_library("EventPlug").expect("运行期卸载应成功");
+    assert!(
+        nebula::runtime_bus::emit("hotplug_event", &serde_json::json!({})).is_empty(),
+        "卸载后应回收该库的事件监听（闭包持有词库会泄漏内存）"
+    );
+    assert!(
+        !nebula::runtime_bus::list_tasks().iter().any(|t| t.id == task_id),
+        "卸载后应移除该库的定时任务"
+    );
+
+    nebula::lib_boot::unload_library("EventPlug").ok();
+    nebula::broadcast::clear();
+    nebula::runner::clear_lib_init_done();
+    nebula::imports::clear_imported_libs();
+    for s in nebula::httpd::all() {
+        s.close();
+    }
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// 非法库名不能被运行期加载 / 回收；管理面板不能被 `$回收库$` 回收。
+#[test]
+fn runtime_lib_ops_reject_illegal_names_and_panel() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("hotplug-guard");
+    let app = base.join("data");
+    fs::create_dir_all(app.join("private/system/config")).unwrap();
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+
+    assert!(nebula::startup::import_library_runtime("../evil").is_err(), "路径穿越应被拒绝");
+    assert!(nebula::lib_boot::unload_library("a/b").is_err(), "路径分隔符应被拒绝");
+    assert!(nebula::lib_boot::unload_library("管理面板").is_err(), "不得回收管理面板");
+
+    let _ = fs::remove_dir_all(&base);
+}

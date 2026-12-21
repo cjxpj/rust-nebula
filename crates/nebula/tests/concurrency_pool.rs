@@ -70,7 +70,7 @@ fn pool_rejects_when_queue_is_full() {
 #[test]
 fn cancel_runs_cleanup_stack_lifo() {
     // 任务内的嵌套 try/finally 在取消时按内层→外层执行；通道回传执行顺序。
-    let src = "[f]main\nc:$创建通道 16$\n清理:[函数]\n    try=错1:\n        try=错2:\n            $通道发送 %c% 开始$\n            $延迟 1500$\n        结束\n        finally:\n            $通道发送 %c% 内$\n        结束\n    结束\n    finally:\n        $通道发送 %c% 外$\n    结束\n结束\n异步=t:$清理$\n_:$t.执行$\n开始=$通道接收 %c% 1000$\n取消=$t.取消$\ntry=等待错:\n    $t.等待 3000$\n结束\n状态=$t.状态$\n接1=$通道接收 %c% 300$\n接2=$通道接收 %c% 300$\n尾=完\n";
+    let src = "[f]main\nc:$创建通道 16$\n清理:[函数]\n    try=错1:\n        try=错2:\n            $c.发送 开始$\n            $延迟 1500$\n        结束\n        finally:\n            $c.发送 内$\n        结束\n    结束\n    finally:\n        $c.发送 外$\n    结束\n结束\n异步=t:$清理$\n_:$t.执行$\n开始=$c.接收 1000$\n取消=$t.取消$\ntry=等待错:\n    $t.等待 3000$\n结束\n状态=$t.状态$\n接1=$c.接收 300$\n接2=$c.接收 300$\n尾=完\n";
     let out = run_src(src);
     assert!(out.contains("开始=开始"), "output was {out:?}");
     assert!(out.contains("取消=true"), "output was {out:?}");
@@ -81,7 +81,7 @@ fn cancel_runs_cleanup_stack_lifo() {
 
 #[test]
 fn task_and_channel_still_work_on_pool() {
-    let src = "[f]main\nc:$创建通道 4$\n异步=t:$通道发送 %c% 甲$>>>$计算 3 + 4$\n_:$t.执行$\n值=$t.等待 2000$\n收=$通道接收 %c% 200$\n状态=$t.状态$\n尾=完\n";
+    let src = "[f]main\nc:$创建通道 4$\n异步=t:$c.发送 甲$>>>$计算 3 + 4$\n_:$t.执行$\n值=$t.等待 2000$\n收=$c.接收 200$\n状态=$t.状态$\n尾=完\n";
     let out = run_src(src);
     assert!(out.contains("值=7"), "output was {out:?}");
     assert!(out.contains("收=甲"), "output was {out:?}");

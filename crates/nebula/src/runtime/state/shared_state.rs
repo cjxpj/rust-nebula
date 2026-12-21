@@ -1,8 +1,7 @@
 //! 共享状态原语：互斥锁、原子整数、共享字典、可变列表、令牌桶限流器。
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
@@ -10,14 +9,8 @@ use indexmap::IndexMap;
 use crate::base::cancel;
 use crate::runtime::core::value::Value;
 
-/// 每类句柄在进程内累计创建上限（保活不回收）。
-pub const MAX_LIVE_HANDLES: usize = 4096;
-
 /// 阻塞等待期间检查取消的间隔。
 const CANCEL_POLL: Duration = Duration::from_millis(250);
-
-/// 登记表超过这个数量时清理已经消失的条目。
-const REGISTRY_LIMIT: usize = 128;
 
 /// 取锁，毒化后继续用里面的数据。
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -27,55 +20,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// 截止时间是否已经到了。
 fn past(deadline: Option<Instant>) -> bool {
     matches!(deadline, Some(deadline) if Instant::now() >= deadline)
-}
-
-/// 通用句柄登记表：编号 → 弱引用，外加保活表。
-struct Registry<T: 'static> {
-    kind: &'static str,
-    map: Mutex<HashMap<u64, Weak<T>>>,
-    keepers: Mutex<Vec<Arc<T>>>,
-}
-
-impl<T> Registry<T> {
-    fn new(kind: &'static str) -> Registry<T> {
-        Registry {
-            kind,
-            map: Mutex::new(HashMap::new()),
-            keepers: Mutex::new(Vec::new()),
-        }
-    }
-
-    /// 登记新句柄并保活；到达上限时报错。
-    fn register(&self, id: u64, handle: &Arc<T>) -> Result<(), String> {
-        if lock(&self.keepers).len() >= MAX_LIVE_HANDLES {
-            return Err(format!("{}数量已达上限（{}）", self.kind, MAX_LIVE_HANDLES));
-        }
-        let mut map = lock(&self.map);
-        if map.len() >= REGISTRY_LIMIT {
-            map.retain(|_, weak| weak.strong_count() > 0);
-        }
-        map.insert(id, Arc::downgrade(handle));
-        drop(map);
-        lock(&self.keepers).push(Arc::clone(handle));
-        Ok(())
-    }
-
-    /// 按编号查回句柄。
-    fn lookup(&self, id: u64) -> Option<Arc<T>> {
-        let mut map = lock(&self.map);
-        if let Some(weak) = map.get(&id) {
-            if let Some(handle) = weak.upgrade() {
-                return Some(handle);
-            }
-        }
-        map.remove(&id);
-        None
-    }
-}
-
-/// 从 `前缀#3` 里取出 3。
-fn parse_id(text: &str, prefix: &str) -> Option<u64> {
-    text.trim().strip_prefix(prefix)?.trim().parse::<u64>().ok()
 }
 
 // ---------------------------------------------------------------- 锁
@@ -89,17 +33,11 @@ struct LockInner {
 
 /// 一把可在并发单元 / 任务之间共享的互斥锁。
 pub struct LockHandle {
-    id: u64,
     inner: Mutex<LockInner>,
     ready: Condvar,
 }
 
 impl LockHandle {
-    /// 对外的文本句柄。
-    pub fn display(&self) -> String {
-        format!("锁#{}", self.id)
-    }
-
     /// 是否已被持有。
     pub fn is_locked(&self) -> bool {
         lock(&self.inner).locked
@@ -175,47 +113,25 @@ impl LockHandle {
     }
 }
 
-static LOCK_SEQ: AtomicU64 = AtomicU64::new(1);
-static LOCKS: OnceLock<Registry<LockHandle>> = OnceLock::new();
-
-fn locks() -> &'static Registry<LockHandle> {
-    LOCKS.get_or_init(|| Registry::new("锁"))
-}
-
 /// 新建一把锁。
-pub fn create_lock() -> Result<Arc<LockHandle>, String> {
-    let id = LOCK_SEQ.fetch_add(1, Ordering::SeqCst);
-    let handle = Arc::new(LockHandle {
-        id,
+pub fn create_lock() -> Arc<LockHandle> {
+    Arc::new(LockHandle {
         inner: Mutex::new(LockInner {
             locked: false,
             waiting: 0,
         }),
         ready: Condvar::new(),
-    });
-    locks().register(id, &handle)?;
-    Ok(handle)
-}
-
-/// 按文本句柄找锁。
-pub fn lookup_lock(text: &str) -> Option<Arc<LockHandle>> {
-    locks().lookup(parse_id(text, "锁#")?)
+    })
 }
 
 // ---------------------------------------------------------------- 原子
 
 /// 一个可在并发单元 / 任务之间共享的 64 位原子整数。
 pub struct AtomicHandle {
-    id: u64,
     value: AtomicI64,
 }
 
 impl AtomicHandle {
-    /// 对外的文本句柄。
-    pub fn display(&self) -> String {
-        format!("原子#{}", self.id)
-    }
-
     /// 读取当前值。
     pub fn load(&self) -> i64 {
         self.value.load(Ordering::SeqCst)
@@ -258,27 +174,11 @@ impl AtomicHandle {
     }
 }
 
-static ATOMIC_SEQ: AtomicU64 = AtomicU64::new(1);
-static ATOMICS: OnceLock<Registry<AtomicHandle>> = OnceLock::new();
-
-fn atomics() -> &'static Registry<AtomicHandle> {
-    ATOMICS.get_or_init(|| Registry::new("原子"))
-}
-
 /// 新建一个原子整数。
-pub fn create_atomic(initial: i64) -> Result<Arc<AtomicHandle>, String> {
-    let id = ATOMIC_SEQ.fetch_add(1, Ordering::SeqCst);
-    let handle = Arc::new(AtomicHandle {
-        id,
+pub fn create_atomic(initial: i64) -> Arc<AtomicHandle> {
+    Arc::new(AtomicHandle {
         value: AtomicI64::new(initial),
-    });
-    atomics().register(id, &handle)?;
-    Ok(handle)
-}
-
-/// 按文本句柄找原子。
-pub fn lookup_atomic(text: &str) -> Option<Arc<AtomicHandle>> {
-    atomics().lookup(parse_id(text, "原子#")?)
+    })
 }
 
 // ---------------------------------------------------------------- 字典
@@ -288,16 +188,10 @@ pub fn lookup_atomic(text: &str) -> Option<Arc<AtomicHandle>> {
 /// 与 `$db_写$` 的区别：只在进程内存、不做序列化，读写都是 O(1)；
 /// 与 `$临时写$` 的区别：键值对整体加锁，支持按表隔离和原子计数。
 pub struct DictHandle {
-    id: u64,
     entries: Mutex<IndexMap<String, Value>>,
 }
 
 impl DictHandle {
-    /// 对外的文本句柄。
-    pub fn display(&self) -> String {
-        format!("字典#{}", self.id)
-    }
-
     /// 读一个键；不存在返回 `None`。
     pub fn get(&self, key: &str) -> Option<Value> {
         lock(&self.entries).get(key).cloned()
@@ -364,27 +258,11 @@ impl DictHandle {
     }
 }
 
-static DICT_SEQ: AtomicU64 = AtomicU64::new(1);
-static DICTS: OnceLock<Registry<DictHandle>> = OnceLock::new();
-
-fn dicts() -> &'static Registry<DictHandle> {
-    DICTS.get_or_init(|| Registry::new("字典"))
-}
-
 /// 新建一个空字典。
-pub fn create_dict() -> Result<Arc<DictHandle>, String> {
-    let id = DICT_SEQ.fetch_add(1, Ordering::SeqCst);
-    let handle = Arc::new(DictHandle {
-        id,
+pub fn create_dict() -> Arc<DictHandle> {
+    Arc::new(DictHandle {
         entries: Mutex::new(IndexMap::new()),
-    });
-    dicts().register(id, &handle)?;
-    Ok(handle)
-}
-
-/// 按文本句柄找字典。
-pub fn lookup_dict(text: &str) -> Option<Arc<DictHandle>> {
-    dicts().lookup(parse_id(text, "字典#")?)
+    })
 }
 
 // ---------------------------------------------------------------- 列表
@@ -397,16 +275,10 @@ pub const MAX_LIST_CAPACITY: usize = 1_000_000;
 /// 创建时按容量预分配，追加是 O(1) 摊还；元素按 `Value` 原样保存，
 /// `列表完成` 时才整体序列化成 JSON，避免 `+:` 每次追加都重新解析 / 序列化。
 pub struct ListHandle {
-    id: u64,
     items: Mutex<Vec<Value>>,
 }
 
 impl ListHandle {
-    /// 对外的文本句柄。
-    pub fn display(&self) -> String {
-        format!("列表#{}", self.id)
-    }
-
     /// 追加一批元素，返回追加后的长度。
     pub fn extend(&self, values: Vec<Value>) -> usize {
         let mut items = lock(&self.items);
@@ -436,13 +308,6 @@ impl ListHandle {
     }
 }
 
-static LIST_SEQ: AtomicU64 = AtomicU64::new(1);
-static LISTS: OnceLock<Registry<ListHandle>> = OnceLock::new();
-
-fn lists() -> &'static Registry<ListHandle> {
-    LISTS.get_or_init(|| Registry::new("列表"))
-}
-
 /// 新建一个空列表，按容量预分配。
 pub fn create_list(capacity: usize) -> Result<Arc<ListHandle>, String> {
     if capacity > MAX_LIST_CAPACITY {
@@ -452,18 +317,9 @@ pub fn create_list(capacity: usize) -> Result<Arc<ListHandle>, String> {
         .checked_mul(std::mem::size_of::<Value>())
         .ok_or_else(|| "单次分配超限：列表容量过大".to_string())?;
     crate::security::limits::check(bytes, "列表容量")?;
-    let id = LIST_SEQ.fetch_add(1, Ordering::SeqCst);
-    let handle = Arc::new(ListHandle {
-        id,
+    Ok(Arc::new(ListHandle {
         items: Mutex::new(Vec::with_capacity(capacity)),
-    });
-    lists().register(id, &handle)?;
-    Ok(handle)
-}
-
-/// 按文本句柄找列表。
-pub fn lookup_list(text: &str) -> Option<Arc<ListHandle>> {
-    lists().lookup(parse_id(text, "列表#")?)
+    }))
 }
 
 // ---------------------------------------------------------------- 限流器
@@ -476,18 +332,12 @@ struct Bucket {
 
 /// 一个可在并发单元 / 任务之间共享的令牌桶限流器。
 pub struct LimiterHandle {
-    id: u64,
     rate: f64,
     capacity: f64,
     state: Mutex<Bucket>,
 }
 
 impl LimiterHandle {
-    /// 对外的文本句柄。
-    pub fn display(&self) -> String {
-        format!("限流器#{}", self.id)
-    }
-
     /// 补充令牌后取走 `n` 个；取不到返回 `false`。
     pub fn take(&self, n: f64) -> bool {
         let mut bucket = lock(&self.state);
@@ -515,13 +365,6 @@ impl LimiterHandle {
     }
 }
 
-static LIMITER_SEQ: AtomicU64 = AtomicU64::new(1);
-static LIMITERS: OnceLock<Registry<LimiterHandle>> = OnceLock::new();
-
-fn limiters() -> &'static Registry<LimiterHandle> {
-    LIMITERS.get_or_init(|| Registry::new("限流器"))
-}
-
 /// 新建一个令牌桶：`rate` 为每秒补充的令牌数，`capacity` 为桶容量。
 pub fn create_limiter(rate: f64, capacity: f64) -> Result<Arc<LimiterHandle>, String> {
     if !rate.is_finite() || rate <= 0.0 {
@@ -530,23 +373,14 @@ pub fn create_limiter(rate: f64, capacity: f64) -> Result<Arc<LimiterHandle>, St
     if !capacity.is_finite() || capacity < 1.0 {
         return Err("限流器容量必须大于等于 1".to_string());
     }
-    let id = LIMITER_SEQ.fetch_add(1, Ordering::SeqCst);
-    let handle = Arc::new(LimiterHandle {
-        id,
+    Ok(Arc::new(LimiterHandle {
         rate,
         capacity,
         state: Mutex::new(Bucket {
             tokens: capacity,
             last: Instant::now(),
         }),
-    });
-    limiters().register(id, &handle)?;
-    Ok(handle)
-}
-
-/// 按文本句柄找限流器。
-pub fn lookup_limiter(text: &str) -> Option<Arc<LimiterHandle>> {
-    limiters().lookup(parse_id(text, "限流器#")?)
+    }))
 }
 
 
@@ -557,7 +391,7 @@ mod tests {
 
     #[test]
     fn lock_blocks_second_holder_until_release() {
-        let handle = create_lock().unwrap();
+        let handle = create_lock();
         assert!(!handle.is_locked());
         assert!(handle.try_acquire());
         assert!(handle.is_locked());
@@ -575,7 +409,7 @@ mod tests {
 
     #[test]
     fn lock_zero_timeout_only_tries_once() {
-        let handle = create_lock().unwrap();
+        let handle = create_lock();
         assert!(handle.acquire(Some(Duration::ZERO)).unwrap());
         assert!(!handle.acquire(Some(Duration::ZERO)).unwrap());
         let started = Instant::now();
@@ -587,14 +421,14 @@ mod tests {
 
     #[test]
     fn lock_release_without_holder_errors() {
-        let handle = create_lock().unwrap();
+        let handle = create_lock();
         assert_eq!(handle.release().unwrap_err(), "锁未被持有");
     }
 
     #[test]
     fn lock_wait_stops_when_cancelled() {
         let flag = Arc::new(AtomicBool::new(false));
-        let handle = create_lock().unwrap();
+        let handle = create_lock();
         assert!(handle.try_acquire());
         let waiter = Arc::clone(&handle);
         let worker_flag = Arc::clone(&flag);
@@ -610,7 +444,7 @@ mod tests {
 
     #[test]
     fn atomic_operations_are_consistent() {
-        let handle = create_atomic(5).unwrap();
+        let handle = create_atomic(5);
         assert_eq!(handle.load(), 5);
         assert_eq!(handle.add(3).unwrap(), 8);
         assert_eq!(handle.swap(10), 8);
@@ -624,14 +458,14 @@ mod tests {
 
     #[test]
     fn atomic_add_reports_overflow() {
-        let handle = create_atomic(i64::MAX).unwrap();
+        let handle = create_atomic(i64::MAX);
         assert_eq!(handle.add(1).unwrap_err(), "原子加法溢出");
         assert_eq!(handle.load(), i64::MAX);
     }
 
     #[test]
     fn atomic_add_is_shared_between_threads() {
-        let handle = create_atomic(0).unwrap();
+        let handle = create_atomic(0);
         let mut workers = Vec::new();
         for _ in 0..4 {
             let handle = Arc::clone(&handle);
@@ -648,20 +482,8 @@ mod tests {
     }
 
     #[test]
-    fn lookups_require_matching_handle_prefix() {
-        let lock = create_lock().unwrap();
-        let atomic = create_atomic(0).unwrap();
-        assert!(lookup_lock(&lock.display()).is_some());
-        assert!(lookup_atomic(&atomic.display()).is_some());
-        assert!(lookup_lock(&atomic.display()).is_none());
-        assert!(lookup_atomic(&lock.display()).is_none());
-        assert!(lookup_lock("锁#999999").is_none());
-        assert!(lookup_lock("空").is_none());
-    }
-
-    #[test]
     fn dict_roundtrip_and_order() {
-        let dict = create_dict().unwrap();
+        let dict = create_dict();
         assert!(dict.is_empty());
         assert!(dict.set("甲".to_string(), Value::Int(1)).is_none());
         assert!(dict
@@ -684,7 +506,7 @@ mod tests {
 
     #[test]
     fn dict_add_is_shared_between_threads() {
-        let dict = create_dict().unwrap();
+        let dict = create_dict();
         let mut workers = Vec::new();
         for _ in 0..4 {
             let dict = Arc::clone(&dict);
@@ -701,7 +523,7 @@ mod tests {
 
     #[test]
     fn dict_add_rejects_non_integer_and_overflow() {
-        let dict = create_dict().unwrap();
+        let dict = create_dict();
         dict.set("文本".to_string(), Value::Str("abc".into()));
         assert_eq!(
             dict.add("文本", 1).unwrap_err(),
@@ -732,9 +554,6 @@ mod tests {
         assert!(create_limiter(-1.0, 1.0).is_err());
         assert!(create_limiter(f64::NAN, 1.0).is_err());
         assert!(create_limiter(1.0, 0.5).is_err());
-        let limiter = create_limiter(1.0, 1.0).unwrap();
-        assert!(lookup_limiter(&limiter.display()).is_some());
-        assert!(lookup_dict(&limiter.display()).is_none());
     }
 
     #[test]
@@ -752,9 +571,7 @@ mod tests {
     #[test]
     fn list_capacity_is_bounded() {
         assert!(create_list(MAX_LIST_CAPACITY + 1).is_err());
-        let list = create_list(0).unwrap();
-        assert!(lookup_list(&list.display()).is_some());
-        assert!(lookup_dict(&list.display()).is_none());
+        assert!(create_list(0).is_ok());
     }
 
     #[test]

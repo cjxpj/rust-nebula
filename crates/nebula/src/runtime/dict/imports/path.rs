@@ -54,10 +54,11 @@ pub fn app_rel_path(path: &str) -> Option<String> {
     None
 }
 
-/// 从词库路径解析所属库名：只有 `pkg/<库名>/...` 属于库，其它路径返回 None。
+/// 从词库路径解析所属库名：`pkg/<库名>/...` 与源码树 `cloud-pkg/<库名>/...` 属于库，其它路径返回 None。
 pub fn lib_owner_from_path(path: &str) -> Option<String> {
     let abs = import_target_abs(path);
     owner_from_root(&crate::base::paths::pkg_root(), &abs)
+        .or_else(|| owner_from_root(&crate::base::paths::cloud_pkg_root(), &abs))
 }
 
 /// 库根清单里声明的适配号：`适配版本 = N`。返回 (库根, 库名, 字段原文)。

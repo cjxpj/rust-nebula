@@ -35,8 +35,6 @@ _#:$自动检测更新$
     .监视:$!监视目录 %函数@文件变化% %工作目录% .git,target,node_modules,.trae,.dic_cache true database,private/system$
     如果:%程序目录%!=%工作目录%
         .程序监视:$!监视目录 %函数@文件变化% %程序目录% .git,target,node_modules,.trae,.dic_cache true database,private/system$
-    如果尾
-如果尾
 
 // ---------------------------------------------------------------------------
 // 协议入口

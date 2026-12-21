@@ -48,6 +48,8 @@ fn pkg_manager_functions_probe() {
     );
     eprintln!("AUTOSTART={set}");
     assert!(set.contains("\"ok\""), "设置自启动失败：{set}");
+    let set_json: serde_json::Value = serde_json::from_str(&set).expect("设置自启动应返回纯 JSON");
+    assert_eq!(set_json["immediate"].as_bool(), Some(true), "应返回即时生效状态：{set}");
     // 勾选开关只写库管理自己的配置，不改库的 nebula.ini。
     let ini = std::fs::read_to_string(lib.join("nebula.ini")).unwrap();
     assert!(ini.contains("自启动 = true"), "nebula.ini 不应被改写：{ini}");
@@ -99,6 +101,38 @@ fn pkg_manager_functions_probe() {
     assert!(null_set.contains("不支持自启动"), "应拒绝开启不支持自启动的库：{null_set}");
     let _ = std::fs::remove_dir_all(&null_lib);
     let _ = std::fs::remove_file(&null_cfg);
+
+    // 面板开关即时生效：打开自启动后立即加载库（写初始化标记），关闭后立即卸载。
+    let hp_lib = assets.join("pkg").join("_hotplug_probe");
+    let _ = std::fs::remove_dir_all(&hp_lib);
+    std::fs::create_dir_all(&hp_lib).unwrap();
+    std::fs::write(
+        hp_lib.join("main.n"),
+        "\n[f]初始化\n$写文件 %库目录%/hot_init 1$\n",
+    )
+    .unwrap();
+    std::fs::write(
+        hp_lib.join("nebula.ini"),
+        "名称 = _hotplug_probe\n版本 = 0.0.1\n自启动 = false\n",
+    )
+    .unwrap();
+    assert!(!nebula::runner::lib_entry_initialized("_hotplug_probe"));
+    let hp_on = nebula::runner::call_func(
+        &d,
+        "设置库自启动",
+        &[r#"{"name":"_hotplug_probe","enabled":true}"#.to_string()],
+    );
+    assert!(hp_on.contains("\"ok\""), "打开自启动失败：{hp_on}");
+    assert!(nebula::runner::lib_entry_initialized("_hotplug_probe"), "开关打开后库应立即加载");
+    assert!(hp_lib.join("hot_init").is_file(), "立即加载应执行库 [f]初始化");
+    let hp_off = nebula::runner::call_func(
+        &d,
+        "设置库自启动",
+        &[r#"{"name":"_hotplug_probe","enabled":false}"#.to_string()],
+    );
+    assert!(hp_off.contains("\"ok\""), "关闭自启动失败：{hp_off}");
+    assert!(!nebula::runner::lib_entry_initialized("_hotplug_probe"), "开关关闭后库应立即卸载");
+    let _ = std::fs::remove_dir_all(&hp_lib);
 
     // 管理面板路由登记后按库管理勾选表加载自启动库：执行库初始化。
     let auto_lib = assets.join("pkg").join("_autostart_probe");
