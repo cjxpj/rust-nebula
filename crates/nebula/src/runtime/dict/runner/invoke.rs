@@ -190,6 +190,9 @@ pub fn dic_run_test(d: &NebulaDic, name: &str) -> Option<TestOutcome> {
     ctx.cur_line
         .store(entry.trigger_line, std::sync::atomic::Ordering::Relaxed);
     let mut output = run_init_once(&mut ctx, d);
+    for err in crate::runtime::dict::runner::apply_injections(&d.data) {
+        output.push_str(&crate::runtime::exec::interp::report_runner_error(&ctx, "注入", &err));
+    }
     d.data.apply_deco_vars(&ctx.val.root());
     output.push_str(&run_middleware(&mut ctx));
     output.push_str(&dic_run_entry(&ctx, &entry));

@@ -41,7 +41,7 @@ pub const PRIVATE_DIR_NAME: &str = "private";
 /// 词库缓存格式版本；缓存字段结构变化后递增（26 → 27 包目录合并，27 → 28 移除成员类型，
 /// 28 → 29 `json_fields` 改为保存完整字段类型文本，29 → 30 结构体字段元数据按库隔离，
 /// 30 → 31 构建告警新增同名函数重复定义，31 → 32 编译产物新增结构体名集合 `json_names`）。
-pub const DIC_CACHE_VERSION: i64 = 33;
+pub const DIC_CACHE_VERSION: i64 = 34;
 
 // 宿主会话的注入类覆盖层（线程局部）。
 //

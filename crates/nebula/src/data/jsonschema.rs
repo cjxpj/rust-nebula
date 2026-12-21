@@ -294,6 +294,7 @@ pub fn from_type(ty: &Type) -> Result<J, String> {
             Ok(J::Object(map))
         }
         Type::Json => Ok(J::Object(serde_json::Map::new())),
+        Type::FuncList => Ok(J::Object(serde_json::Map::new())),
         Type::Enum => Ok(serde_json::json!({
             "type": "object",
             "properties": {

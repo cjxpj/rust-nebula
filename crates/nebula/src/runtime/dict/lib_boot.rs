@@ -223,6 +223,8 @@ pub fn unload_library(name: &str) -> Result<()> {
     crate::runtime::state::runtime_bus::unregister_owner(name);
     crate::net::http::routes().unregister_owner(name);
     crate::runtime::state::broadcast::unregister_owner(name);
+    #[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+    crate::builtins::ui_native::close_windows_of_owner(name);
     crate::builtins::unregister_owner(name);
     #[cfg(not(target_arch = "wasm32"))]
     crate::extension::extloader::close_lib(name);

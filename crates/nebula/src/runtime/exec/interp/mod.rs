@@ -622,6 +622,7 @@ mod assign;
 mod json_ops;
 mod leaf;
 mod func_box;
+mod inject;
 mod blocks;
 pub(crate) use stack::CallDepthGuard;
 #[allow(unused_imports)]
@@ -939,6 +940,8 @@ use leaf::val_chain_block;
 use leaf::val_text_block;
 #[allow(unused_imports)]
 use func_box::run_func_box;
+use inject::try_injected_call;
+use inject::try_injected_lib_method;
 pub use func_box::call_func_value;
 #[allow(unused_imports)]
 use func_box::callback_result_value;

@@ -389,6 +389,8 @@ pub use init::lib_module;
 #[allow(unused_imports)]
 use init::set_lib_dir_var;
 pub use init::lib_module_get;
+pub use init::apply_injections;
+pub use init::injected_lib_func;
 pub use init::lib_entry_initialized;
 pub use init::clear_lib_init_done;
 pub use init::clear_lib_runtime;

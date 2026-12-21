@@ -118,6 +118,22 @@ pub(super) fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
     if key.trim() == "_" {
         return;
     }
+    if let Some(name) = key.strip_prefix('.') {
+        // `pub .变量` / `pub const .变量` 带类型标注的写入路径：键带前导点，写入最近库模块并标记公开。
+        let module = ctx
+            .val
+            .scope
+            .nearest_module()
+            .unwrap_or_else(|| ctx.val.root());
+        if !module.is_locked(name) {
+            module.set_raw(name, val);
+            module.mark_public_var(name);
+            if decl == Decl::Const {
+                module.set_lock(name, true);
+            }
+        }
+        return;
+    }
     if key.starts_with('*') {
         put_ptr_var(ctx, key, val);
         return;

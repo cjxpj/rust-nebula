@@ -142,6 +142,20 @@
                     自动更新
                   </span>
                   <span
+                    v-if="lib.versionState === 'latest'"
+                    class="pill pill-success"
+                    :title="`本地 v${lib.version} 与云端版本一致`"
+                  >
+                    最新
+                  </span>
+                  <span
+                    v-else-if="lib.versionState === 'ahead'"
+                    class="pill pill-info"
+                    :title="`本地 v${lib.version}，云端 v${lib.cloudVersion}，本地版本更高`"
+                  >
+                    最新?
+                  </span>
+                  <span
                     v-if="lib.hasUpdate"
                     class="pill pill-warning"
                     :title="`本地 v${lib.version || '?'}，云端 v${lib.cloudVersion}，点击「更新」升级`"
@@ -467,18 +481,18 @@ function parseVersion(v) {
   return hasDigit ? parts : null
 }
 
-// 云端版本是否高于本地版本（缺失段按 0 比较，任一方无法解析时不提示更新）。
-function versionNewer(local, remote) {
+// 比较本地与云端版本：缺失段按 0 处理，返回 1（本地更高）/ 0（一致）/ -1（云端更高），任一方无法解析返回 null。
+function compareVersion(local, remote) {
   const a = parseVersion(local)
   const b = parseVersion(remote)
-  if (!a || !b) return false
+  if (!a || !b) return null
   const len = Math.max(a.length, b.length)
   for (let i = 0; i < len; i++) {
     const x = a[i] || 0
     const y = b[i] || 0
-    if (x !== y) return y > x
+    if (x !== y) return x > y ? 1 : -1
   }
-  return false
+  return 0
 }
 
 // 本地库 + 云端库合并：同名或同仓库地址视为同一个库（卡片取本地清单，再挂上下载地址），
@@ -493,6 +507,7 @@ const mergedLibs = computed(() => {
     cloud: false,
     cloudVersion: '',
     hasUpdate: false,
+    versionState: '',
     autoStart: !!lib.autoStart,
     autoStartDeclared: !!lib.autoStartDeclared,
     docs: !!lib.docs,
@@ -516,11 +531,16 @@ const mergedLibs = computed(() => {
       if (!hit.desc) hit.desc = cloud.desc
       if (!hit.icon) hit.icon = cloud.icon
       if (!hit.author) hit.author = cloud.author
-      // 本地与云端版本都在时比对：云端更高就标记「可更新」，版本落后时卡片与按钮都给出提示。
+      // 本地与云端版本都在时比对：云端更高标记「可更新」，一致标记「最新」，本地更高标记「最新?」。
       if (cloud.version) {
         hit.cloudVersion = cloud.version
         if (!hit.version) hit.version = cloud.version
-        else if (versionNewer(hit.version, cloud.version)) hit.hasUpdate = true
+        else {
+          const diff = compareVersion(hit.version, cloud.version)
+          if (diff > 0) hit.versionState = 'ahead'
+          else if (diff === 0) hit.versionState = 'latest'
+          else if (diff < 0) hit.hasUpdate = true
+        }
       }
       if (!hit.docs) hit.docs = !!cloud.docs
       continue
@@ -534,6 +554,7 @@ const mergedLibs = computed(() => {
       version: cloud.version,
       cloudVersion: cloud.version || '',
       hasUpdate: false,
+      versionState: '',
       desc: cloud.desc,
       icon: cloud.icon || '',
       source: cloud.source,

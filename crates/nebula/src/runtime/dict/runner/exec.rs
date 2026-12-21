@@ -726,7 +726,11 @@ pub(super) fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> 
     // 头部必须在切到调用帧之前执行，写入才会落到最近的模块作用域。
     // 触发词未命中只表示「没有正文可跑」，头部与 [f]初始化 照常执行：只要词库被执行，它们就在执行范围内。
     let run_middleware = run_middleware(&mut ctx);
-    let run_init = run_init_once(&mut ctx, d);
+    let mut run_init = run_init_once(&mut ctx, d);
+    // 库初始化完成后应用 `//@注入`：目标函数列表变量 / 库命名空间此时才存在。
+    for err in crate::runtime::dict::runner::apply_injections(&d.data) {
+        run_init.push_str(&crate::runtime::exec::interp::report_runner_error(&ctx, "注入", &err));
+    }
     // 装饰器按 `[装饰器:变量名]` 收集的函数指针列表：初始化里的 `f:[]` 之后填入真实指针。
     d.data.apply_deco_vars(&ctx.val.root());
     // 库正文使用独立调用帧：否则 put_var_slot 会把词条局部变量写进库的共享模块作用域，

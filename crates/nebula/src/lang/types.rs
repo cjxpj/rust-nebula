@@ -26,6 +26,8 @@ pub enum Type {
     Json,
     /// 枚举值：带 `枚举` 与 `变体` 两个非空文本字段的映射（`$枚举$` 的产物）。
     Enum,
+    /// 库作用域函数列表：具名函数表，只能通过 `//@注入` 写入。
+    FuncList,
     /// 多值返回：逗号分隔的多个类型，返回值须是 JSON 数组并逐项校验。
     Tuple(Vec<Type>),
     Optional(Box<Type>),
@@ -62,6 +64,7 @@ impl Type {
             Type::Tuple(ts) => ts.iter().map(Type::display).collect::<Vec<_>>().join(", "),
             Type::Json => "JSON".to_string(),
             Type::Enum => "枚举".to_string(),
+            Type::FuncList => "函数列表".to_string(),
             Type::Var(name) => name.clone(),
         }
     }
@@ -93,6 +96,7 @@ fn base_type(name: &str) -> Option<Type> {
         }
         "JSON" | "json" | "Json" | "任意JSON" | "任意json" => Type::Json,
         "枚举" | "enum" | "Enum" => Type::Enum,
+        "函数列表" | "函数表" | "funclist" | "FuncList" => Type::FuncList,
         _ => return None,
     })
 }
@@ -403,6 +407,10 @@ pub fn value_type_name(v: &Value) -> &'static str {
         Value::Bytes(_) => "字节",
         Value::List(_) => "列表",
         Value::Tuple(_) => "参数组",
+        Value::Map(m) if crate::runtime::core::value::is_func_list(v) => {
+            let _ = m;
+            "函数列表"
+        }
         Value::Map(_) => "映射",
         Value::Class(_) => "类",
         Value::Func(_) => "函数",
@@ -456,6 +464,7 @@ pub fn value_kind(v: &Value) -> &'static str {
         Value::Bytes(_) => "字节",
         Value::List(_) => "列表",
         Value::Tuple(_) => "参数组",
+        Value::Map(_) if crate::runtime::core::value::is_func_list(v) => "函数列表",
         Value::Map(_) => "对象",
         Value::Class(_) => "面对象",
         Value::Func(_) => "函数",
@@ -480,6 +489,7 @@ pub fn type_of_value(v: &Value) -> Type {
         Value::Str(_) => Type::Text,
         Value::Bytes(_) => Type::Bytes,
         Value::Time(_) => Type::Time,
+        Value::Map(_) if crate::runtime::core::value::is_func_list(v) => Type::FuncList,
         Value::List(_) => Type::List(Box::new(Type::Any)),
         Value::Map(m) => {
             let fields: Vec<(String, Type)> = m
@@ -633,6 +643,13 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             let named =
                 |key: &str| matches!(map.get(key), Some(Value::Str(s)) if !s.trim().is_empty());
             if named("枚举") && named("变体") {
+                Ok(())
+            } else {
+                Err(mismatch(ty, v))
+            }
+        }
+        Type::FuncList => {
+            if crate::runtime::core::value::is_func_list(v) {
                 Ok(())
             } else {
                 Err(mismatch(ty, v))

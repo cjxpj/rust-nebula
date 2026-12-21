@@ -201,6 +201,24 @@ pub(super) fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Val
         .iter()
         .map(|(owner, name, funcs)| serde_json::json!({ "owner": owner, "name": name, "funcs": funcs }))
         .collect();
+    let injections: Vec<serde_json::Value> = v
+        .injections
+        .iter()
+        .map(|i| {
+            let target = match &i.target {
+                crate::runtime::core::model::InjectionTarget::Local { var, index } => {
+                    serde_json::json!({ "kind": "local", "var": var, "index": index })
+                }
+                crate::runtime::core::model::InjectionTarget::Library { lib, name } => {
+                    serde_json::json!({ "kind": "library", "lib": lib, "name": name })
+                }
+                crate::runtime::core::model::InjectionTarget::LibraryList { lib, var, index } => {
+                    serde_json::json!({ "kind": "library_list", "lib": lib, "var": var, "index": index })
+                }
+            };
+            serde_json::json!({ "target": target, "entry": build_dic_to_json(&i.entry) })
+        })
+        .collect();
     let warnings: Vec<serde_json::Value> = v
         .warnings
         .iter()
@@ -230,6 +248,7 @@ pub(super) fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Val
         "resources": serde_json::Value::Object(res_obj),
         "once_resources": once,
         "deco_vars": deco_vars,
+        "injections": injections,
     }))
 }
 
@@ -453,6 +472,39 @@ pub(super) fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue>
                 Some((owner, name, funcs))
             })
             .collect();
+    }
+    if let Some(a) = j.get("injections").and_then(|x| x.as_array()) {
+        for item in a {
+            let Some(t) = item.get("target") else { continue };
+            let Some(entry) = item.get("entry") else { continue };
+            let kind = t.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+            let str_of = |k: &str| t.get(k).and_then(|x| x.as_str()).map(|s| s.to_string());
+            let target = match kind {
+                "local" => match (str_of("var"), str_of("index")) {
+                    (Some(var), Some(index)) => {
+                        crate::runtime::core::model::InjectionTarget::Local { var, index }
+                    }
+                    _ => continue,
+                },
+                "library" => match (str_of("lib"), str_of("name")) {
+                    (Some(lib), Some(name)) => {
+                        crate::runtime::core::model::InjectionTarget::Library { lib, name }
+                    }
+                    _ => continue,
+                },
+                "library_list" => match (str_of("lib"), str_of("var"), str_of("index")) {
+                    (Some(lib), Some(var), Some(index)) => {
+                        crate::runtime::core::model::InjectionTarget::LibraryList { lib, var, index }
+                    }
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            v.injections.push(crate::runtime::core::model::FuncInjection {
+                target,
+                entry: std::sync::Arc::new(build_dic_from_json(entry)),
+            });
+        }
     }
     Some(v)
 }

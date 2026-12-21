@@ -8,6 +8,16 @@
 //!
 //! 其余平台（Android 等）保留同签名桩函数，提示改用 `$窗口.获取$` 输出网页 HTML。
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+/// 原生窗口归属表：窗口 id → 创建它的库名，供 `$回收库$` 卸载时关闭该库窗口。
+static WINDOW_OWNERS: OnceLock<Mutex<HashMap<u64, String>>> = OnceLock::new();
+
+fn window_owners() -> &'static Mutex<HashMap<u64, String>> {
+    WINDOW_OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod engine;
 mod input;
@@ -89,6 +99,51 @@ pub(crate) fn move_window(_id: u64, _x: i32, _y: i32) -> Result<()> {
     Err(crate::builtins::err(
         "原生窗口渲染仅支持 Windows / Linux / macOS",
     ))
+}
+
+/// 登记窗口所属库（`None` 或空串表示清除归属）。
+pub(crate) fn set_window_owner(id: u64, owner: Option<&str>) {
+    let mut map = window_owners().lock().unwrap_or_else(|e| e.into_inner());
+    match owner.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(owner) => {
+            map.insert(id, owner.to_string());
+        }
+        None => {
+            map.remove(&id);
+        }
+    }
+}
+
+/// 清除单个窗口的归属登记（词库显式关闭窗口时调用）。
+pub(crate) fn clear_window_owner(id: u64) {
+    window_owners()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
+}
+
+/// 关闭指定库创建的全部原生窗口并清理归属登记，返回关闭数量。
+pub(crate) fn close_windows_of_owner(owner: &str) -> usize {
+    let owner = owner.trim();
+    if owner.is_empty() {
+        return 0;
+    }
+    let ids: Vec<u64> = {
+        let mut map = window_owners().lock().unwrap_or_else(|e| e.into_inner());
+        let ids: Vec<u64> = map
+            .iter()
+            .filter(|(_, o)| o.as_str() == owner)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &ids {
+            map.remove(id);
+        }
+        ids
+    };
+    for id in &ids {
+        let _ = close(*id);
+    }
+    ids.len()
 }
 
 /// 等待下一次显示刷新（垂直同步）：Windows 用 `DwmFlush` 对齐桌面合成帧；

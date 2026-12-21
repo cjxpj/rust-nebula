@@ -61,6 +61,8 @@ pub struct Assign {
     pub decl: Decl,
     /// 声明式类型标注：`let 名=类型:值` 里的 `类型`；None 表示未标注。
     pub ty: Option<String>,
+    /// `pub .变量:值` / `pub const .变量:值`：显式写入库模块并标记为公开（跨库可读）。
+    pub lib_scope: bool,
 }
 
 impl Assign {
@@ -148,9 +150,38 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
     if text.is_empty() {
         return None;
     }
-    let (decl, body) = split_decl(text);
+    // `pub .变量:值`（公开库变量）/ `pub const .变量:值`（公开锁定库常量）。
+    let pub_decl = if let Some(rest) = text.strip_prefix("pub const ") {
+        let rest = rest.trim_start();
+        rest.strip_prefix('.')
+            .filter(|r| !r.is_empty() && !r.starts_with('.'))
+            .map(|r| (Decl::Const, r))
+    } else if let Some(rest) = text.strip_prefix("pub ") {
+        let rest = rest.trim_start();
+        rest.strip_prefix('.')
+            .filter(|r| !r.is_empty() && !r.starts_with('.'))
+            .map(|r| (Decl::Var, r))
+    } else {
+        None
+    };
+    let (decl, body, lib_scope) = match pub_decl {
+        Some((decl, body)) => (decl, body, true),
+        None => {
+            let (decl, body) = split_decl(text);
+            (decl, body, false)
+        }
+    };
+    // `pub .变量=函数列表` 交给 lex_func_list_decl 处理，不当作类型标注。
+    if lib_scope
+        && body
+            .split_once('=')
+            .is_some_and(|(_, rhs)| rhs.trim() == "函数列表")
+    {
+        return None;
+    }
     // 声明式类型标注 `let 名=类型:值`：变量名在前，`=` 后是类型。
-    if let Some(a) = split_typed_decl(decl, body) {
+    if let Some(mut a) = split_typed_decl(decl, body) {
+        a.lib_scope = lib_scope;
         return Some(a);
     }
     let mut i = scan_key_prefix_dyn(body, decl != Decl::None);
@@ -217,7 +248,33 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
         value,
         decl,
         ty: None,
+        lib_scope,
     })
+}
+
+/// `.变量=函数列表`（私有）/ `pub .变量=函数列表`（公开）：声明库作用域函数列表变量，返回变量名与是否公开。
+pub fn lex_func_list_decl(text: &str) -> Option<(String, bool)> {
+    let t = text.trim();
+    let (body, public) = if let Some(rest) = t.strip_prefix("pub ") {
+        match rest.trim_start().strip_prefix('.') {
+            Some(r) if !r.is_empty() && !r.starts_with('.') => (r, true),
+            _ => return None,
+        }
+    } else {
+        match t.strip_prefix('.') {
+            Some(r) if !r.is_empty() && !r.starts_with('.') => (r, false),
+            _ => return None,
+        }
+    };
+    let (name, rhs) = body.split_once('=')?;
+    let name = name.trim();
+    if name.is_empty()
+        || !name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        || !crate::runtime::core::value::is_static_var_name(name)
+    {
+        return None;
+    }
+    (rhs.trim() == "函数列表").then(|| (name.to_string(), public))
 }
 
 /// `.变量:值` 形式的库作用域赋值：剥掉前导点后按普通赋值解析（只认隐式赋值，不含成员路径）。
@@ -306,6 +363,7 @@ pub(super) fn split_typed_decl(decl: Decl, body: &str) -> Option<Assign> {
         value: value.to_string(),
         decl: if decl == Decl::None { Decl::Let } else { decl },
         ty,
+        lib_scope: false,
     })
 }
 

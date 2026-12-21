@@ -645,6 +645,8 @@ pub(super) fn merge_import_value_opts(
     }
     // 装饰器收集的函数指针列表随引入合并：引入方在自己的 `[f]初始化` 之后还原成函数值。
     merge_deco_vars(&mut pkg.deco_vars, &z.deco_vars);
+    // `//@注入` 记录随库带入：加载方初始化完成后统一写入目标库函数列表 / 命名空间。
+    pkg.injections.extend(z.injections.iter().cloned());
     // 编译期资源随文件 / 目录包合并，启动文件夹与多文件库同样能读取 `//@资源` / `//@一次性资源`。
     for (name, value) in z.resources {
         pkg.resources.entry(name).or_insert(value);

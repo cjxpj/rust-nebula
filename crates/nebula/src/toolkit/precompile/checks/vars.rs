@@ -113,9 +113,13 @@ pub(crate) fn loop_head_of(t: &str) -> Option<(&'static str, &str)> {
     None
 }
 
-/// `.变量:值` 形式的库作用域赋值键（剥掉前导点）；非该形式返回 None。
+/// 库作用域赋值键：`.变量:值` 或 `pub .变量:值` / `pub const .变量:值`（剥掉前导点）；非该形式返回 None。
 pub(crate) fn dot_assign_key(t: &str) -> Option<String> {
-    crate::lang::syntax::lex_dot_assign(t).map(|a| a.key)
+    if let Some(a) = crate::lang::syntax::lex_dot_assign(t) {
+        return Some(a.key);
+    }
+    let a = crate::lang::syntax::lex_assign(t)?;
+    a.lib_scope.then_some(a.key)
 }
 
 pub(crate) fn collect_var_scope(lines: &[String]) -> VarScope {
@@ -441,6 +445,191 @@ pub(crate) fn check_undefined_vars(
             ));
         }
     });
+}
+
+/// 跨库读取私有库作用域变量：编译期 warning，运行期按未定义处理。
+pub(crate) fn check_private_lib_var_reads(
+    lines: &[String],
+    source_lib: Option<&str>,
+    scope: &VarScope,
+    module_public: &HashMap<String, HashSet<String>>,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    if module_public.is_empty() {
+        return;
+    }
+    let checked = static_check_lines(lines);
+    let mut reported: HashSet<String> = HashSet::new();
+    for_each_code_line(lines, |idx, raw| {
+        if !checked.get(idx).copied().unwrap_or(true) {
+            return;
+        }
+        let t = raw.trim();
+        for (pos, seg) in var_refs(t) {
+            let Some((lib, var)) = seg.split_once('.') else {
+                continue;
+            };
+            if var.is_empty() || var.contains('.') || source_lib == Some(lib) || scope.has(lib) {
+                continue;
+            }
+            let Some(public) = module_public.get(lib) else {
+                continue;
+            };
+            if public.contains(var) {
+                continue;
+            }
+            let key = format!("{}.{}", lib, var);
+            if !reported.insert(key.clone()) {
+                continue;
+            }
+            let msg = format!(
+                "`%{}%` 读取的是库「{}」未公开的库作用域变量「{}」：跨库读取需要在目标库写 `pub .{}:值` 声明公开（变量函数写 `[公开变量]{}`）；运行期会按未定义处理",
+                key, lib, var, var, var
+            );
+            warnings.push(BuildWarning::new(
+                crate::lang::diagnostic::code::LIB_VAR_PRIVATE,
+                "warning",
+                dic_path,
+                (idx + 1) as i64,
+                crate::lang::diagnostic::column_at(raw, raw.len() - raw.trim_start().len() + pos),
+                msg,
+            ));
+        }
+    });
+}
+
+/// 库作用域变量声明检查：`let .变量` 报错、`pub` 写法非法报错；同一文件同一变量公开与私有重复声明报错。
+pub(crate) fn check_lib_var_decls(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let is_head = |k: usize| {
+        crate::lint::indent_width(&lines[k]) == 0
+            && crate::lang::syntax::is_any_entry_head_line(&lines[k])
+    };
+    let warn = |warnings: &mut Vec<BuildWarning>, idx: usize, raw: &str, msg: String| {
+        warnings.push(BuildWarning::new(
+            crate::lang::diagnostic::code::LIB_VAR_DECL,
+            "error",
+            dic_path,
+            (idx + 1) as i64,
+            crate::lang::diagnostic::indent_column(raw),
+            msg,
+        ));
+    };
+    let mut public: HashMap<String, usize> = HashMap::new();
+    let mut private: HashMap<String, usize> = HashMap::new();
+    let first_head = (0..lines.len()).find(|&k| is_head(k)).unwrap_or(lines.len());
+    let init_bounds = (0..lines.len()).find_map(|k| {
+        if !is_head(k) {
+            return None;
+        }
+        crate::lang::syntax::parse_entry_head(lines[k].trim())
+            .filter(|h| h.name == "初始化")
+            .map(|_| {
+                let end = (k + 1..lines.len())
+                    .find(|&j| is_head(j))
+                    .unwrap_or(lines.len());
+                (k + 1, end)
+            })
+    });
+    let in_module_decl_scope = |k: usize| {
+        k < first_head
+            || init_bounds
+                .map(|(s, e)| k >= s && k < e)
+                .unwrap_or(false)
+    };
+    for (idx, raw) in lines.iter().enumerate() {
+        let t = raw.trim();
+        if t.is_empty() || t.starts_with("//") {
+            continue;
+        }
+        // `let .变量` 不支持。
+        if let Some(rest) = t.strip_prefix("let ") {
+            let rest = rest.trim_start();
+            if rest.starts_with('.') && !rest.starts_with("..") {
+                warn(
+                    warnings,
+                    idx,
+                    raw,
+                    "`let .变量` 不支持：公开库作用域变量写 `pub .变量:值`，公开常量写 `pub const .变量:值`"
+                        .to_string(),
+                );
+            }
+        }
+        // 函数列表会被注入写入，只能用 `pub .变量=函数列表` 公开。
+        if t.starts_with("pub const ")
+            && t.split_once('=')
+                .is_some_and(|(_, rhs)| rhs.trim() == "函数列表")
+        {
+            warn(
+                warnings,
+                idx,
+                raw,
+                "公开函数列表请写 `pub .变量=函数列表`（`pub const .` 会锁定，注入无法写入）"
+                    .to_string(),
+            );
+            continue;
+        }
+        // `pub` 只能用于 `pub .变量` / `pub const .变量`。
+        if let Some(rest) = t.strip_prefix("pub ") {
+            let rest = rest.trim_start();
+            let valid = rest.starts_with('.')
+                || (rest.starts_with("const ") && rest["const ".len()..].trim_start().starts_with('.'));
+            if !valid {
+                warn(
+                    warnings,
+                    idx,
+                    raw,
+                    "`pub` 只能声明公开库变量 / 常量：写 `pub .变量:值` 或 `pub const .变量:值`"
+                        .to_string(),
+                );
+                continue;
+            }
+        }
+        if let Some((name, is_public)) = crate::lang::syntax::lex_func_list_decl(t) {
+            if is_public {
+                public.entry(name).or_insert(idx);
+            } else if in_module_decl_scope(idx) {
+                private.entry(name).or_insert(idx);
+            }
+            continue;
+        }
+        if let Some(a) = crate::lang::syntax::lex_assign(t) {
+            if a.key.is_empty() || a.key.contains(',') || !crate::runtime::core::value::is_static_var_name(&a.key) {
+                continue;
+            }
+            if a.lib_scope {
+                public.entry(a.key).or_insert(idx);
+            } else if a.decl == crate::lang::syntax::Decl::None && in_module_decl_scope(idx) {
+                private.entry(a.key).or_insert(idx);
+            }
+            continue;
+        }
+        if let Some(a) = crate::lang::syntax::lex_dot_assign(t) {
+            if in_module_decl_scope(idx) {
+                private.entry(a.key).or_insert(idx);
+            }
+        }
+    }
+    for (name, &idx) in &public {
+        if let Some(&p_idx) = private.get(name) {
+            if p_idx < idx {
+                let raw = lines.get(idx).map(String::as_str).unwrap_or("");
+                warn(
+                    warnings,
+                    idx,
+                    raw,
+                    format!(
+                        "库作用域变量「{}」不能同时以公开（`pub .{}`）和私有（`.{}` / 隐式赋值）重复声明",
+                        name, name, name
+                    ),
+                );
+            }
+        }
+    }
 }
 
 /// 死代码检查：赋值后从未被引用的变量报一次 warning。

@@ -321,6 +321,8 @@ pub use func::InjectableFunc;
 pub use func::build_func_index;
 pub use dic::TriggerIndex;
 pub use dic::BuildValue;
+pub use dic::FuncInjection;
+pub use dic::InjectionTarget;
 #[allow(unused_imports)]
 use dic::merge_pointer_items;
 pub use dic::is_reserved_trigger;

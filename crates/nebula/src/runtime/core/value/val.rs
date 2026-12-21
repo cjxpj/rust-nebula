@@ -23,7 +23,36 @@ impl Val {
             has_scopes: AtomicBool::new(false),
             modules: Mutex::new(None),
             has_modules: AtomicBool::new(false),
+            public_vars: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// 把库模块变量标记为公开（`pub .变量` 声明）。
+    pub fn mark_public_var(&self, key: &str) {
+        self.public_vars
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.to_string());
+    }
+
+    /// 库模块变量是否已显式公开；未声明 `pub .` 的一律默认私有。
+    pub fn is_public_var(&self, key: &str) -> bool {
+        self.public_vars
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(key)
+    }
+
+    /// 变量是否已被 `const` 锁定（后续写入被忽略）。
+    pub fn is_locked(&self, key: &str) -> bool {
+        if let Some(id) = lookup_id(key) {
+            let f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
+            return f.has_locked && f.locked.contains(&id);
+        }
+        self.objlock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(key)
     }
 
     pub fn arc() -> Arc<Val> {

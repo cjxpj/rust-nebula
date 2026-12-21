@@ -13,6 +13,9 @@ pub fn any_is_string(v: &Value) -> String {
 
 /// AnyToString：统一把值转成字符串（数值字符串化，其余 JSON 编码）。
 pub fn any_to_string(v: &Value) -> String {
+    if crate::runtime::core::value::is_func_list(v) {
+        return "[函数列表]".to_string();
+    }
     match v {
         Value::Null => String::new(),
         Value::Str(s) => s.clone(),
@@ -109,6 +112,9 @@ pub fn value_to_json(v: &Value) -> serde_json::Value {
 
 fn value_to_json_at(v: &Value, depth: usize) -> serde_json::Value {
     use serde_json::Value as J;
+    if crate::runtime::core::value::is_func_list(v) {
+        return J::String("[函数列表]".to_string());
+    }
     match v {
         Value::Null => J::Null,
         Value::Bool(b) => J::Bool(*b),

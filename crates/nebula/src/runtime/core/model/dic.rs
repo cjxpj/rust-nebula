@@ -1,5 +1,23 @@
 use super::*;
 
+/// `//@注入` 的目标。
+#[derive(Clone, Debug)]
+pub enum InjectionTarget {
+    /// 本库库作用域函数列表变量：`//@注入 a [别名 索引]`。
+    Local { var: String, index: String },
+    /// 目标库公开命名空间：`//@注入 C [别名 方法名]`。
+    Library { lib: String, name: String },
+    /// 目标库的库作用域函数列表变量：`//@注入 C.A [别名 索引]`。
+    LibraryList { lib: String, var: String, index: String },
+}
+
+/// 一条编译期注入记录：把源库函数挂到目标位置。
+#[derive(Clone, Debug)]
+pub struct FuncInjection {
+    pub target: InjectionTarget,
+    pub entry: Arc<BuildDic>,
+}
+
 pub struct TriggerIndex {
     pub plain: HashMap<String, Vec<usize>>,
     pub regex: Vec<usize>,
@@ -35,6 +53,8 @@ pub struct BuildValue {
     /// 构建期装饰器收集的函数指针列表：(所属库, 变量名, 函数名列表)。
     /// 运行期在 `[f]初始化` 之后还原成 `Value::Func` 列表写回实例根与对应库模块作用域。
     pub deco_vars: Vec<(Option<String>, String, Vec<String>)>,
+    /// `//@注入` 登记项：编译期收集，库初始化完成后写入目标库函数列表 / 库公开命名空间。
+    pub injections: Vec<FuncInjection>,
     pub deps: HashMap<String, String>,
     pub dir: String,
     pub sandbox: bool,
@@ -93,6 +113,7 @@ impl BuildValue {
             resources: HashMap::new(),
             once_resources: HashSet::new(),
             deco_vars: Vec::new(),
+            injections: Vec::new(),
             deps: HashMap::new(),
             dir: String::new(),
             sandbox: false,
@@ -156,6 +177,7 @@ impl BuildValue {
             resources: self.resources.clone(),
             once_resources: self.once_resources.clone(),
             deco_vars: self.deco_vars.clone(),
+            injections: self.injections.clone(),
             deps: self.deps.clone(),
             dir: self.dir.clone(),
             sandbox: self.sandbox,

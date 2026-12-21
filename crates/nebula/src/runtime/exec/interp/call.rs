@@ -177,6 +177,11 @@ pub(super) fn funcs_impl(
         return create_json_struct(ctx, args, capture_err);
     }
 
+    // `//@注入` 函数列表调用：`$a.a$` / `$C.A.a$`。
+    if let Some(res) = try_injected_call(ctx, name, args, capture_err) {
+        return Ok(res);
+    }
+
     // `类型::方法` 是内部注册键，不能绕开接收者直接调用。
     if name.contains("::") {
         return Ok(Value::Str(handle_func_error(
@@ -264,6 +269,14 @@ pub(super) fn funcs_impl(
                         return Ok(res);
                     }
                 }
+                // `//@注入 库名 [别名]` 挂到目标库公开命名空间的函数。
+                if !is_self_name {
+                    if let Some(res) =
+                        try_injected_lib_method(ctx, var_name, &method_args[0], args, &name, capture_err)
+                    {
+                        return Ok(res);
+                    }
+                }
                 return Ok(Value::Str(handle_func_error(
                     ctx,
                     &name,
@@ -274,6 +287,11 @@ pub(super) fn funcs_impl(
             // 类名.注册函数：实例不持有类级可调用名，只有类名限定形态可调用。
             if !is_self_name {
                 if let Some(res) = run_static_method(ctx, var_name, &method_args, capture_err) {
+                    return Ok(res);
+                }
+                if let Some(res) =
+                    try_injected_lib_method(ctx, var_name, &method_args[0], args, &name, capture_err)
+                {
                     return Ok(res);
                 }
             }

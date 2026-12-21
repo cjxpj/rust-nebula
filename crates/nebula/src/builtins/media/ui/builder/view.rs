@@ -81,6 +81,7 @@ pub(super) fn register(
             }
             let doc = build_ui_doc(st);
             let title = window_title(st);
+            let owner = crate::builtins::current_lib_owner(d);
             crate::builtins::ui_native::show(
                 st.window_id,
                 title,
@@ -89,6 +90,7 @@ pub(super) fn register(
                 height,
                 window_action_handler(d.dic.clone(), d.v.clone()),
             )?;
+            crate::builtins::ui_native::set_window_owner(st.window_id, owner.as_deref());
             Ok(Value::Str(String::new()))
         }),
     );
@@ -127,6 +129,7 @@ pub(super) fn register(
         html_method(state.clone(), node, |st, _d| {
             remove_web_actions(&st.token);
             crate::builtins::ui_native::close(st.window_id)?;
+            crate::builtins::ui_native::clear_window_owner(st.window_id);
             Ok(Value::Str(String::new()))
         }),
     );

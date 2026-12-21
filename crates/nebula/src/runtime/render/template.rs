@@ -643,8 +643,16 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
             );
             if !base_is_json {
                 if let Some(m) = v.module_named_chain(class_name) {
-                    if let Some(value) = resolve(&m, None, key) {
-                        return value;
+                    // 库模块变量默认私有：只有目标库自己或显式 `pub .变量` 公开的才能读。
+                    let same_lib = CURRENT_OWNER.with(|c| c.borrow().as_deref() == Some(class_name))
+                        || matches!(
+                            v.get("_词库路径_").or_else(|| vv.and_then(|x| x.get("_词库路径_"))),
+                            Some(Value::Str(p)) if crate::runtime::dict::runner::lib_name_of_path(&p).as_deref() == Some(class_name)
+                        );
+                    if same_lib || m.is_public_var(key) {
+                        if let Some(value) = resolve(&m, None, key) {
+                            return value;
+                        }
                     }
                     // 引入库的公开变量函数：`%库名.名%` 执行该库 `[公开变量]名` 的正文。
                     if let Some(dic) = current_dic() {

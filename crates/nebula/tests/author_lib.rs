@@ -275,6 +275,169 @@ fn cloud_pkg_subpackage_imports_library_root() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// 库作用域变量默认私有：跨库读取给 NEB0115 且运行期保留原样；`pub .变量` 显式公开后可跨库读取。
+#[test]
+fn lib_scope_vars_default_private_and_public_with_var_dot() {
+    let _g = serial();
+    init();
+    let base = temp_dir("libvarvis");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    let lib = pkg.join("变量可见");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&lib).unwrap();
+    fs::write(
+        lib.join("main.n"),
+        "\n[f]初始化\n.隐藏:1\npub .公开:2\npub .数字=整数:3\n\n[公开函数]改隐藏\n.隐藏+:1\n%隐藏%\n\n[公开函数]读本库私有\n%变量可见.隐藏%|%隐藏%\n",
+    )
+    .unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+
+    let dic = NebulaDic::from_text(
+        "app.n",
+        "*:$引入 变量可见$\n\n[f]main\n公开=%变量可见.公开%\n隐藏=%变量可见.隐藏%\n数字=%变量可见.数字%\n$改隐藏$\n$读本库私有$\n",
+    );
+    let warns: Vec<_> = dic
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0115")
+        .collect();
+    assert_eq!(warns.len(), 1, "私有变量跨库读取应只报一次 NEB0115：{:?}", dic.data.warnings);
+    assert!(warns[0].text.contains("隐藏"), "{:?}", warns[0].text);
+    let out = dic_run(&dic, "main");
+    assert!(out.contains("公开=2"), "{out:?}");
+    assert!(out.contains("数字=3"), "带类型标注的公开变量应可跨库读取：{out:?}");
+    assert!(!out.contains("隐藏=1"), "私有变量跨库读取不应暴露原值：{out:?}");
+    assert!(out.contains("2|2"), "本库应能读取私有变量：{out:?}");
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// 声明写法校验：`let .变量` / `pub const .变量=函数列表` / 非法 `pub` / 同一文件公开与私有重复声明报错。
+#[test]
+fn lib_var_decl_errors() {
+    let _g = serial();
+    init();
+    let bad_kw = NebulaDic::from_text(
+        "pkg/坏声明/main.n",
+        "\n[f]初始化\nlet .计数:0\n",
+    );
+    assert!(
+        bad_kw.data.warnings.iter().any(|w| w.code == "NEB0116" && w.level == "error"),
+        "let .变量 应报 NEB0116：{:?}",
+        bad_kw.data.warnings
+    );
+    let conflict = NebulaDic::from_text(
+        "pkg/冲突/main.n",
+        "\n[f]初始化\n.计数:0\npub .计数:1\n",
+    );
+    assert!(
+        conflict.data.warnings.iter().any(|w| w.code == "NEB0116" && w.level == "error"),
+        "公开与私有重复声明应报 NEB0116：{:?}",
+        conflict.data.warnings
+    );
+    let const_list = NebulaDic::from_text(
+        "pkg/常量表/main.n",
+        "\n[f]初始化\npub const .A=函数列表\n",
+    );
+    assert!(
+        const_list.data.warnings.iter().any(|w| w.code == "NEB0116" && w.level == "error"),
+        "pub const .A=函数列表 应报 NEB0116：{:?}",
+        const_list.data.warnings
+    );
+    for bad in ["let .计数:1", "pub 计数:1", "pub const 计数:1"] {
+        let d = NebulaDic::from_text(
+            "pkg/坏声明2/main.n",
+            &format!("\n[f]初始化\n{bad}\n"),
+        );
+        assert!(
+            d.data.warnings.iter().any(|w| w.code == "NEB0116" && w.level == "error"),
+            "{bad} 应报 NEB0116：{:?}",
+            d.data.warnings
+        );
+    }
+}
+
+/// `pub const .变量` 声明公开库常量：跨库可读，初始化后普通赋值 / `pub .` / `pub const .` 都不再改写。
+#[test]
+fn lib_scope_const_var_is_public_and_locked() {
+    let _g = serial();
+    init();
+    let base = temp_dir("libconst");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    let lib = pkg.join("常库");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&lib).unwrap();
+    fs::write(
+        lib.join("main.n"),
+        "\n[f]初始化\npub const .常甲:1\npub const .常乙=整数:5\n.隐藏:2\n\n[公开函数]改\n.常甲:9\n常甲:8\n.常甲+:1\n甲=%常甲%|%常乙%|\n\n[公开函数]改数字\npub const .常乙=整数:9\npub .常甲:7\n乙=%常乙%|%常甲%|\n",
+    )
+    .unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+
+    let dic = NebulaDic::from_text(
+        "app.n",
+        "*:$引入 常库$\n\n[f]main\n甲=%常库.常甲%\n乙=%常库.常乙%\n$改$\n$改数字$\n",
+    );
+    assert!(
+        dic.data.warnings.iter().all(|w| w.level != "error" && w.code != "NEB0115"),
+        "公开常量不应有声明错误或私有警告：{:?}",
+        dic.data.warnings
+    );
+    let out = dic_run(&dic, "main");
+    assert!(out.contains("甲=1"), "公开常量应可跨库读取：{out:?}");
+    assert!(out.contains("乙=5"), "带类型标注的公开常量应可跨库读取：{out:?}");
+    assert!(out.contains("甲=1|5|"), "常量被锁后普通赋值 / 复合赋值应被忽略：{out:?}");
+    assert!(out.contains("乙=5|1|"), "pub const . / pub . 也不能改写已锁定常量：{out:?}");
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// 私有函数列表不能跨库注入，也不能跨库用 `$库名.变量.索引$` 调用。
+#[test]
+fn private_func_list_blocks_cross_lib_injection() {
+    let _g = serial();
+    init();
+    let base = temp_dir("privlist");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    let target = pkg.join("私表");
+    let injector = pkg.join("注入方");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    fs::create_dir_all(&injector).unwrap();
+    fs::write(target.join("main.n"), "\n[f]初始化\n.A=函数列表\n").unwrap();
+    fs::write(
+        injector.join("main.n"),
+        "$引入 私表$\n\n//@注入 私表.A\n[f]a\nok\n",
+    )
+    .unwrap();
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+
+    let dic = NebulaDic::from_text("app.n", "*:$引入 注入方$\n\n[f]main\nok\n");
+    assert!(
+        dic.data
+            .warnings
+            .iter()
+            .any(|w| w.level == "error" && w.text.contains("私有")),
+        "跨库注入私有函数列表应报错：{:?}",
+        dic.data.warnings
+    );
+    let call = NebulaDic::from_text("call.n", "*:$引入 私表$\n\n[f]main\n$私表.A.a$\n");
+    let out = dic_run(&call, "main");
+    assert!(out.contains("私有"), "跨库调用私有函数列表应报私有错误：{out:?}");
+
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// `$引入` 命中本地库但索引里没有该库时，按本地 nebula.ini 的地址补录 private/库索引.json。
 #[test]
 fn import_records_local_library_into_index() {

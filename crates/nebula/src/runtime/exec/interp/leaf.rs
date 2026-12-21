@@ -1,5 +1,50 @@
 use super::*;
 
+/// 写入库作用域变量（`.变量:值` / `pub .变量:值` / `pub const .变量:值`）：public 标记公开，lock 写入后锁定。
+fn run_module_assign(
+    ctx: &ExecCtx,
+    line: i64,
+    a: &crate::lang::syntax::Assign,
+    public: bool,
+    lock: bool,
+) -> bool {
+    let module = ctx
+        .val
+        .scope
+        .nearest_module()
+        .unwrap_or_else(|| ctx.val.root());
+    // 复合赋值以库作用域里的当前值为起点。
+    if matches!(
+        a.op,
+        AssignOp::Dec | AssignOp::Inc | AssignOp::IncRawText | AssignOp::Mul | AssignOp::Div
+    ) {
+        if let Some(cur) = module.get(&a.key) {
+            ctx.val.scope.set(MEMBER_TEMP, cur);
+        }
+    }
+    let synthesized = match a.op {
+        AssignOp::New => format!("{MEMBER_TEMP}:new {}", a.value),
+        op => format!("{MEMBER_TEMP}{}{}", op.text(), a.value),
+    };
+    run_leaf(ctx, line, &synthesized, None);
+    if ctx.stop() {
+        return false;
+    }
+    let v = ctx.val.get(MEMBER_TEMP).unwrap_or(Value::Null);
+    ctx.val.scope.remove_key(MEMBER_TEMP);
+    module.remove_key(MEMBER_TEMP);
+    if !module.is_locked(&a.key) {
+        module.set_raw(&a.key, v);
+        if public {
+            module.mark_public_var(&a.key);
+        }
+        if lock {
+            module.set_lock(&a.key, true);
+        }
+    }
+    true
+}
+
 /// 执行一条叶子语句，返回该行产生的输出文本。
 pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>) -> String {
     if text.contains('%') || text.contains('$') || text.starts_with('.') {
@@ -41,6 +86,39 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         vp = any_to_string(&runs(ctx, &unescape_text(&vp)));
     }
 
+    // `pub .变量:值` / `pub const .变量:值`：库作用域公开变量 / 公开常量声明。
+    if let Some(a) = &assign {
+        if a.lib_scope {
+            if a.ty.is_some() {
+                if a.value.trim().is_empty() {
+                    let module = ctx
+                        .val
+                        .scope
+                        .nearest_module()
+                        .unwrap_or_else(|| ctx.val.root());
+                    if !module.is_locked(&a.key) {
+                        module.set_raw(&a.key, Value::Str(String::new()));
+                        module.mark_public_var(&a.key);
+                        if a.decl == Decl::Const {
+                            module.set_lock(&a.key, true);
+                        }
+                    }
+                } else {
+                    crate::runtime::exec::interp::json_ops::run_val_set_typed(
+                        ctx,
+                        &format!(".{}", a.key),
+                        &a.value,
+                        a.decl,
+                        a.ty.as_deref(),
+                    );
+                }
+            } else {
+                run_module_assign(ctx, line, a, true, a.decl == Decl::Const);
+            }
+            return String::new();
+        }
+    }
+
     if vt != 0 && vt != 6 {
         if run_simple_assign(ctx, vt, &vp, &vs, decl) {
             return String::new();
@@ -77,39 +155,24 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         return res;
     }
 
-    // `.变量:值`：显式写库作用域变量（最近模块，普通词库为实例根）；类内同样写库作用域，
-    // 写自己的成员用类名：`类名.成员:值`（见下方成员赋值）。
-    if let Some(a) = crate::lang::syntax::lex_dot_assign(text) {
+    // `.变量=函数列表`（私有）/ `pub .变量=函数列表`（公开）：声明库作用域函数列表变量。
+    if let Some((var, public)) = crate::lang::syntax::lex_func_list_decl(text) {
         let module = ctx
             .val
             .scope
             .nearest_module()
             .unwrap_or_else(|| ctx.val.root());
-        // 复合赋值以库作用域里的当前值为起点。
-        if matches!(
-            a.op,
-            AssignOp::Dec
-                | AssignOp::Inc
-                | AssignOp::IncRawText
-                | AssignOp::Mul
-                | AssignOp::Div
-        ) {
-            if let Some(cur) = module.get(&a.key) {
-                ctx.val.scope.set(MEMBER_TEMP, cur);
-            }
+        module.set_raw(&var, crate::runtime::core::value::func_list_empty());
+        if public {
+            module.mark_public_var(&var);
         }
-        let synthesized = match a.op {
-            AssignOp::New => format!("{MEMBER_TEMP}:new {}", a.value),
-            op => format!("{MEMBER_TEMP}{}{}", op.text(), a.value),
-        };
-        run_leaf(ctx, line, &synthesized, None);
-        if ctx.stop() {
-            return String::new();
-        }
-        let v = ctx.val.get(MEMBER_TEMP).unwrap_or(Value::Null);
-        ctx.val.scope.remove_key(MEMBER_TEMP);
-        module.remove_key(MEMBER_TEMP);
-        module.set_raw(&a.key, v);
+        return String::new();
+    }
+
+    // `.变量:值`：显式写库作用域变量（最近模块，普通词库为实例根）；类内同样写库作用域，
+    // 写自己的成员用类名：`类名.成员:值`（见下方成员赋值）。
+    if let Some(a) = crate::lang::syntax::lex_dot_assign(text) {
+        run_module_assign(ctx, line, &a, false, false);
         return String::new();
     }
 

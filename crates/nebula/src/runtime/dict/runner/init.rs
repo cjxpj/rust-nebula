@@ -129,6 +129,171 @@ pub fn clear_lib_init_done() {
     }
 }
 
+/// 应用当前编译产物登记的 `//@注入`：写入库作用域函数列表变量或目标库公开命名空间。
+/// 初始化完成后调用；返回的每条文本都是需要上报的错误。
+pub fn apply_injections(data: &BuildValue) -> Vec<String> {
+    let mut errors = Vec::new();
+    for inj in &data.injections {
+        let entry = &inj.entry;
+        match &inj.target {
+            crate::runtime::core::model::InjectionTarget::Local { var, index } => {
+                let lib = entry
+                    .owner
+                    .as_deref()
+                    .or(entry.source_lib.as_deref())
+                    .map(str::to_string)
+                    .or_else(|| lib_name_of_path(entry.source_path.as_ref()));
+                let Some(lib) = lib else {
+                    errors.push(format!(
+                        "注入失败：函数「{}」不属于任何库，库作用域函数列表只能在库内使用",
+                        entry.trigger
+                    ));
+                    continue;
+                };
+                let module = lib_module(&lib);
+                if let Err(e) = insert_func_list_entry(&module, &lib, var, index, entry, false) {
+                    errors.push(e);
+                }
+            }
+            crate::runtime::core::model::InjectionTarget::Library { lib, name } => {
+                let module = lib_module(lib);
+                if let Err(e) = insert_lib_export(&module, lib, name, entry) {
+                    errors.push(e);
+                }
+            }
+            crate::runtime::core::model::InjectionTarget::LibraryList { lib, var, index } => {
+                let module = lib_module(lib);
+                if let Err(e) = insert_func_list_entry(&module, lib, var, index, entry, true) {
+                    errors.push(e);
+                }
+            }
+        }
+    }
+    errors
+}
+
+fn insert_func_list_entry(
+    module: &Arc<Val>,
+    lib: &str,
+    var: &str,
+    index: &str,
+    entry: &Arc<crate::runtime::core::model::BuildDic>,
+    require_public: bool,
+) -> std::result::Result<(), String> {
+    use crate::runtime::core::value::{func_list_get, func_list_insert, is_func_list};
+    let Some(cur) = module.get_raw(var) else {
+        return Err(format!(
+            "注入失败：库「{}」没有函数列表变量「{}」（请在库内写 `.{}={}` 或 `pub .{}={}` 声明）",
+            lib, var, var, "函数列表", var, "函数列表"
+        ));
+    };
+    if require_public && !module.is_public_var(var) {
+        return Err(format!(
+            "注入失败：库「{}」的函数列表变量「{}」是私有的，不能跨库注入（请在目标库写 `pub .{}={}` 声明公开）",
+            lib, var, var, "函数列表"
+        ));
+    }
+    if !is_func_list(&cur) {
+        return Err(format!(
+            "注入失败：库「{}」的变量「{}」不是函数列表类型（只能注入库作用域函数列表变量）",
+            lib, var
+        ));
+    }
+    if let Some(existing) = func_list_get(&cur, index) {
+        let same = match existing {
+            Value::Func(f) => match &f.body {
+                crate::runtime::core::model::FuncBody::Entry(e) => {
+                    e.source_path == entry.source_path && e.trigger == entry.trigger
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if !same {
+            return Err(format!(
+                "注入冲突：库「{}」的函数列表 {}.{} 已存在索引「{}」",
+                lib, lib, var, index
+            ));
+        }
+        // 同一源函数重新加载：更新为最新编译产物，支持热重载。
+        let item = Value::Func(crate::runtime::core::model::FuncBox::from_entry(entry));
+        let Some(next) = func_list_insert(&cur, index, item) else {
+            return Err(format!(
+                "注入失败：库「{}」的变量「{}」不是函数列表类型",
+                lib, var
+            ));
+        };
+        module.set_raw(var, next);
+        return Ok(());
+    }
+    let item = Value::Func(crate::runtime::core::model::FuncBox::from_entry(entry));
+    let Some(next) = func_list_insert(&cur, index, item) else {
+        return Err(format!(
+            "注入失败：库「{}」的变量「{}」不是函数列表类型",
+            lib, var
+        ));
+    };
+    module.set_raw(var, next);
+    Ok(())
+}
+
+fn insert_lib_export(
+    module: &Arc<Val>,
+    lib: &str,
+    name: &str,
+    entry: &Arc<crate::runtime::core::model::BuildDic>,
+) -> std::result::Result<(), String> {
+    use crate::runtime::core::value::LIB_EXPORTS_KEY;
+    let mut map = match module.get_raw(LIB_EXPORTS_KEY) {
+        Some(Value::Map(m)) => (*m).clone(),
+        _ => indexmap::IndexMap::new(),
+    };
+    if let Some(existing) = map.get(name) {
+        let same = match existing {
+            Value::Func(f) => match &f.body {
+                crate::runtime::core::model::FuncBody::Entry(e) => {
+                    e.source_path == entry.source_path && e.trigger == entry.trigger
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if !same {
+            return Err(format!(
+                "注入冲突：库「{}」的公开命名空间已存在函数「{}」",
+                lib, name
+            ));
+        }
+        // 同一源函数重新加载：更新为最新编译产物，支持热重载。
+        map.insert(
+            name.to_string(),
+            Value::Func(crate::runtime::core::model::FuncBox::from_entry(entry)),
+        );
+        module.set_raw(LIB_EXPORTS_KEY, Value::map(map));
+        return Ok(());
+    }
+    map.insert(
+        name.to_string(),
+        Value::Func(crate::runtime::core::model::FuncBox::from_entry(entry)),
+    );
+    module.set_raw(LIB_EXPORTS_KEY, Value::map(map));
+    Ok(())
+}
+
+/// 取目标库通过 `//@注入 库名 [别名]` 挂到公开命名空间里的函数。
+pub fn injected_lib_func(lib: &str, name: &str) -> Option<Arc<crate::runtime::core::model::FuncBox>> {
+    use crate::runtime::core::value::LIB_EXPORTS_KEY;
+    let module = lib_module_get(lib)?;
+    let map = match module.get_raw(LIB_EXPORTS_KEY)? {
+        Value::Map(m) => m,
+        _ => return None,
+    };
+    match map.get(name) {
+        Some(Value::Func(f)) => Some(f.clone()),
+        _ => None,
+    }
+}
+
 /// 移除单个库的初始化 / 模块作用域记录（运行期卸载库用）。
 ///
 /// 与 [clear_lib_init_done] 的区别：只针对一个库，其它库的运行状态保持不变。

@@ -21,16 +21,15 @@ use crate::toolkit::precompile::checks::{
     check_empty_var_reads, check_finally_usage, check_func_box_header_space,
     check_func_header_params, check_if_condition_spaces, check_import_outside_header,
     check_interface_impls, check_json_member_shortcut, check_json_read_shortcut,
-    check_loop_count_required, check_match_blocks, check_member_after_struct_block,
-    check_nested_calls, check_nested_if_merge, check_output_before_return,
-    check_redundant_alias_assign,
+    check_lib_var_decls, check_loop_count_required, check_match_blocks,
+    check_member_after_struct_block, check_nested_calls, check_nested_if_merge,
+    check_output_before_return, check_private_lib_var_reads, check_redundant_alias_assign,
     check_redundant_assign_output, check_redundant_empty_decl, check_regex_char_class,
     check_removed_func_default, check_same_value_assigns, check_struct_block_field_merge,
-    check_struct_copy_append,
-    check_tail_block_close, check_tail_return, check_too_many_args, check_trigger_anchor, check_true_compare,
-    check_unclosed_dollar, check_undefined_funcs, check_undefined_vars, check_unknown_struct_ref,
-    check_unused_vars, collect_known_funcs, collect_local_arity, collect_var_scope,
-    warn_text_box_json,
+    check_struct_copy_append, check_tail_block_close, check_tail_return, check_too_many_args,
+    check_trigger_anchor, check_true_compare, check_unclosed_dollar, check_undefined_funcs,
+    check_undefined_vars, check_unknown_struct_ref, check_unused_vars, collect_known_funcs,
+    collect_local_arity, collect_var_scope, warn_text_box_json,
 };
 /// Nebula2归一化，并把块结构诊断并入编译告警。
 pub(crate) fn normalize_indent_body(
@@ -359,6 +358,19 @@ pub(crate) fn build_dic_opts(
     let mut pending_registrations: Vec<(String, i64)> = Vec::new();
     // (原函数名, 注册目标, 指令行号)：装饰器求值后按替换后的实现注册。
     let mut registration_regs: Vec<(String, String, i64)> = Vec::new();
+    // `//@注入 目标 [别名 名]`：紧邻下一个顶层函数时登记，构建后生成注入记录。
+    let mut pending_injections: Vec<(String, i64)> = Vec::new();
+    let mut injection_regs: Vec<(String, String, i64)> = Vec::new();
+    let mut local_injections: Vec<crate::runtime::core::model::FuncInjection> = Vec::new();
+    // 头部 `$引入` 的别名 / 库名 → 库名映射，用于判定 `//@注入 C` / `//@注入 C.A`。
+    let mut imported_lib_targets: HashMap<String, String> = HashMap::new();
+    // 本文件声明的库作用域函数列表变量：`.A=函数列表` / `pub .A=函数列表`。
+    let mut func_list_vars: HashSet<String> = HashSet::new();
+    for raw in lines.iter() {
+        if let Some((v, _)) = crate::lang::syntax::lex_func_list_decl(raw) {
+            func_list_vars.insert(v);
+        }
+    }
     // `[f]a|b|c` 中主名之后的额外可调用名，构建后与主函数一起注册。
     let mut f_extra_names: Vec<String> = Vec::new();
     let mut current_func_desc = String::new();
@@ -614,6 +626,35 @@ pub(crate) fn build_dic_opts(
                     pending_registrations.push((target.to_string(), cur_line));
                 }
             }
+            let inject_rest = tline
+                .strip_prefix("//@注入")
+                .or_else(|| tline.strip_prefix("//注入"));
+            if let Some(rest) = inject_rest {
+                if rest.is_empty() || rest.starts_with([' ', '\t']) {
+                    let target = rest.trim();
+                    let mut warn = |msg: String| {
+                        warnings.push(BuildWarning::new(
+                            crate::lang::diagnostic::code::GENERIC,
+                            "error",
+                            dic_path,
+                            cur_line,
+                            crate::lang::diagnostic::indent_column(source_line(cur_line)),
+                            msg,
+                        ));
+                    };
+                    if runhead || !dic_trigger.is_empty() {
+                        warn(
+                            "注入行必须紧邻顶层函数词条上方（不能写在文件头部或函数正文里）"
+                                .to_string(),
+                        );
+                    } else if target.is_empty() {
+                        warn("注入行缺少目标：请写 `//@注入 变量名` / `//@注入 库名` / `//@注入 库名.变量`".to_string());
+                    } else {
+                        pending_injections.push((target.to_string(), cur_line));
+                    }
+                }
+                continue;
+            }
             if !tline.starts_with("//@") {
                 let content = tline[2..].trim();
                 if !content.is_empty() {
@@ -785,9 +826,17 @@ pub(crate) fn build_dic_opts(
                         // 单段库名（目录库）按 `%库名.变量%` 显式读取模块变量。
                         if !li.is_file {
                             if let Some(n) = crate::runtime::dict::imports::lib_target_name(&target) {
+                                imported_lib_targets.insert(n.clone(), n.clone());
+                                if !var_name.is_empty() && var_name != "*" && var_name != "_" {
+                                    imported_lib_targets.insert(var_name.clone(), n.clone());
+                                } else if let Some(alias) = auto_import_alias(&target) {
+                                    imported_lib_targets.insert(alias, n.clone());
+                                }
                                 module_names.insert(n);
                             }
                         }
+                        // 被引入库自带的 `//@注入` 记录随加载传播到当前编译产物。
+                        local_injections.extend(li.value.injections.iter().cloned());
                         // 枚举声明与引入方式无关：始终合并，供 $枚举$ 校验变体与载荷。
                         for (k, v) in li.value.enums.iter() {
                             enums.entry(k.clone()).or_insert_with(|| v.clone());
@@ -1545,6 +1594,27 @@ pub(crate) fn build_dic_opts(
                         ));
                     }
                 }
+                if !pending_injections.is_empty() {
+                    let top_func = class_n.is_empty()
+                        && !json_const
+                        && matches!(build_category.as_str(), "函数" | "公开函数");
+                    if top_func {
+                        for (target, line_no) in std::mem::take(&mut pending_injections) {
+                            injection_regs.push((dic_trigger.clone(), target, line_no));
+                        }
+                    } else {
+                        let line_no = pending_injections[0].1;
+                        pending_injections.clear();
+                        warnings.push(BuildWarning::new(
+                            crate::lang::diagnostic::code::GENERIC,
+                            "error",
+                            dic_path,
+                            line_no,
+                            crate::lang::diagnostic::indent_column(source_line(line_no)),
+                            "注入只能用于顶层 `[函数]` / `[公开函数]`".to_string(),
+                        ));
+                    }
+                }
                 dic_trigger.clear();
                 dic_trigger_line = 0;
                 class_n.clear();
@@ -1586,6 +1656,18 @@ pub(crate) fn build_dic_opts(
             "注册行后面没有函数词条：`//@注册` 必须紧邻下一个顶层函数".to_string(),
         ));
         pending_registrations.clear();
+    }
+
+    if let Some(line_no) = pending_injections.first().map(|x| x.1) {
+        warnings.push(BuildWarning::new(
+            crate::lang::diagnostic::code::GENERIC,
+            "error",
+            dic_path,
+            line_no,
+            crate::lang::diagnostic::indent_column(source_line(line_no)),
+            "注入行后面没有函数词条：`//@注入` 必须紧邻下一个顶层函数".to_string(),
+        ));
+        pending_injections.clear();
     }
 
     emit_json_consts(
@@ -1694,6 +1776,17 @@ pub(crate) fn build_dic_opts(
         &mut warnings,
         lines,
     );
+    // `//@注入`：同样在装饰器之后取最终函数实现，编译期生成注入记录。
+    local_injections.extend(apply_injection_directives(
+        &chajian_text,
+        injection_regs,
+        &imported_lib_targets,
+        &func_list_vars,
+        source_lib.as_deref(),
+        dic_path,
+        &mut stack.warnings,
+        lines,
+    ));
     // 重复定义检查放在装饰器与注册之后：最终函数定义与注册别名一起参与查重。
     warnings.extend(crate::runtime::dict::imports::duplicate_function_warnings(
         &chajian_text,
@@ -1704,9 +1797,24 @@ pub(crate) fn build_dic_opts(
     // 未定义变量 / 函数只在普通词库检查；只赋不读仍检查，但库内的隐式赋值按库模块变量处理。
     let in_library = is_library_path(dic_path);
     let var_scope = collect_var_scope(lines);
+    check_lib_var_decls(&raw_lines, dic_path, &mut warnings);
     if !in_library && !is_websocket_session_path(dic_path) {
         check_undefined_vars(lines, &var_scope, &module_names, dic_path, &mut warnings);
     }
+    let mut module_public: HashMap<String, HashSet<String>> = HashMap::new();
+    for name in &module_names {
+        if let Some(public) = library_public_vars(name) {
+            module_public.insert(name.clone(), public);
+        }
+    }
+    check_private_lib_var_reads(
+        lines,
+        source_lib.as_deref(),
+        &var_scope,
+        &module_public,
+        dic_path,
+        &mut warnings,
+    );
     if !var_scope.allow_unknown {
         check_unused_vars(lines, dic_path, &mut warnings);
     }
@@ -1878,6 +1986,7 @@ pub(crate) fn build_dic_opts(
         resources,
         once_resources,
         deco_vars,
+        injections: local_injections,
         deps: stack.deps.clone(),
         dir: String::new(),
         sandbox: false,
@@ -2041,6 +2150,267 @@ pub(crate) fn apply_registrations(
             }
         }
     }
+}
+
+/// 解析 `//@注入` 规格：`目标` 或 `目标 别名 新名`。
+fn parse_injection_spec(spec: &str) -> Result<(String, Option<String>), String> {
+    let mut parts = spec.split_whitespace();
+    let target = parts.next().unwrap_or("").trim();
+    if target.is_empty() {
+        return Err("注入行缺少目标".to_string());
+    }
+    let alias = match (parts.next(), parts.next(), parts.next()) {
+        (None, None, None) => None,
+        (Some(kw), Some(name), None) if kw == "别名" && !name.is_empty() => Some(name.to_string()),
+        _ => {
+            return Err(format!(
+                "注入写法无效：请写 `//@注入 目标` 或 `//@注入 目标 别名 名`：{}",
+                spec
+            ))
+        }
+    };
+    Ok((target.to_string(), alias))
+}
+
+fn valid_inject_segment(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// 扫描库源码收集公开的库作用域变量名（`pub .变量`）与公开变量函数名（`[公开变量]名`）。
+/// 返回 None 表示库源码不可读（嵌入式 / 编译缓存），跳过静态警告。
+fn library_public_vars(lib: &str) -> Option<HashSet<String>> {
+    fn collect(dir: &std::path::Path, out: &mut HashSet<String>, saw: &mut bool) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if matches!(name.as_str(), "扩展" | "public" | "node_modules")
+                    || name.starts_with('.')
+                    || name.starts_with('_')
+                {
+                    continue;
+                }
+                collect(&p, out, saw);
+                continue;
+            }
+            if !p.is_file() {
+                continue;
+            }
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.to_ascii_lowercase().ends_with(".n") || name.starts_with('.') || name.starts_with('_') {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&p) else {
+                continue;
+            };
+            *saw = true;
+            for line in crate::base::util::split_lines(&bytes) {
+                let t = line.trim();
+                if let Some((v, true)) = crate::lang::syntax::lex_func_list_decl(t) {
+                    out.insert(v);
+                    continue;
+                }
+                if let Some(a) = crate::lang::syntax::lex_assign(t) {
+                    if a.lib_scope {
+                        out.insert(a.key);
+                    }
+                    continue;
+                }
+                if let Some(h) = crate::lang::syntax::parse_entry_head(t) {
+                    if h.category == "公开变量" && h.class.is_empty() {
+                        out.insert(h.name);
+                    }
+                }
+            }
+        }
+    }
+    let dir = crate::base::paths::lib_dir(lib);
+    let mut out = HashSet::new();
+    let mut saw = false;
+    collect(&dir, &mut out, &mut saw);
+    saw.then_some(out)
+}
+
+/// 目标库源码里函数列表变量（`.变量=函数列表` / `pub .变量=函数列表`）的可见性。
+#[derive(PartialEq, Eq)]
+enum FuncListDecl {
+    Public,
+    Private,
+    Absent,
+    /// 无法读取源码（嵌入式 / 编译缓存库），留给运行期校验。
+    Unknown,
+}
+
+/// 扫描目标库源码（`pkg/<库名>/*.n`）是否声明了函数列表变量及其可见性。
+fn library_func_list_decl(lib: &str, var: &str) -> FuncListDecl {
+    let dir = crate::base::paths::lib_dir(lib);
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return FuncListDecl::Unknown;
+    };
+    let mut any = false;
+    let mut private = false;
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p.is_file() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.to_ascii_lowercase().ends_with(".n") || name.starts_with('.') || name.starts_with('_') {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&p) else {
+            continue;
+        };
+        any = true;
+        for line in crate::base::util::split_lines(&bytes) {
+            if let Some((decl_name, public)) = crate::lang::syntax::lex_func_list_decl(&line) {
+                if decl_name == var {
+                    if public {
+                        return FuncListDecl::Public;
+                    }
+                    private = true;
+                }
+            }
+        }
+    }
+    if private {
+        FuncListDecl::Private
+    } else if any {
+        FuncListDecl::Absent
+    } else {
+        FuncListDecl::Unknown
+    }
+}
+
+/// 应用 `//@注入`：找到最终顶层函数实现，生成注入记录（目标校验在此完成）。
+fn apply_injection_directives(
+    chajian_text: &HashMap<String, Vec<Arc<BuildDic>>>,
+    regs: Vec<(String, String, i64)>,
+    imported_libs: &HashMap<String, String>,
+    func_list_vars: &HashSet<String>,
+    source_lib: Option<&str>,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+    lines: &[String],
+) -> Vec<crate::runtime::core::model::FuncInjection> {
+    let mut out = Vec::new();
+    for (original, spec, line_no) in regs {
+        let Some(src) = ["函数", "公开函数"].iter().find_map(|cat| {
+            chajian_text
+                .get(*cat)
+                .and_then(|list| list.iter().find(|e| e.trigger == original && e.owner.is_none()))
+                .cloned()
+        }) else {
+            continue;
+        };
+        let column = lines
+            .get(line_no.saturating_sub(1) as usize)
+            .map(|l| crate::lang::diagnostic::indent_column(l))
+            .unwrap_or(0);
+        let mut warn = |msg: String| {
+            warnings.push(BuildWarning::new(
+                crate::lang::diagnostic::code::GENERIC,
+                "error",
+                dic_path,
+                line_no,
+                column,
+                msg,
+            ));
+        };
+        let (target_raw, alias) = match parse_injection_spec(&spec) {
+            Ok(v) => v,
+            Err(e) => {
+                warn(e);
+                continue;
+            }
+        };
+        let target = if let Some((lib_raw, var)) = target_raw.split_once('.') {
+            if !valid_inject_segment(lib_raw) || !valid_inject_segment(var) || var.contains('.') {
+                warn(format!(
+                    "注入目标「{}」写法无效：请写 `变量名` / `库名` / `库名.变量名`",
+                    target_raw
+                ));
+                continue;
+            }
+            let Some(lib) = imported_libs.get(lib_raw) else {
+                warn(format!(
+                    "注入目标库「{}」未在文件头部 `$引入`，无法注入函数列表变量",
+                    lib_raw
+                ));
+                continue;
+            };
+            if library_func_list_decl(lib, var) == FuncListDecl::Absent {
+                warn(format!(
+                    "注入目标变量「{}.{}」必须是库作用域函数列表：目标库 {} 没有声明 `pub .{}={}`",
+                    lib_raw, var, lib, var, "函数列表"
+                ));
+                continue;
+            }
+            if library_func_list_decl(lib, var) == FuncListDecl::Private {
+                warn(format!(
+                    "注入目标变量「{}.{}」是私有的，不能跨库注入：请在目标库写 `pub .{}={}` 声明公开",
+                    lib_raw, var, var, "函数列表"
+                ));
+                continue;
+            }
+            crate::runtime::core::model::InjectionTarget::LibraryList {
+                lib: lib.clone(),
+                var: var.to_string(),
+                index: alias.unwrap_or_else(|| original.clone()),
+            }
+        } else if !valid_inject_segment(&target_raw) {
+            warn(format!(
+                "注入目标「{}」写法无效：请写 `变量名` / `库名` / `库名.变量名`",
+                target_raw
+            ));
+            continue;
+        } else if let Some(lib) = imported_libs.get(&target_raw) {
+            crate::runtime::core::model::InjectionTarget::Library {
+                lib: lib.clone(),
+                name: alias.unwrap_or_else(|| original.clone()),
+            }
+        } else {
+            if source_lib.is_none() {
+                warn(format!(
+                    "注入目标「{}」必须是库作用域函数列表变量，不能用于普通词库",
+                    target_raw
+                ));
+                continue;
+            }
+            let declared_here = func_list_vars.contains(&target_raw);
+            let declared_in_lib = source_lib
+                .and_then(|lib| match library_func_list_decl(lib, &target_raw) {
+                    FuncListDecl::Public | FuncListDecl::Private => Some(true),
+                    FuncListDecl::Absent => Some(false),
+                    FuncListDecl::Unknown => None,
+                })
+                .unwrap_or(true);
+            if !declared_here && !declared_in_lib {
+                warn(format!(
+                    "注入目标变量「{}」必须是库作用域函数列表：请先在库内写 `.{}={}`（跨库注入需写 `pub .{}={}` 公开）",
+                    target_raw, target_raw, "函数列表", target_raw, "函数列表"
+                ));
+                continue;
+            }
+            crate::runtime::core::model::InjectionTarget::Local {
+                var: target_raw,
+                index: alias.unwrap_or_else(|| original.clone()),
+            }
+        };
+        let mut entry = (*src).clone();
+        if entry.owner.is_none() {
+            entry.owner = source_lib.map(Arc::<str>::from).or_else(|| entry.source_lib.clone());
+        }
+        entry.decorators.clear();
+        out.push(crate::runtime::core::model::FuncInjection {
+            target,
+            entry: Arc::new(entry),
+        });
+    }
+    out
 }
 
 /// 按默认值里的 `@名称` / `%名称%` 依赖给 `[JSON]` 常量排序后写入头部：

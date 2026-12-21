@@ -360,6 +360,9 @@ impl Value {
     }
     /// 值 → JSON（供插件/控制面板序列化；不依赖 serde derive）。
     pub fn to_json(&self) -> serde_json::Value {
+        if is_func_list(self) {
+            return serde_json::Value::String("[函数列表]".to_string());
+        }
         match self {
             Value::Null => serde_json::Value::Null,
             Value::Bool(b) => serde_json::Value::Bool(*b),
@@ -391,6 +394,49 @@ impl Value {
 
     pub fn is_null(&self) -> bool {
         matches!(self, Value::Null)
+    }
+}
+
+/// 函数列表在映射里的类型标记键：只有带该标记的映射才是库作用域函数列表。
+pub const FUNC_LIST_MARKER: &str = "\u{1}函数列表";
+/// 目标库公开命名空间里保存 `//@注入 库名` 导出函数的内部键。
+pub const LIB_EXPORTS_KEY: &str = "\u{1}注入导出";
+
+/// 新建空的函数列表值。
+pub fn func_list_empty() -> Value {
+    let mut m = IndexMap::new();
+    m.insert(FUNC_LIST_MARKER.to_string(), Value::Bool(true));
+    Value::map(m)
+}
+
+/// 值是否为库作用域函数列表。
+pub fn is_func_list(v: &Value) -> bool {
+    matches!(v, Value::Map(m) if matches!(m.get(FUNC_LIST_MARKER), Some(Value::Bool(true))))
+}
+
+/// 读取函数列表里的指定索引（标记键不可读）。
+pub fn func_list_get(v: &Value, key: &str) -> Option<Value> {
+    if key == FUNC_LIST_MARKER {
+        return None;
+    }
+    match v {
+        Value::Map(m) if is_func_list(v) => m.get(key).cloned(),
+        _ => None,
+    }
+}
+
+/// 向函数列表写入/替换指定索引，返回新的列表值；原值不是函数列表时返回 None。
+pub fn func_list_insert(v: &Value, key: &str, item: Value) -> Option<Value> {
+    if key == FUNC_LIST_MARKER || key.is_empty() {
+        return None;
+    }
+    match v {
+        Value::Map(m) if is_func_list(v) => {
+            let mut mm = (**m).clone();
+            mm.insert(key.to_string(), item);
+            Some(Value::map(mm))
+        }
+        _ => None,
     }
 }
 
@@ -450,6 +496,8 @@ pub struct Val {
     /// 库名 → 库模块作用域：只供 `%库名.变量%` 显式读取，不参与裸名查找。
     modules: Mutex<Option<Arc<Vec<(String, Arc<Val>)>>>>,
     has_modules: AtomicBool,
+    /// 库模块里显式公开的变量名（`pub .变量` 声明）；默认私有。
+    public_vars: Mutex<HashSet<String>>,
 }
 
 impl Default for Val {

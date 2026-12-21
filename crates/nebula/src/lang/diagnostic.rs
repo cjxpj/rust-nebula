@@ -110,6 +110,10 @@ pub mod code {
     pub const OUTPUT_BEFORE_RETURN: &str = "NEB0113";
     /// 文件末尾连续的 `如果尾` / `结束`：文件末尾开着的块会自动收尾，末尾闭合行多余。
     pub const TAIL_BLOCK_CLOSE: &str = "NEB0114";
+    /// 跨库读取了目标库未公开（私有）的库作用域变量：运行期按未定义处理。
+    pub const LIB_VAR_PRIVATE: &str = "NEB0115";
+    /// 库作用域变量 / 常量声明写法无效或可见性重复声明。
+    pub const LIB_VAR_DECL: &str = "NEB0116";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -192,6 +196,8 @@ pub mod code {
         DUPLICATE_FUNCTION,
         OUTPUT_BEFORE_RETURN,
         TAIL_BLOCK_CLOSE,
+        LIB_VAR_PRIVATE,
+        LIB_VAR_DECL,
     ];
 }
 
@@ -380,6 +386,8 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::DUPLICATE_FUNCTION, severity: Severity::Warning, title: "函数重复定义", hint: "同一个词库文件里同名顶层 `[函数]` / `[公开函数]` 只保留先定义的那份（函数表按定义顺序查找），后面的定义不会生效：删除或重命名重复的函数；多名称可写在函数头 `[f]a|b|c`。`[广播函数]` 同名会全部执行，不在检查范围。" },
     CodeInfo { code: code::OUTPUT_BEFORE_RETURN, severity: Severity::Warning, title: "裸输出可并入返回", hint: "单独一行的 `$函数$` 或带参数的结构体实例 `@名 参数...` 紧跟无值 `返回`：输出行先输出、`返回` 再把输出当返回值带出，可合并成 `返回 <输出>` 并删掉 `返回` 行，少一行也不依赖「输出即返回值」这条隐式规则。函数正文末尾那条 `返回` 归 NEB0090（建议整行删掉）、`返回 值`、`%变量%` 裸输出（交给 NEB0092）、匿名结构块（交给 NEB0097）都不报；同一词条上方已有别的裸输出行时 `返回` 本来就在带出上方输出，也不报。" },
     CodeInfo { code: code::TAIL_BLOCK_CLOSE, severity: Severity::Warning, title: "词条 / 文件末尾多余的闭合行", hint: "词条末尾（空行后紧跟下一个词条头）和文件末尾仍开着的块按隐式收尾处理：末尾连续的 `如果尾` / `结束`（含 `如果尾xN` / `结束xN` 折叠写法）可以省略，删掉后块体会延伸到空行 / 文件末尾，结果一致。闭合行后还有本词条正文语句时不能省略，不报。" },
+    CodeInfo { code: code::LIB_VAR_PRIVATE, severity: Severity::Warning, title: "跨库读取私有库变量", hint: "库作用域变量默认私有：跨库读取需要在目标库用 `pub .变量:值` 声明公开（变量函数则写 `[公开变量]名`）；私有变量在运行期按未定义处理，读取结果为空、不会暴露原值。" },
+    CodeInfo { code: code::LIB_VAR_DECL, severity: Severity::Error, title: "库作用域变量声明无效", hint: "公开库作用域变量写 `pub .变量:值`（可复合赋值或带类型标注），公开且锁定的库常量写 `pub const .变量:值`（初始化后不可再改写）；`let .变量` 不支持；`pub` 后必须跟 `.变量` 或 `const .变量`；函数列表只能写 `pub .变量=函数列表`。同一变量不能先以私有方式声明再写公开声明。" },
 ];
 
 /// 按诊断码查静态元信息。
