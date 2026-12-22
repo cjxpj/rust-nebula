@@ -11,7 +11,7 @@ fn run(src: &str) -> String {
 fn text_length_counts_chars_and_keeps_int() {
     let out = run("\n[f]main\na:abc中文\n$a.长度$\nn:$a.长度$\n%TYPE@n%:%n%\n");
     assert!(out.contains('5'), "中文字符串应按字符数得 5: {out}");
-    assert!(out.contains("int:5"), "长度应保留整数类型: {out}");
+    assert!(out.contains("number:5"), "长度应保留数值类型: {out}");
 }
 
 /// `$对象.解析 键 [默认值]$`：JSON 文本 / 对象按 `.` 路径取值，缺键回落到默认值。
@@ -51,7 +51,7 @@ fn text_take_upper_lower() {
 /// `%变量.键%` 保持 JSON 路径语义，不受类型方法影响。
 #[test]
 fn percent_path_still_reads_obj_key() {
-    let src = "\n[JSON]资料\n长度:0\n\n[f]main\nm:$创建JSON 资料 {\"长度\":7}$\nx::%m.长度%\n";
+    let src = "\n[JSON]资料\n长度:0\n\n[f]main\nm:$创建JSON 资料 {\"长度\":7}$\nx=%m.长度%\n";
     let out = run(src);
     assert!(out.contains("x=7"), "对象路径取值不应被类型方法抢走: {out}");
 }
@@ -88,7 +88,7 @@ fn direct_registry_name_is_rejected() {
 /// 自定义类型方法：本库可见，接收者经 `本值` 注入且保留原值类型。
 #[test]
 fn custom_type_method_uses_receiver_value() {
-    let src = "\n[JSON]容器\n列表=?\n\n[类型函数:文本]加点 参数1\n%本值%-%参数1%\n\n[类型函数:列表]首项\n$数组取 %本值% 0$\n\n[f]main\na:abc\n$ a.加点 尾 $\nm:$创建JSON 容器 {\"列表\":[7,8,9]}$\nl:$JSON解析 %m% 列表$\n数量::$l.数量$\n首::$l.首项$\n";
+    let src = "\n[JSON]容器\n列表=?\n\n[类型函数:文本]加点 参数1\n%本值%-%参数1%\n\n[类型函数:列表]首项\n$数组取 %本值% 0$\n\n[f]main\na:abc\n$ a.加点 尾 $\nm:$创建JSON 容器 {\"列表\":[7,8,9]}$\nl:$JSON解析 %m% 列表$\n数量=$l.数量$\n首=$l.首项$\n";
     let out = run(src);
     assert!(out.contains("abc-尾"), "自定义文本方法: {out}");
     assert!(out.contains("数量=3"), "列表数量: {out}");

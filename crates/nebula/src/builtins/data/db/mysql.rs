@@ -1,4 +1,4 @@
-//! MySQL 后端：连接状态、内置方法对象、TLS 选项与创建入口。
+﻿//! MySQL 后端：连接状态、内置方法对象、TLS 选项与创建入口。
 #![allow(unused_imports)]
 
 use super::*;
@@ -94,11 +94,11 @@ fn mysql_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
         let mut m = IndexMap::new();
         m.insert(
             "影响行数".to_string(),
-            Value::Int(st.conn.affected_rows() as i64),
+            Value::number(st.conn.affected_rows() as f64),
         );
         m.insert(
             "最后插入ID".to_string(),
-            Value::Int(st.conn.last_insert_id() as i64),
+            Value::number(st.conn.last_insert_id() as f64),
         );
         Ok(Value::map(m))
     })?;
@@ -331,7 +331,7 @@ pub(super) fn build_mysql_class(handle: Arc<DbHandle>) -> Value {
         Arc::new(move |d: &mut DicInputs| db_method_close(d, id)),
     );
     let local = Val::arc();
-    local.set(DB_HANDLE_KEY, Value::Int(id));
+    local.set(DB_HANDLE_KEY, Value::number(id as f64));
     local.set_raw(DB_KIND_KEY, Value::Str("mysql".to_string()));
     local.set_native(handle);
     Value::Class(Arc::new(DicClass {
@@ -437,13 +437,10 @@ fn mysql_cell_to_value(v: &MysqlValue, ty: ColumnType, flags: ColumnFlags) -> Va
                 Value::Str(String::from_utf8_lossy(b).into_owned())
             }
         }
-        MysqlValue::Int(i) => Value::Int(*i),
-        MysqlValue::UInt(u) => match i64::try_from(*u) {
-            Ok(i) => Value::Int(i),
-            Err(_) => Value::Float(*u as f64),
-        },
-        MysqlValue::Float(f) => Value::Float(*f as f64),
-        MysqlValue::Double(f) => Value::Float(*f),
+        MysqlValue::Int(i) => Value::number(*i as f64),
+        MysqlValue::UInt(u) => Value::number(*u as f64),
+        MysqlValue::Float(f) => Value::number(*f as f64),
+        MysqlValue::Double(f) => Value::number(*f),
         MysqlValue::Date(..) | MysqlValue::Time(..) => Value::Str(mysql_value_text(v)),
     }
 }

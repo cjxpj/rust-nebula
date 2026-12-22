@@ -633,7 +633,11 @@ fn clear_proxy_fn(state: Arc<Mutex<AccessRequest>>) -> NasFunc {
 
 fn set_timeout_fn(state: Arc<Mutex<AccessRequest>>) -> NasFunc {
     Arc::new(move |d: &mut DicInputs| {
-        state.lock().unwrap().timeout = d.inputs.int(1);
+        let timeout = d
+            .inputs
+            .int_checked(1, 0, i64::MAX)
+            .map_err(crate::base::error::EngineError::new)?;
+        state.lock().unwrap().timeout = timeout;
         Ok(Value::Str(String::new()))
     })
 }

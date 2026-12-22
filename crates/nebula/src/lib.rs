@@ -42,7 +42,7 @@ pub use lang::{
 #[allow(unused_imports)]
 pub(crate) use lang::decorator;
 
-pub use runtime::core::{decimal, inputs, model, value};
+pub use runtime::core::{inputs, model, value};
 pub use runtime::dict::{compile_cache, compiled, imports, pkg_index, runner};
 pub use runtime::exec::{defer, interp, vm};
 pub use runtime::num::count;
@@ -122,7 +122,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 库的 `nebula.ini` 写 `适配版本 = N` 声明自己按哪一代能力编写：
 /// N 小于本值时说明库落后于引擎，N 大于本值说明库要求更新的引擎。
 /// 与 `VERSION` 解耦——产品版本号频繁发布，但适配号只在词库 API 破坏性变更时动。
-pub const LIB_ADAPTER_VERSION: u32 = 6;
+pub const LIB_ADAPTER_VERSION: u32 = 7;
 
 use std::sync::Once;
 static INIT: Once = Once::new();

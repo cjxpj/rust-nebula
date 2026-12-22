@@ -175,7 +175,7 @@ fn old_adapter_library_warns_without_blocking() {
     fs::write(old.join("main.n"), "\n[公开函数]问候\n旧库正常\n").unwrap();
     fs::write(
         cur.join("nebula.ini"),
-        "名称 = 新库\n版本 = 1.0.0\n适配版本 = 6\n",
+        "名称 = 新库\n版本 = 1.0.0\n适配版本 = 7\n",
     )
     .unwrap();
     fs::write(cur.join("main.n"), "\n[公开函数]问候\n新库正常\n").unwrap();

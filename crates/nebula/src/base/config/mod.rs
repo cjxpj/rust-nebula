@@ -52,8 +52,7 @@ impl Node {
             Node::Null => "空",
             Node::Str(_) => "字符串",
             Node::Bool(_) => "布尔",
-            Node::Int(_) => "整数",
-            Node::Float(_) => "浮点",
+            Node::Int(_) | Node::Float(_) => "数值",
             Node::Map(_) => "映射",
             Node::Seq(_) => "列表",
         }
@@ -64,8 +63,8 @@ impl Node {
             Node::Null => String::new(),
             Node::Str(s) => s.clone(),
             Node::Bool(b) => if *b { "true" } else { "false" }.to_string(),
-            Node::Int(n) => n.to_string(),
-            Node::Float(f) => crate::base::util::fmt_float(*f),
+            Node::Int(n) => crate::runtime::core::value::number::fmt(*n as f64),
+            Node::Float(f) => crate::runtime::core::value::number::fmt(*f),
             Node::Map(_) | Node::Seq(_) => yaml_dump(self, 0),
         }
     }
@@ -75,8 +74,8 @@ impl Node {
             Node::Null => Value::Null,
             Node::Str(s) => Value::Str(s.clone()),
             Node::Bool(b) => Value::Bool(*b),
-            Node::Int(n) => Value::Int(*n),
-            Node::Float(f) => Value::Float(*f),
+            Node::Int(n) => Value::number(*n as f64),
+            Node::Float(f) => Value::number(*f),
             Node::Map(m) => Value::map(
                 m.iter()
                     .map(|(k, v)| (k.clone(), v.to_value()))
@@ -696,9 +695,11 @@ fn check_schema_rules(rules: &serde_json::Value) -> Result<(), String> {
 
 fn check_schema_type(kind: &str) -> Result<(), String> {
     match kind.trim().to_ascii_lowercase().as_str() {
-        "任意" | "any" | "字符串" | "string" | "str" | "整数" | "int" | "integer" | "浮点"
-        | "float" | "number" | "布尔" | "bool" | "boolean" | "列表" | "list" | "array" | "映射"
-        | "map" | "object" => Ok(()),
+        "任意" | "any" | "字符串" | "string" | "str" | "数值" | "数字" | "number" | "小数"
+        | "浮点" | "float" | "整数" | "int" | "integer" | "十进制" | "decimal" | "定点"
+        | "布尔" | "bool" | "boolean" | "列表" | "list" | "array" | "映射" | "map" | "object" => {
+            Ok(())
+        }
         _ => Err(format!("未知类型：{kind}")),
     }
 }
@@ -777,8 +778,8 @@ fn type_matches(node: &Node, kind: &str) -> bool {
     match kind {
         "" | "任意" | "any" => true,
         "字符串" | "string" | "str" => !matches!(node, Node::Map(_) | Node::Seq(_)),
-        "整数" | "int" | "integer" => node_as_i64(node).is_some(),
-        "浮点" | "float" | "number" => node_num(node).is_some(),
+        "数值" | "数字" | "number" | "小数" | "浮点" | "float" | "整数" | "int" | "integer"
+        | "十进制" | "decimal" | "定点" => node_num(node).map(|v| v.is_finite()).unwrap_or(false),
         "布尔" | "bool" | "boolean" => node_as_bool(node).is_some(),
         "列表" | "list" | "array" => matches!(node, Node::Seq(_)),
         "映射" | "map" | "object" => matches!(node, Node::Map(_)),
@@ -789,21 +790,13 @@ fn type_matches(node: &Node, kind: &str) -> bool {
 fn type_label(kind: &str) -> &str {
     match kind {
         "字符串" | "string" | "str" => "字符串",
-        "整数" | "int" | "integer" => "整数",
-        "浮点" | "float" | "number" => "浮点",
+        "数值" | "数字" | "number" | "小数" | "浮点" | "float" | "整数" | "int" | "integer"
+        | "十进制" | "decimal" | "定点" => "数值",
         "布尔" | "bool" | "boolean" => "布尔",
         "列表" | "list" | "array" => "列表",
         "映射" | "map" | "object" => "映射",
         "任意" | "any" => "任意",
         _ => "未知类型",
-    }
-}
-
-fn node_as_i64(node: &Node) -> Option<i64> {
-    match node {
-        Node::Int(n) => Some(*n),
-        Node::Str(s) => s.trim().parse().ok(),
-        _ => None,
     }
 }
 

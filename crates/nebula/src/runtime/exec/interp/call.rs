@@ -486,9 +486,6 @@ pub(super) fn funcs_impl(
                         let v = match slots.get(i).copied().flatten() {
                             Some(id) => match ctx.val.get_id(id) {
                                 Some(Value::Str(s)) => Value::Str(s),
-                                Some(v @ (Value::Int(_) | Value::Float(_))) => {
-                                    Value::Str(any_to_string(&v))
-                                }
                                 Some(v) => v,
                                 None => Value::Str(raw.to_string()),
                             },

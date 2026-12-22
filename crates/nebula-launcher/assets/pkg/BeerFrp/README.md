@@ -1,8 +1,8 @@
-# BeerFrp
+﻿# BeerFrp
 
 连上服务端后，把公网 `/api/ws` 下发的 HTTP 请求反向代理到本地服务器。
 
-- 版本：3.1.13
+- 版本：3.1.14
 - 地址：github.com/cjxpj/rust-nebula/BeerFrp
 
 ## 引入

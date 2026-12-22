@@ -106,7 +106,7 @@ fn return_type_mismatch_reports_neb0076() {
 ";
     let ws = interface_warnings(src);
     assert!(
-        ws.iter().any(|(c, t)| c == "NEB0076" && t.contains("返回类型") && t.contains("文本") && t.contains("整数")),
+        ws.iter().any(|(c, t)| c == "NEB0076" && t.contains("返回类型") && t.contains("文本") && t.contains("数值")),
         "返回类型不符应报 NEB0076: {ws:?}"
     );
 }

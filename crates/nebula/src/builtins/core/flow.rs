@@ -15,20 +15,20 @@ fn is_null_like(s: &str) -> bool {
     )
 }
 
-/// 整段可解析为 i64（对齐原生 int_ok）：供 匹配整数 用。
+/// 匹配整数：Number 须为有限整数（fract == 0），文本按 i64 解析（D11）。
 fn is_int_like(v: Option<&Value>) -> bool {
     match v {
-        Some(Value::Int(_)) | Some(Value::Float(_)) => true,
-        Some(Value::Str(s)) => s.parse::<i64>().is_ok(),
+        Some(Value::Number(n)) => n.is_finite() && n.fract() == 0.0,
+        Some(Value::Str(s)) => s.trim().parse::<i64>().is_ok(),
         _ => false,
     }
 }
 
-/// 整段可解析为 f64（对齐原生 float_ok）：供 匹配数字 用。
+/// 匹配数字：Number 恒真，文本按 number::parse 解析（D11）。
 fn is_num_like(v: Option<&Value>) -> bool {
     match v {
-        Some(Value::Int(_)) | Some(Value::Float(_)) => true,
-        Some(Value::Str(s)) => s.parse::<f64>().is_ok(),
+        Some(Value::Number(_)) => true,
+        Some(Value::Str(s)) => crate::runtime::core::value::number::parse(s).is_some(),
         _ => false,
     }
 }
@@ -190,7 +190,7 @@ pub fn register() {
             return Err(super::err("继续执行：仅允许在正则触发词下使用"));
         }
         let cur = match d.v.scope.get_raw("_触发词下标_") {
-            Some(Value::Int(n)) => n,
+            Some(Value::Number(n)) => n as i64,
             _ => 0,
         };
         let trigger = d.v.scope.get_str("触发词");
@@ -203,7 +203,7 @@ pub fn register() {
                 None => return Ok(Value::Str(String::new())),
             };
         d.v.scope
-            .set_raw("_触发词下标_", Value::Int(next_idx as i64));
+            .set_raw("_触发词下标_", Value::number(next_idx as f64));
         d.v.scope.set("触发", Value::Str(mt.clone()));
         crate::runtime::exec::interp::run_trigger(&trigger, &mt, &d.v.scope);
         let owner = list.get(next_idx).and_then(|e| e.owner.clone());
@@ -276,7 +276,8 @@ mod tests {
         assert_eq!(isint("1.5"), "false");
         assert_eq!(isint("abc"), "false");
         assert_eq!(isint(""), "false");
-        assert_eq!(isint("99999999999999999999"), "false");
+        // 数字字面量已统一为 f64 数值：有限且无小数即为整数（D11）。
+        assert_eq!(isint("99999999999999999999"), "true");
         assert_eq!(isint("٣"), "false");
 
         let isnum = |s: &str| run(&format!("\n[f]main\nh:{}\n$匹配数字 %h%$\n", s));

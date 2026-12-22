@@ -17,5 +17,5 @@ pub mod types;
 
 // 兼容旧分类入口 `nebula::lang::<模块>`。
 pub use crate::base::{error, paths as layout};
-pub use crate::runtime::core::{decimal, model};
+pub use crate::runtime::core::model;
 pub use crate::runtime::dict::compile_cache;

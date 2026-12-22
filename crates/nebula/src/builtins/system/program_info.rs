@@ -1,4 +1,4 @@
-//! 程序信息：一次返回路径、名称、类型、大小、修改时间、可执行标记与图标原始字节。
+﻿//! 程序信息：一次返回路径、名称、类型、大小、修改时间、可执行标记与图标原始字节。
 //!
 //! Windows 走 Shell 图标接口（exe / lnk / 文档都能取到）；macOS 解析 `.app` 的 `.icns`；
 //! Linux 解析 `.desktop` 的 `Icon=` 并到常见图标目录查找。图标按路径与修改时间缓存。
@@ -69,8 +69,8 @@ fn program_info(d: &mut DicInputs) -> Result<Value> {
     map.insert("name".to_string(), Value::Str(name));
     map.insert("exists".to_string(), Value::Bool(exists));
     map.insert("dir".to_string(), Value::Bool(is_dir));
-    map.insert("size".to_string(), Value::Int(size as i64));
-    map.insert("mtime".to_string(), Value::Int(mtime as i64));
+    map.insert("size".to_string(), Value::number(size as f64));
+    map.insert("mtime".to_string(), Value::number(mtime as f64));
     map.insert("ext".to_string(), Value::Str(ext));
     map.insert("executable".to_string(), Value::Bool(executable));
     map.insert("icon".to_string(), Value::Bytes(Arc::new(bytes)));

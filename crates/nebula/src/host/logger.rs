@@ -505,9 +505,7 @@ pub fn value_kind(value: &crate::runtime::core::value::Value) -> &'static str {
     match value {
         crate::runtime::core::value::Value::Null => "空值",
         crate::runtime::core::value::Value::Bool(_) => "布尔",
-        crate::runtime::core::value::Value::Int(_) => "整数",
-        crate::runtime::core::value::Value::Float(_) => "小数",
-        crate::runtime::core::value::Value::Decimal(_) => "十进制",
+        crate::runtime::core::value::Value::Number(_) => "数值",
         crate::runtime::core::value::Value::Str(_) => "文本",
         crate::runtime::core::value::Value::Bytes(_) => "字节",
         crate::runtime::core::value::Value::List(_) => "列表",

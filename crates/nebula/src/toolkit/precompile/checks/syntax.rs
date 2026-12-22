@@ -541,22 +541,9 @@ pub(crate) fn check_compound_shortcut(
 ) {
     for_each_code_line(lines, |idx, raw| {
         let t = raw.trim();
-        let Some(a) = crate::lang::syntax::lex_assign(t) else {
+        let Some((key, op, operand)) = compound_shortcut_of(t) else {
             return;
         };
-        if a.op != crate::lang::syntax::AssignOp::Value {
-            return;
-        }
-        let key = a.key.trim();
-        if key.is_empty() || key.contains('%') || key.contains(',') {
-            return;
-        }
-        let Some((name, op, operand)) = parse_shortcut_value(a.value.trim()) else {
-            return;
-        };
-        if name != key {
-            return;
-        }
         let msg = if is_json_object_literal(&operand) {
             format!(
                 "`{}` 是固定结构，可写成 `{}+:@{{ … }}` 块：字段一行一个，比单行 JSON 好读，也不受 `$...$` 实参切分影响",
@@ -574,6 +561,274 @@ pub(crate) fn check_compound_shortcut(
             msg,
         ));
     });
+}
+
+/// 整行是否是复合赋值简写目标（左值与右侧 `$计算` / `[...]` / `$JSON追加` 的第一个变量同名）。
+fn compound_shortcut_of(t: &str) -> Option<(String, &'static str, String)> {
+    let a = crate::lang::syntax::lex_assign(t)?;
+    if a.op != crate::lang::syntax::AssignOp::Value {
+        return None;
+    }
+    let key = a.key.trim();
+    if key.is_empty() || key.contains('%') || key.contains(',') {
+        return None;
+    }
+    let (name, op, operand) = parse_shortcut_value(a.value.trim())?;
+    if name != key {
+        return None;
+    }
+    Some((name, op, operand))
+}
+
+/// NEB0118：`$计算` 的运算符固定写死时，可直接写成 `[...]` 表达式。
+pub(crate) fn check_calc_bracket_shortcut(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        if !t.contains("$计算") || t.starts_with('>') || text_box_open(t).is_some() {
+            return;
+        }
+        // 同一行已经是 NEB0042 的复合赋值目标时交给它提示，避免重复告警。
+        if compound_shortcut_of(t).is_some() {
+            return;
+        }
+        let masked = mask_line_literals(t);
+        let base = raw.len() - raw.trim_start().len();
+        for (pos, masked_inner) in super::calls::dollar_spans(&masked) {
+            let end = pos + 1 + masked_inner.len();
+            if end > t.len() || !t.is_char_boundary(pos + 1) || !t.is_char_boundary(end) {
+                continue;
+            }
+            let Some(suggestion) = calc_bracket_suggestion(&t[pos + 1..end]) else {
+                continue;
+            };
+            let old = &t[pos..=end];
+            warnings.push(BuildWarning::new(
+                crate::lang::diagnostic::code::CALC_TO_BRACKET,
+                "warning",
+                dic_path,
+                (idx + 1) as i64,
+                crate::lang::diagnostic::column_at(raw, base + pos),
+                format!(
+                    "`{old}` 的运算符是固定写法，可直接写 `{suggestion}`：`[...]` 表达式更简洁，运算符优先级一致；运算符来自 `%变量%` 时才保留 `$计算$`"
+                ),
+            ));
+        }
+    });
+}
+
+/// 把行内双引号字符串 / 原始字面量替换成等长空格，避免把字符串里的 `$计算` 当调用。
+fn mask_line_literals(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut out = bytes.to_vec();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                let end = skip_quoted_literal(line, i).min(bytes.len());
+                for b in &mut out[i..end] {
+                    *b = b' ';
+                }
+                i = end;
+            }
+            b'r' => {
+                if let Some((_, end)) = crate::lang::syntax::parse_raw_literal_at(line, i) {
+                    let end = end.min(bytes.len());
+                    for b in &mut out[i..end] {
+                        *b = b' ';
+                    }
+                    i = end;
+                } else {
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| line.to_string())
+}
+
+/// 解析 `$...$` 内层：`计算` 且运算符固定时返回等价的 `[...]` 表达式。
+fn calc_bracket_suggestion(inner: &str) -> Option<String> {
+    let parts = crate::runtime::exec::interp::split_with_escape(inner);
+    let (name, args) = parts.split_first()?;
+    if name != "计算" || args.is_empty() {
+        return None;
+    }
+    if args.len() == 1 {
+        let s = args[0].trim();
+        if s.is_empty() || s.contains('"') || s.contains('\'') || s.contains('$') {
+            return None;
+        }
+        if !crate::runtime::num::count::is_string_or_arith_expr(s) {
+            return None;
+        }
+        let compact: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+        if mod_before_var(&compact) || !calc_expr_shape_ok(&compact) {
+            return None;
+        }
+        if compact.starts_with('[') && bracket_close(&compact, 0) == Some(compact.len() - 1) {
+            return Some(compact);
+        }
+        return Some(format!("[{compact}]"));
+    }
+    let (mut out, mut i) = if args[0] == "按位取反" {
+        (format!("按位取反{}", calc_operand(args.get(1)?)?), 2)
+    } else {
+        (calc_operand(args.get(0)?)?, 1)
+    };
+    let mut steps: Vec<(&'static str, String)> = Vec::new();
+    let mut sequence = false;
+    while i < args.len() {
+        let op = args[i].as_str();
+        // 运算符来自 `%变量%` 时是动态运算，必须保留 `$计算$`。
+        if is_plain_var_ref(op) {
+            return None;
+        }
+        let (symbol, seq) = calc_binary_symbol(op)?;
+        if seq {
+            sequence = true;
+        }
+        let operand = calc_operand(args.get(i + 1)?)?;
+        steps.push((symbol, operand));
+        i += 2;
+    }
+    // 取模符号 `%` 与 `%变量%` 插值共用百分号：运算符后面还有变量时模板会错配，跳过提示。
+    for k in 0..steps.len() {
+        if steps[k].0 == "%" && steps[k..].iter().any(|(_, operand)| operand.contains('%')) {
+            return None;
+        }
+    }
+    if sequence {
+        // 中文运算符在 `$计算$` 里从左到右求值，用嵌套 `[]` 保持同样的顺序。
+        for (symbol, operand) in &steps {
+            out = format!("[{out}{symbol}{operand}]");
+        }
+        return Some(out);
+    }
+    for (symbol, operand) in &steps {
+        out.push_str(symbol);
+        out.push_str(operand);
+    }
+    Some(format!("[{out}]"))
+}
+
+/// `%变量%` 是否是插值（不是取模）：名字非空、非纯数字、无空白与运算符。
+fn is_interpolation_at(expr: &str, open: usize) -> Option<usize> {
+    let rel = expr[open + 1..].find('%')?;
+    let close = open + 1 + rel;
+    let name = &expr[open + 1..close];
+    let ok = !name.is_empty()
+        && !name.chars().any(char::is_whitespace)
+        && !name.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && !name.contains(['+', '-', '*', '/', '(', ')', '[', ']']);
+    ok.then_some(close)
+}
+
+/// 表达式里是否先出现取模 `%`、后面又跟着 `%变量%` 插值（模板插值会错配百分号）。
+fn mod_before_var(expr: &str) -> bool {
+    let b = expr.as_bytes();
+    let mut i = 0usize;
+    let mut seen_mod = false;
+    while i < b.len() {
+        if b[i] == b'%' {
+            if let Some(close) = is_interpolation_at(expr, i) {
+                if seen_mod {
+                    return true;
+                }
+                i = close + 1;
+                continue;
+            }
+            seen_mod = true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// 把变量插值替换成 `1` 后交给表达式求值器校验，避免对残缺表达式给出错误建议。
+fn calc_expr_shape_ok(expr: &str) -> bool {
+    let b = expr.as_bytes();
+    let mut probe = String::with_capacity(expr.len());
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i] == b'%' {
+            if let Some(close) = is_interpolation_at(expr, i) {
+                probe.push('1');
+                i = close + 1;
+                continue;
+            }
+        }
+        let ch = expr[i..].chars().next().unwrap();
+        probe.push(ch);
+        i += ch.len_utf8();
+    }
+    crate::runtime::num::count::count(&probe).is_ok()
+}
+
+/// 单个计算操作数：数字、`%变量%` 或完整的 `[...]` 表达式。
+fn calc_operand(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() || s.contains('"') || s.contains('\'') || s.contains('$') {
+        return None;
+    }
+    if is_plain_var_ref(s) {
+        return Some(s.to_string());
+    }
+    if s.starts_with('[') && s.ends_with(']') {
+        let compact: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+        if compact.len() > 2 && bracket_close(&compact, 0) == Some(compact.len() - 1) {
+            return Some(compact);
+        }
+        return None;
+    }
+    if s.parse::<f64>().is_ok()
+        && s.chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'))
+    {
+        return Some(s.to_string());
+    }
+    None
+}
+
+/// `$计算$` 参数序列里的运算符对应的方括号表达式符号；`bool` 表示原写法按参数顺序求值。
+fn calc_binary_symbol(op: &str) -> Option<(&'static str, bool)> {
+    Some(match op {
+        "+" => ("+", false),
+        "-" => ("-", false),
+        "*" => ("*", false),
+        "/" => ("/", false),
+        "%" => ("%", false),
+        "^" => ("^", false),
+        "&" => ("&", false),
+        "|" => ("|", false),
+        "<<" => ("<<", false),
+        ">>" => (">>", false),
+        "==" => ("==", false),
+        "!=" => ("!=", false),
+        ">" => (">", false),
+        ">=" => (">=", false),
+        "<" => ("<", false),
+        "<=" => ("<=", false),
+        "&&" => ("&&", false),
+        "||" => ("||", false),
+        "异或" => ("异或", false),
+        "加" => ("+", true),
+        "减" => ("-", true),
+        "乘" => ("*", true),
+        "除" => ("/", true),
+        "除余" => ("%", true),
+        "按位与" => ("&", true),
+        "按位或" => ("|", true),
+        "按位异或" => ("异或", true),
+        "左移" => ("<<", true),
+        "右移" => (">>", true),
+        "幂" | "次方" => ("^", true),
+        _ => return None,
+    })
 }
 
 /// 行首空白宽度（空格 / TAB 都按字节计），用于判断赋值与读取是否在同一次运行里。
@@ -1447,5 +1702,35 @@ $set:{"年龄":19}
             .find(|w| w.code == crate::lang::diagnostic::code::CALC_SHORTCUT)
             .expect("应有复合赋值提示");
         assert_eq!(warning.line, 7, "{warning:?}");
+    }
+
+    /// `$计算` 运算符固定时推荐 `[...]`；动态运算符、不可等价写法与字符串内调用不提示。
+    #[test]
+    fn calc_bracket_shortcut_suggests_fixed_ops() {
+        let hits = |src: &str| -> Vec<String> {
+            build(src)
+                .into_iter()
+                .filter(|w| w.code == crate::lang::diagnostic::code::CALC_TO_BRACKET)
+                .map(|w| w.text)
+                .collect()
+        };
+        let fixed = hits(
+            "[f]main\n一:$计算 1 + 2$\n二:$计算 %a% * %b% + 1$\n三:$计算 5%2$\n四:$计算 1 加 2$\n五:$计算 10 除 2 加 3 乘 4$\n六:$计算 按位取反 0$\n七:$计算 %a% 除余 128$\n",
+        );
+        assert_eq!(fixed.len(), 7, "{fixed:?}");
+        assert!(fixed[0].contains("`[1+2]`"), "{}", fixed[0]);
+        assert!(fixed[1].contains("`[%a%*%b%+1]`"), "{}", fixed[1]);
+        assert!(fixed[2].contains("`[5%2]`"), "{}", fixed[2]);
+        assert!(fixed[3].contains("`[1+2]`"), "{}", fixed[3]);
+        assert!(fixed[4].contains("`[[[10/2]+3]*4]`"), "{}", fixed[4]);
+        assert!(fixed[5].contains("`[按位取反0]`"), "{}", fixed[5]);
+        assert!(fixed[6].contains("`[%a%%128]`"), "{}", fixed[6]);
+
+        // 动态运算符（来自 %变量%）、无运算符、无等价方括号写法、取模右侧跟变量（百分号会错配）、
+        // `$!` 捕获调用都不提示。
+        let skip = "[f]main\n甲:$计算 %a% %op% %b%$\n乙:$计算 %a%$\n丙:$计算 5 整除 2$\n丁:$计算 4 根号$\n戊:$计算 1 四舍五入 1$\n己:$!计算 1 + 1$\n庚:$计算 %a% 除余 %b%$\n提示:\"$计算 1 + 1$\"\n// $计算 1 + 1$\n";
+        assert!(hits(skip).is_empty(), "{:?}", hits(skip));
+        // 赋值自增已由 NEB0042 提示复合赋值，不重复报 NEB0118。
+        assert!(hits("[f]main\nn:0\nn:$计算 %n% + 1$\n").is_empty());
     }
 }

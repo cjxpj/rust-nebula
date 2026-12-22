@@ -36,8 +36,7 @@ fn json_input(d: &DicInputs, i: usize) -> Option<Value> {
         | Value::Tuple(_)
         | Value::Null
         | Value::Bool(_)
-        | Value::Int(_)
-        | Value::Float(_)) => Some(match v {
+        | Value::Number(_)) => Some(match v {
             // 参数组按数组读取：元组在 JSON 里当作数组处理。
             Value::Tuple(items) => Value::List(items.clone()),
             other => other.clone(),
@@ -55,8 +54,7 @@ fn json_input_j(d: &DicInputs, i: usize) -> Option<J> {
         | Value::Tuple(_)
         | Value::Null
         | Value::Bool(_)
-        | Value::Int(_)
-        | Value::Float(_)) => Some(crate::runtime::core::value::convert::value_to_json(v)),
+        | Value::Number(_)) => Some(crate::runtime::core::value::convert::value_to_json(v)),
         v => parse(&crate::runtime::core::value::convert::any_to_string(v)),
     }
 }
@@ -241,6 +239,7 @@ fn query_json(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     }
     match obj {
         Value::Str(s) => Ok(str_value(s)),
+        Value::Number(n) => Ok(Value::number(n)),
         other => Ok(str_value(to_json_str(&crate::runtime::core::value::convert::value_to_json(&other)))),
     }
 }
@@ -443,7 +442,7 @@ fn json_len(d: &mut DicInputs) -> crate::base::error::Result<Value> {
         Value::List(a) => a.len(),
         _ => 0,
     };
-    Ok(str_value(n.to_string()))
+    Ok(Value::number(n as f64))
 }
 
 /// JSON全部键
@@ -606,14 +605,14 @@ enum FindMode {
 /// JSON查找文本 / JSON模糊查找文本 / JSON正则查找文本
 fn json_find(d: &mut DicInputs, mode: FindMode) -> crate::base::error::Result<Value> {
     let Some(obj) = json_input(d, 1) else {
-        return Ok(str_value("-1"));
+        return Ok(Value::number(-1.0));
     };
     let target = d.inputs.string(2);
     let re = match mode {
         // 与内置正则函数共用有界编译缓存；超长/非法模式保持旧的「无匹配 -1」语义。
         FindMode::Regex => match crate::base::regex_util::compile(&target) {
             Ok(r) => Some(r),
-            Err(_) => return Ok(str_value("-1")),
+            Err(_) => return Ok(Value::number(-1.0)),
         },
         _ => None,
     };
@@ -640,13 +639,13 @@ fn json_find(d: &mut DicInputs, mode: FindMode) -> crate::base::error::Result<Va
         Value::List(a) => {
             for (i, v) in a.iter().enumerate() {
                 if matches(v)? {
-                    return Ok(str_value(i.to_string()));
+                    return Ok(Value::number(i as f64));
                 }
             }
         }
         _ => {}
     }
-    Ok(str_value("-1"))
+    Ok(Value::number(-1.0))
 }
 
 /// JSON拆分
@@ -657,10 +656,10 @@ fn json_split(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     if is_empty_arg(d, 1) {
         return Err(err("不是json格式"));
     }
-    let n: i64 = d.inputs.string(2).parse::<i64>().unwrap_or(0);
-    if n <= 0 {
-        return Err(err("拆分数量必须为正整数"));
-    }
+    let n = d
+        .inputs
+        .int_checked(2, 1, i64::MAX)
+        .map_err(|_| err("拆分数量必须为正整数"))?;
     let n = n as usize;
     let Some(obj) = json_input(d, 1) else {
         return Err(err("不是json格式"));

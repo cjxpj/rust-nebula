@@ -430,9 +430,7 @@ fn type_name(value: &Value) -> &'static str {
     match value {
         Value::Null => "空值",
         Value::Bool(_) => "布尔",
-        Value::Int(_) => "整数",
-        Value::Float(_) => "浮点数",
-        Value::Decimal(_) => "十进制",
+        Value::Number(_) => "数值",
         Value::Str(_) => "文本",
         Value::Bytes(_) => "二进制",
         Value::List(_) => "列表",

@@ -58,7 +58,7 @@ fn capacity(d: &DicInputs) -> Result<usize> {
         None => return Ok(0),
     };
     let n = match value {
-        Value::Int(n) => *n,
+        Value::Number(n) => *n as i64,
         other => {
             let text = match other {
                 Value::Str(text) => text.trim().to_string(),

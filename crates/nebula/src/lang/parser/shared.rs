@@ -453,13 +453,7 @@ pub(crate) fn json_default_type(value: &str) -> crate::lang::types::Type {
     match serde_json::from_str::<serde_json::Value>(value.trim()) {
         Ok(serde_json::Value::Null) => Type::Null,
         Ok(serde_json::Value::Bool(_)) => Type::Bool,
-        Ok(serde_json::Value::Number(n)) => {
-            if n.is_i64() || n.is_u64() {
-                Type::Int
-            } else {
-                Type::Float
-            }
-        }
+        Ok(serde_json::Value::Number(_)) => Type::Number,
         Ok(serde_json::Value::String(_)) => Type::Text,
         Ok(serde_json::Value::Array(_)) => Type::List(Box::new(Type::Any)),
         Ok(serde_json::Value::Object(_)) => Type::Map(Box::new(Type::Text), Box::new(Type::Any)),

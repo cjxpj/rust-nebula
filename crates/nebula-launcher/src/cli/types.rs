@@ -47,8 +47,7 @@ fn ts_type(ty: &nebula::types::Type) -> String {
     match ty {
         Type::Any | Type::Json => "any".to_string(),
         Type::Text | Type::Bytes => "string".to_string(),
-        Type::Int | Type::Float | Type::Time => "number".to_string(),
-        Type::Decimal => "string".to_string(),
+        Type::Number | Type::Time => "number".to_string(),
         Type::Bool => "boolean".to_string(),
         Type::Null => "null".to_string(),
         Type::List(t) => format!("Array<{}>", ts_type(t)),

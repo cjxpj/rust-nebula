@@ -199,11 +199,8 @@ pub(super) fn static_value(text: &[String]) -> crate::runtime::core::value::Valu
     if t.is_empty() {
         return Value::Str(String::new());
     }
-    if let Ok(i) = t.parse::<i64>() {
-        return Value::Int(i);
-    }
-    if let Ok(f) = t.parse::<f64>() {
-        return Value::Float(f);
+    if let Some(n) = crate::runtime::core::value::number::parse_canonical_literal(t) {
+        return Value::number(n);
     }
     Value::Str(t.to_string())
 }

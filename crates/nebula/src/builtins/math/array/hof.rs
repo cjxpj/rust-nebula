@@ -1,4 +1,4 @@
-//! 数组高阶函数：映射、过滤、归约、按键排序。
+﻿//! 数组高阶函数：映射、过滤、归约、按键排序。
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -53,9 +53,8 @@ fn call(d: &mut DicInputs, f: &Arc<FuncBox>, args: Vec<Value>) -> Result<Value> 
 /// 排序键比较：两侧都能当数字时按数值，否则按文本。
 fn cmp_key(a: &Value, b: &Value) -> Ordering {
     let num = |v: &Value| match v {
-        Value::Int(i) => Some(*i as f64),
-        Value::Float(f) => Some(*f),
-        Value::Str(s) => s.trim().parse::<f64>().ok(),
+        Value::Number(f) => Some(*f),
+        Value::Str(s) => crate::runtime::core::value::number::parse(s),
         _ => None,
     };
     match (num(a), num(b)) {

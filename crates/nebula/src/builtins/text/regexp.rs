@@ -139,9 +139,12 @@ pub fn register() {
             Ok(r) => r,
             Err(e) => return Err(super::err(e)),
         };
+        if re.capture_names().flatten().next().is_none() {
+            return Err(super::err("正则命名：模式没有命名组"));
+        }
         let caps = match re.captures(&text) {
             Some(c) => c,
-            None => return Ok(Value::Str("null".to_string())),
+            None => return Err(super::err("正则命名：无匹配")),
         };
         let mut map = serde_json::Map::new();
         for name in re.capture_names().flatten() {

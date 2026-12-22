@@ -201,7 +201,7 @@ impl<'a> Runtime for Interp<'a> {
 
     fn set_line(&mut self, line: i64) {
         self.ctx.set_line(line);
-        self.ctx.val.scope.set("行数", Value::Int(line));
+        self.ctx.val.scope.set("行数", Value::number(line as f64));
     }
 
     fn jump_abs_offset(&mut self, expr: &str) -> Option<i64> {
@@ -260,10 +260,10 @@ impl<'a> Runtime for Interp<'a> {
 
     fn loop_var_changed(&mut self, name: &str, cur: i64) -> (i64, bool, bool) {
         match self.ctx.val.scope.get(name) {
-            Some(Value::Int(n)) => {
+            Some(Value::Number(n)) => {
                 let n = n as i64;
                 if n != cur {
-                    (n as i64, true, false)
+                    (n, true, false)
                 } else {
                     (cur, false, false)
                 }
@@ -284,7 +284,8 @@ impl<'a> Runtime for Interp<'a> {
 
     fn loop_var_changed_id(&mut self, id: u32, cur: i64) -> (i64, bool, bool) {
         match self.ctx.val.scope.get_raw_id(id) {
-            Some(Value::Int(n)) => {
+            Some(Value::Number(n)) => {
+                let n = n as i64;
                 if n != cur {
                     (n, true, false)
                 } else {
@@ -344,24 +345,8 @@ impl<'a> Runtime for Interp<'a> {
                 _ => {}
             }
         }
-        if let Some(left) = self.ctx.val.get_int_id(id) {
-            let checked = match v_type {
-                1 => left.checked_sub(arg),
-                2 => left.checked_add(arg),
-                7 => left.checked_mul(arg),
-                _ => None,
-            };
-            if let Some(res) = checked {
-                put_var_slot(self.ctx, id, Value::Int(res));
-                return true;
-            }
-            if matches!(v_type, 1 | 2 | 7) {
-                handle_func_error(self.ctx, "算术", &arith_overflow(), false);
-                return true;
-            }
-        }
         let left = self.ctx.val.get_id(id).unwrap_or(Value::Null);
-        let right = Value::Int(arg);
+        let right = Value::number(arg as f64);
         match v_type {
             1 => match num_sub(&left, &right) {
                 Ok(Some(res)) => {
@@ -382,7 +367,7 @@ impl<'a> Runtime for Interp<'a> {
                         Value::Str(s) => s,
                         other => concat_left_str(&other),
                     };
-                    buf.push_str(&arg.to_string());
+                    buf.push_str(&crate::runtime::core::value::number::fmt(arg as f64));
                     put_var_slot(self.ctx, id, Value::Str(buf));
                     true
                 }
@@ -408,24 +393,28 @@ impl<'a> Runtime for Interp<'a> {
     }
 
     fn assign_expr_fast(&mut self, id: u32, plan: &crate::lang::expr::ExprPlan) -> bool {
-        let Some(s) = plan.eval(|vid| self.ctx.val.get_id(vid)) else {
+        let Some(v) = plan.eval(|vid| self.ctx.val.get_id(vid)) else {
             return false;
         };
-        put_var_slot(self.ctx, id, Value::Str(s));
+        put_var_slot(self.ctx, id, v);
         true
     }
 
-    fn assign_const_fast(&mut self, id: u32, value: &str) -> bool {
-        put_var_slot(self.ctx, id, Value::Str(value.to_string()));
+    fn assign_const_fast(&mut self, id: u32, value: &str, num: Option<f64>) -> bool {
+        let v = match num {
+            Some(n) => Value::number(n),
+            None => match crate::runtime::core::value::number::parse_canonical_literal(value) {
+                Some(n) => Value::number(n),
+                None => Value::Str(value.to_string()),
+            },
+        };
+        put_var_slot(self.ctx, id, v);
         true
     }
 
     fn assign_var_fast(&mut self, id: u32, src: u32) -> bool {
-        let v = match self.ctx.val.get_id(src) {
-            Some(Value::Str(s)) => Value::Str(s),
-            Some(v @ (Value::Int(_) | Value::Float(_))) => Value::Str(any_to_string(&v)),
-            Some(v) => v,
-            None => return false,
+        let Some(v) = self.ctx.val.get_id(src) else {
+            return false;
         };
         put_var_slot(self.ctx, id, v);
         true
@@ -709,17 +698,6 @@ use num::caller_give;
 #[allow(unused_imports)]
 use num::param_text;
 #[allow(unused_imports)]
-use num::to_int64;
-#[allow(unused_imports)]
-use num::to_float64;
-#[allow(unused_imports)]
-use num::add_int64;
-#[allow(unused_imports)]
-use num::sub_int64;
-#[allow(unused_imports)]
-use num::mul_int64;
-#[allow(unused_imports)]
-use num::arith_overflow;
 #[allow(unused_imports)]
 use num::num_add;
 #[allow(unused_imports)]

@@ -1,4 +1,4 @@
-//! 容器与算法：堆、优先队列、二分查找、有序插入、队列。
+﻿//! 容器与算法：堆、优先队列、二分查找、有序插入、队列。
 //!
 //! 堆与队列是「句柄即值」的轻量对象：用 JSON 对象文本表示，字段存实际数据，
 //! 通过 `$JSON设置$` 风格回写，避免引入新的 Value 变体。
@@ -46,13 +46,9 @@ fn number_text(v: f64) -> String {
     }
 }
 
-/// 数值 → 值：整数形态用 Int，其余用 Float（让 JSON 输出与 `number_text` 一致）。
+/// 数值 → 值：统一 Number。
 fn number_value(v: f64) -> Value {
-    if v.fract() == 0.0 && v.is_finite() && v.abs() < 9e15 {
-        Value::Int(v as i64)
-    } else {
-        Value::Float(v)
-    }
+    Value::number(v)
 }
 
 /// 句柄对象的统一序列化：`{"类型":…,"数据":[…]}`。
@@ -64,8 +60,7 @@ fn handle_json(kind: &str, data: &Value) -> Value {
 
 fn util_f64(v: &Value) -> f64 {
     match v {
-        Value::Int(n) => *n as f64,
-        Value::Float(f) => *f,
+        Value::Number(n) => *n,
         Value::Bool(b) => {
             if *b {
                 1.0
@@ -73,8 +68,7 @@ fn util_f64(v: &Value) -> f64 {
                 0.0
             }
         }
-        Value::Str(s) => s.trim().parse::<f64>().unwrap_or(0.0),
-        Value::Decimal(d) => crate::runtime::core::decimal::to_text(d).parse::<f64>().unwrap_or(0.0),
+        Value::Str(s) => crate::runtime::core::value::number::parse(s).unwrap_or(0.0),
         _ => 0.0,
     }
 }
@@ -82,7 +76,7 @@ fn util_f64(v: &Value) -> f64 {
 /// 最小 N 个：用最大堆保留 N 个最小元素。
 fn smallest_n(d: &DicInputs) -> Result<Value, E> {
     let values = number_list(d, 1)?;
-    let n = d.inputs.int(2).max(0) as usize;
+    let n = d.inputs.int_checked(2, 0, i64::MAX).map_err(err)?.max(0) as usize;
     if n == 0 || values.is_empty() {
         return Ok(numbers_to_json(&[]));
     }
@@ -104,7 +98,7 @@ fn smallest_n(d: &DicInputs) -> Result<Value, E> {
 /// 最大 N 个：用最小堆保留 N 个最大元素。
 fn largest_n(d: &DicInputs) -> Result<Value, E> {
     let values = number_list(d, 1)?;
-    let n = d.inputs.int(2).max(0) as usize;
+    let n = d.inputs.int_checked(2, 0, i64::MAX).map_err(err)?.max(0) as usize;
     if n == 0 || values.is_empty() {
         return Ok(numbers_to_json(&[]));
     }
@@ -161,7 +155,7 @@ fn binary_search(d: &DicInputs) -> Result<Value, E> {
             }
         }
     }
-    Ok(Value::Int(found.map(|i| i as i64).unwrap_or(-1)))
+    Ok(Value::number(found.map(|i| i as f64).unwrap_or(-1.0)))
 }
 
 /// `有序插入 有序数组 值`：保持升序，返回新数组。

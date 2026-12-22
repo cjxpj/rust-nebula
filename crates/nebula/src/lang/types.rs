@@ -10,10 +10,7 @@ use crate::runtime::core::value::{ErrorValue, Val, Value};
 pub enum Type {
     Any,
     Text,
-    Int,
-    Float,
-    /// 十进制定点数（`$十进制` 的产物）。
-    Decimal,
+    Number,
     Bool,
     Bytes,
     Time,
@@ -42,9 +39,7 @@ impl Type {
         match self {
             Type::Any => "任意".to_string(),
             Type::Text => "文本".to_string(),
-            Type::Int => "整数".to_string(),
-            Type::Float => "浮点".to_string(),
-            Type::Decimal => "十进制".to_string(),
+            Type::Number => "数值".to_string(),
             Type::Bool => "布尔".to_string(),
             Type::Bytes => "字节".to_string(),
             Type::Time => "时间".to_string(),
@@ -83,9 +78,10 @@ fn base_type(name: &str) -> Option<Type> {
     Some(match name {
         "任意" | "any" | "Any" => Type::Any,
         "文本" | "字符串" | "text" | "string" | "Text" | "String" => Type::Text,
-        "整数" | "int" | "integer" | "Int" => Type::Int,
-        "浮点" | "小数" | "数字" | "数值" | "float" | "number" | "Float" => Type::Float,
-        "十进制" | "定点" | "decimal" | "Decimal" => Type::Decimal,
+        "数值" | "数字" | "number" | "Number" | "浮点" | "小数" | "float" | "Float"
+        | "整数" | "int" | "integer" | "Int" | "十进制" | "定点" | "decimal" | "Decimal" => {
+            Type::Number
+        }
         "布尔" | "bool" | "boolean" | "Bool" => Type::Bool,
         "字节" | "byte" | "bytes" | "Bytes" => Type::Bytes,
         "时间" | "time" | "Time" => Type::Time,
@@ -300,9 +296,7 @@ pub fn value_type(v: &Value) -> Type {
     match v {
         Value::Null => Type::Null,
         Value::Bool(_) => Type::Bool,
-        Value::Int(_) => Type::Int,
-        Value::Float(_) => Type::Float,
-        Value::Decimal(_) => Type::Decimal,
+        Value::Number(_) => Type::Number,
         Value::Str(_) => Type::Text,
         Value::Bytes(_) => Type::Bytes,
         Value::List(_) | Value::Tuple(_) => Type::List(Box::new(Type::Any)),
@@ -400,9 +394,7 @@ pub fn value_type_name(v: &Value) -> &'static str {
     match v {
         Value::Null => "空",
         Value::Bool(_) => "布尔",
-        Value::Int(_) => "整数",
-        Value::Float(_) => "浮点",
-        Value::Decimal(_) => "十进制",
+        Value::Number(_) => "数值",
         Value::Str(_) => "文本",
         Value::Bytes(_) => "字节",
         Value::List(_) => "列表",
@@ -457,9 +449,7 @@ pub fn value_kind(v: &Value) -> &'static str {
     match v {
         Value::Null => "空",
         Value::Bool(_) => "布尔",
-        Value::Int(_) => "整数",
-        Value::Float(_) => "浮点",
-        Value::Decimal(_) => "十进制",
+        Value::Number(_) => "数值",
         Value::Str(_) => "文本",
         Value::Bytes(_) => "字节",
         Value::List(_) => "列表",
@@ -483,9 +473,7 @@ pub fn type_of_value(v: &Value) -> Type {
     match v {
         Value::Null => Type::Null,
         Value::Bool(_) => Type::Bool,
-        Value::Int(_) => Type::Int,
-        Value::Float(_) => Type::Float,
-        Value::Decimal(_) => Type::Decimal,
+        Value::Number(_) => Type::Number,
         Value::Str(_) => Type::Text,
         Value::Bytes(_) => Type::Bytes,
         Value::Time(_) => Type::Time,
@@ -510,31 +498,14 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             Value::Str(_) => Ok(()),
             _ => Err(mismatch(ty, v)),
         },
-        Type::Int => match v {
-            Value::Int(_) => Ok(()),
-            Value::Str(s) if s.trim().parse::<i64>().is_ok() => Ok(()),
-            _ => Err(mismatch(ty, v)),
-        },
-        Type::Float => match v {
-            Value::Float(_) | Value::Int(_) | Value::Decimal(_) => Ok(()),
-            Value::Str(s) if s.trim().parse::<f64>().is_ok() => Ok(()),
-            _ => Err(mismatch(ty, v)),
-        },
-        Type::Decimal => match v {
-            Value::Decimal(_) | Value::Int(_) => Ok(()),
-            Value::Float(f) => {
-                if rust_decimal::Decimal::from_f64_retain(*f).is_some() {
-                    Ok(())
-                } else {
-                    Err(mismatch(ty, v))
-                }
-            }
-            Value::Str(s) if crate::runtime::core::decimal::parse(s).is_some() => Ok(()),
+        Type::Number => match v {
+            Value::Number(_) => Ok(()),
+            Value::Str(s) if crate::runtime::core::value::number::parse(s).is_some() => Ok(()),
             _ => Err(mismatch(ty, v)),
         },
         Type::Bool => match v {
             Value::Bool(_) => Ok(()),
-            Value::Int(0 | 1) => Ok(()),
+            Value::Number(n) if *n == 0.0 || *n == 1.0 => Ok(()),
             Value::Str(s) if matches!(s.trim(), "true" | "false" | "1" | "0") => Ok(()),
             _ => Err(mismatch(ty, v)),
         },
@@ -625,8 +596,7 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             Value::Map(_)
             | Value::List(_)
             | Value::Tuple(_)
-            | Value::Int(_)
-            | Value::Float(_)
+            | Value::Number(_)
             | Value::Bool(_)
             | Value::Null => Ok(()),
             _ => Err(mismatch(ty, v)),
@@ -843,7 +813,7 @@ mod tests {
         );
         assert_eq!(
             parse_type("整数|空").unwrap(),
-            Type::Union(vec![Type::Int, Type::Null])
+            Type::Union(vec![Type::Number, Type::Null])
         );
         assert_eq!(
             parse_type("[文本]").unwrap(),
@@ -851,7 +821,7 @@ mod tests {
         );
         assert_eq!(
             parse_type("{文本: 整数}").unwrap(),
-            Type::Map(Box::new(Type::Text), Box::new(Type::Int))
+            Type::Map(Box::new(Type::Text), Box::new(Type::Number))
         );
         assert!(matches!(
             parse_type("{名:文本, 年龄:整数}").unwrap(),
@@ -863,9 +833,10 @@ mod tests {
     #[test]
     fn checks_scalars_lists_maps_and_records() {
         assert!(check_value(&Value::Str("abc".into()), &Type::Text).is_ok());
-        assert!(check_value(&Value::Str("12".into()), &Type::Int).is_ok());
-        assert!(check_value(&Value::Float(1.5), &Type::Int).is_err());
-        assert!(check_value(&Value::Str("".into()), &Type::Optional(Box::new(Type::Int))).is_ok());
+        assert!(check_value(&Value::Str("12".into()), &Type::Number).is_ok());
+        assert!(check_value(&Value::Number(1.5), &Type::Number).is_ok());
+        assert!(check_value(&Value::Str("abc".into()), &Type::Number).is_err());
+        assert!(check_value(&Value::Str("".into()), &Type::Optional(Box::new(Type::Number))).is_ok());
         assert!(check_value(
             &Value::List(std::sync::Arc::new(vec![Value::Str("a".into())])),
             &Type::List(Box::new(Type::Text))
@@ -874,7 +845,7 @@ mod tests {
         let rec = parse_type("{名:文本, 年龄:整数}").unwrap();
         let map = indexmap::IndexMap::from([
             ("名".to_string(), Value::Str("甲".into())),
-            ("年龄".to_string(), Value::Int(18)),
+            ("年龄".to_string(), Value::Number(18.0)),
         ]);
         assert!(check_value(&Value::Map(std::sync::Arc::new(map)), &rec).is_ok());
     }
@@ -882,8 +853,8 @@ mod tests {
     #[test]
     fn parses_and_checks_multi_return_tuple() {
         let ty = parse_type("文本, 整数").unwrap();
-        assert_eq!(ty, Type::Tuple(vec![Type::Text, Type::Int]));
-        assert_eq!(ty.display(), "文本, 整数");
+        assert_eq!(ty, Type::Tuple(vec![Type::Text, Type::Number]));
+        assert_eq!(ty.display(), "文本, 数值");
         assert!(check_value(&Value::Str("[\"甲\",2]".into()), &ty).is_ok());
         let err = check_value(&Value::Str("[\"甲\",\"坏\"]".into()), &ty).unwrap_err();
         assert!(err.contains("[1]"), "{}", err);
@@ -925,7 +896,7 @@ mod tests {
         assert!(parse_type_in("V", &vars).is_err());
 
         let mut bindings = HashMap::new();
-        bind_value(&Value::Int(7), &Type::Var("T".into()), &mut bindings);
+        bind_value(&Value::Number(7.0), &Type::Var("T".into()), &mut bindings);
         bind_value(
             &Value::list(vec![Value::Str("a".into()), Value::Str("b".into())]),
             &Type::List(Box::new(Type::Var("U".into()))),
@@ -933,7 +904,7 @@ mod tests {
         );
         assert_eq!(
             bindings.get("T"),
-            Some(&Type::Int),
+            Some(&Type::Number),
             "T 应绑定到实际值的类型"
         );
         assert_eq!(
@@ -943,7 +914,7 @@ mod tests {
         );
         assert_eq!(
             substitute(&Type::List(Box::new(Type::Var("T".into()))), &bindings),
-            Type::List(Box::new(Type::Int))
+            Type::List(Box::new(Type::Number))
         );
         assert_eq!(
             substitute(&Type::Var("V".into()), &bindings),
@@ -962,13 +933,13 @@ mod tests {
     #[test]
     fn generic_rule_checks_bind_and_substitute() {
         let vars = vec!["T".to_string()];
-        let ok = check_rule_args_bind("甲:T 乙:T", &[Value::Int(1), Value::Int(2)], &vars)
+        let ok = check_rule_args_bind("甲:T 乙:T", &[Value::Number(1.0), Value::Number(2.0)], &vars)
             .expect("同类型实参应通过");
-        assert_eq!(ok.get("T"), Some(&Type::Int));
+        assert_eq!(ok.get("T"), Some(&Type::Number));
 
         let err = check_rule_args_bind(
             "甲:T 乙:T",
-            &[Value::Int(1), Value::Str("你好".into())],
+            &[Value::Number(1.0), Value::Str("你好".into())],
             &vars,
         )
         .expect_err("不同类型实参必须失败");

@@ -16,10 +16,7 @@ use crate::runtime::core::model::{ClassInstance, FuncBox};
 pub enum Value {
     Null,
     Bool(bool),
-    Int(i64),
-    Float(f64),
-    /// 十进制定点数（`$十进制 ...$`），保留十进制精度。
-    Decimal(rust_decimal::Decimal),
+    Number(f64),
     Str(String),
     Bytes(Arc<Vec<u8>>),
     List(Arc<Vec<Value>>),
@@ -134,7 +131,7 @@ impl ErrorValue {
                     let mut m = IndexMap::new();
                     m.insert("函数".to_string(), Value::Str(f.name.clone()));
                     m.insert("文件".to_string(), Value::Str(f.path.clone()));
-                    m.insert("行号".to_string(), Value::Int(f.line));
+                    m.insert("行号".to_string(), Value::number(f.line as f64));
                     Value::map(m)
                 })
                 .collect(),
@@ -336,6 +333,10 @@ impl PtrRef {
 }
 
 impl Value {
+    /// 唯一数值构造器：把 `-0` 归一为 `0`。
+    pub fn number(v: f64) -> Value {
+        Value::Number(if v == 0.0 { 0.0 } else { v })
+    }
     pub fn map_empty() -> Value {
         Value::Map(Arc::new(IndexMap::new()))
     }
@@ -366,9 +367,7 @@ impl Value {
         match self {
             Value::Null => serde_json::Value::Null,
             Value::Bool(b) => serde_json::Value::Bool(*b),
-            Value::Int(i) => serde_json::json!(*i),
-            Value::Float(f) => serde_json::json!(*f),
-            Value::Decimal(d) => crate::runtime::core::decimal::to_json(d),
+            Value::Number(n) => crate::runtime::core::value::number::to_json(*n),
             Value::Str(s) => serde_json::Value::String(s.clone()),
             Value::Bytes(b) => serde_json::Value::String(String::from_utf8_lossy(b).to_string()),
             Value::Time(t) => serde_json::Value::String(t.format("%Y-%m-%d %H:%M:%S").to_string()),
@@ -575,10 +574,12 @@ impl DicVal {
             .or_else(|| name_of_id(id).and_then(|name| get_global_var(&name)))
     }
 
-    /// 整数快读：作用域链命中 Int 时直接返回；非 Int 返回 None 交回通用路径。
+    /// 整数快读：作用域链命中安全整数 Number 时直接返回；否则 None 交回通用路径。
     pub fn get_int_id(&self, id: u32) -> Option<i64> {
         match self.scope.get_raw_id(id) {
-            Some(Value::Int(n)) => Some(n),
+            Some(Value::Number(n)) if crate::runtime::core::value::number::is_safe_int(n) => {
+                Some(n as i64)
+            }
             _ => None,
         }
     }
@@ -591,7 +592,9 @@ impl DicVal {
     /// GetInt64：沿作用域链读取。
     pub fn get_int64(&self, key: &str) -> Option<i64> {
         match self.get(key) {
-            Some(Value::Int(n)) => Some(n),
+            Some(Value::Number(n)) if crate::runtime::core::value::number::is_safe_int(n) => {
+                Some(n as i64)
+            }
             _ => None,
         }
     }
@@ -606,6 +609,7 @@ impl DicVal {
 }
 
 pub mod convert;
+pub mod number;
 mod interner;
 mod scope;
 mod val;

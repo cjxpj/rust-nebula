@@ -1,4 +1,4 @@
-use rand::Rng;
+﻿use rand::Rng;
 
 use super::reg;
 use crate::base::error::Result;
@@ -42,22 +42,25 @@ fn rand_seed(_d: &mut DicInputs) -> Result<Value> {
 fn rand_float(d: &mut DicInputs) -> Result<Value> {
     let mut rng = rand::thread_rng();
     if d.inputs.len() >= 2 {
-        let mut min = d.inputs.float(1);
-        let mut max = d.inputs.float(2);
+        let mut min = d.inputs.float_checked(1).map_err(crate::builtins::err)?;
+        let mut max = d.inputs.float_checked(2).map_err(crate::builtins::err)?;
         if min > max {
             std::mem::swap(&mut min, &mut max);
         }
         let r: f64 = rng.gen();
-        Ok(Value::Float(min + r * (max - min)))
+        Ok(Value::number(min + r * (max - min)))
     } else {
-        Ok(Value::Float(rng.gen()))
+        Ok(Value::number(rng.gen()))
     }
 }
 
 /// 正态分布：无参返回标准正态，两参返回 N(均值, 标准差)。采用 Box-Muller 变换。
 fn rand_normal(d: &mut DicInputs) -> Result<Value> {
     let (mean, std) = if d.inputs.len() >= 2 {
-        (d.inputs.float(1), d.inputs.float(2))
+        (
+            d.inputs.float_checked(1).map_err(crate::builtins::err)?,
+            d.inputs.float_checked(2).map_err(crate::builtins::err)?,
+        )
     } else {
         (0.0, 1.0)
     };
@@ -65,21 +68,22 @@ fn rand_normal(d: &mut DicInputs) -> Result<Value> {
     let u1: f64 = rng.gen::<f64>().max(f64::MIN_POSITIVE);
     let u2: f64 = rng.gen();
     let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
-    Ok(Value::Float(z * std + mean))
+    Ok(Value::number(z * std + mean))
 }
 
 /// 指数分布：参数 λ（率参数），均值 1/λ。
 fn rand_exp_dist(d: &mut DicInputs) -> Result<Value> {
     let mut lambda = 1.0f64;
-    if d.inputs.len() >= 1 {
-        let v = d.inputs.float(1);
-        if v > 0.0 {
-            lambda = v;
+    if d.inputs.len() >= 1 && !d.inputs.string(1).trim().is_empty() {
+        let v = d.inputs.float_checked(1).map_err(crate::builtins::err)?;
+        if v <= 0.0 {
+            return Err(crate::builtins::err("指数分布：λ 必须大于 0"));
         }
+        lambda = v;
     }
     let mut rng = rand::thread_rng();
     let u: f64 = rng.gen::<f64>().max(f64::MIN_POSITIVE);
-    Ok(Value::Float(-u.ln() / lambda))
+    Ok(Value::number(-u.ln() / lambda))
 }
 
 /// 随机文本：单参时从字符串随机取一个字符；双参时按分隔符切分后随机取一段。
@@ -112,24 +116,25 @@ fn rand_string(d: &mut DicInputs) -> Result<Value> {
     }
 }
 
-/// 随机数：解析两参为整数，返回闭区间随机整数。
+/// 随机数：严格整数校验上下界，返回闭区间随机整数。
 fn do_rand_num(d: &mut DicInputs) -> Result<Value> {
-    if let (Ok(min), Ok(max)) = (
-        d.inputs.string(1).parse::<i64>(),
-        d.inputs.string(2).parse::<i64>(),
-    ) {
-        let rn = rand_num(min, max);
-        if rn == min - 1 {
-            return Ok(Value::Str(String::new()));
-        }
-        return Ok(Value::Str(rn.to_string()));
+    let limit = crate::runtime::core::value::number::MAX_SAFE_INT as i64;
+    let min = d.inputs.int_checked(1, -limit, limit).map_err(crate::builtins::err)?;
+    let max = d.inputs.int_checked(2, -limit, limit).map_err(crate::builtins::err)?;
+    if max < min {
+        return Err(crate::builtins::err(
+            "参数错误：随机数的最大值不能小于最小值",
+        ));
     }
-    Ok(Value::Str(String::new()))
+    Ok(Value::number(rand_num(min, max) as f64))
 }
 
 /// 随机字母：mod 决定字符集（0 大小写 / 1 大写 / 2 小写 / 3 大小写数字 / 4 小写数字 / 5 大写数字 / 6 数字）。
 fn rand_letter(d: &mut DicInputs, mod_: i32) -> Result<Value> {
-    let num = d.inputs.int(1);
+    let num = d
+        .inputs
+        .int_checked(1, 0, 1_000_000)
+        .map_err(crate::builtins::err)?;
     if num <= 0 {
         return Ok(Value::Str(String::new()));
     }

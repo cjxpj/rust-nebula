@@ -192,7 +192,6 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                 let processed = render_var(v, vv, name);
                 match &processed {
                     Value::Str(s) => result.push_str(s),
-                    Value::Int(_) | Value::Float(_) => result.push_str(&any_to_string(&processed)),
                     Value::Map(_) | Value::List(_) | Value::Tuple(_) => {
                         result.push_str(&any_to_string(&processed))
                     }
@@ -203,7 +202,6 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
             Seg::Slot(id) => match resolve_slot(v, vv, *id) {
                 Some(processed) => match &processed {
                     Value::Str(s) => result.push_str(s),
-                    Value::Int(_) | Value::Float(_) => result.push_str(&any_to_string(&processed)),
                     Value::Map(_) | Value::List(_) | Value::Tuple(_) => {
                         result.push_str(&any_to_string(&processed))
                     }
@@ -767,9 +765,7 @@ fn go_type_name(v: &Value) -> String {
     match v {
         Value::Null => "<nil>".to_string(),
         Value::Bool(_) => "bool".to_string(),
-        Value::Int(_) => "int".to_string(),
-        Value::Float(_) => "float64".to_string(),
-        Value::Decimal(_) => "decimal.Decimal".to_string(),
+        Value::Number(_) => "number".to_string(),
         Value::Str(_) => "string".to_string(),
         Value::Bytes(_) => "[]uint8".to_string(),
         Value::List(_) | Value::Tuple(_) => "[]interface {}".to_string(),

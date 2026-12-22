@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+﻿use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,7 +18,11 @@ fn set_cookie(d: &mut DicInputs) -> crate::Result<Value> {
     let name = d.inputs.string(1);
     let value = d.inputs.string(2);
     let argc = d.inputs.len();
-    let max_age = if argc >= 3 { d.inputs.int(3) } else { 0 };
+    let max_age = if argc >= 3 {
+        d.inputs.int_checked(3, 0, 315_360_000).map_err(super::err)?
+    } else {
+        0
+    };
     let path = if argc >= 4 {
         d.inputs.string(4)
     } else {
@@ -93,11 +97,11 @@ pub fn register() {
     reg("设置头部", 2, false, |d| {
         let key = match d.inputs.get(1) {
             Some(Value::Str(s)) => s.clone(),
-            _ => return Ok(Value::Str("参数错误1".to_string())),
+            _ => return Err(super::err("参数错误1")),
         };
         let val = match d.inputs.get(2) {
             Some(Value::Str(s)) => s.clone(),
-            _ => return Ok(Value::Str("参数错误2".to_string())),
+            _ => return Err(super::err("参数错误2")),
         };
         crate::net::http::set_response_header(&key, &val);
         Ok(Value::Str(String::new()))
@@ -106,7 +110,7 @@ pub fn register() {
     reg_void("设置cookie", 7, false, set_cookie);
 
     reg("响应状态", 1, false, |d| {
-        let code = d.inputs.int(1).clamp(0, 65535) as u16;
+        let code = d.inputs.int_checked(1, 100, 599).map_err(super::err)? as u16;
         crate::net::http::set_response_status(code);
         Ok(Value::Str(String::new()))
     });
@@ -187,7 +191,15 @@ pub fn register() {
             return Ok(Value::Str(String::new()));
         }
         let secs = if d.inputs.len_ok(&["2"]) {
-            d.inputs.string(2).trim().parse::<i64>().unwrap_or(0)
+            match d.inputs.string(2) {
+                s if s.trim().is_empty() => 0,
+                s => s.trim().parse::<i64>().map_err(|_| {
+                    crate::base::error::EngineError::new(format!(
+                        "参数错误：缓存秒数需要整数，实际 {}",
+                        s.trim()
+                    ))
+                })?,
+            }
         } else {
             0
         };
@@ -576,10 +588,7 @@ fn runner_compile_path(d: &DicInputs, workdir: &str, file_name: &str) -> Option<
 fn json_scalar(value: &Value) -> Option<serde_json::Value> {
     match value {
         Value::Str(s) => Some(serde_json::Value::String(s.clone())),
-        Value::Int(n) => Some(serde_json::Value::Number((*n).into())),
-        Value::Float(f) if f.is_finite() => {
-            serde_json::Number::from_f64(*f).map(serde_json::Value::Number)
-        }
+        Value::Number(n) => Some(crate::runtime::core::value::number::to_json(*n)),
         Value::Bool(b) => Some(serde_json::Value::Bool(*b)),
         _ => None,
     }
@@ -860,7 +869,7 @@ fn compile_dic(text: &str) -> crate::base::error::Result<Value> {
     let mut warns: Vec<Value> = Vec::new();
     for w in &bv.warnings {
         let mut m: IndexMap<String, Value> = IndexMap::new();
-        m.insert("line".to_string(), Value::Int(w.line));
+        m.insert("line".to_string(), Value::number(w.line as f64));
         if !w.file.is_empty() {
             m.insert("file".to_string(), Value::Str(w.file.clone()));
         }
@@ -1018,7 +1027,7 @@ fn create_runner(d: &DicInputs) -> Value {
         }),
     );
     // 0 表示沿用宿主上限；设置后只能收紧。
-    local.set("调用深度", Value::Int(0));
+    local.set("调用深度", Value::number(0.0));
     // 空串表示沿用子词库自身的路径；设置后 `@/` 与相对引入都落到该目录。
     local.set("工作目录", Value::Str(workdir));
     let caller_p = d.caller_p.clone();
@@ -1173,7 +1182,7 @@ fn create_runner(d: &DicInputs) -> Value {
                     ));
                 }
                 let cap = n.min(crate::security::quota::effective_max_call_depth());
-                local.set("调用深度", Value::Int(cap as i64));
+                local.set("调用深度", Value::number(cap as f64));
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
@@ -1268,7 +1277,7 @@ fn create_runner(d: &DicInputs) -> Value {
                         funcs.lock().unwrap().insert(name, handler);
                         count += 1;
                     }
-                    return Ok(Value::Int(count));
+                    return Ok(Value::number((count) as f64));
                 }
                 let path = d.inputs.string(1);
                 let func = d.inputs.string(2);

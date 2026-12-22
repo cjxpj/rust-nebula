@@ -38,7 +38,7 @@ fn invalid_return_is_type_error_catchable_by_try() {
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "应抛类型错误: {out:?}");
     assert!(out.contains("函数「坏值」"), "错误应含函数名: {out:?}");
-    assert!(out.contains("期望 整数"), "错误应含期望类型: {out:?}");
+    assert!(out.contains("期望 数值"), "错误应含期望类型: {out:?}");
     assert!(out.contains("实际值「坏」"), "错误应含实际值: {out:?}");
 }
 

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+﻿use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -93,7 +93,7 @@ pub fn register() {
         }
         let sent = httpd::broadcast_ws_text(prefix.trim(), &d.inputs.string(2));
         // 返回成功入队的连接数，便于调用方判断有没有页面在接收。
-        Ok(Value::Int(sent as i64))
+        Ok(Value::number((sent as i64) as f64))
     });
 
     reg("注册路由", 5, false, |d| {
@@ -901,8 +901,8 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
         "子协议",
         Value::list(protocols.into_iter().map(Value::Str).collect()),
     );
-    local.set("心跳间隔", Value::Int(0));
-    local.set("心跳超时", Value::Int(0));
+    local.set("心跳间隔", Value::number(0.0));
+    local.set("心跳超时", Value::number(0.0));
 
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
 
@@ -1050,8 +1050,8 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
                     guard.hb_ms = interval;
                     guard.hb_timeout_ms = timeout;
                 }
-                local.set("心跳间隔", Value::Int(interval as i64));
-                local.set("心跳超时", Value::Int(timeout as i64));
+                local.set("心跳间隔", Value::number(interval as f64));
+                local.set("心跳超时", Value::number(timeout as f64));
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
@@ -2069,7 +2069,11 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
         return Err(EngineError::new("WS连接：地址不能为空"));
     }
     let auto = d.inputs.bool(2);
-    let hb_ms = d.inputs.int(3).max(0) as u64;
+    let hb_ms = d
+        .inputs
+        .int_checked_opt(3, 0, i64::MAX)
+        .map_err(EngineError::new)?
+        .unwrap_or(0) as u64;
     let headers = d
         .inputs
         .get(4)
@@ -2106,8 +2110,8 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
 
     let local = Val::arc();
     local.set("地址", Value::Str(addr));
-    local.set("心跳间隔", Value::Int(0));
-    local.set("心跳超时", Value::Int(0));
+    local.set("心跳间隔", Value::number(0.0));
+    local.set("心跳超时", Value::number(0.0));
     let mut fn_map: HashMap<String, NasFunc> = HashMap::new();
     {
         let cfg = cfg.clone();
@@ -2160,8 +2164,8 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                     c.proto_hb_ms = interval;
                     c.proto_hb_timeout_ms = timeout;
                 }
-                local.set("心跳间隔", Value::Int(interval as i64));
-                local.set("心跳超时", Value::Int(timeout as i64));
+                local.set("心跳间隔", Value::number(interval as f64));
+                local.set("心跳超时", Value::number(timeout as f64));
                 Ok(Value::Str(String::new()))
             }) as NasFunc,
         );
@@ -2331,7 +2335,11 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
         fn_map.insert(
             "等待".to_string(),
             Arc::new(move |d: &mut DicInputs| {
-                let t = d.inputs.int(1).max(0) as u64;
+                let t = d
+                    .inputs
+                    .int_checked_opt(1, 0, i64::MAX)
+                    .map_err(EngineError::new)?
+                    .unwrap_or(0) as u64;
                 inbox
                     .wait_cancellable(t)
                     .map(Value::Str)
@@ -2346,7 +2354,11 @@ fn ws_connect(d: &mut DicInputs) -> Result<Value> {
             "请求".to_string(),
             Arc::new(move |d: &mut DicInputs| {
                 let text = d.inputs.string(1);
-                let t = d.inputs.int(2).max(0) as u64;
+                let t = d
+                    .inputs
+                    .int_checked_opt(2, 0, i64::MAX)
+                    .map_err(EngineError::new)?
+                    .unwrap_or(0) as u64;
                 let _ = tx.send(WsClientCmd::Text(text));
                 inbox
                     .wait_cancellable(t)

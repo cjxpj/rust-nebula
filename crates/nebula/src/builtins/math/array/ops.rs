@@ -1,4 +1,4 @@
-use crate::base::error::Result;
+﻿use crate::base::error::Result;
 use crate::builtins::reg;
 use crate::runtime::core::value::Value;
 
@@ -410,7 +410,7 @@ fn arg_extreme(a: &Nd, ax: Option<usize>, want_max: bool) -> Result<Value> {
     match ax {
         None => {
             if a.size() == 0 {
-                return Ok(Value::Int(-1));
+                return Ok(Value::number((-1) as f64));
             }
             let mut best = 0usize;
             for i in 1..a.size() {
@@ -425,7 +425,7 @@ fn arg_extreme(a: &Nd, ax: Option<usize>, want_max: bool) -> Result<Value> {
                     best = i;
                 }
             }
-            Ok(Value::Int(best as i64))
+            Ok(Value::number((best as i64) as f64))
         }
         Some(ax) => {
             if a.ndim() == 0 {

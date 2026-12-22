@@ -1,4 +1,4 @@
-//! 通用套接字原语：阻塞 TCP / TLS 客户端与服务端监听，给词库实现二进制协议用。
+﻿//! 通用套接字原语：阻塞 TCP / TLS 客户端与服务端监听，给词库实现二进制协议用。
 //!
 //! 客户端：`$创建TCP连接 主机 端口$` / `$创建TLS连接 主机 端口 SNI CA$` 返回套接字对象，
 //! `$对象.写 字节$`、`$对象.读 最大字节 超时毫秒$`、`$对象.读满 字节数 超时毫秒$`、
@@ -245,8 +245,15 @@ fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
         m.insert(
             "读".to_string(),
             method(move |d| {
-                let max = d.inputs.int(1).clamp(1, 1024 * 1024) as usize;
-                let timeout = d.inputs.int(2).max(0) as u64;
+                let max = d
+                    .inputs
+                    .int_checked(1, 1, 1024 * 1024)
+                    .map_err(EngineError::new)? as usize;
+                let timeout = d
+                    .inputs
+                    .int_checked_opt(2, 0, i64::MAX)
+                    .map_err(EngineError::new)?
+                    .unwrap_or(0) as u64;
                 let mut s = st.lock().unwrap();
                 if s.closed {
                     return Ok(Value::Bytes(Arc::new(Vec::new())));
@@ -286,8 +293,15 @@ fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
         m.insert(
             "读满".to_string(),
             method(move |d| {
-                let want = d.inputs.int(1).clamp(0, 8 * 1024 * 1024) as usize;
-                let timeout = d.inputs.int(2).max(0) as u64;
+                let want = d
+                    .inputs
+                    .int_checked(1, 0, 8 * 1024 * 1024)
+                    .map_err(EngineError::new)? as usize;
+                let timeout = d
+                    .inputs
+                    .int_checked_opt(2, 0, i64::MAX)
+                    .map_err(EngineError::new)?
+                    .unwrap_or(0) as u64;
                 let mut s = st.lock().unwrap();
                 let mut out: Vec<u8> = Vec::with_capacity(want);
                 if s.closed || s.inner.is_none() {
@@ -332,7 +346,11 @@ fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
             "读行".to_string(),
             // 超时 0 / 缺省表示阻塞到有数据；返回**文本**（不含行尾），空串表示连接结束/超时。
             method(move |d| {
-                let timeout = d.inputs.int(1).max(0) as u64;
+                let timeout = d
+                    .inputs
+                    .int_checked_opt(1, 0, i64::MAX)
+                    .map_err(EngineError::new)?
+                    .unwrap_or(0) as u64;
                 let mut s = st.lock().unwrap();
                 Ok(match read_line_inner(&mut s, timeout)? {
                     Some(text) => Value::Str(text),
@@ -350,7 +368,11 @@ fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
             // 存在的理由：`$JSON解析 %文本% 路径$` 的实参含逗号会被切碎，
             // 调用方没法把整串 JSON 当参数传进来。解析放在这边就没有这个问题。
             method(move |d| {
-                let timeout = d.inputs.int(1).max(0) as u64;
+                let timeout = d
+                    .inputs
+                    .int_checked_opt(1, 0, i64::MAX)
+                    .map_err(EngineError::new)?
+                    .unwrap_or(0) as u64;
                 let mut s = st.lock().unwrap();
                 // 连接结束 / 超时 / 不是 JSON 一律给空对象，
                 // 调用方用 `%帧.type%` 判空即可（不需要把整串 JSON 当实参）。
@@ -496,7 +518,11 @@ fn server_class(state: Arc<Mutex<SrvState>>, port: u16) -> Value {
             "接受".to_string(),
             method(move |d| {
                 // 超时 0 / 缺省表示一直等。
-                let timeout = d.inputs.int(1).max(0) as u64;
+                let timeout = d
+                    .inputs
+                    .int_checked_opt(1, 0, i64::MAX)
+                    .map_err(EngineError::new)?
+                    .unwrap_or(0) as u64;
                 let deadline = if timeout == 0 {
                     None
                 } else {
@@ -565,7 +591,7 @@ fn server_class(state: Arc<Mutex<SrvState>>, port: u16) -> Value {
     }
 
     let local = Val::arc();
-    local.set("端口", Value::Int(port as i64));
+    local.set("端口", Value::number(port as f64));
     local.set("已关闭", Value::Str("false".to_string()));
     Value::Class(Arc::new(DicClass {
         local_value: local,
@@ -597,7 +623,10 @@ pub fn register() {
 
     crate::builtins::reg("创建TCP连接", 2, false, |d| {
         let host = d.inputs.string(1).trim().to_string();
-        let port = d.inputs.int(2).clamp(1, 65535) as u16;
+        let port = d
+            .inputs
+            .int_checked(2, 1, 65535)
+            .map_err(|e| EngineError::new(e))? as u16;
         if host.is_empty() {
             return Err(EngineError::new("创建TCP连接：主机不能为空"));
         }
@@ -617,7 +646,10 @@ pub fn register() {
 
     crate::builtins::reg("创建TLS连接", 4, true, |d| {
         let host = d.inputs.string(1).trim().to_string();
-        let port = d.inputs.int(2).clamp(1, 65535) as u16;
+        let port = d
+            .inputs
+            .int_checked(2, 1, 65535)
+            .map_err(|e| EngineError::new(e))? as u16;
         let sni = d.inputs.string(3).trim().to_string();
         let ca = crate::builtins::expand_at_path(&d.inputs.string(4));
         let sni = if sni.is_empty() { host.clone() } else { sni };

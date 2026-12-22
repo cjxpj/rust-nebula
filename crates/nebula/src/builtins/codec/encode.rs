@@ -1,4 +1,4 @@
-use std::sync::Arc;
+﻿use std::sync::Arc;
 
 use encoding_rs::{GB18030, GBK};
 
@@ -352,21 +352,21 @@ fn path_unescape(s: &str) -> Option<String> {
 pub fn register() {
     reg("编码", 2, false, |d| {
         if d.inputs.len() != 2 {
-            return Ok(Value::Str(String::new()));
+            return Err(err("参数错误"));
         }
         let kind = d.inputs.string(1);
         match kind.as_str() {
             "GBK" => match encode_with(GBK, &arg_text(d, 2)) {
                 Some(b) => Ok(bytes_value(b)),
-                None => Ok(Value::Str("报错".to_string())),
+                None => Err(err("报错")),
             },
             "GB18030" => match encode_with(GB18030, &arg_text(d, 2)) {
                 Some(b) => Ok(bytes_value(b)),
-                None => Ok(Value::Str("报错".to_string())),
+                None => Err(err("报错")),
             },
             "HZGB2312" => match hz_encode(&arg_text(d, 2)) {
                 Some(b) => Ok(bytes_value(b)),
-                None => Ok(Value::Str("报错".to_string())),
+                None => Err(err("报错")),
             },
             "ASCII" => {
                 let text = arg_text(d, 2);
@@ -375,17 +375,17 @@ pub fn register() {
             }
             "ISO-8859-1" => match latin1_encode(&arg_text(d, 2)) {
                 Some(b) => Ok(bytes_value(b)),
-                None => Ok(Value::Str("报错".to_string())),
+                None => Err(err("报错")),
             },
             "十六进制" => Ok(Value::Str(hex_encode(&arg_bytes(d, 2)))),
             "二进制" => Ok(Value::Str(bin_encode(&arg_bytes(d, 2)))),
-            _ => Ok(Value::Str("未知编码".to_string())),
+            _ => Err(err("未知编码")),
         }
     });
 
     reg("解码", 2, false, |d| {
         if d.inputs.len() != 2 {
-            return Ok(Value::Str(String::new()));
+            return Err(err("参数错误"));
         }
         let kind = d.inputs.string(1);
         match kind.as_str() {
@@ -401,7 +401,7 @@ pub fn register() {
                             Some(ch) => out.push(ch),
                             None => out.push('\u{FFFD}'),
                         },
-                        Err(_) => return Ok(Value::Str(String::new())),
+                        Err(_) => return Err(err("报错")),
                     }
                 }
                 Ok(Value::Str(out))
@@ -412,13 +412,13 @@ pub fn register() {
                     Ok(s) => Value::Str(s),
                     Err(e) => bytes_value(e.into_bytes()),
                 }),
-                None => Ok(Value::Str("报错".to_string())),
+                None => Err(err("报错")),
             },
             "二进制" => {
                 let s = d.inputs.string(2);
                 let bytes = s.as_bytes();
                 if bytes.len() % 8 != 0 {
-                    return Ok(Value::Str("error1".to_string()));
+                    return Err(err("error1"));
                 }
                 let mut out = Vec::with_capacity(bytes.len() / 8);
                 let mut i = 0;
@@ -428,13 +428,13 @@ pub fn register() {
                         .and_then(|cs| u8::from_str_radix(cs, 2).ok());
                     match parsed {
                         Some(v) => out.push(v),
-                        None => return Ok(Value::Str("error2".to_string())),
+                        None => return Err(err("error2")),
                     }
                     i += 8;
                 }
                 Ok(Value::Str(String::from_utf8_lossy(&out).into_owned()))
             }
-            _ => Ok(Value::Str("未知编码".to_string())),
+            _ => Err(err("未知编码")),
         }
     });
 
@@ -530,8 +530,12 @@ pub fn register() {
 
     reg("字节截取", 3, false, |d| {
         let b = arg_bytes(d, 1);
-        let start = d.inputs.string(2).trim().parse::<usize>().unwrap_or(0);
-        let len = d.inputs.string(3).trim().parse::<usize>().unwrap_or(0);
+        let start = d.inputs.usize_checked(2).map_err(err)?;
+        let len = if d.inputs.get(3).is_some() {
+            d.inputs.usize_checked(3).map_err(err)?
+        } else {
+            0
+        };
         if start >= b.len() {
             return Ok(bytes_value(Vec::new()));
         }
@@ -578,43 +582,47 @@ pub fn register() {
 
     // 整数 → 小端字节（默认 8 字节，最多 8）。用于二进制尾部长度等。
     reg("整数转字节", 2, false, |d| {
-        let n = d.inputs.string(1).trim().parse::<i64>().unwrap_or(0) as u64;
-        let width = d
-            .inputs
-            .string(2)
-            .trim()
-            .parse::<usize>()
-            .unwrap_or(8)
-            .clamp(1, 8);
+        let n = d.inputs.int_checked(1, i64::MIN, i64::MAX).map_err(err)? as u64;
+        let width = if d.inputs.get(2).is_some() {
+            d.inputs.int_checked(2, 1, 8).map_err(err)? as usize
+        } else {
+            8
+        };
         Ok(bytes_value(n.to_le_bytes()[..width].to_vec()))
     });
 
     // 整数 → 大端字节（默认 4 字节，最多 8）。用于二进制协议头。
     reg("整数转字节大端", 2, false, |d| {
-        let n = d.inputs.string(1).trim().parse::<i64>().unwrap_or(0) as u64;
-        let width = d
-            .inputs
-            .string(2)
-            .trim()
-            .parse::<usize>()
-            .unwrap_or(4)
-            .clamp(1, 8);
+        let n = d.inputs.int_checked(1, i64::MIN, i64::MAX).map_err(err)? as u64;
+        let width = if d.inputs.get(2).is_some() {
+            d.inputs.int_checked(2, 1, 8).map_err(err)? as usize
+        } else {
+            4
+        };
         Ok(bytes_value(n.to_be_bytes()[8 - width..].to_vec()))
     });
 
     // 字节长度：字节串的原始长度（不按文本解码）。
     reg("字节长度", 1, false, |d| {
-        Ok(Value::Int(arg_bytes(d, 1).len() as i64))
+        Ok(Value::number((arg_bytes(d, 1).len() as i64) as f64))
     });
 
     // 字节转整数 字节 [起始] [长度] [大端]：默认从头取全部、按大端解析。
     reg("字节转整数", 4, false, |d| {
         let b = arg_bytes(d, 1);
-        let start = d.inputs.int(2).max(0) as usize;
+        let start = if d.inputs.get(2).is_some() {
+            d.inputs.usize_checked(2).map_err(err)?
+        } else {
+            0
+        };
         if start >= b.len() {
-            return Ok(Value::Int(0));
+            return Ok(Value::number(0.0));
         }
-        let len = d.inputs.int(3).max(0) as usize;
+        let len = if d.inputs.get(3).is_some() {
+            d.inputs.usize_checked(3).map_err(err)?
+        } else {
+            0
+        };
         let end = if len == 0 {
             b.len()
         } else {
@@ -632,7 +640,7 @@ pub fn register() {
                 v |= (x as u64) << (8 * i);
             }
         }
-        Ok(Value::Int(v as i64))
+        Ok(Value::number((v as i64) as f64))
     });
 
     // 字节拼接：把多个字节串按顺序拼成一个新字节串。

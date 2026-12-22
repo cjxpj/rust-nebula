@@ -199,7 +199,7 @@ pub(super) fn depth_error_value(ctx: &ExecCtx, limit: usize, depth: usize) -> Ar
         "递归",
         format!("函数调用层级超过上限 {}（可能存在无限递归）", limit),
     );
-    let to_i64 = |n: usize| Value::Int(n.min(i64::MAX as usize) as i64);
+    let to_i64 = |n: usize| Value::number(n.min(i64::MAX as usize) as f64);
     ev.details.insert("上限".to_string(), to_i64(limit));
     ev.details.insert("当前".to_string(), to_i64(depth));
     ev.details

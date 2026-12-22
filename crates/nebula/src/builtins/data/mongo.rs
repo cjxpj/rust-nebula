@@ -1,4 +1,4 @@
-//! MongoDB 内置函数：`$创建mongodb$` / `$打开数据库 "mongodb" ...$` 与连接对象方法。
+﻿//! MongoDB 内置函数：`$创建mongodb$` / `$打开数据库 "mongodb" ...$` 与连接对象方法。
 //!
 //! 与 SQLite / MySQL 一样以「连接对象 + 方法」暴露：连接对象里只保存一个句柄 id，
 //! 方法闭包按 id 找到共享的连接状态。驱动使用官方 `mongodb` 的同步 API（内部自带
@@ -269,7 +269,7 @@ fn build_class(handle: Arc<MongoHandle>) -> Value {
         }),
     );
     let local = Val::arc();
-    local.set(MONGO_HANDLE_KEY, Value::Int(id));
+    local.set(MONGO_HANDLE_KEY, Value::number(id as f64));
     local.set_raw(MONGO_KIND_KEY, Value::Str("mongodb".to_string()));
     local.set_native(handle);
     Value::Class(Arc::new(DicClass {
@@ -566,7 +566,7 @@ fn method_count(d: &mut DicInputs, id: i64) -> Result<Value> {
         }
         .map_err(mongo_error)
     })?;
-    Ok(Value::Int(n as i64))
+    Ok(Value::number((n as i64) as f64))
 }
 
 fn method_distinct(d: &mut DicInputs, id: i64) -> Result<Value> {

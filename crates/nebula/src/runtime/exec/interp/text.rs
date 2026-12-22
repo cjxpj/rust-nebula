@@ -231,23 +231,12 @@ pub(super) fn eval_arg_text(ctx: &ExecCtx, text: &str) -> Value {
     if let Some(raw) = raw_arg_text(text) {
         return Value::Str(raw);
     }
-    // 纯 `%变量%` 实参：保留 List / Map / Func / 类实例等结构化值，避免文本化后再解析导致
-    // 含空格 / 引号 / 方括号的值被切碎或整行退化。标量仍保持原有文本语义。
+    // 纯 `%变量%` 实参：保留原始值（Number / Bool / 结构化值等），不再先转字符串。
     if text.starts_with('%') && text.ends_with('%') && text.len() > 2 {
         let name = &text[1..text.len() - 1];
         if crate::runtime::core::value::is_plain_render_name(name) {
-            if let Some(
-                v @ (Value::List(_)
-                | Value::Tuple(_)
-                | Value::Map(_)
-                | Value::Func(_)
-                | Value::Bytes(_)
-                | Value::Class(_)
-                | Value::Ptr(_)
-                | Value::Task(_)),
-            ) = ctx.val.get(name)
-            {
-                return v.clone();
+            if let Some(v) = ctx.val.get(name) {
+                return v;
             }
         }
     }

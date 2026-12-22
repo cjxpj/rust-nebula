@@ -1,4 +1,4 @@
-//! 内置类型方法（`$变量.方法$`）。
+﻿//! 内置类型方法（`$变量.方法$`）。
 //!
 //! 方法按「接收者类别 + 方法名」注册，接收者类别见 `types::value_kind`。
 //! 这里只放引擎内置方法；词库自定义方法用 `[类型函数:类型]名` 声明，
@@ -170,21 +170,20 @@ fn arg_int(args: &[Value], i: usize, what: &str) -> Result<i64> {
         return Ok(0);
     };
     match v {
-        Value::Int(n) => Ok(*n),
-        Value::Float(f) => Ok(*f as i64),
-        Value::Decimal(d) => Ok(crate::runtime::core::decimal::to_text(d).parse::<f64>().unwrap_or(0.0) as i64),
-        Value::Str(s) => s
-            .trim()
-            .parse::<i64>()
-            .map_err(|_| err(format!("{what}需要整数，实际为：{s}"))),
         Value::Bool(b) => Ok(i64::from(*b)),
-        _ => Err(err(format!("{what}需要整数"))),
+        _ => crate::runtime::core::value::number::to_i64_checked(v, i64::MIN, i64::MAX)
+            .map_err(|_| {
+                err(format!(
+                    "{what}需要整数，实际为：{}",
+                    crate::runtime::core::value::convert::any_to_string(v)
+                ))
+            }),
     }
 }
 
 fn text_len(v: &Value, _args: &[Value]) -> Result<Value> {
     match v {
-        Value::Str(s) => Ok(Value::Int(s.chars().count() as i64)),
+        Value::Str(s) => Ok(Value::number(s.chars().count() as f64)),
         _ => Err(err("文本.长度 的接收者不是文本")),
     }
 }
@@ -230,7 +229,7 @@ fn text_take(v: &Value, args: &[Value]) -> Result<Value> {
 
 fn list_count(v: &Value, _args: &[Value]) -> Result<Value> {
     match v {
-        Value::List(l) => Ok(Value::Int(l.len() as i64)),
+        Value::List(l) => Ok(Value::number(l.len() as f64)),
         _ => Err(err("列表.数量 的接收者不是列表")),
     }
 }

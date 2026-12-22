@@ -24,7 +24,7 @@ fn typed_mismatch_is_catchable_and_not_written() {
         "\n[f]main\ntry=错:\n    let a=整数:abc\n结束\n信息=%错.信息%\n存在=$存在变量 a$\n";
     let out = run_src(src);
     assert!(
-        out.contains("信息=变量「a」期望 整数，实际 文本"),
+        out.contains("信息=变量「a」期望 数值，实际 文本"),
         "output was {out:?}"
     );
     assert!(out.contains("存在=false"), "output was {out:?}");

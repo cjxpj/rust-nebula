@@ -1,4 +1,4 @@
-//! 二维码：独立模块，只依赖 `qrcode`，不依赖 `image`。
+﻿//! 二维码：独立模块，只依赖 `qrcode`，不依赖 `image`。
 //!
 //! 两种出口：
 //!
@@ -55,7 +55,7 @@ pub fn qr_matrix(d: &mut DicInputs) -> Result<Value, EngineError> {
     let rows = matrix_rows(&code);
 
     let mut map = indexmap::IndexMap::new();
-    map.insert("大小".to_string(), Value::Int(rows.len() as i64));
+    map.insert("大小".to_string(), Value::number(rows.len() as f64));
     map.insert(
         "模块".to_string(),
         Value::list(rows.into_iter().map(Value::Str).collect()),

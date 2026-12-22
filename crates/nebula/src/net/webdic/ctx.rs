@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 
 /// 读取当前线程的请求上下文。
 pub(super) fn current_web_ctx() -> Option<Arc<WebCtx>> {
@@ -100,7 +100,7 @@ impl WebCtx {
     pub(super) fn response_status(&self) -> u16 {
         match self.g.get_raw("响应状态") {
             Some(Value::Str(s)) => s.trim().parse::<u16>().unwrap_or(200),
-            Some(Value::Int(n)) => n as u16,
+            Some(Value::Number(n)) => n as u16,
             _ => 200,
         }
     }
@@ -292,7 +292,7 @@ pub(super) fn make_web_funcs(
                     let bytes = data.read();
                     m.insert("字段".to_string(), Value::Str(field));
                     m.insert("文件名".to_string(), Value::Str(filename));
-                    m.insert("大小".to_string(), Value::Int(bytes.len() as i64));
+                    m.insert("大小".to_string(), Value::number(bytes.len() as f64));
                     m.insert("路径".to_string(), Value::Str(path));
                     m.insert("数据".to_string(), Value::Bytes(Arc::new(bytes)));
                 }

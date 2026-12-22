@@ -610,8 +610,8 @@ fn value_bytes(value: &Value, depth: usize, seen: &mut HashSet<usize>, cap: usiz
         return 0;
     }
     let size = match value {
-        Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => 8,
-        Value::Decimal(_) | Value::Time(_) => 16,
+        Value::Null | Value::Bool(_) => 8,
+        Value::Number(_) | Value::Time(_) => 16,
         Value::Str(s) => s.len().saturating_add(24),
         Value::Bytes(b) => b.len().saturating_add(24),
         Value::List(items) | Value::Tuple(items) => {

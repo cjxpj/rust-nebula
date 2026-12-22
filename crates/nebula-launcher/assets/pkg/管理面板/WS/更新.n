@@ -163,7 +163,7 @@ gx大小:0
         遍历:gxa,gx项=%gx产%
             如果:%gx项.name%==%gx要%
                 gx下址:%gx项.browser_download_url%
-                gx大小:$计算 %gx项.size% + 0$
+                gx大小:[%gx项.size%+0]
                 >终止遍历
             如果尾
         结束
@@ -213,7 +213,7 @@ gx态:%gx状.status%
 gx总:0
 gx总原:%gx标.down_size%
 如果:%gx总原%!=
-    gx总:$计算 %gx总原% + 0$
+    gx总:[%gx总原%+0]
 如果尾
 $全局变量 在线更新暂停 0$
 gx新:@{
@@ -267,7 +267,7 @@ gx址:%gx目标.down_url%
 gx总:0
 gx总原:%gx目标.down_size%
 如果:%gx总原%!=
-    gx总:$计算 %gx总原% + 0$
+    gx总:[%gx总原%+0]
 如果尾
 gx目录:%工作目录%/private/update
 gx临时:%gx目录%/update.tmp
@@ -381,7 +381,7 @@ gx块:2097152
     返回
 如果尾
 gx实际:$文件大小 %gx临时%$
-gx实际数:$计算 %gx实际% + 0$
+gx实际数:[%gx实际%+0]
 如果:%gx实际数%==
     $更新失败收尾 "读取下载文件大小失败"$
     返回

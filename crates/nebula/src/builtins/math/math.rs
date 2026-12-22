@@ -1,45 +1,28 @@
-use super::reg;
+﻿use super::reg;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
-use rust_decimal::Decimal;
 use serde_json::Value as J;
 
-/// 取一个十进制实参：十进制值原样、整数 / 浮点 / 文本按十进制解析。
-fn decimal_arg(d: &DicInputs, i: usize) -> Result<Decimal, crate::base::error::EngineError> {
-    match d.inputs.get(i) {
-        Some(v) => crate::runtime::core::decimal::from_value(&v).ok_or_else(|| {
-            super::err(format!(
-                "第 {} 个参数不是十进制数：{}",
-                i,
-                crate::runtime::core::value::convert::any_to_string(&v)
-            ))
-        }),
-        None => Err(super::err(format!("缺少第 {} 个参数", i))),
-    }
-}
-
-fn decimal_order(a: Decimal, b: Decimal) -> i64 {
-    match a.cmp(&b) {
-        std::cmp::Ordering::Less => -1,
-        std::cmp::Ordering::Equal => 0,
-        std::cmp::Ordering::Greater => 1,
-    }
-}
+/// 十进制迁移桩统一错误文案。
+const DECIMAL_REMOVED: &str =
+    "十进制已并入 number：请改用 `$四舍五入$` 控制位数，金额建议用最小单位整数";
 
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 const GON_TO_RAD: f64 = std::f64::consts::PI / 200.0;
 const MIL_TO_RAD: f64 = std::f64::consts::PI / 3200.0;
 
-/// 单参数且为 JSON 数组（或原样 JSON 框存下的列表）时解析数组，否则逐参数取浮点。
-fn parse_float_list(d: &DicInputs) -> Vec<f64> {
+/// 单参数且为 JSON 数组（或原样 JSON 框存下的列表）时解析数组，否则逐参数严格取数值。
+fn parse_float_list(d: &DicInputs) -> Result<Vec<f64>, crate::base::error::EngineError> {
     if d.inputs.len() == 1 {
         match d.inputs.get(1) {
-            Some(Value::List(items)) | Some(Value::Tuple(items)) => return value_floats(items),
+            Some(Value::List(items)) | Some(Value::Tuple(items)) => {
+                return Ok(value_floats(items));
+            }
             Some(Value::Str(s)) => {
                 let s = s.trim();
                 if s.starts_with('[') {
                     if let Ok(arr) = serde_json::from_str::<Vec<f64>>(s) {
-                        return arr;
+                        return Ok(arr);
                     }
                     if let Ok(arr) = serde_json::from_str::<Vec<J>>(s) {
                         let mut out = Vec::with_capacity(arr.len());
@@ -54,7 +37,7 @@ fn parse_float_list(d: &DicInputs) -> Vec<f64> {
                                 _ => {}
                             }
                         }
-                        return out;
+                        return Ok(out);
                     }
                 }
             }
@@ -63,9 +46,9 @@ fn parse_float_list(d: &DicInputs) -> Vec<f64> {
     }
     let mut out = Vec::with_capacity(d.inputs.len());
     for i in 1..=d.inputs.len() {
-        out.push(d.inputs.float(i));
+        out.push(d.inputs.float_checked(i).map_err(super::err)?);
     }
-    out
+    Ok(out)
 }
 
 /// 列表值 → 浮点序列（数字、数字字符串；其余跳过）。
@@ -73,8 +56,7 @@ fn value_floats(items: &[Value]) -> Vec<f64> {
     let mut out = Vec::with_capacity(items.len());
     for v in items {
         match v {
-            Value::Int(n) => out.push(*n as f64),
-            Value::Float(f) => out.push(*f),
+            Value::Number(f) => out.push(*f),
             Value::Str(s) => {
                 if let Ok(f) = s.trim().parse::<f64>() {
                     out.push(f);
@@ -113,11 +95,19 @@ fn format_complex(re: f64, im: f64) -> String {
     }
 }
 
-fn complex_args(d: &DicInputs) -> ((f64, f64), (f64, f64)) {
-    (
-        (d.inputs.float(1), d.inputs.float(2)),
-        (d.inputs.float(3), d.inputs.float(4)),
-    )
+fn complex_args(
+    d: &DicInputs,
+) -> Result<((f64, f64), (f64, f64)), crate::base::error::EngineError> {
+    Ok((
+        (
+            d.inputs.float_checked(1).map_err(super::err)?,
+            d.inputs.float_checked(2).map_err(super::err)?,
+        ),
+        (
+            d.inputs.float_checked(3).map_err(super::err)?,
+            d.inputs.float_checked(4).map_err(super::err)?,
+        ),
+    ))
 }
 
 /// 矩阵参数：原样 JSON 框存下的二维数组直接使用，字符串按 JSON 文本解析。
@@ -132,8 +122,7 @@ fn matrix_arg(d: &DicInputs, i: usize) -> Option<Vec<Vec<f64>>> {
                 let mut r = Vec::with_capacity(cells.len());
                 for c in cells.iter() {
                     match c {
-                        Value::Int(n) => r.push(*n as f64),
-                        Value::Float(f) => r.push(*f),
+                        Value::Number(f) => r.push(*f),
                         _ => return None,
                     }
                 }
@@ -180,305 +169,307 @@ fn matrix_json(m: &[Vec<f64>]) -> String {
 }
 
 pub fn register() {
-    reg("计算", 2, true, |d| Ok(crate::runtime::num::count::do_count(d)));
+    reg("计算", 2, true, |d| {
+        crate::runtime::num::count::do_count(d).map_err(super::err)
+    });
 
     reg("四舍五入", 2, false, |d| {
-        let n = d.inputs.float(1);
+        let n = d.inputs.float_checked(1).map_err(super::err)?;
         if d.inputs.len_ok(&["2"]) {
-            let digits = d.inputs.int(2);
+            let digits = d.inputs.int_checked(2, -15, 15).map_err(super::err)?;
             let factor = 10f64.powi(digits as i32);
-            Ok(Value::Float((n * factor).round() / factor))
+            Ok(Value::number((n * factor).round() / factor))
         } else {
-            Ok(Value::Float(n.round()))
+            Ok(Value::number(n.round()))
         }
     });
 
     reg("绝对值", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).abs()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.abs()))
     });
     reg("abs", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).abs()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.abs()))
     });
 
     reg("平方根", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).sqrt()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.sqrt()))
     });
     reg("sqrt", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).sqrt()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.sqrt()))
     });
 
     reg("幂运算", 2, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).powf(d.inputs.float(2))))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.powf(d.inputs.float_checked(2).map_err(super::err)?)))
     });
     reg("pow", 2, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).powf(d.inputs.float(2))))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.powf(d.inputs.float_checked(2).map_err(super::err)?)))
     });
 
     reg("向上取整", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).ceil()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.ceil()))
     });
     reg("ceil", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).ceil()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.ceil()))
     });
     reg("向下取整", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).floor()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.floor()))
     });
     reg("floor", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).floor()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.floor()))
     });
 
     reg("正弦", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).sin()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.sin()))
     });
     reg("sin", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).sin()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.sin()))
     });
     reg("余弦", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).cos()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.cos()))
     });
     reg("cos", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).cos()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.cos()))
     });
     reg("正切", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).tan()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.tan()))
     });
     reg("tan", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).tan()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.tan()))
     });
 
     reg("反正弦", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).asin()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.asin()))
     });
     reg("asin", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).asin()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.asin()))
     });
     reg("反余弦", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).acos()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.acos()))
     });
     reg("acos", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).acos()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.acos()))
     });
     reg("反正切", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).atan()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.atan()))
     });
     reg("atan", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).atan()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.atan()))
     });
     reg("反正切2", 2, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).atan2(d.inputs.float(2))))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.atan2(d.inputs.float_checked(2).map_err(super::err)?)))
     });
     reg("atan2", 2, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).atan2(d.inputs.float(2))))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.atan2(d.inputs.float_checked(2).map_err(super::err)?)))
     });
 
     reg("指数", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).exp()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.exp()))
     });
     reg("exp", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).exp()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.exp()))
     });
     reg("自然对数", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).ln()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.ln()))
     });
     reg("log", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).ln()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.ln()))
     });
-    reg("ln", 1, false, |d| Ok(Value::Float(d.inputs.float(1).ln())));
+    reg("ln", 1, false, |d| Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.ln())));
     reg("常用对数", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).log10()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.log10()))
     });
     reg("log10", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).log10()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.log10()))
     });
     reg("二进制对数", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).log2()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.log2()))
     });
     reg("log2", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).log2()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.log2()))
     });
 
     reg("立方根", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).cbrt()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.cbrt()))
     });
     reg("cbrt", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).cbrt()))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.cbrt()))
     });
 
     reg("角度转弧度", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1) * DEG_TO_RAD))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD))
     });
     reg("deg2rad", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1) * DEG_TO_RAD))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD))
     });
     reg("弧度转角度", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1) / DEG_TO_RAD))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)? / DEG_TO_RAD))
     });
     reg("rad2deg", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1) / DEG_TO_RAD))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)? / DEG_TO_RAD))
     });
     reg("百分度转弧度", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1) * GON_TO_RAD))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD))
     });
     reg("gon2rad", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1) * GON_TO_RAD))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD))
     });
     reg("弧度转百分度", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1) / GON_TO_RAD))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)? / GON_TO_RAD))
     });
     reg("rad2gon", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1) / GON_TO_RAD))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)? / GON_TO_RAD))
     });
     reg("密位转弧度", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1) * MIL_TO_RAD))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD))
     });
     reg("mil2rad", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1) * MIL_TO_RAD))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD))
     });
     reg("弧度转密位", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1) / MIL_TO_RAD))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)? / MIL_TO_RAD))
     });
     reg("rad2mil", 1, false, |d| {
-        Ok(Value::Float(d.inputs.float(1) / MIL_TO_RAD))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)? / MIL_TO_RAD))
     });
 
     reg("正弦度", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).sin()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).sin()))
     });
     reg("SinDeg", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).sin()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).sin()))
     });
     reg("余弦度", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).cos()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).cos()))
     });
     reg("CosDeg", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).cos()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).cos()))
     });
     reg("正切度", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).tan()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).tan()))
     });
     reg("TanDeg", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * DEG_TO_RAD).tan()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).tan()))
     });
 
     reg("正弦百分度", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).sin()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).sin()))
     });
     reg("SinGon", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).sin()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).sin()))
     });
     reg("余弦百分度", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).cos()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).cos()))
     });
     reg("CosGon", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).cos()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).cos()))
     });
     reg("正切百分度", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).tan()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).tan()))
     });
     reg("TanGon", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * GON_TO_RAD).tan()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).tan()))
     });
 
     reg("正弦密位", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).sin()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).sin()))
     });
     reg("SinMil", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).sin()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).sin()))
     });
     reg("余弦密位", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).cos()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).cos()))
     });
     reg("CosMil", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).cos()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).cos()))
     });
     reg("正切密位", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).tan()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).tan()))
     });
     reg("TanMil", 1, false, |d| {
-        Ok(Value::Float((d.inputs.float(1) * MIL_TO_RAD).tan()))
+        Ok(Value::number((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).tan()))
     });
 
     reg("求和", 1, true, |d| {
-        let list = parse_float_list(d);
+        let list = parse_float_list(d)?;
         let mut s = 0.0;
         for v in list {
             s += v;
         }
-        Ok(Value::Float(s))
+        Ok(Value::number(s))
     });
     reg("sum", 1, true, |d| {
-        let list = parse_float_list(d);
+        let list = parse_float_list(d)?;
         let mut s = 0.0;
         for v in list {
             s += v;
         }
-        Ok(Value::Float(s))
+        Ok(Value::number(s))
     });
 
     reg("计数", 1, true, |d| {
-        Ok(Value::Int(parse_float_list(d).len() as i64))
+        Ok(Value::number(parse_float_list(d)?.len() as f64))
     });
     reg("count", 1, true, |d| {
-        Ok(Value::Int(parse_float_list(d).len() as i64))
+        Ok(Value::number(parse_float_list(d)?.len() as f64))
     });
 
     reg("平均值", 1, true, |d| {
-        let list = parse_float_list(d);
+        let list = parse_float_list(d)?;
         if list.is_empty() {
-            return Ok(Value::Str(String::new()));
+            return Err(super::err("需要有效的数值输入"));
         }
         let mut s = 0.0;
         for v in &list {
             s += v;
         }
-        Ok(Value::Float(s / list.len() as f64))
+        Ok(Value::number(s / list.len() as f64))
     });
     reg("mean", 1, true, |d| {
-        let list = parse_float_list(d);
+        let list = parse_float_list(d)?;
         if list.is_empty() {
-            return Ok(Value::Str(String::new()));
+            return Err(super::err("需要有效的数值输入"));
         }
         let mut s = 0.0;
         for v in &list {
             s += v;
         }
-        Ok(Value::Float(s / list.len() as f64))
+        Ok(Value::number(s / list.len() as f64))
     });
 
     reg("中位数", 1, true, |d| {
-        let list = parse_float_list(d);
+        let list = parse_float_list(d)?;
         if list.is_empty() {
-            return Ok(Value::Str(String::new()));
+            return Err(super::err("需要有效的数值输入"));
         }
         let mut sorted = list;
         sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let n = sorted.len();
         if n % 2 == 1 {
-            Ok(Value::Float(sorted[n / 2]))
+            Ok(Value::number(sorted[n / 2]))
         } else {
-            Ok(Value::Float((sorted[n / 2 - 1] + sorted[n / 2]) / 2.0))
+            Ok(Value::number((sorted[n / 2 - 1] + sorted[n / 2]) / 2.0))
         }
     });
     reg("median", 1, true, |d| {
-        let list = parse_float_list(d);
+        let list = parse_float_list(d)?;
         if list.is_empty() {
-            return Ok(Value::Str(String::new()));
+            return Err(super::err("需要有效的数值输入"));
         }
         let mut sorted = list;
         sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let n = sorted.len();
         if n % 2 == 1 {
-            Ok(Value::Float(sorted[n / 2]))
+            Ok(Value::number(sorted[n / 2]))
         } else {
-            Ok(Value::Float((sorted[n / 2 - 1] + sorted[n / 2]) / 2.0))
+            Ok(Value::number((sorted[n / 2 - 1] + sorted[n / 2]) / 2.0))
         }
     });
 
     reg("方差", 1, true, |d| {
-        let list = parse_float_list(d);
+        let list = parse_float_list(d)?;
         let n = list.len();
         if n == 0 {
-            return Ok(Value::Str(String::new()));
+            return Err(super::err("需要有效的数值输入"));
         }
         let mut s = 0.0;
         for v in &list {
@@ -489,13 +480,13 @@ pub fn register() {
         for v in &list {
             ss += (v - mean) * (v - mean);
         }
-        Ok(Value::Float(ss / n as f64))
+        Ok(Value::number(ss / n as f64))
     });
     reg("variance", 1, true, |d| {
-        let list = parse_float_list(d);
+        let list = parse_float_list(d)?;
         let n = list.len();
         if n == 0 {
-            return Ok(Value::Str(String::new()));
+            return Err(super::err("需要有效的数值输入"));
         }
         let mut s = 0.0;
         for v in &list {
@@ -506,14 +497,14 @@ pub fn register() {
         for v in &list {
             ss += (v - mean) * (v - mean);
         }
-        Ok(Value::Float(ss / n as f64))
+        Ok(Value::number(ss / n as f64))
     });
 
     reg("标准差", 1, true, |d| {
-        let list = parse_float_list(d);
+        let list = parse_float_list(d)?;
         let n = list.len();
         if n == 0 {
-            return Ok(Value::Str(String::new()));
+            return Err(super::err("需要有效的数值输入"));
         }
         let mut s = 0.0;
         for v in &list {
@@ -524,13 +515,13 @@ pub fn register() {
         for v in &list {
             ss += (v - mean) * (v - mean);
         }
-        Ok(Value::Float((ss / n as f64).sqrt()))
+        Ok(Value::number((ss / n as f64).sqrt()))
     });
     reg("stddev", 1, true, |d| {
-        let list = parse_float_list(d);
+        let list = parse_float_list(d)?;
         let n = list.len();
         if n == 0 {
-            return Ok(Value::Str(String::new()));
+            return Err(super::err("需要有效的数值输入"));
         }
         let mut s = 0.0;
         for v in &list {
@@ -541,30 +532,30 @@ pub fn register() {
         for v in &list {
             ss += (v - mean) * (v - mean);
         }
-        Ok(Value::Float((ss / n as f64).sqrt()))
+        Ok(Value::number((ss / n as f64).sqrt()))
     });
 
     reg("净现值", 2, true, |d| {
-        let rate = d.inputs.float(1);
+        let rate = d.inputs.float_checked(1).map_err(super::err)?;
         let mut npv = 0.0;
         for i in 2..=d.inputs.len() {
-            npv += d.inputs.float(i) / (1.0 + rate).powf((i - 1) as f64);
+            npv += d.inputs.float_checked(i as usize).map_err(super::err)? / (1.0 + rate).powf((i - 1) as f64);
         }
-        Ok(Value::Float(npv))
+        Ok(Value::number(npv))
     });
     reg("NPV", 2, true, |d| {
-        let rate = d.inputs.float(1);
+        let rate = d.inputs.float_checked(1).map_err(super::err)?;
         let mut npv = 0.0;
         for i in 2..=d.inputs.len() {
-            npv += d.inputs.float(i) / (1.0 + rate).powf((i - 1) as f64);
+            npv += d.inputs.float_checked(i as usize).map_err(super::err)? / (1.0 + rate).powf((i - 1) as f64);
         }
-        Ok(Value::Float(npv))
+        Ok(Value::number(npv))
     });
 
     reg("内部收益率", 1, true, |d| {
-        let cashflows = parse_float_list(d);
+        let cashflows = parse_float_list(d)?;
         if cashflows.len() < 2 {
-            return Ok(Value::Str(String::new()));
+            return Err(super::err("需要有效的数值输入"));
         }
         let npv = |r: f64| -> f64 {
             let mut s = 0.0;
@@ -579,16 +570,16 @@ pub fn register() {
         let mut flo = npv(lo);
         let mut fhi = npv(hi);
         if flo == 0.0 {
-            return Ok(Value::Float(lo));
+            return Ok(Value::number(lo));
         }
         if fhi == 0.0 {
-            return Ok(Value::Float(hi));
+            return Ok(Value::number(hi));
         }
         if flo * fhi > 0.0 {
             for r in [100.0, 1000.0, -0.5] {
                 let f = npv(r);
                 if f == 0.0 {
-                    return Ok(Value::Float(r));
+                    return Ok(Value::number(r));
                 } else if f * flo < 0.0 {
                     hi = r;
                     fhi = f;
@@ -596,7 +587,7 @@ pub fn register() {
                 }
             }
             if flo * fhi > 0.0 {
-                return Ok(Value::Str(String::new()));
+                return Err(super::err("需要有效的数值输入"));
             }
         }
 
@@ -604,7 +595,7 @@ pub fn register() {
             let mid = (lo + hi) / 2.0;
             let fm = npv(mid);
             if fm.abs() < 1e-12 {
-                return Ok(Value::Float(mid));
+                return Ok(Value::number(mid));
             }
             if flo * fm < 0.0 {
                 hi = mid;
@@ -615,12 +606,12 @@ pub fn register() {
             }
         }
         let _ = fhi;
-        Ok(Value::Float((lo + hi) / 2.0))
+        Ok(Value::number((lo + hi) / 2.0))
     });
     reg("IRR", 1, true, |d| {
-        let cashflows = parse_float_list(d);
+        let cashflows = parse_float_list(d)?;
         if cashflows.len() < 2 {
-            return Ok(Value::Str(String::new()));
+            return Err(super::err("需要有效的数值输入"));
         }
         let npv = |r: f64| -> f64 {
             let mut s = 0.0;
@@ -635,16 +626,16 @@ pub fn register() {
         let mut flo = npv(lo);
         let mut fhi = npv(hi);
         if flo == 0.0 {
-            return Ok(Value::Float(lo));
+            return Ok(Value::number(lo));
         }
         if fhi == 0.0 {
-            return Ok(Value::Float(hi));
+            return Ok(Value::number(hi));
         }
         if flo * fhi > 0.0 {
             for r in [100.0, 1000.0, -0.5] {
                 let f = npv(r);
                 if f == 0.0 {
-                    return Ok(Value::Float(r));
+                    return Ok(Value::number(r));
                 } else if f * flo < 0.0 {
                     hi = r;
                     fhi = f;
@@ -652,7 +643,7 @@ pub fn register() {
                 }
             }
             if flo * fhi > 0.0 {
-                return Ok(Value::Str(String::new()));
+                return Err(super::err("需要有效的数值输入"));
             }
         }
 
@@ -660,7 +651,7 @@ pub fn register() {
             let mid = (lo + hi) / 2.0;
             let fm = npv(mid);
             if fm.abs() < 1e-12 {
-                return Ok(Value::Float(mid));
+                return Ok(Value::number(mid));
             }
             if flo * fm < 0.0 {
                 hi = mid;
@@ -671,26 +662,26 @@ pub fn register() {
             }
         }
         let _ = fhi;
-        Ok(Value::Float((lo + hi) / 2.0))
+        Ok(Value::number((lo + hi) / 2.0))
     });
 
     reg("复数加", 4, false, |d| {
-        let (a, b) = complex_args(d);
+        let (a, b) = complex_args(d)?;
         Ok(Value::Str(format_complex(a.0 + b.0, a.1 + b.1)))
     });
     reg("复数减", 4, false, |d| {
-        let (a, b) = complex_args(d);
+        let (a, b) = complex_args(d)?;
         Ok(Value::Str(format_complex(a.0 - b.0, a.1 - b.1)))
     });
     reg("复数乘", 4, false, |d| {
-        let (a, b) = complex_args(d);
+        let (a, b) = complex_args(d)?;
         Ok(Value::Str(format_complex(
             a.0 * b.0 - a.1 * b.1,
             a.0 * b.1 + a.1 * b.0,
         )))
     });
     reg("复数除", 4, false, |d| {
-        let (a, b) = complex_args(d);
+        let (a, b) = complex_args(d)?;
         let den = b.0 * b.0 + b.1 * b.1;
         Ok(Value::Str(format_complex(
             (a.0 * b.0 + a.1 * b.1) / den,
@@ -698,30 +689,30 @@ pub fn register() {
         )))
     });
     reg("复数模", 2, false, |d| {
-        Ok(Value::Float(d.inputs.float(1).hypot(d.inputs.float(2))))
+        Ok(Value::number(d.inputs.float_checked(1).map_err(super::err)?.hypot(d.inputs.float_checked(2).map_err(super::err)?)))
     });
     reg("复数共轭", 2, false, |d| {
         Ok(Value::Str(format_complex(
-            d.inputs.float(1),
-            -d.inputs.float(2),
+            d.inputs.float_checked(1).map_err(super::err)?,
+            -d.inputs.float_checked(2).map_err(super::err)?,
         )))
     });
 
     reg("矩阵加", 2, false, |d| {
         let a = match matrix_arg(d, 1) {
             Some(m) => m,
-            None => return Ok(Value::Str(String::new())),
+            None => return Err(super::err("矩阵参数无效")),
         };
         let b = match matrix_arg(d, 2) {
             Some(m) => m,
-            None => return Ok(Value::Str(String::new())),
+            None => return Err(super::err("矩阵参数无效")),
         };
         if m_rows(&a) != m_rows(&b)
             || m_cols(&a) != m_cols(&b)
             || m_rows(&a) == 0
             || m_cols(&a) == 0
         {
-            return Ok(Value::Str("[]".to_string()));
+            return Err(super::err("矩阵维度不匹配"));
         }
         let mut out = vec![vec![0.0f64; m_cols(&a)]; m_rows(&a)];
         for i in 0..m_rows(&a) {
@@ -735,18 +726,18 @@ pub fn register() {
     reg("矩阵减", 2, false, |d| {
         let a = match matrix_arg(d, 1) {
             Some(m) => m,
-            None => return Ok(Value::Str(String::new())),
+            None => return Err(super::err("矩阵参数无效")),
         };
         let b = match matrix_arg(d, 2) {
             Some(m) => m,
-            None => return Ok(Value::Str(String::new())),
+            None => return Err(super::err("矩阵参数无效")),
         };
         if m_rows(&a) != m_rows(&b)
             || m_cols(&a) != m_cols(&b)
             || m_rows(&a) == 0
             || m_cols(&a) == 0
         {
-            return Ok(Value::Str("[]".to_string()));
+            return Err(super::err("矩阵维度不匹配"));
         }
         let mut out = vec![vec![0.0f64; m_cols(&a)]; m_rows(&a)];
         for i in 0..m_rows(&a) {
@@ -760,14 +751,14 @@ pub fn register() {
     reg("矩阵乘", 2, false, |d| {
         let a = match matrix_arg(d, 1) {
             Some(m) => m,
-            None => return Ok(Value::Str(String::new())),
+            None => return Err(super::err("矩阵参数无效")),
         };
         let b = match matrix_arg(d, 2) {
             Some(m) => m,
-            None => return Ok(Value::Str(String::new())),
+            None => return Err(super::err("矩阵参数无效")),
         };
         if m_cols(&a) != m_rows(&b) || m_rows(&a) == 0 || m_cols(&b) == 0 {
-            return Ok(Value::Str("[]".to_string()));
+            return Err(super::err("矩阵维度不匹配"));
         }
         let (m, n, p) = (m_rows(&a), m_cols(&a), m_cols(&b));
         let mut out = vec![vec![0.0f64; p]; m];
@@ -786,10 +777,10 @@ pub fn register() {
     reg("矩阵转置", 1, false, |d| {
         let a = match matrix_arg(d, 1) {
             Some(m) => m,
-            None => return Ok(Value::Str(String::new())),
+            None => return Err(super::err("矩阵参数无效")),
         };
         if m_rows(&a) == 0 {
-            return Ok(Value::Str("[]".to_string()));
+            return Err(super::err("矩阵维度不匹配"));
         }
         let (r, c) = (m_rows(&a), m_cols(&a));
         let mut out = vec![vec![0.0f64; r]; c];
@@ -804,11 +795,11 @@ pub fn register() {
     reg("矩阵行列式", 1, false, |d| {
         let a = match matrix_arg(d, 1) {
             Some(m) => m,
-            None => return Ok(Value::Str(String::new())),
+            None => return Err(super::err("矩阵参数无效")),
         };
         let n = m_rows(&a);
         if n == 0 || m_cols(&a) != n {
-            return Ok(Value::Str(String::new()));
+            return Err(super::err("需要有效的数值输入"));
         }
         let mut m = a.clone();
         let mut det = 1.0;
@@ -820,7 +811,7 @@ pub fn register() {
                 }
             }
             if m[piv][i] == 0.0 {
-                return Ok(Value::Float(0.0));
+                return Ok(Value::number(0.0));
             }
             if piv != i {
                 m.swap(i, piv);
@@ -834,17 +825,17 @@ pub fn register() {
                 }
             }
         }
-        Ok(Value::Float(det))
+        Ok(Value::number(det))
     });
 
     reg("矩阵逆", 1, false, |d| {
         let a = match matrix_arg(d, 1) {
             Some(m) => m,
-            None => return Ok(Value::Str(String::new())),
+            None => return Err(super::err("矩阵参数无效")),
         };
         let n = m_rows(&a);
         if n == 0 || m_cols(&a) != n {
-            return Ok(Value::Str(String::new()));
+            return Err(super::err("需要有效的数值输入"));
         }
         let mut aug = vec![vec![0.0f64; 2 * n]; n];
         for i in 0..n {
@@ -861,7 +852,7 @@ pub fn register() {
                 }
             }
             if aug[piv][i] == 0.0 {
-                return Ok(Value::Str(String::new()));
+                return Err(super::err("需要有效的数值输入"));
             }
             if piv != i {
                 aug.swap(i, piv);
@@ -889,53 +880,15 @@ pub fn register() {
         Ok(Value::Str(matrix_json(&inv)))
     });
 
-    // 十进制定点：构造 / 四则运算 / 比较 / 文本输出。运算结果仍是十进制值，
-    // 只在文本边界去掉多余的零。
-    reg("十进制", 1, false, |d| {
-        Ok(Value::Decimal(decimal_arg(d, 1)?))
-    });
-    reg("decimal", 1, false, |d| {
-        Ok(Value::Decimal(decimal_arg(d, 1)?))
-    });
-    reg("十进制加", 2, false, |d| {
-        let a = decimal_arg(d, 1)?;
-        let b = decimal_arg(d, 2)?;
-        a.checked_add(b)
-            .map(Value::Decimal)
-            .ok_or_else(|| super::err("十进制加：结果超出范围"))
-    });
-    reg("十进制减", 2, false, |d| {
-        let a = decimal_arg(d, 1)?;
-        let b = decimal_arg(d, 2)?;
-        a.checked_sub(b)
-            .map(Value::Decimal)
-            .ok_or_else(|| super::err("十进制减：结果超出范围"))
-    });
-    reg("十进制乘", 2, false, |d| {
-        let a = decimal_arg(d, 1)?;
-        let b = decimal_arg(d, 2)?;
-        a.checked_mul(b)
-            .map(Value::Decimal)
-            .ok_or_else(|| super::err("十进制乘：结果超出范围"))
-    });
-    reg("十进制除", 2, false, |d| {
-        let a = decimal_arg(d, 1)?;
-        let b = decimal_arg(d, 2)?;
-        if b == Decimal::ZERO {
-            return Err(super::err("十进制除：除数不能为 0"));
-        }
-        a.checked_div(b)
-            .map(Value::Decimal)
-            .ok_or_else(|| super::err("十进制除：结果超出范围"))
-    });
-    reg("十进制比较", 2, false, |d| {
-        let a = decimal_arg(d, 1)?;
-        let b = decimal_arg(d, 2)?;
-        Ok(Value::Int(decimal_order(a, b)))
-    });
-    reg("十进制转文本", 1, false, |d| {
-        Ok(Value::Str(crate::runtime::core::decimal::to_text(&decimal_arg(d, 1)?)))
-    });
+    // 十进制子系统已并入 number：保留同名迁移桩，调用时给出明确替代方案。
+    reg("十进制", 1, false, |_| Err(super::err(DECIMAL_REMOVED)));
+    reg("decimal", 1, false, |_| Err(super::err(DECIMAL_REMOVED)));
+    reg("十进制加", 2, false, |_| Err(super::err(DECIMAL_REMOVED)));
+    reg("十进制减", 2, false, |_| Err(super::err(DECIMAL_REMOVED)));
+    reg("十进制乘", 2, false, |_| Err(super::err(DECIMAL_REMOVED)));
+    reg("十进制除", 2, false, |_| Err(super::err(DECIMAL_REMOVED)));
+    reg("十进制比较", 2, false, |_| Err(super::err(DECIMAL_REMOVED)));
+    reg("十进制转文本", 1, false, |_| Err(super::err(DECIMAL_REMOVED)));
 }
 
 #[cfg(test)]
@@ -961,8 +914,8 @@ mod tests {
         assert_eq!(run("$计算 1 + 2 * 3$"), "7");
         assert_eq!(run("$计算 [1 + 2] * 3$"), "9");
         // `()` 不再是表达式语法，带回退到参数序列求值并报错。
-        assert_eq!(run("$计算 (1 + 2) * 3$"), "Error");
-        assert_eq!(run("$计算 1 + 2 3$"), "多余字符");
+        assert!(run("$计算 (1 + 2) * 3$").contains("Error"));
+        assert!(run("$计算 1 + 2 3$").contains("多余字符"));
 
         assert_eq!(run("$计算 5 整除 2$"), "2");
         assert_eq!(run("$计算 -7 整除 2$"), "-4");
@@ -977,16 +930,16 @@ mod tests {
         assert_eq!(run("$计算 2 幂 3$"), "8");
         assert_eq!(run("$计算 2 ^ 3$"), "8");
         assert_eq!(run("$计算 2 幂 0$"), "1");
-        assert_eq!(run("$计算 2 幂 -2$"), "0.5");
+        assert_eq!(run("$计算 2 幂 -2$"), "0.25");
 
         assert_eq!(run("$计算 4 根号$"), "2");
         assert_eq!(run("$计算 1.234 四舍五入 2$"), "1.23");
         assert_eq!(run("$计算 1 四舍五入 1$"), "1");
 
-        assert_eq!(run("$计算 1 除 0$"), "0");
-        assert_eq!(run("$计算 1 未知 2$"), "未知算法");
-        assert_eq!(run("$计算 abc 加 1$"), "Error");
-        assert_eq!(run("$计算 1 加$"), "Error");
+        assert!(run("$计算 1 除 0$").contains("除零"));
+        assert!(run("$计算 1 未知 2$").contains("未知算法"));
+        assert!(run("$计算 abc 加 1$").contains("Error"));
+        assert!(run("$计算 1 加$").contains("Error"));
         // 单个实参按整段符号表达式求值，与 `[...]` 一致。
         assert_eq!(run("$计算 1$"), "1");
         assert_eq!(run("$计算 5+2$"), "7");
@@ -999,19 +952,20 @@ mod tests {
         assert_eq!(run("$计算 !0$"), "1");
     }
 
-    /// 十进制：构造、四则、比较与文本输出保留十进制精度。
+    /// 十进制系列保留迁移桩，调用时抛出明确迁移错误。
     #[test]
-    fn decimal_builtins_keep_precision() {
-        assert_eq!(run("$十进制 0.1$"), "0.1");
-        assert_eq!(run("$十进制加 0.1 0.2$"), "0.3");
-        assert_eq!(run("$十进制减 1 0.9$"), "0.1");
-        assert_eq!(run("$十进制乘 1.5 2$"), "3");
-        assert_eq!(run("$十进制除 1 0.25$"), "4");
-        assert_eq!(run("$十进制比较 0.1 0.2$"), "-1");
-        assert_eq!(run("$十进制转文本 1.2300$"), "1.23");
-        let bad = run("$十进制 你好$");
-        assert!(bad.contains("不是十进制数"), "{bad}");
-        let zero = run("$十进制除 1 0$");
-        assert!(zero.contains("除数不能为 0"), "{zero}");
+    fn decimal_builtins_are_removal_stubs() {
+        for expr in [
+            "$十进制 0.1$",
+            "$十进制加 0.1 0.2$",
+            "$十进制减 1 0.9$",
+            "$十进制乘 1.5 2$",
+            "$十进制除 1 0.25$",
+            "$十进制比较 0.1 0.2$",
+            "$十进制转文本 1.2300$",
+        ] {
+            let out = run(expr);
+            assert!(out.contains("十进制已并入 number"), "{expr} => {out}");
+        }
     }
 }

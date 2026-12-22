@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::runtime::core::value::number::as_number_coerced;
+
 /// _继承_ 的静态槽（引擎保留变量，词库构建时已登记，见 BuildValue::new）。
 pub(super) fn give_id() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
@@ -34,97 +36,50 @@ pub(super) fn param_text(funcv: &Val, i: usize) -> String {
     }
 }
 
-pub(super) fn to_int64(v: &Value) -> Option<i64> {
-    match v {
-        Value::Int(n) => Some(*n),
-        Value::Float(f) => Some(*f as i64),
-        Value::Str(s) => s.parse::<i64>().ok(),
-        _ => None,
-    }
-}
-
-pub(super) fn to_float64(v: &Value) -> Option<f64> {
-    match v {
-        Value::Float(f) => Some(*f),
-        Value::Int(n) => Some(*n as f64),
-        Value::Str(s) => s.parse::<f64>().ok(),
-        _ => None,
-    }
-}
-
-pub(super) fn add_int64(a: i64, b: i64) -> Option<i64> {
-    a.checked_add(b)
-}
-
-pub(super) fn sub_int64(a: i64, b: i64) -> Option<i64> {
-    a.checked_sub(b)
-}
-
-pub(super) fn mul_int64(a: i64, b: i64) -> Option<i64> {
-    a.checked_mul(b)
-}
-
-pub(super) fn arith_overflow() -> String {
-    "算术溢出：整数运算超出 64 位范围".to_string()
-}
-
+/// 数值加法：任一侧不能转数值返回 None（由调用方回退到文本追加）。
 pub(super) fn num_add(a: &Value, b: &Value) -> std::result::Result<Option<Value>, String> {
-    if let (Some(x), Some(y)) = (to_int64(a), to_int64(b)) {
-        return match add_int64(x, y) {
-            Some(s) => Ok(Some(Value::Int(s))),
-            None => Err(arith_overflow()),
-        };
-    }
-    Ok(match (to_float64(a), to_float64(b)) {
-        (Some(x), Some(y)) => Some(Value::Float(x + y)),
+    Ok(match (as_number_coerced(a), as_number_coerced(b)) {
+        (Some(x), Some(y)) => Some(Value::number(x + y)),
         _ => None,
     })
 }
 
+/// 数值减法。
 pub(super) fn num_sub(a: &Value, b: &Value) -> std::result::Result<Option<Value>, String> {
-    if let (Some(x), Some(y)) = (to_int64(a), to_int64(b)) {
-        return match sub_int64(x, y) {
-            Some(s) => Ok(Some(Value::Int(s))),
-            None => Err(arith_overflow()),
-        };
-    }
-    Ok(match (to_float64(a), to_float64(b)) {
-        (Some(x), Some(y)) => Some(Value::Float(x - y)),
+    Ok(match (as_number_coerced(a), as_number_coerced(b)) {
+        (Some(x), Some(y)) => Some(Value::number(x - y)),
         _ => None,
     })
 }
 
+/// 数值乘法。
 pub(super) fn num_mul(a: &Value, b: &Value) -> std::result::Result<Option<Value>, String> {
-    if let (Some(x), Some(y)) = (to_int64(a), to_int64(b)) {
-        return match mul_int64(x, y) {
-            Some(s) => Ok(Some(Value::Int(s))),
-            None => Err(arith_overflow()),
-        };
-    }
-    Ok(match (to_float64(a), to_float64(b)) {
-        (Some(x), Some(y)) => Some(Value::Float(x * y)),
+    Ok(match (as_number_coerced(a), as_number_coerced(b)) {
+        (Some(x), Some(y)) => Some(Value::number(x * y)),
         _ => None,
     })
 }
 
+/// 数值除法：除零报错。
 pub(super) fn num_div(a: &Value, b: &Value) -> std::result::Result<Option<Value>, String> {
-    match (to_float64(a), to_float64(b)) {
-        (Some(_), Some(y)) if y == 0.0 => Err("除零".to_string()),
-        (Some(x), Some(y)) => Ok(Some(Value::Float(x / y))),
+    match (as_number_coerced(a), as_number_coerced(b)) {
+        (Some(x), Some(y)) => crate::runtime::num::number_ops::div(x, y).map(|v| Some(Value::number(v))),
         _ => Ok(None),
     }
 }
 
+/// 算术错误上报。
 pub(super) fn fail_arith(ctx: &ExecCtx, err: String) -> bool {
     handle_func_error(ctx, "算术", &err, false);
     true
 }
 
+/// 追加运算左侧的文本形态：数值按统一格式化，其它非文本按空串。
 pub(super) fn concat_left_str(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         Value::Str(s) => s.clone(),
-        Value::Int(_) | Value::Float(_) => any_to_string(v),
+        Value::Number(_) => any_to_string(v),
         _ => String::new(),
     }
 }

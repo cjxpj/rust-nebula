@@ -1,4 +1,4 @@
-//! SQLite 后端：会话、连接池、内置方法对象与迁移。
+﻿//! SQLite 后端：会话、连接池、内置方法对象与迁移。
 #![allow(unused_imports)]
 
 use super::*;
@@ -517,10 +517,10 @@ fn sqlite_method_exec(d: &mut DicInputs, id: i64) -> Result<Value> {
             .execute(&sql, params_from_iter(vals.iter().map(sql_value)))
             .map_err(|e| sqlite_stmt_error("执行失败", &e))?;
         let mut m = IndexMap::new();
-        m.insert("影响行数".to_string(), Value::Int(affected as i64));
+        m.insert("影响行数".to_string(), Value::number(affected as f64));
         m.insert(
             "最后插入ID".to_string(),
-            Value::Int(conn.last_insert_rowid()),
+            Value::number(conn.last_insert_rowid() as f64),
         );
         Ok(Value::map(m))
     })
@@ -660,7 +660,7 @@ pub(super) fn build_sqlite_class(handle: Arc<DbHandle>) -> Value {
         Arc::new(move |d: &mut DicInputs| db_method_close(d, id)),
     );
     let local = Val::arc();
-    local.set(DB_HANDLE_KEY, Value::Int(id));
+    local.set(DB_HANDLE_KEY, Value::number(id as f64));
     local.set_raw(DB_KIND_KEY, Value::Str("sqlite".to_string()));
     local.set_native(handle);
     Value::Class(Arc::new(DicClass {
@@ -682,8 +682,8 @@ fn sqlite_stmt_error(action: &str, e: &rusqlite::Error) -> crate::base::error::E
 fn cell_to_value(v: ValueRef<'_>) -> Value {
     match v {
         ValueRef::Null => Value::Null,
-        ValueRef::Integer(i) => Value::Int(i),
-        ValueRef::Real(f) => Value::Float(f),
+        ValueRef::Integer(i) => Value::number(i as f64),
+        ValueRef::Real(f) => Value::number(f),
         ValueRef::Text(b) => Value::Str(String::from_utf8_lossy(b).into_owned()),
         ValueRef::Blob(b) => Value::Bytes(Arc::new(b.to_vec())),
     }
@@ -785,7 +785,7 @@ fn migrate_sqlite(d: &DicInputs, id: i64, raw: &str) -> Result<Value> {
             }
             applied += 1;
         }
-        Ok(Value::Int(applied))
+        Ok(Value::number((applied) as f64))
     })
 }
 
@@ -819,14 +819,14 @@ pub(super) fn register_sqlite() {
         let path = resolve_sqlite_path(d, &raw)?;
         let conn = match open_sqlite(&path) {
             Ok(c) => c,
-            Err(_) => return Ok(Value::Str(String::new())),
+            Err(e) => return Err(err(format!("写sqlite：打开数据库失败：{e}"))),
         };
-        if ensure_fs_table(&conn, FS_TABLE).is_err() {
-            return Ok(Value::Int(0));
+        if let Err(e) = ensure_fs_table(&conn, FS_TABLE) {
+            return Err(err(format!("写sqlite：初始化表失败：{e}")));
         }
         let key = d.inputs.string(2);
         if key.is_empty() {
-            return Ok(Value::Str(String::new()));
+            return Err(err("写sqlite：键不能为空"));
         }
         let data = d.inputs.string(3);
         fs_upsert(&conn, FS_TABLE, &key, &data).map_err(|e| err(e.to_string()))?;

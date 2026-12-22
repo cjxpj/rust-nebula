@@ -1,4 +1,4 @@
-use crate::base::error::Result;
+﻿use crate::base::error::Result;
 use crate::builtins::reg;
 use crate::runtime::core::value::Value;
 
@@ -136,10 +136,10 @@ pub(super) fn register() {
         Ok(Value::Str(shape_text(&array_arg(d, 1)?.shape)))
     });
     reg("数组维度", 1, false, |d| {
-        Ok(Value::Int(array_arg(d, 1)?.ndim() as i64))
+        Ok(Value::number((array_arg(d, 1)?.ndim() as i64) as f64))
     });
     reg("数组元素数", 1, false, |d| {
-        Ok(Value::Int(array_arg(d, 1)?.size() as i64))
+        Ok(Value::number((array_arg(d, 1)?.size() as i64) as f64))
     });
 
     reg("数组变形", 1, true, |d| {
@@ -365,7 +365,7 @@ pub(super) fn register() {
         }
         let rest = &a.shape[consumed..];
         if rest.is_empty() {
-            Ok(Value::Float(a.data[off]))
+            Ok(Value::number(a.data[off]))
         } else {
             let len: usize = rest.iter().product();
             let data = a.data[off..off + len].to_vec();
@@ -462,7 +462,7 @@ pub(super) fn register() {
         let a = array_arg(d, 1)?;
         let target = arg_float(d, 2, "目标值")?;
         let found = a.data.iter().position(|&v| v == target);
-        Ok(Value::Int(found.map(|i| i as i64).unwrap_or(-1)))
+        Ok(Value::number((found.map(|i| i as i64).unwrap_or(-1)) as f64))
     });
 
     reg("数组排序", 3, false, |d| {

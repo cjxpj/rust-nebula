@@ -1,6 +1,6 @@
 use indexmap::IndexMap;
 
-use crate::base::util::{base64_decode, base64_encode, fmt_float};
+use crate::base::util::{base64_decode, base64_encode};
 use crate::runtime::core::value::Value;
 
 /// AnyIsString：字符串原样返回，否则空串。
@@ -19,9 +19,7 @@ pub fn any_to_string(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         Value::Str(s) => s.clone(),
-        Value::Int(n) => n.to_string(),
-        Value::Float(f) => fmt_float(*f),
-        Value::Decimal(d) => crate::runtime::core::decimal::to_text(d),
+        Value::Number(n) => crate::runtime::core::value::number::fmt(*n),
         Value::Bool(b) => if *b { "true" } else { "false" }.to_string(),
         Value::Bytes(b) => {
             image_bytes_marker(b).unwrap_or_else(|| String::from_utf8_lossy(b).to_string())
@@ -118,11 +116,7 @@ fn value_to_json_at(v: &Value, depth: usize) -> serde_json::Value {
     match v {
         Value::Null => J::Null,
         Value::Bool(b) => J::Bool(*b),
-        Value::Int(n) => J::Number((*n).into()),
-        Value::Float(f) => serde_json::Number::from_f64(*f)
-            .map(J::Number)
-            .unwrap_or(J::Null),
-        Value::Decimal(d) => crate::runtime::core::decimal::to_json(d),
+        Value::Number(n) => crate::runtime::core::value::number::to_json(*n),
         Value::Str(s) => J::String(s.clone()),
         Value::Bytes(b) => J::String(base64_encode(b)),
         Value::List(l) => J::Array(l.iter().map(|x| value_to_json_at(x, depth)).collect()),
@@ -164,13 +158,7 @@ pub fn json_to_value(j: &serde_json::Value) -> Value {
     match j {
         J::Null => Value::Null,
         J::Bool(b) => Value::Bool(*b),
-        J::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Value::Int(i)
-            } else {
-                Value::Float(n.as_f64().unwrap_or(0.0))
-            }
-        }
+        J::Number(n) => Value::number(n.as_f64().unwrap_or(0.0)),
         J::String(s) => Value::Str(s.clone()),
         J::Array(a) => Value::list(a.iter().map(json_to_value).collect()),
         J::Object(o) => {

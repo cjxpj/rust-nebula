@@ -74,25 +74,69 @@ impl Args {
         }
     }
 
+    /// 宽松整数读取（内部/可选参数用）；脚本实参边界校验走 `int_checked`。
     pub fn int(&self, i: usize) -> i64 {
         match self.list.get(i) {
-            Some(Value::Int(n)) => *n,
-            Some(Value::Float(f)) => *f as i64,
-            Some(Value::Decimal(d)) => {
-                crate::runtime::core::decimal::to_text(d).parse::<f64>().unwrap_or(0.0) as i64
-            }
-            Some(Value::Str(s)) => s.parse::<i64>().unwrap_or(0),
-            _ => 0,
+            Some(v) => crate::runtime::core::value::number::as_number_coerced(v)
+                .map(|f| f as i64)
+                .unwrap_or(0),
+            None => 0,
         }
     }
 
+    /// 宽松浮点读取。
     pub fn float(&self, i: usize) -> f64 {
         match self.list.get(i) {
-            Some(Value::Float(f)) => *f,
-            Some(Value::Int(n)) => *n as f64,
-            Some(Value::Decimal(d)) => crate::runtime::core::decimal::to_text(d).parse::<f64>().unwrap_or(0.0),
-            Some(Value::Str(s)) => s.parse::<f64>().unwrap_or(0.0),
-            _ => 0.0,
+            Some(v) => crate::runtime::core::value::number::as_number_coerced(v).unwrap_or(0.0),
+            None => 0.0,
+        }
+    }
+
+    /// 严格整数读取：缺失或非整数/越界返回参数错误。
+    pub fn int_checked(&self, i: usize, min: i64, max: i64) -> Result<i64, String> {
+        match self.list.get(i) {
+            Some(v) => crate::runtime::core::value::number::to_i64_checked(v, min, max),
+            None => Err(format!(
+                "参数错误：缺少第 {} 个参数（需要 {}..{} 范围内的整数）",
+                i, min, max
+            )),
+        }
+    }
+
+    /// 可选严格整数读取：缺失返回 None，存在则必须为范围内的整数。
+    pub fn int_checked_opt(&self, i: usize, min: i64, max: i64) -> Result<Option<i64>, String> {
+        if self.list.get(i).is_none() {
+            return Ok(None);
+        }
+        self.int_checked(i, min, max).map(Some)
+    }
+
+    /// 可选严格浮点读取：缺失返回 None，存在则必须可解析为数值。
+    pub fn float_checked_opt(&self, i: usize) -> Result<Option<f64>, String> {
+        if self.list.get(i).is_none() {
+            return Ok(None);
+        }
+        self.float_checked(i).map(Some)
+    }
+
+    /// 严格非负整数读取，返回 usize。
+    pub fn usize_checked(&self, i: usize) -> Result<usize, String> {
+        match self.list.get(i) {
+            Some(v) => crate::runtime::core::value::number::to_usize_checked(v),
+            None => Err(format!("参数错误：缺少第 {} 个参数（需要整数）", i)),
+        }
+    }
+
+    /// 严格浮点读取：必须能解析为数值。
+    pub fn float_checked(&self, i: usize) -> Result<f64, String> {
+        match self.list.get(i) {
+            Some(v) => crate::runtime::core::value::number::as_number_coerced(v).ok_or_else(|| {
+                format!(
+                    "参数错误：需要数值，实际 {}",
+                    crate::runtime::core::value::convert::any_to_string(v)
+                )
+            }),
+            None => Err(format!("参数错误：缺少第 {} 个参数", i)),
         }
     }
 
@@ -484,6 +528,26 @@ impl DicInputs {
 
     pub fn float(&self, i: usize) -> f64 {
         self.inputs.float(i)
+    }
+
+    pub fn int_checked(&self, i: usize, min: i64, max: i64) -> Result<i64, String> {
+        self.inputs.int_checked(i, min, max)
+    }
+
+    pub fn int_checked_opt(&self, i: usize, min: i64, max: i64) -> Result<Option<i64>, String> {
+        self.inputs.int_checked_opt(i, min, max)
+    }
+
+    pub fn float_checked_opt(&self, i: usize) -> Result<Option<f64>, String> {
+        self.inputs.float_checked_opt(i)
+    }
+
+    pub fn usize_checked(&self, i: usize) -> Result<usize, String> {
+        self.inputs.usize_checked(i)
+    }
+
+    pub fn float_checked(&self, i: usize) -> Result<f64, String> {
+        self.inputs.float_checked(i)
     }
 
     pub fn bool(&self, i: usize) -> bool {

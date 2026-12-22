@@ -74,7 +74,9 @@ fn save_session(d: &mut DicInputs) -> crate::Result<Value> {
     let name = cookie_name(d, 1, session::SESSION_COOKIE).map_err(err)?;
     let value = d.inputs.string(2);
     let ttl = if d.inputs.len() >= 3 {
-        d.inputs.int(3)
+        d.inputs
+            .int_checked(3, 0, 31_536_000)
+            .map_err(err)?
     } else {
         0
     };
@@ -143,12 +145,12 @@ fn login_check(d: &mut DicInputs) -> crate::Result<Value> {
         return Err(err("登录检查：账号不能为空"));
     }
     let max = if d.inputs.len() >= 2 {
-        d.inputs.int(2).clamp(1, 100) as usize
+        d.inputs.int_checked(2, 1, 100).map_err(err)? as usize
     } else {
         LOGIN_MAX_FAILS
     };
     let window = if d.inputs.len() >= 3 {
-        Duration::from_secs(d.inputs.int(3).clamp(1, 86_400) as u64)
+        Duration::from_secs(d.inputs.int_checked(3, 1, 86_400).map_err(err)? as u64)
     } else {
         LOGIN_WINDOW
     };
@@ -199,7 +201,7 @@ fn login_failed(d: &mut DicInputs) -> crate::Result<Value> {
         return Err(err("登录失败：账号不能为空"));
     }
     let max = if d.inputs.len() >= 2 {
-        d.inputs.int(2).clamp(1, 100) as usize
+        d.inputs.int_checked(2, 1, 100).map_err(err)? as usize
     } else {
         LOGIN_MAX_FAILS
     };
@@ -217,7 +219,7 @@ fn login_failed(d: &mut DicInputs) -> crate::Result<Value> {
     });
     if let Some(until) = state.locked_until {
         if until > now {
-            return Ok(Value::Str(lock_remaining(state, now).to_string()));
+            return Ok(Value::number(lock_remaining(state, now) as f64));
         }
         state.locked_until = None;
         state.fails.clear();
@@ -233,9 +235,9 @@ fn login_failed(d: &mut DicInputs) -> crate::Result<Value> {
     if state.fails.len() >= max {
         state.locked_until = Some(now + LOGIN_LOCK);
         state.fails.clear();
-        return Ok(Value::Str((LOGIN_LOCK.as_secs() + 1).to_string()));
+        return Ok(Value::number((LOGIN_LOCK.as_secs() + 1) as f64));
     }
-    Ok(Value::Str("0".to_string()))
+    Ok(Value::number(0.0))
 }
 
 fn login_success(d: &mut DicInputs) -> crate::Result<Value> {

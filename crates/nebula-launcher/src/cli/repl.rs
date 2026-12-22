@@ -139,9 +139,12 @@ impl ReplSession {
             Some(path) => read_history_lines(path),
             None => Vec::new(),
         };
+        // 会话变量表按模块作用域处理，赋值与定义都落在同一张可变表里跨执行保留。
+        let vars = nebula::value::Val::arc();
+        vars.set_module(true);
         ReplSession {
             defs: Vec::new(),
-            vars: nebula::value::Val::arc(),
+            vars,
             build: 0,
             seq: 0,
             last_ms: None,

@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 
 pub(super) fn post_value(post: &PostData, key: &str) -> Option<String> {
     match post {
@@ -82,7 +82,7 @@ pub(super) fn parse_request_post(req: &HttpRequest) -> (PostData, Value, Value, 
                 let bytes = data.read();
                 let mut o: IndexMap<String, Value> = IndexMap::new();
                 o.insert("Name".to_string(), Value::Str(fname.clone()));
-                o.insert("Size".to_string(), Value::Int(bytes.len() as i64));
+                o.insert("Size".to_string(), Value::number(bytes.len() as f64));
                 o.insert("Data".to_string(), Value::Str(base64_encode(&bytes)));
                 arr.push(Value::map(o));
             }
@@ -125,7 +125,7 @@ pub(super) fn streamed_post(
             .push((f.filename.clone(), UploadData::File(f.path.clone())));
         let mut o: IndexMap<String, Value> = IndexMap::new();
         o.insert("Name".to_string(), Value::Str(f.filename.clone()));
-        o.insert("Size".to_string(), Value::Int(f.size as i64));
+        o.insert("Size".to_string(), Value::number(f.size as f64));
         o.insert(
             "Path".to_string(),
             Value::Str(f.path.to_string_lossy().into_owned()),

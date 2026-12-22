@@ -488,7 +488,7 @@ fn scopes_and_variables_expose_locals_with_redaction() {
             .unwrap_or_else(|| panic!("缺少变量 {name}：{vars:?}"))
     };
     assert_eq!(find("x")["value"], json!("41"));
-    assert_eq!(find("x")["type"], json!("文本"));
+    assert_eq!(find("x")["type"], json!("数值"));
     // 映射 / 列表只给摘要，成员通过子引用展开（敏感字段在子层脱敏）。
     assert_eq!(find("m")["value"], json!("映射（2 项）"));
     assert_eq!(find("items")["value"], json!("列表（3 项）"));

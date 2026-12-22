@@ -1,4 +1,4 @@
-//! Redis 内置函数：`$创建redis$` / `$打开数据库 "redis" ...$` 与连接对象方法。
+﻿//! Redis 内置函数：`$创建redis$` / `$打开数据库 "redis" ...$` 与连接对象方法。
 //!
 //! 与 MongoDB 一致以「连接对象 + 方法」暴露：连接对象里保存一个句柄 id，方法闭包按 id
 //! 找到共享的连接状态。连接使用 `redis` crate 的同步 API，断线后下一次操作自动重连。
@@ -316,7 +316,7 @@ fn build_class(handle: Arc<RedisHandle>) -> Value {
     );
 
     let local = Val::arc();
-    local.set(REDIS_HANDLE_KEY, Value::Int(id));
+    local.set(REDIS_HANDLE_KEY, Value::number(id as f64));
     local.set_raw(REDIS_KIND_KEY, Value::Str("redis".to_string()));
     local.set_native(handle);
     Value::Class(Arc::new(DicClass {
@@ -418,7 +418,7 @@ fn method_del(d: &mut DicInputs, id: i64) -> Result<Value> {
         }
         cmd.query::<RedisValue>(c)
     })?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_exists(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -435,7 +435,7 @@ fn method_incr(d: &mut DicInputs, id: i64) -> Result<Value> {
     let reply = exec_raw(id, |c| {
         redis::cmd("INCRBY").arg(&key).arg(step).query::<RedisValue>(c)
     })?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_decr(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -444,7 +444,7 @@ fn method_decr(d: &mut DicInputs, id: i64) -> Result<Value> {
     let reply = exec_raw(id, |c| {
         redis::cmd("DECRBY").arg(&key).arg(step).query::<RedisValue>(c)
     })?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_expire(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -463,7 +463,7 @@ fn method_expire(d: &mut DicInputs, id: i64) -> Result<Value> {
 fn method_ttl(d: &mut DicInputs, id: i64) -> Result<Value> {
     let key = require_text(d, 1, "键")?;
     let reply = exec_raw(id, |c| redis::cmd("TTL").arg(&key).query::<RedisValue>(c))?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_persist(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -544,7 +544,7 @@ fn method_hset(d: &mut DicInputs, id: i64) -> Result<Value> {
             .arg(&val)
             .query::<RedisValue>(c)
     })?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_hget(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -579,7 +579,7 @@ fn method_hdel(d: &mut DicInputs, id: i64) -> Result<Value> {
         }
         cmd.query::<RedisValue>(c)
     })?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_hkeys(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -605,7 +605,7 @@ fn method_hexists(d: &mut DicInputs, id: i64) -> Result<Value> {
 fn method_hlen(d: &mut DicInputs, id: i64) -> Result<Value> {
     let key = require_text(d, 1, "键")?;
     let reply = exec_raw(id, |c| redis::cmd("HLEN").arg(&key).query::<RedisValue>(c))?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_lpush(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -619,7 +619,7 @@ fn method_lpush(d: &mut DicInputs, id: i64) -> Result<Value> {
         }
         cmd.query::<RedisValue>(c)
     })?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_rpush(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -633,7 +633,7 @@ fn method_rpush(d: &mut DicInputs, id: i64) -> Result<Value> {
         }
         cmd.query::<RedisValue>(c)
     })?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_lpop(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -667,7 +667,7 @@ fn method_lrange(d: &mut DicInputs, id: i64) -> Result<Value> {
 fn method_llen(d: &mut DicInputs, id: i64) -> Result<Value> {
     let key = require_text(d, 1, "键")?;
     let reply = exec_raw(id, |c| redis::cmd("LLEN").arg(&key).query::<RedisValue>(c))?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_sadd(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -681,7 +681,7 @@ fn method_sadd(d: &mut DicInputs, id: i64) -> Result<Value> {
         }
         cmd.query::<RedisValue>(c)
     })?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_smembers(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -703,7 +703,7 @@ fn method_srem(d: &mut DicInputs, id: i64) -> Result<Value> {
         }
         cmd.query::<RedisValue>(c)
     })?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_sismember(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -721,7 +721,7 @@ fn method_sismember(d: &mut DicInputs, id: i64) -> Result<Value> {
 fn method_scard(d: &mut DicInputs, id: i64) -> Result<Value> {
     let key = require_text(d, 1, "键")?;
     let reply = exec_raw(id, |c| redis::cmd("SCARD").arg(&key).query::<RedisValue>(c))?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_zadd(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -735,7 +735,7 @@ fn method_zadd(d: &mut DicInputs, id: i64) -> Result<Value> {
             .arg(&member)
             .query::<RedisValue>(c)
     })?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_zrem(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -749,7 +749,7 @@ fn method_zrem(d: &mut DicInputs, id: i64) -> Result<Value> {
         }
         cmd.query::<RedisValue>(c)
     })?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_zscore(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -788,7 +788,7 @@ fn method_zrange(d: &mut DicInputs, id: i64) -> Result<Value> {
 fn method_zcard(d: &mut DicInputs, id: i64) -> Result<Value> {
     let key = require_text(d, 1, "键")?;
     let reply = exec_raw(id, |c| redis::cmd("ZCARD").arg(&key).query::<RedisValue>(c))?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn method_publish(d: &mut DicInputs, id: i64) -> Result<Value> {
@@ -800,7 +800,7 @@ fn method_publish(d: &mut DicInputs, id: i64) -> Result<Value> {
             .arg(&message)
             .query::<RedisValue>(c)
     })?;
-    Ok(Value::Int(reply_int(&reply)?))
+    Ok(Value::number((reply_int(&reply)?) as f64))
 }
 
 fn parse_set_options(raw: &str) -> Result<Vec<String>> {
@@ -968,14 +968,20 @@ fn reply_to_json(v: &RedisValue) -> Json {
 fn reply_to_value(v: &RedisValue) -> Value {
     match v {
         RedisValue::Nil => Value::Str(String::new()),
-        RedisValue::Int(n) => Value::Int(*n),
+        RedisValue::Int(n) => Value::number(*n as f64),
         RedisValue::BulkString(b) => Value::Str(bulk_text(b)),
         RedisValue::SimpleString(s) => Value::Str(s.clone()),
         RedisValue::Okay => Value::Str("OK".to_string()),
-        RedisValue::Double(f) => Value::Float(*f),
+        RedisValue::Double(f) => Value::number(*f),
         RedisValue::Boolean(b) => Value::Bool(*b),
         RedisValue::VerbatimString { text, .. } => Value::Str(text.clone()),
-        RedisValue::BigNumber(n) => Value::Str(n.to_string()),
+        RedisValue::BigNumber(n) => {
+            let text = n.to_string();
+            match text.parse::<f64>() {
+                Ok(f) if crate::runtime::core::value::number::is_safe_int(f) => Value::number(f),
+                _ => Value::Str(text),
+            }
+        }
         RedisValue::Attribute { data, .. } => reply_to_value(data),
         other => Value::Str(reply_to_json(other).to_string()),
     }

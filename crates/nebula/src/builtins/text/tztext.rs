@@ -104,7 +104,10 @@ fn format_offset(secs: i32) -> String {
 /// `时区转换 时间戳 [源时区] [目标时区] [格式]`：
 /// 把 Unix 秒级时间戳从源时区（默认 UTC）换算到目标时区（默认 UTC）并格式化。
 fn zone_convert(d: &mut DicInputs) -> Result<Value, E> {
-    let ts = d.inputs.int(1);
+    let ts = d
+        .inputs
+        .int_checked(1, i64::MIN, i64::MAX)
+        .map_err(E::new)?;
     let from = d.inputs.string(2);
     let to = d.inputs.string(3);
     let fmt = d.inputs.string(4);

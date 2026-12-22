@@ -113,11 +113,23 @@ impl Compiler {
                             let inner = &a.value[1..a.value.len() - 1];
                             if let Some(plan) = crate::lang::expr::ExprPlan::parse(inner) {
                                 if let Some(v) = plan.eval(|_| None) {
-                                    let mut in_ = Instr::new(Op::AssignConst);
+                                    if let crate::runtime::core::value::Value::Number(n) = v {
+                                        let mut in_ = Instr::new(Op::AssignConst);
+                                        in_.line = line;
+                                        in_.text = text.to_string();
+                                        in_.prefix = a.key.clone();
+                                        in_.suffix = crate::runtime::core::value::number::fmt(n);
+                                        in_.const_num = Some(n);
+                                        self.emit(in_);
+                                        return;
+                                    }
+                                    // 文本折叠结果走运行期表达式，避免与数值字面量规则混淆。
+                                    let mut in_ = Instr::new(Op::AssignExpr);
                                     in_.line = line;
                                     in_.text = text.to_string();
                                     in_.prefix = a.key.clone();
-                                    in_.suffix = v;
+                                    in_.suffix = inner.to_string();
+                                    in_.expr_plan = Some(std::sync::Arc::new(plan));
                                     self.emit(in_);
                                     return;
                                 }

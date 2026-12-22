@@ -67,7 +67,7 @@ fn constructor_typed_arg_mismatch_is_warned() {
 #[test]
 fn typed_call_return_incompatible_is_warned() {
     let warns = warnings("\n[f]main\nlet 列表=[文本]:$取$\n\n[函数]取 => 整数\n7\n");
-    assert!(has(&warns, "NEB0051", "返回 整数"), "warnings: {warns:?}");
+    assert!(has(&warns, "NEB0051", "返回 数值"), "warnings: {warns:?}");
 }
 
 #[test]

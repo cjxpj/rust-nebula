@@ -486,7 +486,7 @@ pub(super) fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix:
                 Ok(Some(res)) => put_var(ctx, decl, prefix, res),
                 Err(e) => return fail_arith(ctx, e),
                 Ok(None) => {
-                    if let Some(n) = to_float64(&right) {
+                    if let Some(n) = crate::runtime::core::value::number::as_number_coerced(&right) {
                         if n >= 0.0 {
                             match crate::security::limits::repeat_str(&concat_left_str(&left), n as usize) {
                                 Ok(text) => put_var(ctx, decl, prefix, Value::Str(text)),
@@ -765,8 +765,10 @@ pub(super) fn substitute_bare_placeholders(text: &str, val: &DicVal, injected: &
 pub(super) fn json_placeholder_value(val: &DicVal, name: &str) -> Value {
     match val.get(name) {
         Some(Value::Str(s)) => {
-            if let Ok(n) = s.trim().parse::<i64>() {
-                return Value::Int(n);
+            if let Some(n) = crate::runtime::core::value::number::parse(s.as_str()) {
+                if crate::runtime::core::value::number::is_safe_int(n) && n.fract() == 0.0 {
+                    return Value::number(n);
+                }
             }
             if let Some(j) = is_json_result(&s) {
                 return j;
@@ -856,11 +858,8 @@ pub(super) fn interpolate_json_string(s: &str, val: &DicVal) -> String {
 
 /// 模式绑定文本转 Nebula 值：数字/布尔/null 还原为类型值，其余保留文本。
 pub(super) fn bound_value(text: &str) -> Value {
-    if let Ok(i) = text.parse::<i64>() {
-        return Value::Int(i);
-    }
-    if let Ok(f) = text.parse::<f64>() {
-        return Value::Float(f);
+    if let Some(f) = crate::runtime::core::value::number::parse(text) {
+        return Value::number(f);
     }
     match text {
         "真" => Value::Bool(true),

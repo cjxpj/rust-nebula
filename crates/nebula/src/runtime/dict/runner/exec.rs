@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 
 struct LibInitGroup {
     lib: String,
@@ -748,7 +748,7 @@ pub(super) fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> 
         let matched = run_for_indexed(&idx, &data.dic, &trigger_now, 0);
         if let Some((_text, mt, i)) = matched {
             dv.scope.set("触发", Value::Str(mt));
-            dv.scope.set_raw("_触发词下标_", Value::Int(i as i64));
+            dv.scope.set_raw("_触发词下标_", Value::number(i as f64));
             ctx.owner = data.dic.get(i).and_then(|e| e.owner.clone());
             run_dic = match data.dic.get(i) {
                 Some(entry) => dic_run_entry(&ctx, entry),

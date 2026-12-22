@@ -71,8 +71,8 @@ fn run_main(src: &str) -> String {
 fn expr_assignment_arithmetic_semantics() {
     assert_eq!(run_main("\n[f]main\na:[2^10]\n%a%"), "1024");
     assert_eq!(run_main("\n[f]main\na:[1<<4]\n%a%"), "16");
-    assert_eq!(run_main("\n[f]main\na:[7/2]\n%a%"), "3");
-    assert_eq!(run_main("\n[f]main\na:[-7/2]\n%a%"), "-4");
+    assert_eq!(run_main("\n[f]main\na:[7/2]\n%a%"), "3.5");
+    assert_eq!(run_main("\n[f]main\na:[-7/2]\n%a%"), "-3.5");
     assert_eq!(run_main("\n[f]main\na:[1/2.0]\n%a%"), "0.5");
 }
 
@@ -88,7 +88,7 @@ fn expr_assignment_overflow_falls_back() {
 /// 非数值变量必须回退原路径，保持既有文本语义。
 #[test]
 fn expr_assignment_non_numeric_falls_back() {
-    assert_eq!(run_main("\n[f]main\na:abc\nb:[%a%+1]\n%b%"), "abc+1");
+    assert_eq!(run_main("\n[f]main\na:abc\nb:[%a%+1]\n%b%"), "[abc+1]");
 }
 
 /// 普通字面量赋值快路径。

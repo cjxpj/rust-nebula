@@ -17,7 +17,8 @@ use super::shared::{
 };
 use crate::toolkit::precompile::checks::{
     check_bare_bracket_assign, check_block_before_return, check_bracket_spaces,
-    check_compound_shortcut, check_cond_bracket_group, check_default_if_ternary,
+    check_calc_bracket_shortcut, check_compound_shortcut, check_cond_bracket_group,
+    check_default_if_ternary,
     check_empty_var_reads, check_finally_usage, check_func_box_header_space,
     check_func_header_params, check_if_condition_spaces, check_import_outside_header,
     check_interface_impls, check_json_member_shortcut, check_json_read_shortcut,
@@ -1859,6 +1860,8 @@ pub(crate) fn build_dic_opts(
     check_bracket_spaces(lines, dic_path, &mut warnings);
     // 复合赋值提示按原始源码行判断：块展开会把 `@{…}` 逐行正文折叠，行号会对不上。
     check_compound_shortcut(&raw_lines, dic_path, &mut warnings);
+    // `$计算` 运算符固定时推荐改用 `[...]`，同样按原始源码行判断。
+    check_calc_bracket_shortcut(&raw_lines, dic_path, &mut warnings);
     // 点路径提示：按原始源码行判断，块展开会把结构块的整段正文折叠掉，行号会对不上。
     check_json_member_shortcut(&raw_lines, dic_path, &mut warnings);
     // 读侧点路径：`$JSON解析` 结果只读取一次时可内联成 `%源.键%`，同样按原始源码行判断。

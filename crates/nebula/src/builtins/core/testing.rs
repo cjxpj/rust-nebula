@@ -83,8 +83,8 @@ pub fn register() {
                 }
             }
             "大于" | "小于" | "大于等于" | "小于等于" => {
-                let a = d.inputs.float(2);
-                let b = d.inputs.float(3);
+                let a = d.inputs.float_checked(2).map_err(err)?;
+                let b = d.inputs.float_checked(3).map_err(err)?;
                 let pass = match kind.as_str() {
                     "大于" => a > b,
                     "小于" => a < b,

@@ -573,7 +573,7 @@ fn default_process_options() -> ParsedProcessOptions {
 
 fn process_scalar(v: &Value) -> Option<String> {
     match v {
-        Value::Str(_) | Value::Int(_) | Value::Float(_) | Value::Bool(_) => {
+        Value::Str(_) | Value::Number(_) | Value::Bool(_) => {
             Some(crate::runtime::core::value::convert::any_to_string(v))
         }
         _ => None,
@@ -610,8 +610,7 @@ fn parse_process_args(v: &Value) -> Result<Vec<String>, String> {
 fn parse_process_bool(v: &Value) -> Result<bool, String> {
     match v {
         Value::Bool(b) => Ok(*b),
-        Value::Int(n) => Ok(*n != 0),
-        Value::Float(f) => Ok(*f != 0.0),
+        Value::Number(n) => Ok(*n != 0.0 && !n.is_nan()),
         Value::Str(s) => match s.trim().to_ascii_lowercase().as_str() {
             "true" | "1" | "yes" | "on" | "是" | "开启" => Ok(true),
             "false" | "0" | "no" | "off" | "否" | "关闭" => Ok(false),
@@ -624,8 +623,7 @@ fn parse_process_bool(v: &Value) -> Result<bool, String> {
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_process_int(v: &Value) -> Result<i64, String> {
     match v {
-        Value::Int(n) => Ok(*n),
-        Value::Float(f) if f.is_finite() => Ok(*f as i64),
+        Value::Number(n) if crate::runtime::core::value::number::is_safe_int(*n) => Ok(*n as i64),
         Value::Str(s) => s
             .trim()
             .parse::<i64>()
@@ -781,7 +779,7 @@ fn process_output_value(program: &str, decoder: &str, out: &process::ProcessOutp
     m.insert(
         "退出码".to_string(),
         match out.code {
-            Some(code) => Value::Int(code as i64),
+            Some(code) => Value::number(code as f64),
             None => Value::Null,
         },
     );
@@ -797,7 +795,7 @@ fn process_output_value(program: &str, decoder: &str, out: &process::ProcessOutp
     m.insert("输出超限".to_string(), Value::Bool(out.output_limited));
     m.insert(
         "耗时".to_string(),
-        Value::Int(out.elapsed_ms.min(i64::MAX as u64) as i64),
+        Value::number(out.elapsed_ms.min(i64::MAX as u64) as f64),
     );
     m.insert(
         "成功".to_string(),

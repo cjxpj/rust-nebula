@@ -1,4 +1,4 @@
-use crate::base::error::Result;
+﻿use crate::base::error::Result;
 use crate::builtins::reg;
 use crate::runtime::core::value::Value;
 
@@ -43,7 +43,7 @@ pub(super) fn register() {
         if a.ndim() != 2 || a.shape[0] != a.shape[1] {
             return Err(err("行列式要求方阵"));
         }
-        Ok(Value::Float(determinant(&a.data, a.shape[0])))
+        Ok(Value::number(determinant(&a.data, a.shape[0])))
     });
 
     reg("数组逆矩阵", 1, false, |d| {
@@ -150,7 +150,7 @@ pub(super) fn register() {
         for i in 0..n {
             s += a.data[i * a.shape[1] + i];
         }
-        Ok(Value::Float(s))
+        Ok(Value::number(s))
     });
 
     reg("数组特征值", 1, false, |d| {
@@ -194,7 +194,7 @@ pub(super) fn register() {
         if a.ndim() != 2 {
             return Err(err("秩要求二维数组"));
         }
-        Ok(Value::Int(rank(&a.data, a.shape[0], a.shape[1]) as i64))
+        Ok(Value::number((rank(&a.data, a.shape[0], a.shape[1]) as i64) as f64))
     });
 }
 
@@ -210,7 +210,7 @@ fn dot(a: &Nd, b: &Nd) -> Result<Value> {
             for i in 0..a.shape[0] {
                 s += a.data[i] * b.data[i];
             }
-            Ok(Value::Float(s))
+            Ok(Value::number(s))
         }
         (2, 1) => {
             let (m, k) = (a.shape[0], a.shape[1]);

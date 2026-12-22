@@ -5,10 +5,10 @@ use crate::runtime::core::value::Value;
 
 pub fn register() {
     reg("内存用量", 0, false, |_d| {
-        Ok(Value::Str(crate::security::quota::memory_used().to_string()))
+        Ok(Value::number(crate::security::quota::memory_used() as f64))
     });
 
     reg("内存上限", 0, false, |_d| {
-        Ok(Value::Str(crate::security::quota::memory_limit().to_string()))
+        Ok(Value::number(crate::security::quota::memory_limit() as f64))
     });
 }

@@ -1,4 +1,4 @@
-//! 惰性迭代（方案 2）：消费端函数 + 回调 + 短路。
+﻿//! 惰性迭代（方案 2）：消费端函数 + 回调 + 短路。
 //!
 //! `流式映射` / `流式过滤` 逐项调用回调并产出结果；`流式取前N` 在达到 N 项后
 //! 立即停止，不再调用回调处理后续元素，从而支持大数组 / 数据流的提前终止。
@@ -43,7 +43,7 @@ fn call(d: &mut DicInputs, f: &Arc<FuncBox>, args: Vec<Value>) -> Result<Value, 
 fn stream_map(d: &mut DicInputs) -> Result<Value, E> {
     let items = list_arg(d, 1)?;
     let f = func_arg(d, 2)?;
-    let limit = d.inputs.int(3).max(0) as usize;
+    let limit = d.inputs.int_checked(3, 0, i64::MAX).map_err(err)? as usize;
     let mut out = Vec::new();
     for item in items {
         if limit > 0 && out.len() >= limit {
@@ -58,7 +58,7 @@ fn stream_map(d: &mut DicInputs) -> Result<Value, E> {
 fn stream_filter(d: &mut DicInputs) -> Result<Value, E> {
     let items = list_arg(d, 1)?;
     let f = func_arg(d, 2)?;
-    let limit = d.inputs.int(3).max(0) as usize;
+    let limit = d.inputs.int_checked(3, 0, i64::MAX).map_err(err)? as usize;
     let mut out = Vec::new();
     for item in items {
         if limit > 0 && out.len() >= limit {
@@ -75,7 +75,7 @@ fn stream_filter(d: &mut DicInputs) -> Result<Value, E> {
 /// 返回 `{"结果":[...], "处理数":N}`，`处理数` 可用于验证短路（小于数组长度）。
 fn stream_take(d: &mut DicInputs) -> Result<Value, E> {
     let items = list_arg(d, 1)?;
-    let n = d.inputs.int(2).max(0) as usize;
+    let n = d.inputs.int_checked(2, 0, i64::MAX).map_err(err)? as usize;
     let f = match d.inputs.get(3) {
         Some(Value::Func(f)) => Some(f.clone()),
         Some(Value::Null) | None => None,
@@ -107,7 +107,7 @@ fn stream_reduce(d: &mut DicInputs) -> Result<Value, E> {
     let items = list_arg(d, 1)?;
     let mut acc = d.inputs.get(2).cloned().unwrap_or(Value::Null);
     let f = func_arg(d, 3)?;
-    let limit = d.inputs.int(4).max(0) as usize;
+    let limit = d.inputs.int_checked(4, 0, i64::MAX).map_err(err)? as usize;
     let mut processed = 0usize;
     for item in items {
         if limit > 0 && processed >= limit {
@@ -147,8 +147,8 @@ mod tests {
     #[test]
     fn stream_take_stops_early() {
         // 无回调时取前 N 项，处理数应等于 N（短路，不遍历剩余元素）。
-        let items = Value::list((1..=1000).map(Value::Int).collect());
-        let mut d = inputs(vec![items, Value::Int(3)]);
+        let items = Value::list((1..=1000).map(|n| Value::number(n as f64)).collect());
+        let mut d = inputs(vec![items, Value::number(3.0)]);
         let out = crate::runtime::core::value::convert::any_to_string(&stream_take(&mut d).unwrap());
         assert!(out.contains("\"处理数\":3"), "实际：{}", out);
         assert!(out.contains("\"结果\":[1,2,3]"), "实际：{}", out);
@@ -156,8 +156,8 @@ mod tests {
 
     #[test]
     fn stream_filter_respects_limit() {
-        let items = Value::list((1..=100).map(Value::Int).collect());
-        let mut d = inputs(vec![items, Value::Int(2)]);
+        let items = Value::list((1..=100).map(|n| Value::number(n as f64)).collect());
+        let mut d = inputs(vec![items, Value::number(2.0)]);
         let out = stream_filter(&mut d);
         assert!(out.is_err(), "缺少回调应报错");
     }

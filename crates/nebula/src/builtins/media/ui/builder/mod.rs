@@ -342,8 +342,12 @@ pub(crate) fn node_classes(node: &HtmlNode) -> Vec<&str> {
 
 pub(crate) fn value_to_int(v: &Value) -> Option<i64> {
     match v {
-        Value::Int(n) => Some(*n),
-        Value::Float(f) => Some(*f as i64),
+        Value::Number(_) => crate::runtime::core::value::number::to_i64_checked(
+            v,
+            i64::MIN,
+            i64::MAX,
+        )
+        .ok(),
         Value::Str(s) => s.trim().parse::<i64>().ok(),
         _ => None,
     }
@@ -351,9 +355,8 @@ pub(crate) fn value_to_int(v: &Value) -> Option<i64> {
 
 pub(crate) fn parse_number(v: Option<&Value>) -> Option<f64> {
     match v {
-        Some(Value::Int(n)) => Some(*n as f64),
-        Some(Value::Float(f)) => Some(*f),
-        Some(Value::Str(s)) => s.trim().parse::<f64>().ok(),
+        Some(Value::Number(n)) => Some(*n),
+        Some(Value::Str(s)) => crate::runtime::core::value::number::parse(s),
         _ => None,
     }
 }

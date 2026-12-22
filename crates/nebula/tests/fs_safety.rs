@@ -119,7 +119,7 @@ fn invalid_lock_mode_and_timeout_are_rejected() {
     );
     let out = run(&src);
     assert!(out.contains("模式需要"), "输出={out:?}");
-    assert!(out.contains("超时毫秒需要"), "输出={out:?}");
+    assert!(out.contains("参数错误") && out.contains("整数"), "输出={out:?}");
     if vi {
         assert!(out.contains("清理临时目录失败"), "输出={out:?}");
     } else {

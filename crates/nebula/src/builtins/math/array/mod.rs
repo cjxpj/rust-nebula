@@ -162,8 +162,7 @@ impl Nd {
     pub(super) fn from_value(v: &Value) -> Result<Self> {
         match v {
             Value::Str(s) => Self::parse(s),
-            Value::Int(n) => Ok(Nd::scalar(*n as f64)),
-            Value::Float(f) => Ok(Nd::scalar(*f)),
+            Value::Number(n) => Ok(Nd::scalar(*n)),
             Value::Bool(b) => Ok(Nd::scalar(if *b { 1.0 } else { 0.0 })),
             Value::Null => Ok(Nd::scalar(f64::NAN)),
             Value::List(items) | Value::Tuple(items) => {
@@ -225,7 +224,7 @@ impl Nd {
     /// 标量 → 浮点值，数组 → JSON 文本，方便直接作为函数返回值。
     pub(super) fn into_value(self) -> Value {
         if self.shape.is_empty() {
-            Value::Float(self.data[0])
+            Value::number(self.data[0])
         } else {
             Value::Str(self.to_json())
         }
@@ -303,8 +302,7 @@ pub(super) fn array_arg(d: &DicInputs, i: usize) -> Result<Nd> {
         Some(v @ Value::Str(_))
         | Some(v @ Value::List(_))
         | Some(v @ Value::Tuple(_))
-        | Some(v @ Value::Int(_))
-        | Some(v @ Value::Float(_))
+        | Some(v @ Value::Number(_))
         | Some(v @ Value::Bool(_))
         | Some(v @ Value::Null) => Nd::from_value(v),
         _ => Err(err("参数不是数组")),

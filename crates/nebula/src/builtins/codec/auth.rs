@@ -1,4 +1,4 @@
-use std::sync::Arc;
+﻿use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use argon2::{
@@ -40,6 +40,17 @@ fn s_at(d: &DicInputs, i: usize) -> String {
         Some(v) => crate::runtime::core::value::convert::any_to_string(v),
         None => String::new(),
     }
+}
+
+/// 读取可选整数参数：缺省或空文本用默认值，非整数报参数错误。
+fn opt_int_at(d: &DicInputs, i: usize, def: i64) -> Result<i64> {
+    let raw = s_at(d, i);
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(def);
+    }
+    t.parse::<i64>()
+        .map_err(|_| err(format!("参数错误：需要整数，实际 {}", t)))
 }
 
 fn b64url(data: &[u8]) -> String {
@@ -111,11 +122,7 @@ fn token_sign(d: &mut DicInputs) -> Result<Value> {
         J::Object(m) => m,
         _ => return Err(err("载荷必须是 JSON 对象")),
     };
-    let ttl = if d.inputs.len() >= 3 {
-        s_at(d, 3).trim().parse::<i64>().unwrap_or(0)
-    } else {
-        0
-    };
+    let ttl = opt_int_at(d, 3, 0)?;
     let issuer = if d.inputs.len() >= 4 {
         s_at(d, 4)
     } else {
@@ -264,16 +271,12 @@ fn totp_code(d: &mut DicInputs) -> Result<Value> {
     } else {
         now_ts()
     };
-    let step = if d.inputs.len() >= 3 && !s_at(d, 3).trim().is_empty() {
-        s_at(d, 3).trim().parse::<i64>().unwrap_or(30)
-    } else {
-        30
-    };
-    let digits = if d.inputs.len() >= 4 && !s_at(d, 4).trim().is_empty() {
-        s_at(d, 4).trim().parse::<u32>().unwrap_or(6)
-    } else {
-        6
-    };
+    let step = opt_int_at(d, 3, 30)?;
+    let digits = opt_int_at(d, 4, 6)?;
+    if !(0..=u32::MAX as i64).contains(&digits) {
+        return Err(err(format!("参数错误：位数超出范围，实际 {}", digits)));
+    }
+    let digits = digits as u32;
     Ok(Value::Str(totp_at(&secret, ts, step.max(1), digits)))
 }
 
@@ -283,21 +286,13 @@ fn totp_verify(d: &mut DicInputs) -> Result<Value> {
     if code.is_empty() {
         return Ok(Value::Bool(false));
     }
-    let window = if d.inputs.len() >= 3 && !s_at(d, 3).trim().is_empty() {
-        s_at(d, 3).trim().parse::<i64>().unwrap_or(1).abs()
-    } else {
-        1
-    };
-    let step = if d.inputs.len() >= 4 && !s_at(d, 4).trim().is_empty() {
-        s_at(d, 4).trim().parse::<i64>().unwrap_or(30).max(1)
-    } else {
-        30
-    };
-    let digits = if d.inputs.len() >= 5 && !s_at(d, 5).trim().is_empty() {
-        s_at(d, 5).trim().parse::<u32>().unwrap_or(6)
-    } else {
-        6
-    };
+    let window = opt_int_at(d, 3, 1)?.abs();
+    let step = opt_int_at(d, 4, 30)?.max(1);
+    let digits = opt_int_at(d, 5, 6)?;
+    if !(0..=u32::MAX as i64).contains(&digits) {
+        return Err(err(format!("参数错误：位数超出范围，实际 {}", digits)));
+    }
+    let digits = digits as u32;
     let now = now_ts();
     for offset in -window..=window {
         if ct_eq(
@@ -371,11 +366,12 @@ fn password_verify(d: &mut DicInputs) -> Result<Value> {
 
 fn random_token(d: &mut DicInputs) -> Result<Value> {
     let n = if d.inputs.len() >= 1 && !s_at(d, 1).trim().is_empty() {
-        s_at(d, 1).trim().parse::<usize>().unwrap_or(32)
+        d.inputs
+            .int_checked(1, 1, 1024)
+            .map_err(|_| err("随机令牌：长度必须是 1 到 1024 之间的整数"))? as usize
     } else {
         32
-    }
-    .clamp(1, 1024);
+    };
     let mut buf = vec![0u8; n];
     rand::thread_rng().fill_bytes(&mut buf);
     Ok(Value::Str(b64url(&buf)))
@@ -387,28 +383,27 @@ fn random_bytes(d: &mut DicInputs) -> Result<Value> {
     let n = if raw.is_empty() {
         32
     } else {
-        raw.parse::<usize>()
-            .map_err(|_| err("随机字节：长度必须是整数"))?
+        d.inputs
+            .int_checked(1, 1, 1_048_576)
+            .map_err(|_| err("随机字节：长度必须在 1 到 1048576 之间"))? as usize
     };
-    if n == 0 || n > 1_048_576 {
-        return Err(err("随机字节：长度必须在 1 到 1048576 之间"));
-    }
     let mut buf = vec![0u8; n];
     rand::thread_rng().fill_bytes(&mut buf);
     Ok(Value::Bytes(Arc::new(buf)))
 }
 
 fn random_int(d: &mut DicInputs) -> Result<Value> {
-    let min = s_at(d, 1)
-        .trim()
-        .parse::<i64>()
+    let limit = crate::runtime::core::value::number::MAX_SAFE_INT as i64;
+    let min = d
+        .inputs
+        .int_checked(1, -limit, limit)
         .map_err(|_| err("随机整数：最小值必须是整数"))?;
-    let max = s_at(d, 2)
-        .trim()
-        .parse::<i64>()
+    let max = d
+        .inputs
+        .int_checked(2, -limit, limit)
         .map_err(|_| err("随机整数：最大值必须是整数"))?;
     if min > max {
         return Err(err("随机整数：最小值不能大于最大值"));
     }
-    Ok(Value::Int(rand::thread_rng().gen_range(min..=max)))
+    Ok(Value::number(rand::thread_rng().gen_range(min..=max) as f64))
 }

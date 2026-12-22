@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+﻿use std::collections::{HashMap, HashSet};
 
 use regex::Regex;
 
@@ -470,15 +470,7 @@ pub fn value_text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         Value::Bool(b) => b.to_string(),
-        Value::Int(i) => i.to_string(),
-        Value::Float(f) => {
-            if f.fract() == 0.0 {
-                format!("{}", *f as i64)
-            } else {
-                f.to_string()
-            }
-        }
-        Value::Decimal(d) => crate::runtime::core::decimal::to_text(d),
+        Value::Number(n) => crate::runtime::core::value::number::fmt(*n),
         Value::Str(s) => s.clone(),
         Value::Bytes(b) => String::from_utf8_lossy(b).to_string(),
         Value::Time(t) => t.format("%Y-%m-%d %H:%M:%S").to_string(),

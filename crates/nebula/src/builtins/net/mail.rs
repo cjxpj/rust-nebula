@@ -138,7 +138,11 @@ fn build_email_class(state: Arc<Mutex<EmailState>>) -> Arc<DicClass> {
         m.insert(
             "接收".into(),
             method(move |d| {
-                let count = d.inputs.int(1);
+                let count = d
+                    .inputs
+                    .int_checked_opt(1, i64::MIN, i64::MAX)
+                    .map_err(err)?
+                    .unwrap_or(0);
                 let count = if count <= 0 {
                     10
                 } else {
@@ -158,7 +162,11 @@ fn build_email_class(state: Arc<Mutex<EmailState>>) -> Arc<DicClass> {
                 let Value::Func(func) = d.inputs.get_cloned(1) else {
                     return Err(err("监听：第 1 个参数需要函数值（%函数@新邮件%）"));
                 };
-                let interval = d.inputs.int(2);
+                let interval = d
+                    .inputs
+                    .int_checked_opt(2, i64::MIN, i64::MAX)
+                    .map_err(err)?
+                    .unwrap_or(0);
                 let interval = if interval <= 0 { 30 } else { interval as u64 };
                 let folder = folder_arg(&d.inputs.string(3));
                 let cfg = c.lock().unwrap().cfg.clone();

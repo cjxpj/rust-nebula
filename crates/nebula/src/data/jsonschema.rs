@@ -110,8 +110,8 @@ enum Kind {
 impl Kind {
     fn label(self) -> &'static str {
         match self {
-            Kind::Integer => "整数",
-            Kind::Number => "数字",
+            Kind::Integer => "数值",
+            Kind::Number => "数值",
             Kind::String => "字符串",
             Kind::Boolean => "布尔",
             Kind::Object => "对象",
@@ -250,9 +250,7 @@ pub fn from_type(ty: &Type) -> Result<J, String> {
     match ty {
         Type::Any => Ok(J::Object(serde_json::Map::new())),
         Type::Text | Type::Bytes | Type::Time => Ok(typed("string")),
-        Type::Int => Ok(typed("integer")),
-        Type::Float => Ok(typed("number")),
-        Type::Decimal => Ok(typed("number")),
+        Type::Number => Ok(typed("number")),
         Type::Bool => Ok(typed("boolean")),
         Type::Null => Ok(typed("null")),
         Type::List(inner) => {
@@ -1009,7 +1007,7 @@ mod tests {
         assert!(!rep.valid);
         assert_eq!(rep.issues.len(), 1);
         assert_eq!(rep.issues[0].rule, "类型");
-        assert_eq!(rep.issues[0].expected, "整数");
+        assert_eq!(rep.issues[0].expected, "数值");
         assert!(rep.issues[0].actual.contains("字符串"));
     }
 
@@ -1325,7 +1323,7 @@ mod tests {
         use crate::lang::types::parse_type;
 
         let ty = parse_type("整数").unwrap();
-        assert_eq!(from_type(&ty).unwrap(), json!({"type": "integer"}));
+        assert_eq!(from_type(&ty).unwrap(), json!({"type": "number"}));
 
         let ty = parse_type("[文本]").unwrap();
         assert_eq!(
@@ -1341,7 +1339,7 @@ mod tests {
                 "type": "object",
                 "properties": {
                     "名": {"type": "string"},
-                    "年龄": {"type": "integer", "nullable": true}
+                    "年龄": {"type": "number", "nullable": true}
                 },
                 "required": ["名"],
                 "additionalProperties": false
@@ -1355,7 +1353,7 @@ mod tests {
         let ty = parse_type("文本|整数").unwrap();
         assert_eq!(
             from_type(&ty).unwrap(),
-            json!({"anyOf": [{"type": "string"}, {"type": "integer"}]})
+            json!({"anyOf": [{"type": "string"}, {"type": "number"}]})
         );
 
         let ty = parse_type("任意").unwrap();

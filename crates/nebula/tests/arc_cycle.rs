@@ -69,7 +69,7 @@ fn scope_and_function_value_cycle_is_reclaimed() {
 #[test]
 fn assign_parent_is_weak_but_usable() {
     let module = Val::arc();
-    module.set_raw("计数", Value::Int(1));
+    module.set_raw("计数", Value::number(1.0));
     let frame = Val::arc();
     frame.set_assign_parent(Some(module.clone()));
 

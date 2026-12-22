@@ -317,8 +317,8 @@ fn json_scalar_to_value(value: &serde_json::Value) -> Option<Value> {
         serde_json::Value::Bool(b) => Some(Value::Bool(*b)),
         serde_json::Value::Number(n) => n
             .as_i64()
-            .map(Value::Int)
-            .or_else(|| n.as_f64().map(Value::Float)),
+            .map(|i| Value::number(i as f64))
+            .or_else(|| n.as_f64().map(Value::number)),
         serde_json::Value::String(s) => Some(Value::Str(s.clone())),
         serde_json::Value::Array(_) | serde_json::Value::Object(_) => None,
     }

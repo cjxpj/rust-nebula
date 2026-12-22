@@ -1,4 +1,4 @@
-use chrono::{
+﻿use chrono::{
     format::{Item, StrftimeItems},
     DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike,
     Weekday,
@@ -11,12 +11,12 @@ use crate::runtime::core::value::Value;
 
 pub fn register() {
     reg("当前时间戳", 0, false, |_d| {
-        Ok(Value::Str(Local::now().timestamp().to_string()))
+        Ok(Value::number(Local::now().timestamp() as f64))
     });
     reg("高精度时间", 0, false, |_d| {
         static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
         let secs = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
-        Ok(Value::Str(format!("{secs:.6}")))
+        Ok(Value::number(secs))
     });
     reg("时间戳转时间", 2, false, timestamp_to_time);
     reg("时间转时间戳", 2, false, time_to_timestamp);
@@ -138,7 +138,7 @@ fn time_to_timestamp(d: &mut DicInputs) -> Result<Value> {
         parse_auto(&raw)
     };
     match parsed {
-        Some(ts) => Ok(Value::Int(ts)),
+        Some(ts) => Ok(Value::number(ts as f64)),
         None => Err(super::err("时间格式解析失败：无法自动识别时间格式")),
     }
 }
@@ -186,8 +186,11 @@ fn local_from_naive(ndt: NaiveDateTime) -> Option<DateTime<Local>> {
 fn input_time(d: &DicInputs, i: usize) -> Result<DateTime<Local>> {
     match d.inputs.get(i) {
         Some(Value::Time(t)) => Ok(*t),
-        Some(Value::Int(n)) => Ok(local_from_ts(*n)),
-        Some(Value::Float(f)) => Ok(local_from_ts(*f as i64)),
+        Some(v @ Value::Number(_)) => {
+            let ts = crate::runtime::core::value::number::to_i64_checked(v, i64::MIN, i64::MAX)
+                .map_err(super::err)?;
+            Ok(local_from_ts(ts))
+        }
         Some(Value::Str(raw)) => {
             let s = normalize_time_str(raw.trim());
             if s.is_empty() {
@@ -259,7 +262,7 @@ fn time_parse(d: &mut DicInputs) -> Result<Value> {
         return Err(super::err("缺少时间文本"));
     }
     if let Ok(ts) = raw.parse::<i64>() {
-        return Ok(Value::Int(ts));
+        return Ok(Value::number((ts) as f64));
     }
     let parsed = if d.inputs.len() >= 2 {
         let fmt = layout_to_chrono(&s_at(d, 2));
@@ -268,7 +271,7 @@ fn time_parse(d: &mut DicInputs) -> Result<Value> {
         parse_local_auto(&raw)
     };
     parsed
-        .map(|dt| Value::Int(dt.timestamp()))
+        .map(|dt| Value::number(dt.timestamp() as f64))
         .ok_or_else(|| super::err("时间格式解析失败：无法识别的时间格式"))
 }
 
@@ -308,7 +311,7 @@ fn time_add_ts(d: &mut DicInputs) -> Result<Value> {
     let dt = input_time(d, 1)?;
     let amount = parse_amount(&s_at(d, 2))?;
     let out = shift_time(&dt, amount, &s_at(d, 3))?;
-    Ok(Value::Int(out.timestamp()))
+    Ok(Value::number((out.timestamp()) as f64))
 }
 
 fn parse_amount(s: &str) -> Result<i64> {
@@ -380,17 +383,18 @@ fn time_diff(d: &mut DicInputs) -> Result<Value> {
         None => return Err(super::err(format!("不支持的时间单位：{unit}"))),
     };
     let secs = (end - start).num_milliseconds() as f64 / 1000.0;
-    Ok(Value::Float(secs / div))
+    Ok(Value::number(secs / div))
 }
 
 fn time_cmp(d: &mut DicInputs) -> Result<Value> {
     let a = input_time(d, 1)?;
     let b = input_time(d, 2)?;
-    Ok(Value::Int(match a.timestamp().cmp(&b.timestamp()) {
-        std::cmp::Ordering::Less => -1,
-        std::cmp::Ordering::Equal => 0,
-        std::cmp::Ordering::Greater => 1,
-    }))
+    let cmp = match a.timestamp().cmp(&b.timestamp()) {
+        std::cmp::Ordering::Less => -1.0,
+        std::cmp::Ordering::Equal => 0.0,
+        std::cmp::Ordering::Greater => 1.0,
+    };
+    Ok(Value::number(cmp))
 }
 
 fn workday_add(d: &mut DicInputs) -> Result<Value> {

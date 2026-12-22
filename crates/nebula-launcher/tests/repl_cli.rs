@@ -174,7 +174,7 @@ fn repl_quit_exit_code_zero() {
 fn repl_help_and_unknown_command() {
     let r = run_plain(":help\n:bogus\n:quit\n");
     assert_eq!(r.code, Some(0), "{}", r.dump());
-    assert!(r.stdout.contains("nebula-cli repl"), "{}", r.dump());
+    assert!(r.stdout.contains("Nebula 交互式执行"), "{}", r.dump());
     assert!(
         r.stderr.contains("未知命令"),
         "未知命令应报错并继续：{}",

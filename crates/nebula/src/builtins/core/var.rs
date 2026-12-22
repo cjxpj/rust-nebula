@@ -78,7 +78,10 @@ pub fn register() {
             temp_insert(key, d.inputs.get_cloned(2), None);
             return Ok(Value::Str("OK".to_string()));
         }
-        let t = d.inputs.int(3);
+        let t = d
+            .inputs
+            .int_checked(3, 0, i64::MAX)
+            .map_err(crate::builtins::err)?;
         if t == 0 {
             temp_store().lock().unwrap().remove(&key);
             return Ok(Value::Str("OK".to_string()));

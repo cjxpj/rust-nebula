@@ -128,7 +128,9 @@ fn absolute(d: &mut DicInputs) -> Result<Value, E> {
 /// `父路径`：取父级，可选层数（默认 1）。
 fn parent(d: &mut DicInputs) -> Result<Value, E> {
     let levels = if d.inputs.len() >= 2 {
-        d.inputs.int(2).max(0) as usize
+        d.inputs
+            .int_checked(2, 0, i64::MAX)
+            .map_err(E::new)? as usize
     } else {
         1
     };

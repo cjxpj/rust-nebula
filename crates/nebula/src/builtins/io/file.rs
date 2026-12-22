@@ -1,4 +1,4 @@
-#[cfg(not(target_arch = "wasm32"))]
+﻿#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
 use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
@@ -604,7 +604,7 @@ fn dl_class(state: Arc<Mutex<DlState>>) -> Value {
         fn_map.insert(
             "进度".to_string(),
             Arc::new(move |_d: &mut DicInputs| -> crate::base::error::Result<Value> {
-                Ok(Value::Float(s.lock().unwrap().progress))
+                Ok(Value::number(s.lock().unwrap().progress))
             }) as NasFunc,
         );
     }
@@ -613,7 +613,7 @@ fn dl_class(state: Arc<Mutex<DlState>>) -> Value {
         fn_map.insert(
             "速度".to_string(),
             Arc::new(move |_d: &mut DicInputs| -> crate::base::error::Result<Value> {
-                Ok(Value::Float(s.lock().unwrap().speed))
+                Ok(Value::number(s.lock().unwrap().speed))
             }) as NasFunc,
         );
     }
@@ -622,7 +622,7 @@ fn dl_class(state: Arc<Mutex<DlState>>) -> Value {
         fn_map.insert(
             "已下载".to_string(),
             Arc::new(move |_d: &mut DicInputs| -> crate::base::error::Result<Value> {
-                Ok(Value::Int(s.lock().unwrap().downloaded))
+                Ok(Value::number((s.lock().unwrap().downloaded) as f64))
             }) as NasFunc,
         );
     }
@@ -631,7 +631,7 @@ fn dl_class(state: Arc<Mutex<DlState>>) -> Value {
         fn_map.insert(
             "总大小".to_string(),
             Arc::new(move |_d: &mut DicInputs| -> crate::base::error::Result<Value> {
-                Ok(Value::Int(s.lock().unwrap().total))
+                Ok(Value::number((s.lock().unwrap().total) as f64))
             }) as NasFunc,
         );
     }
@@ -903,14 +903,14 @@ pub fn register() {
 
     reg("读文件_行数", 2, false, |d| {
         match read_bytes(&input_path(d, &d.inputs.string(1))) {
-            Ok(b) => Ok(Value::Str(scan_lines(&b).len().to_string())),
+            Ok(b) => Ok(Value::number(scan_lines(&b).len() as f64)),
             Err(_) => Ok(Value::Str(d.inputs.string(2))),
         }
     });
 
     reg("读文件行", 4, false, |d| {
-        let one = d.inputs.int(2).max(1) as usize;
-        let two = d.inputs.int(3).max(1) as usize;
+        let one = d.inputs.int_checked(2, 1, i64::MAX).map_err(err)? as usize;
+        let two = d.inputs.int_checked(3, 1, i64::MAX).map_err(err)? as usize;
         let lines = match read_bytes(&input_path(d, &d.inputs.string(1))) {
             Ok(b) => scan_lines(&b),
             Err(_) => return Ok(Value::Str(d.inputs.string(4))),
@@ -1234,17 +1234,17 @@ pub fn register() {
     reg("文件夹大小", 1, false, |d| {
         let p = PathBuf::from(input_path(d, &d.inputs.string(1)));
         let size = dir_size(&p).unwrap_or(0);
-        Ok(Value::Str(size.to_string()))
+        Ok(Value::number(size as f64))
     });
 
     reg("文件大小", 1, false, |d| {
         // 与 读文件 / 写文件 / 存在文件 一致：相对路径按数据目录解析，
         // 否则面板在「数据目录 ≠ 进程 cwd」时会拿到 0。
         let size = match fs::metadata(arg_path(d, 1)) {
-            Ok(m) if !m.is_dir() => m.len() as i64,
-            _ => 0,
+            Ok(m) if !m.is_dir() => m.len() as f64,
+            _ => 0.0,
         };
-        Ok(Value::Str(size.to_string()))
+        Ok(Value::number(size))
     });
 
     reg("重命名", 2, false, |d| {
@@ -1363,12 +1363,11 @@ pub fn register() {
                     ))
                 }
             };
-            let timeout_ms = d.inputs.int(3);
-            if !(0..=3_600_000).contains(&timeout_ms) {
-                return Err(err(
-                    "加文件锁：超时毫秒需要 0 到 3600000 之间的整数".to_string()
-                ));
-            }
+            let timeout_ms = if d.inputs.get(3).is_some() {
+                d.inputs.int_checked(3, 0, 3_600_000).map_err(err)?
+            } else {
+                0
+            };
             let lock = crate::base::fs::filelock::FileLock::acquire(
                 Path::new(&path),
                 mode,
@@ -1638,7 +1637,11 @@ mod file_object {
         m.insert(
             "读".to_string(),
             Arc::new(|d: &mut DicInputs| -> Result<Value> {
-                let count = d.inputs.get(1).map(|_| d.inputs.int(1));
+                let count = if d.inputs.get(1).is_some() {
+                    Some(d.inputs.int_checked(1, 0, i64::MAX).map_err(err)?)
+                } else {
+                    None
+                };
                 with_state(d, |st| {
                     if !st.readable {
                         return Err(err("文件：当前模式不可读取"));
@@ -1682,7 +1685,11 @@ mod file_object {
         m.insert(
             "读行集".to_string(),
             Arc::new(|d: &mut DicInputs| -> Result<Value> {
-                let count = d.inputs.get(1).map(|_| d.inputs.int(1));
+                let count = if d.inputs.get(1).is_some() {
+                    Some(d.inputs.int_checked(1, 0, i64::MAX).map_err(err)?)
+                } else {
+                    None
+                };
                 with_state(d, |st| {
                     if !st.readable {
                         return Err(err("文件：当前模式不可读取"));
@@ -1721,7 +1728,7 @@ mod file_object {
                     let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
                     f.write_all(&data)
                         .map_err(|e| err(format!("写入失败：{}", e)))?;
-                    Ok(Value::Int(data.len() as i64))
+                    Ok(Value::number((data.len() as i64) as f64))
                 })
             }) as NasFunc,
         );
@@ -1738,7 +1745,7 @@ mod file_object {
                     let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
                     f.write_all(&data)
                         .map_err(|e| err(format!("写入失败：{}", e)))?;
-                    Ok(Value::Int(data.len() as i64))
+                    Ok(Value::number((data.len() as i64) as f64))
                 })
             }) as NasFunc,
         );
@@ -1756,7 +1763,7 @@ mod file_object {
                         .map_err(|e| err(format!("追加失败：{}", e)))?;
                     f.write_all(&data)
                         .map_err(|e| err(format!("追加失败：{}", e)))?;
-                    Ok(Value::Int(data.len() as i64))
+                    Ok(Value::number((data.len() as i64) as f64))
                 })
             }) as NasFunc,
         );
@@ -1764,15 +1771,12 @@ mod file_object {
         m.insert(
             "定位".to_string(),
             Arc::new(|d: &mut DicInputs| -> Result<Value> {
-                let pos = d.inputs.int(1);
-                if pos < 0 {
-                    return Err(err("文件：定位位置不能为负"));
-                }
+                let pos = d.inputs.int_checked(1, 0, i64::MAX).map_err(err)?;
                 with_state(d, |st| {
                     let f = st.file.as_mut().ok_or_else(|| err("文件：句柄已关闭"))?;
                     f.seek(SeekFrom::Start(pos as u64))
                         .map_err(|e| err(format!("定位失败：{}", e)))?;
-                    Ok(Value::Int(pos))
+                    Ok(Value::number((pos) as f64))
                 })
             }) as NasFunc,
         );
@@ -1785,7 +1789,7 @@ mod file_object {
                     let pos = f
                         .stream_position()
                         .map_err(|e| err(format!("读取位置失败：{}", e)))?;
-                    Ok(Value::Int(pos as i64))
+                    Ok(Value::number((pos as i64) as f64))
                 })
             }) as NasFunc,
         );
@@ -1799,7 +1803,7 @@ mod file_object {
                         .metadata()
                         .map_err(|e| err(format!("读取大小失败：{}", e)))?
                         .len();
-                    Ok(Value::Int(len as i64))
+                    Ok(Value::number((len as i64) as f64))
                 })
             }) as NasFunc,
         );
@@ -1808,10 +1812,11 @@ mod file_object {
             "截断".to_string(),
             Arc::new(|d: &mut DicInputs| -> Result<Value> {
                 let explicit = d.inputs.get(1).is_some();
-                let len = d.inputs.int(1);
-                if explicit && len < 0 {
-                    return Err(err("文件：截断长度不能为负"));
-                }
+                let len = if explicit {
+                    d.inputs.int_checked(1, 0, i64::MAX).map_err(err)?
+                } else {
+                    0
+                };
                 with_state(d, |st| {
                     if !st.writable {
                         return Err(err("文件：当前模式不可写入"));
@@ -1825,7 +1830,7 @@ mod file_object {
                     };
                     f.set_len(target)
                         .map_err(|e| err(format!("截断失败：{}", e)))?;
-                    Ok(Value::Int(target as i64))
+                    Ok(Value::number((target as i64) as f64))
                 })
             }) as NasFunc,
         );

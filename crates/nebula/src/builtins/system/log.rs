@@ -90,8 +90,16 @@ pub fn register() {
 
     // 控制台日志：读 `$打印` / `$日志` 的输出。起始为 -1 表示取最新 limit 条。
     reg("控制台日志", 2, false, |d| {
-        let start: i64 = d.inputs.string(1).trim().parse().unwrap_or(-1);
-        let limit: usize = d.inputs.string(2).trim().parse().unwrap_or(0);
+        let start = d
+            .inputs
+            .int_checked_opt(1, i64::MIN, i64::MAX)
+            .map_err(err)?
+            .unwrap_or(-1);
+        let limit = d
+            .inputs
+            .int_checked_opt(2, 0, i64::MAX)
+            .map_err(err)?
+            .unwrap_or(0) as usize;
         let total = crate::host::console::len();
         let lines = if start < 0 {
             crate::host::console::tail(if limit == 0 { 200 } else { limit })

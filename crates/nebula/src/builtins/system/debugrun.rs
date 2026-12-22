@@ -1,4 +1,4 @@
-//! 词库调试执行：`$调试执行`。
+﻿//! 词库调试执行：`$调试执行`。
 //!
 //! 面板「调试运行」要的是「编译 → 按触发词执行 → 收集输出 / 分段 / 警告」一整套，
 //! 其中超时控制、输出分段、网页词库渲染都在引擎内部；词库侧只协议，所以把整套能力
@@ -79,7 +79,12 @@ pub fn register() {
     reg("调试执行", 7, false, |d| {
         let path = d.inputs.string(1).trim().to_string();
         let trigger = d.inputs.string(2);
-        let timeout_secs = d.inputs.string(3).trim().parse::<i64>().unwrap_or(0);
+        let timeout_secs = match d.inputs.string(3).trim() {
+            "" => 0,
+            s => s
+                .parse::<i64>()
+                .map_err(|_| EngineError::new(format!("参数错误：超时秒需要整数，实际 {}", s)))?,
+        };
         let sandbox = d.inputs.bool(4);
         let inline_mode = d.inputs.bool(5);
         let inline = d.inputs.string(6);
@@ -252,7 +257,14 @@ pub fn register() {
     reg("测试词库", 3, false, |d| {
         let path = d.inputs.string(1).trim().to_string();
         let filter = d.inputs.string(2).trim().to_string();
-        let timeout_secs = d.inputs.string(3).trim().parse::<u64>().unwrap_or(30);
+        let timeout_secs = match d.inputs.string(3).trim() {
+            "" => 30,
+            s => s
+                .parse::<u64>()
+                .map_err(|_| {
+                    EngineError::new(format!("参数错误：超时秒需要非负整数，实际 {}", s))
+                })?,
+        };
         let full = resolve_rel(&path).map_err(EngineError::new)?;
         // 加载仍用原始相对路径：[测试] 词条的 source_path 与相对引入都按它解析，
         // 传绝对路径会让 dic_funcs 的归属判定走到另一分支，发现不到测试词条。
@@ -809,7 +821,7 @@ mod tests {
         use std::sync::Arc;
 
         let mut locals: HashMap<String, Value> = HashMap::new();
-        locals.insert("甲".to_string(), Value::Int(1));
+        locals.insert("甲".to_string(), Value::number(1.0));
         locals.insert("参数1".to_string(), Value::Str("你好".to_string()));
         let mut map = IndexMap::new();
         map.insert("名字".to_string(), Value::Str("小明".to_string()));
@@ -817,9 +829,9 @@ mod tests {
         locals.insert("m".to_string(), Value::Map(Arc::new(map)));
 
         let mut file_vars: HashMap<String, Value> = HashMap::new();
-        file_vars.insert("文件变量".to_string(), Value::Int(2));
+        file_vars.insert("文件变量".to_string(), Value::number(2.0));
         let mut lib_vars: HashMap<String, Value> = HashMap::new();
-        lib_vars.insert("库变量".to_string(), Value::Int(3));
+        lib_vars.insert("库变量".to_string(), Value::number(3.0));
 
         let scopes = crate::debug_vars::scopes_from_maps("main", &locals, &file_vars, &lib_vars);
         assert_eq!(scopes.len(), 3, "应有函数/文件/库作用域：{scopes:?}");

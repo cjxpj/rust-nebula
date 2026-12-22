@@ -72,7 +72,7 @@ r:$校验JSON 5 %甲%$
     let out = run_src(src);
     assert_eq!(
         out.trim(),
-        "{\"type\":\"integer\"}|{\"type\":\"array\",\"items\":{\"type\":\"string\"}}|{\"type\":\"object\",\"properties\":{\"名\":{\"type\":\"string\"},\"年龄\":{\"type\":\"integer\",\"nullable\":true}},\"required\":[\"名\"],\"additionalProperties\":false}|true"
+        "{\"type\":\"number\"}|{\"type\":\"array\",\"items\":{\"type\":\"string\"}}|{\"type\":\"object\",\"properties\":{\"名\":{\"type\":\"string\"},\"年龄\":{\"type\":\"number\",\"nullable\":true}},\"required\":[\"名\"],\"additionalProperties\":false}|true"
     );
 }
 

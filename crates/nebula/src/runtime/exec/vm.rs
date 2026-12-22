@@ -51,8 +51,8 @@ pub trait Runtime {
     fn assign_int_fast(&mut self, id: u32, v_type: i8, arg: i64) -> bool;
     /// a:[表达式] 的编译期表达式快路径；失败时返回 false 回退通用赋值。
     fn assign_expr_fast(&mut self, id: u32, plan: &crate::lang::expr::ExprPlan) -> bool;
-    /// a:字面量 的常量赋值快路径。
-    fn assign_const_fast(&mut self, id: u32, value: &str) -> bool;
+    /// a:字面量 的常量赋值快路径；`num` 为编译期折叠出的 Number 值。
+    fn assign_const_fast(&mut self, id: u32, value: &str, num: Option<f64>) -> bool;
     /// a:%b% 的整体变量复制快路径；源变量不存在时返回 false 回退通用赋值。
     fn assign_var_fast(&mut self, id: u32, src: u32) -> bool;
     /// 纯输出行：按编译期分段计划渲染。
@@ -168,7 +168,7 @@ fn exec_assign_expr<R: Runtime>(rt: &mut R, b: &Instr) -> String {
 
 /// 执行一条字面量赋值。
 fn exec_assign_const<R: Runtime>(rt: &mut R, b: &Instr) -> String {
-    if b.prefix_id != 0 && rt.assign_const_fast(b.prefix_id, &b.suffix) {
+    if b.prefix_id != 0 && rt.assign_const_fast(b.prefix_id, &b.suffix, b.const_num) {
         return String::new();
     }
     rt.assign(b.line, &b.text, 6, &b.prefix, &b.suffix)

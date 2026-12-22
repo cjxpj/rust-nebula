@@ -174,7 +174,9 @@ fn cancel_check() -> Result<()> {
 /// 从参数值解析数据库句柄 id：整数句柄（旧式）或 打开sqlite/创建mysql 返回的对象。
 fn db_handle_id(v: &Value) -> Option<i64> {
     match v {
-        Value::Int(i) if *i > 0 => Some(*i),
+        Value::Number(n) if *n > 0.0 && crate::runtime::core::value::number::is_safe_int(*n) => {
+            Some(*n as i64)
+        }
         Value::Class(c) => {
             let id = c.local_value.get_int(DB_HANDLE_KEY);
             if id > 0 {
@@ -409,12 +411,20 @@ fn bind_from_value(v: &Value) -> std::result::Result<Bind, String> {
     match v {
         Value::Null => Ok(Bind::Null),
         Value::Bool(b) => Ok(Bind::Int(if *b { 1 } else { 0 })),
-        Value::Int(i) => Ok(Bind::Int(*i)),
-        Value::Float(f) => Ok(Bind::Float(*f)),
+        Value::Number(n) => {
+            if !n.is_finite() {
+                return Err("数值超出范围".to_string());
+            }
+            if n.fract() == 0.0 && crate::runtime::core::value::number::is_safe_int(*n) {
+                Ok(Bind::Int(*n as i64))
+            } else {
+                Ok(Bind::Float(*n))
+            }
+        }
         Value::Str(s) => Ok(Bind::Text(s.clone())),
         Value::Bytes(b) => Ok(Bind::Bytes(b.to_vec())),
         Value::Time(_) => Ok(Bind::Text(any_to_string(v))),
-        _ => Err("数据库参数只支持空、布尔、整数、浮点、文本、字节".to_string()),
+        _ => Err("数据库参数只支持空、布尔、数值、文本、字节".to_string()),
     }
 }
 

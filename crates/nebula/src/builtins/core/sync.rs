@@ -1,4 +1,4 @@
-
+﻿
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,12 +17,9 @@ use super::err;
 fn float_arg(d: &DicInputs, index: usize) -> Result<f64> {
     let value = d.inputs.get_cloned(index);
     match value {
-        Value::Int(n) => Ok(n as f64),
-        Value::Float(f) => Ok(f),
-        Value::Str(text) => text
-            .trim()
-            .parse::<f64>()
-            .map_err(|_| err(format!("需要数字，实际为：{}", shown(&text)))),
+        Value::Number(n) => Ok(n),
+        Value::Str(ref text) => crate::runtime::core::value::number::parse(text)
+            .ok_or_else(|| err(format!("需要数字，实际为：{}", shown(text)))),
         Value::Null => Err(err("需要数字，实际为：空")),
         other => Err(err(format!(
             "需要数字，实际为：{}",
@@ -53,24 +50,21 @@ fn int_arg(d: &DicInputs, index: usize, default: i64) -> Result<i64> {
     let Some(value) = d.inputs.get(index) else {
         return Ok(default);
     };
-    let text = text_of(value);
-    let text = text.trim();
-    if text.is_empty() {
+    if matches!(value, Value::Str(s) if s.trim().is_empty()) {
         return Ok(default);
     }
-    text.parse::<i64>()
-        .map_err(|_| err(format!("需要整数，实际为：{}", text)))
+    crate::runtime::core::value::number::to_i64_checked(value, i64::MIN, i64::MAX)
+        .map_err(|e| err(e))
 }
 
 /// 读必填整数参数。
 fn required_int(d: &DicInputs, index: usize) -> Result<i64> {
-    let text = text_of(&d.inputs.get_cloned(index));
-    let text = text.trim().to_string();
-    if text.is_empty() {
+    let value = d.inputs.get_cloned(index);
+    if matches!(&value, Value::Str(s) if s.trim().is_empty()) || value.is_null() {
         return Err(err("需要整数，实际为：空"));
     }
-    text.parse::<i64>()
-        .map_err(|_| err(format!("需要整数，实际为：{}", text)))
+    crate::runtime::core::value::number::to_i64_checked(&value, i64::MIN, i64::MAX)
+        .map_err(|e| err(e))
 }
 
 /// 读可选超时毫秒：缺省一直等，0 只尝试一次，负数报错。
@@ -78,17 +72,12 @@ fn timeout_arg(d: &DicInputs, index: usize) -> Result<Option<Duration>> {
     if d.inputs.len() < index {
         return Ok(None);
     }
-    let text = d.inputs.string(index);
-    let text = text.trim();
-    if text.is_empty() {
+    let value = d.inputs.get_cloned(index);
+    if matches!(&value, Value::Str(s) if s.trim().is_empty()) {
         return Ok(None);
     }
-    let ms = text
-        .parse::<i64>()
-        .map_err(|_| err(format!("超时毫秒需要非负整数，实际为：{}", text)))?;
-    if ms < 0 {
-        return Err(err("超时毫秒不能为负数"));
-    }
+    let ms = crate::runtime::core::value::number::to_i64_checked(&value, 0, i64::MAX)
+        .map_err(|_| err(format!("超时毫秒需要非负整数，实际为：{}", d.inputs.string(index))))?;
     Ok(Some(Duration::from_millis(ms as u64)))
 }
 
@@ -152,7 +141,7 @@ fn create_atomic(d: &mut DicInputs) -> Result<Value> {
     let mut methods: HashMap<String, NasFunc> = HashMap::new();
     {
         let h: Arc<AtomicHandle> = handle.clone();
-        method(&mut methods, "读", move |_d| Ok(Value::Int(h.load())));
+        method(&mut methods, "读", move |_d| Ok(Value::number(h.load() as f64)));
     }
     {
         let h = handle.clone();
@@ -166,14 +155,14 @@ fn create_atomic(d: &mut DicInputs) -> Result<Value> {
         let h = handle.clone();
         method(&mut methods, "加", move |d| {
             let delta = int_arg(d, 1, 1)?;
-            Ok(Value::Int(h.add(delta).map_err(err)?))
+            Ok(Value::number((h.add(delta).map_err(err)?) as f64))
         });
     }
     {
         let h = handle.clone();
         method(&mut methods, "交换", move |d| {
             let value = required_int(d, 1)?;
-            Ok(Value::Int(h.swap(value)))
+            Ok(Value::number((h.swap(value)) as f64))
         });
     }
     {
@@ -246,7 +235,7 @@ fn create_dict(_d: &mut DicInputs) -> Result<Value> {
     }
     {
         let h = handle.clone();
-        method(&mut methods, "长度", move |_d| Ok(Value::Int(h.len() as i64)));
+        method(&mut methods, "长度", move |_d| Ok(Value::number(h.len() as f64)));
     }
     {
         let h = handle.clone();
@@ -276,7 +265,7 @@ fn create_dict(_d: &mut DicInputs) -> Result<Value> {
                 return Err(err("字典.原子加：键不能为空"));
             }
             let delta = int_arg(d, 2, 1)?;
-            Ok(Value::Int(h.add(&key, delta).map_err(err)?))
+            Ok(Value::number((h.add(&key, delta).map_err(err)?) as f64))
         });
     }
     Ok(handle_object("字典", handle, methods))
@@ -313,7 +302,7 @@ fn create_list(d: &mut DicInputs) -> Result<Value> {
             let values = (1..=d.inputs.len())
                 .map(|i| append_value(d.inputs.get_cloned(i)))
                 .collect();
-            Ok(Value::Int(h.extend(values) as i64))
+            Ok(Value::number((h.extend(values) as i64) as f64))
         });
     }
     {
@@ -325,7 +314,7 @@ fn create_list(d: &mut DicInputs) -> Result<Value> {
     }
     {
         let h = handle.clone();
-        method(&mut methods, "长度", move |_d| Ok(Value::Int(h.len() as i64)));
+        method(&mut methods, "长度", move |_d| Ok(Value::number(h.len() as f64)));
     }
     {
         let h = handle.clone();

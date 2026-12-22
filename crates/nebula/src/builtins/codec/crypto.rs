@@ -596,14 +596,15 @@ pub fn register() {
 
     reg("RSA生成密钥", 1, false, |d| {
         let bits = match d.inputs.get(1) {
-            Some(Value::Int(n)) => *n,
-            Some(Value::Float(f)) => *f as i64,
+            Some(Value::Number(n)) => *n as i64,
             Some(Value::Str(s)) => {
                 let t = s.trim();
                 if t.is_empty() {
                     2048
                 } else {
-                    t.parse::<i64>().unwrap_or(2048)
+                    crate::runtime::core::value::number::parse(t)
+                        .map(|f| f as i64)
+                        .unwrap_or(2048)
                 }
             }
             _ => 2048,
@@ -643,9 +644,7 @@ pub fn register() {
         Ok(Value::Str(String::from_utf8_lossy(&pt).into_owned()))
     });
 
-    reg("Ed25519种子大小", 0, false, |_d| {
-        Ok(Value::Str("32".to_string()))
-    });
+    reg("Ed25519种子大小", 0, false, |_d| Ok(Value::number(32.0)));
 
     reg("Ed25519生成密钥", 0, false, |_d| {
         let mut seed = [0u8; 32];

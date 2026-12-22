@@ -85,10 +85,6 @@ pub(super) fn resolve_call_args(ctx: &ExecCtx, args: &Args) -> Args {
             if let Some(name) = s.strip_prefix('%').and_then(|t| t.strip_suffix('%')) {
                 if crate::runtime::core::value::is_plain_render_name(name) && !s.contains('[') {
                     inputs.list[i] = match ctx.val.get(name) {
-                        Some(Value::Str(v)) => Value::Str(v),
-                        Some(v @ (Value::Int(_) | Value::Float(_) | Value::Bool(_))) => {
-                            Value::Str(any_to_string(&v))
-                        }
                         Some(v) => v,
                         None => Value::Str(s.clone()),
                     };

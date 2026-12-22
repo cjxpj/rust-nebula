@@ -6,8 +6,12 @@ use serde_json::Value as J;
 /// 取整数参数（整数或可解析字符串）。
 fn int_ok(d: &DicInputs, i: usize) -> Option<i64> {
     match d.inputs.get(i) {
-        Some(Value::Int(n)) => Some(*n),
-        Some(Value::Float(f)) => Some(*f as i64),
+        Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_checked(
+            &Value::Number(*n),
+            i64::MIN,
+            i64::MAX,
+        )
+        .ok(),
         Some(Value::Str(s)) => s.parse::<i64>().ok(),
         _ => None,
     }
@@ -16,9 +20,8 @@ fn int_ok(d: &DicInputs, i: usize) -> Option<i64> {
 /// 取浮点参数（浮点/整数或可解析字符串）。
 fn float_ok(d: &DicInputs, i: usize) -> Option<f64> {
     match d.inputs.get(i) {
-        Some(Value::Float(f)) => Some(*f),
-        Some(Value::Int(n)) => Some(*n as f64),
-        Some(Value::Str(s)) => s.parse::<f64>().ok(),
+        Some(Value::Number(n)) => Some(*n),
+        Some(Value::Str(s)) => crate::runtime::core::value::number::parse(s),
         _ => None,
     }
 }
@@ -340,10 +343,10 @@ fn num_to_string(s0: &str) -> String {
 
 pub fn register() {
     reg("文本长度", 1, false, |d| {
-        Ok(Value::Str(d.inputs.string(1).chars().count().to_string()))
+        Ok(Value::number(d.inputs.string(1).chars().count() as f64))
     });
     reg("长度", 1, false, |d| {
-        Ok(Value::Str(d.inputs.string(1).len().to_string()))
+        Ok(Value::number(d.inputs.string(1).len() as f64))
     });
 
     reg("去除左右", 2, false, |d| {
@@ -394,8 +397,8 @@ pub fn register() {
     reg("查找字", 2, false, |d| {
         let s = d.inputs.string(1);
         let sub = d.inputs.string(2);
-        let idx = s.find(&sub).map(|i| i as i64).unwrap_or(-1);
-        Ok(Value::Str(idx.to_string()))
+        let idx = s.find(&sub).map(|i| i as f64).unwrap_or(-1.0);
+        Ok(Value::number(idx))
     });
 
     reg("取中间", 3, false, |d| {
@@ -441,7 +444,7 @@ pub fn register() {
         }
         let start = start as usize;
         if d.inputs.len_ok(&["3"]) {
-            let length = int_ok(d, 3).unwrap_or((str_len - start) as i64);
+            let length = int_ok(d, 3).ok_or_else(|| super::err("参数3所需为整数"))?;
             if length < 0 || start as i64 + length > str_len as i64 {
                 return Ok(Value::Str(byte_slice(&s, start, None)));
             }
@@ -455,7 +458,7 @@ pub fn register() {
     });
 
     reg("取前字符", 2, false, |d| {
-        let n = int_ok(d, 1).unwrap_or(1);
+        let n = int_ok(d, 1).ok_or_else(|| super::err("参数1所需为整数"))?;
         let s = d.inputs.string(2);
         if n <= 0 {
             return Ok(Value::Str(String::new()));
@@ -465,7 +468,7 @@ pub fn register() {
         Ok(Value::Str(runes[..n].iter().collect()))
     });
     reg("取后字符", 2, false, |d| {
-        let n = int_ok(d, 1).unwrap_or(1);
+        let n = int_ok(d, 1).ok_or_else(|| super::err("参数1所需为整数"))?;
         let s = d.inputs.string(2);
         if n <= 0 {
             return Ok(Value::Str(String::new()));
@@ -477,12 +480,16 @@ pub fn register() {
     });
     reg("截取前", 2, false, |d| {
         let s = d.inputs.string(1);
-        let n = int_ok(d, 2).unwrap_or(0).max(0) as usize;
+        let n = int_ok(d, 2)
+            .ok_or_else(|| super::err("参数2所需为整数"))?
+            .max(0) as usize;
         Ok(Value::Str(byte_slice(&s, n, None)))
     });
     reg("截取后", 2, false, |d| {
         let s = d.inputs.string(1);
-        let n = int_ok(d, 2).unwrap_or(0).max(0) as usize;
+        let n = int_ok(d, 2)
+            .ok_or_else(|| super::err("参数2所需为整数"))?
+            .max(0) as usize;
         Ok(Value::Str(byte_slice(
             &s,
             0,

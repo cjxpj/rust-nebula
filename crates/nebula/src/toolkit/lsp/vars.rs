@@ -98,7 +98,7 @@ pub(super) fn infer_variables(text: &str) -> VarTypes {
         let body = t.strip_prefix("var ").unwrap_or(t);
         if let Some(rest) = body.strip_prefix("循环:") {
             let name = rest.split('=').next().unwrap_or("").trim();
-            add_binding(&mut names, &mut declared, name, "整数");
+            add_binding(&mut names, &mut declared, name, "数值");
             continue;
         }
         if let Some(rest) = body.strip_prefix("遍历:") {
@@ -215,10 +215,19 @@ pub(super) fn infer_variables(text: &str) -> VarTypes {
 
 /// 合并类型标注：同名标注冲突时退化为「任意」，避免给出错误结论。
 pub(super) fn merge_declared(map: &mut HashMap<String, String>, name: &str, ty: &str) {
-    let ty = ty.trim();
-    if name.is_empty() || ty.is_empty() {
+    let raw = ty.trim();
+    if name.is_empty() || raw.is_empty() {
         return;
     }
+    let normalized = if matches!(
+        crate::lang::types::parse_type(raw),
+        Ok(crate::lang::types::Type::Number)
+    ) {
+        "数值"
+    } else {
+        raw
+    };
+    let ty = normalized;
     match map.get(name) {
         None => {
             map.insert(name.to_string(), ty.to_string());
@@ -290,8 +299,8 @@ pub(super) fn infer_value_type(
         if let Some((recv, method)) = head.split_once('.') {
             let recv_ty = known.get(recv)?;
             let ty = match (recv_ty.as_str(), method) {
-                ("文本", "长度") => "整数",
-                ("列表", "数量") => "整数",
+                ("文本", "长度") => "数值",
+                ("列表", "数量") => "数值",
                 ("对象", "键列表") => "列表",
                 ("文本" | "字节", "转PNG" | "转JPG" | "转JPEG" | "转ICO") => "字节",
                 ("文本", "大写" | "小写" | "取") => "文本",
@@ -304,11 +313,8 @@ pub(super) fn infer_value_type(
     if e == "true" || e == "false" {
         return Some("布尔".to_string());
     }
-    if is_integer_literal(e) {
-        return Some("整数".to_string());
-    }
-    if is_float_literal(e) {
-        return Some("浮点".to_string());
+    if is_integer_literal(e) || is_float_literal(e) {
+        return Some("数值".to_string());
     }
     if (e.starts_with('"') && e.ends_with('"') && e.len() >= 2)
         || (e.starts_with('\'') && e.ends_with('\'') && e.len() >= 2)

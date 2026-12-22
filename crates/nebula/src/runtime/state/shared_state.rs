@@ -1,4 +1,4 @@
-//! 共享状态原语：互斥锁、原子整数、共享字典、可变列表、令牌桶限流器。
+﻿//! 共享状态原语：互斥锁、原子整数、共享字典、可变列表、令牌桶限流器。
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -242,8 +242,7 @@ impl DictHandle {
         let mut entries = lock(&self.entries);
         let current = match entries.get(key) {
             None => 0,
-            Some(Value::Int(n)) => *n,
-            Some(Value::Float(f)) => *f as i64,
+            Some(Value::Number(n)) => *n as i64,
             Some(Value::Str(text)) => text
                 .trim()
                 .parse::<i64>()
@@ -253,7 +252,7 @@ impl DictHandle {
         let next = current
             .checked_add(delta)
             .ok_or_else(|| "字典原子加溢出".to_string())?;
-        entries.insert(key.to_string(), Value::Int(next));
+        entries.insert(key.to_string(), Value::number(next as f64));
         Ok(next)
     }
 }
@@ -485,12 +484,12 @@ mod tests {
     fn dict_roundtrip_and_order() {
         let dict = create_dict();
         assert!(dict.is_empty());
-        assert!(dict.set("甲".to_string(), Value::Int(1)).is_none());
+        assert!(dict.set("甲".to_string(), Value::number(1.0)).is_none());
         assert!(dict
             .set("乙".to_string(), Value::Str("二".into()))
             .is_none());
         assert_eq!(dict.len(), 2);
-        assert!(matches!(dict.get("甲"), Some(Value::Int(1))));
+        assert!(matches!(dict.get("甲"), Some(Value::Number(n)) if n == 1.0));
         assert!(dict.contains("乙"));
         assert_eq!(dict.keys(), vec!["甲".to_string(), "乙".to_string()]);
         assert_eq!(
@@ -519,7 +518,8 @@ mod tests {
         for worker in workers {
             worker.join().unwrap();
         }
-        assert!(matches!(dict.get("计数"), Some(Value::Int(1000))));    }
+        assert!(matches!(dict.get("计数"), Some(Value::Number(n)) if n == 1000.0));
+    }
 
     #[test]
     fn dict_add_rejects_non_integer_and_overflow() {
@@ -529,9 +529,9 @@ mod tests {
             dict.add("文本", 1).unwrap_err(),
             "字典键 文本 不是整数"
         );
-        dict.set("满".to_string(), Value::Int(i64::MAX));
+        dict.set("满".to_string(), Value::number(i64::MAX as f64));
         assert_eq!(dict.add("满", 1).unwrap_err(), "字典原子加溢出");
-        assert!(matches!(dict.get("满"), Some(Value::Int(n)) if n == i64::MAX));
+        assert!(matches!(dict.get("满"), Some(Value::Number(n)) if n == i64::MAX as f64));
     }
 
     #[test]
@@ -560,8 +560,8 @@ mod tests {
     fn list_roundtrip_and_negative_index() {
         let list = create_list(4).unwrap();
         assert_eq!(list.len(), 0);
-        assert_eq!(list.extend(vec![Value::Int(1), Value::Str("二".into())]), 2);
-        assert!(matches!(list.get(0), Ok(Value::Int(1))));
+        assert_eq!(list.extend(vec![Value::number(1.0), Value::Str("二".into())]), 2);
+        assert!(matches!(list.get(0), Ok(Value::Number(n)) if n == 1.0));
         assert!(matches!(list.get(-1), Ok(Value::Str(text)) if text == "二"));
         assert_eq!(list.get(2).unwrap_err(), "列表取：索引越界：2（长度 2）");
         assert_eq!(list.get(-3).unwrap_err(), "列表取：索引越界：-3（长度 2）");
@@ -582,7 +582,7 @@ mod tests {
             let list = Arc::clone(&list);
             workers.push(std::thread::spawn(move || {
                 for _ in 0..250 {
-                    list.extend(vec![Value::Int(1)]);
+                    list.extend(vec![Value::number(1.0)]);
                 }
             }));
         }

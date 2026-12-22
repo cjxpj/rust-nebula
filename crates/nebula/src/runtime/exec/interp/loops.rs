@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 
 /// 按触发词匹配词条。
 pub fn run_for(
@@ -111,7 +111,7 @@ pub(super) fn for_each_init(ctx: &ExecCtx, frames: &mut Vec<FeFrame>, depth: usi
                             serde_json::Value::String(s) => s.clone(),
                             other => other.to_string(),
                         };
-                        (Value::Int(i as i64), s)
+                        (Value::number(i as f64), s)
                     })
                     .collect(),
                 _ => Vec::new(),
@@ -146,7 +146,7 @@ pub(super) fn tuple_items_of(ctx: &ExecCtx, expr: &str) -> Option<Vec<(Value, St
                     Value::Str(s) => s.clone(),
                     other => any_to_string(other),
                 };
-                (Value::Int(i as i64), text)
+                (Value::number(i as f64), text)
             })
             .collect(),
     )

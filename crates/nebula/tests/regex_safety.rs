@@ -40,9 +40,12 @@ fn named_captures_are_returned_as_object() {
 }
 
 #[test]
-fn named_captures_return_null_when_no_match() {
+fn named_captures_report_error_when_no_match() {
     let out = run("[f]main\n$正则命名 (?P<x>a) b$");
-    assert_eq!(out.trim(), "null", "输出={out:?}");
+    assert!(
+        out.contains("正则命名：无匹配"),
+        "无匹配应抛可捕获错误：{out:?}"
+    );
 }
 
 #[test]

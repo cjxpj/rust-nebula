@@ -24,7 +24,7 @@ fn typed_parameter_rejects_mismatch_as_type_error() {
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "output was {out:?}");
     assert!(out.contains("参数「甲」"), "output was {out:?}");
-    assert!(out.contains("期望 整数"), "output was {out:?}");
+    assert!(out.contains("期望 数值"), "output was {out:?}");
 }
 
 #[test]
