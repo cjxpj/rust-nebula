@@ -28,16 +28,33 @@ mod linux;
 #[cfg(any(target_os = "macos", test))]
 mod macos;
 
+/// 单个显示器的可用工作区（逻辑像素；x / y 为相对虚拟桌面原点的位置，可为负）。
+#[derive(Clone, Debug)]
+pub(crate) struct ScreenInfo {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub primary: bool,
+}
+
 #[cfg(windows)]
-pub(crate) use windows::{close, is_open, move_window, screen_size, show, update};
+pub(crate) use windows::{close, is_open, move_window, screen_size, screens, show, update};
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{close, is_open, move_window, screen_size, show, update};
+pub(crate) use linux::{close, is_open, move_window, screen_size, screens, show, update};
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{close, is_open, move_window, screen_size, show, update, pump_main_thread};
+pub(crate) use macos::{
+    close, is_open, move_window, screen_size, screens, show, update, pump_main_thread,
+};
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) fn screen_size() -> Option<(i32, i32)> {
     None
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub(crate) fn screens() -> Vec<ScreenInfo> {
+    Vec::new()
 }
 
 /// 窗口是否仍处于打开状态（词库循环查询用）。

@@ -531,6 +531,19 @@ pub(crate) fn screen_size() -> Option<(i32, i32)> {
     }
 }
 
+/// 显示器工作区列表（X11 单屏，返回主屏工作区）。
+pub(crate) fn screens() -> Vec<super::ScreenInfo> {
+    screen_size()
+        .map(|(w, h)| vec![super::ScreenInfo {
+            x: 0,
+            y: 0,
+            w,
+            h,
+            primary: true,
+        }])
+        .unwrap_or_default()
+}
+
 /// 关闭窗口（幂等）。
 pub(crate) fn close(id: u64) -> Result<()> {
     let mut reg = registry().lock().unwrap();

@@ -17,7 +17,7 @@ pub(crate) mod image;
 pub(crate) mod model;
 pub(crate) mod style;
 
-/// 注册 `$创建窗口$` 与 `$屏幕尺寸$` 内置函数。
+/// 注册 `$创建窗口$`、`$屏幕尺寸$`、`$屏幕列表$` 内置函数。
 pub(crate) fn register() {
     crate::builtins::reg("创建窗口", 1, false, builder::window_new);
     crate::builtins::reg("等待垂直同步", 0, false, |_d| {
@@ -30,6 +30,24 @@ pub(crate) fn register() {
             "{w},{h}"
         )))
     });
+    crate::builtins::reg("屏幕列表", 0, false, |_d| {
+        let list = super::ui_native::screens();
+        let arr: Vec<serde_json::Value> = list
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "x": s.x,
+                    "y": s.y,
+                    "w": s.w,
+                    "h": s.h,
+                    "primary": s.primary,
+                })
+            })
+            .collect();
+        Ok(crate::runtime::core::value::Value::Str(
+            serde_json::to_string(&arr).unwrap_or_else(|_| "[]".to_string()),
+        ))
+    });
 }
 
 #[cfg(test)]
@@ -40,6 +58,21 @@ mod tests {
         init();
         let d = NebulaDic::from_text("t.n", src);
         dic_run(&d, "main")
+    }
+
+    #[test]
+    fn screen_list_is_json_array() {
+        let out = run("\n[f]main\n$屏幕列表$\n");
+        let v: serde_json::Value =
+            serde_json::from_str(out.trim()).expect("屏幕列表应返回合法 JSON");
+        let arr = v.as_array().expect("屏幕列表应为 JSON 数组");
+        for item in arr {
+            assert!(item.get("x").is_some());
+            assert!(item.get("y").is_some());
+            assert!(item.get("w").is_some());
+            assert!(item.get("h").is_some());
+            assert!(item.get("primary").is_some());
+        }
     }
 
     #[test]

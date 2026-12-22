@@ -14,16 +14,17 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    GetLastError, BOOL, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
+    WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
-    CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, GetDC, InvalidateRect, ReleaseDC,
-    ScreenToClient, SelectObject, SetBkColor, SetTextColor, StretchDIBits, UpdateWindow,
-    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
-    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS,
-    FF_DONTCARE, FW_NORMAL, HBRUSH, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
-    SRCCOPY,
+    CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, EnumDisplayMonitors, GetDC,
+    GetMonitorInfoW, InvalidateRect, ReleaseDC, ScreenToClient, SelectObject, SetBkColor,
+    SetTextColor, StretchDIBits, UpdateWindow, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FF_DONTCARE, FW_NORMAL, HBRUSH, HDC, HFONT,
+    HGDIOBJ, HMONITOR, MONITORINFO, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY,
 };
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -46,8 +47,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SwitchToThisWindow,
     SystemParametersInfoW, TranslateMessage, UpdateLayeredWindow, CREATESTRUCTW, CS_HREDRAW,
     CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, ES_PASSWORD, GWLP_USERDATA, HTCLIENT, ICONINFO,
-    ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, KillTimer, MINMAXINFO, MSG, MWMO_INPUTAVAILABLE,
-    PM_REMOVE, QS_ALLINPUT, SPI_GETWORKAREA,
+    ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, KillTimer, MINMAXINFO, MONITORINFOF_PRIMARY, MSG,
+    MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SPI_GETWORKAREA,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, SW_SHOWNOACTIVATE, ULW_ALPHA,
     WM_APP,
     WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
@@ -240,6 +241,54 @@ pub(crate) fn screen_size() -> Option<(i32, i32)> {
         let w = ((work.right - work.left) as f32 / dpi).round() as i32;
         let h = ((work.bottom - work.top) as f32 / dpi).round() as i32;
         Some((w.max(1), h.max(1)))
+    }
+}
+
+unsafe extern "system" fn collect_monitor_work(
+    hmon: HMONITOR,
+    _hdc: HDC,
+    _rect: *mut RECT,
+    data: LPARAM,
+) -> BOOL {
+    let list = &mut *(data as *mut Vec<(RECT, bool)>);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        rcMonitor: RECT::default(),
+        rcWork: RECT::default(),
+        dwFlags: 0,
+    };
+    if GetMonitorInfoW(hmon, &mut info) != 0 {
+        list.push((info.rcWork, (info.dwFlags & MONITORINFOF_PRIMARY) != 0));
+    }
+    1
+}
+
+/// 所有显示器可用工作区（逻辑像素；坐标为虚拟桌面坐标，支持负数）。
+pub(crate) fn screens() -> Vec<super::ScreenInfo> {
+    let mut raw: Vec<(RECT, bool)> = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(collect_monitor_work),
+            &mut raw as *mut Vec<(RECT, bool)> as LPARAM,
+        );
+        let dpi = GetDpiForSystem().max(96) as f32 / 96.0;
+        raw.into_iter()
+            .map(|(work, primary)| {
+                let x = (work.left as f32 / dpi).round() as i32;
+                let y = (work.top as f32 / dpi).round() as i32;
+                let w = (((work.right - work.left) as f32) / dpi).round() as i32;
+                let h = (((work.bottom - work.top) as f32) / dpi).round() as i32;
+                super::ScreenInfo {
+                    x,
+                    y,
+                    w: w.max(1),
+                    h: h.max(1),
+                    primary,
+                }
+            })
+            .collect()
     }
 }
 
