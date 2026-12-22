@@ -499,8 +499,13 @@ pub fn register() {
 
     reg("字符拼接", 2, false, |d| {
         let sep = d.inputs.string(1);
-        let arr: Vec<String> = match d.inputs.get(2) {
-            Some(Value::List(items)) | Some(Value::Tuple(items)) => {
+        let items: Option<Vec<Value>> = match d.inputs.get(2) {
+            Some(Value::List(items)) => Some(items.snapshot()),
+            Some(Value::Tuple(items)) => Some((**items).clone()),
+            _ => None,
+        };
+        let arr: Vec<String> = match items {
+            Some(items) => {
                 let mut out = Vec::with_capacity(items.len());
                 for v in items.iter() {
                     match v {
@@ -510,7 +515,7 @@ pub fn register() {
                 }
                 out
             }
-            _ => match serde_json::from_str(&d.inputs.string(2)) {
+            None => match serde_json::from_str(&d.inputs.string(2)) {
                 Ok(a) => a,
                 Err(_) => return Ok(Value::Str(String::new())),
             },

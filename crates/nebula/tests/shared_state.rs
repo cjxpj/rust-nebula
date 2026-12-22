@@ -135,11 +135,11 @@ try=错:
     assert!(out.contains("值9223372036854775808"), "{out}");
 }
 
-/// 8. 字典对象的读写 / 存在 / 键 / 全部 / 原子加 / 删除。
+/// 8. `{}` 对象的读写 / 存在 / 键 / 全部 / 原子加 / 删除。
 #[test]
 fn dict_roundtrip() {
     let out = run(r#"[f]main
-表:$创建字典$
+表:{}
 _:$表.写 甲 1$
 _:$表.写 乙 文字$
 存:$表.存在 甲$
@@ -160,11 +160,11 @@ _:$表.写 乙 文字$
     assert!(out.contains("加3 删true 删后1"), "{out}");
 }
 
-/// 9. 字典对象在任务之间共享，原子加不丢。
+/// 9. `{}` 在任务之间共享，原子加不丢。
 #[test]
 fn dict_is_shared_between_tasks() {
     let out = run(r#"[f]main
-表:$创建字典$
+表:{}
 异步=甲:$累加字典 %表%$
 异步=乙:$累加字典 %表%$
 _:$甲.执行$
@@ -182,11 +182,11 @@ _:$乙.等待 3000$
     assert!(out.contains("合计200"), "{out}");
 }
 
-/// 10. 字典键为空给出清晰错误。
+/// 10. 对象键为空给出清晰错误。
 #[test]
 fn dict_errors_are_explicit() {
     let out = run(r#"[f]main
-表:$创建字典$
+表:{}
 空:
 try=错1:
     $表.写 %空% 值$
@@ -217,11 +217,11 @@ fn limiter_bursts_and_refills() {
     assert!(out.contains("\"容量\":2.0"), "{out}");
 }
 
-/// 12. 可变列表：预分配、批量追加、负索引取值、长度与 JSON 快照。
+/// 12. `[]` 列表：批量追加、负索引取值、长度与 JSON 快照。
 #[test]
 fn list_handle_roundtrip() {
     let out = run(r#"[f]main
-表:$创建列表 4$
+表:[]
 甲:$表.追加 1$
 乙:$表.追加 文字 3$
 长:$表.长度$
@@ -236,22 +236,96 @@ fn list_handle_roundtrip() {
     );
 }
 
-/// 13. 列表索引越界、容量越界都给出清晰错误。
+/// 13. 列表索引越界给出清晰错误。
 #[test]
 fn list_errors_are_explicit() {
     let out = run(r#"[f]main
-表:$创建列表$
+表:[]
 _:$表.追加 甲$
 try=错1:
     $表.取 5$
 结束
-try=错2:
-    $创建列表 1000001$
-结束
 一:%错1.信息%
-二:%错2.信息%
-一%一%|二%二%
+一%一%
 "#);
     assert!(out.contains("列表取：索引越界：5（长度 1）"), "{out}");
-    assert!(out.contains("容量需要 0 到 1000000 之间的整数"), "{out}");
+}
+
+/// 14. `{}` / `[]` 赋值得到同一句柄，一方修改另一方可见。
+#[test]
+fn containers_share_handle_between_variables() {
+    let out = run(r#"[f]main
+甲:{}
+乙:%甲%
+_:$乙.写 键 值$
+列:[]
+列副:%列%
+_:$列副.追加 元素$
+写后:%甲.键%|读列:$列.取 0$
+"#);
+    // 整段单变量取值保留原类型，用输出验证两处共享。
+    let out2 = run(r#"[f]main
+甲:{}
+乙:%甲%
+_:$乙.写 键 值$
+列:[]
+列副:%列%
+_:$列副.追加 元素$
+a:%甲.键%
+b:$列.取 0$
+a%a% b%b%
+"#);
+    assert!(out2.contains("a值 b元素"), "{out2}");
+    let _ = out;
+}
+
+/// 15. `{}` / `[]` 在异步任务之间共享，原地修改回写原容器。
+#[test]
+fn containers_are_shared_between_tasks() {
+    let out = run(r#"[f]main
+表:{}
+列:[]
+异步=甲:$写容器 %表% %列%$
+_:$甲.执行$
+_:$甲.等待 3000$
+a:%表.键%
+b:$表.读 键$
+c:$列.取 0$
+a%a% b%b% c%c%
+
+[函数]写容器 表 列
+_:$表.写 键 值$
+_:$列.追加 元素$
+"#);
+    assert!(out.contains("a值 b值 c元素"), "{out}");
+}
+
+/// 16. 点路径写入与 JSON设置 原地生效，且读回不需要重新解析。
+#[test]
+fn json_path_write_mutates_in_place() {
+    let out = run(r#"[f]main
+表:{"甲":{"乙":1}}
+表.甲.乙:2
+_:$JSON设置 %表% 甲 丙 3$
+a:%表.甲.乙%
+b:%表.甲.丙%
+a%a% b%b%
+"#);
+    assert!(out.contains("a2 b3"), "{out}");
+}
+
+/// 17. `@%变量%` 是结构复制：改副本不影响原对象。
+#[test]
+fn struct_copy_does_not_alias_source() {
+    let out = run(r#"[f]main
+基:{}
+_:$基.写 甲 1$
+副:@%基%
+_:$副.写 乙 2$
+a:%基.乙%
+b:%副.乙%
+a%a% b%b%
+"#);
+    assert!(out.contains("b2"), "{out}");
+    assert!(out.contains("a b2") || out.contains("a0 b2") || out.contains("a= b2") || out.contains("ab2"), "{out}");
 }

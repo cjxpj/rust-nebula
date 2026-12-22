@@ -457,7 +457,14 @@ fn database_bind_set(d: &DicInputs, start: usize) -> std::result::Result<BindSet
     let first = d.inputs.get_cloned(start);
     if d.inputs.len() == start {
         match &first {
-            Value::List(items) | Value::Tuple(items) => {
+            Value::List(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for v in items.iter() {
+                    out.push(bind_from_value(&v)?);
+                }
+                return Ok(BindSet::Positional(out));
+            }
+            Value::Tuple(items) => {
                 let mut out = Vec::with_capacity(items.len());
                 for v in items.iter() {
                     out.push(bind_from_value(v)?);
@@ -467,7 +474,7 @@ fn database_bind_set(d: &DicInputs, start: usize) -> std::result::Result<BindSet
             Value::Map(m) => {
                 let mut out = IndexMap::new();
                 for (k, v) in m.iter() {
-                    out.insert(k.clone(), bind_from_value(v)?);
+                    out.insert(k, bind_from_value(&v)?);
                 }
                 return Ok(BindSet::Named(out));
             }

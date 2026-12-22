@@ -86,7 +86,7 @@ pub(crate) fn current_frame_name() -> String {
 pub(super) struct FeFrame {
     pub(super) v1: String,
     pub(super) v2: String,
-    pub(super) items: Vec<(Value, String)>,
+    pub(super) items: Vec<(Value, Value)>,
 }
 
 pub struct Interp<'a> {

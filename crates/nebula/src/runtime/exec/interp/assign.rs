@@ -235,9 +235,10 @@ pub(super) fn assign_multi(ctx: &ExecCtx, decl: Decl, keys: &str, call: &str) {
         return;
     }
     let items = match &v {
-        Value::List(l) | Value::Tuple(l) => Some((**l).clone()),
+        Value::List(l) => Some(l.snapshot()),
+        Value::Tuple(l) => Some((**l).clone()),
         Value::Str(s) => match is_json_result(s) {
-            Some(Value::List(l)) => Some((*l).clone()),
+            Some(Value::List(l)) => Some(l.snapshot()),
             _ => None,
         },
         _ => None,

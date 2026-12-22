@@ -245,7 +245,7 @@ fn insert_lib_export(
 ) -> std::result::Result<(), String> {
     use crate::runtime::core::value::LIB_EXPORTS_KEY;
     let mut map = match module.get_raw(LIB_EXPORTS_KEY) {
-        Some(Value::Map(m)) => (*m).clone(),
+        Some(Value::Map(m)) => m.snapshot(),
         _ => indexmap::IndexMap::new(),
     };
     if let Some(existing) = map.get(name) {

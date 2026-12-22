@@ -176,7 +176,15 @@ fn select_args(d: &DicInputs) -> Result<(Vec<(Value, Arc<Channel>)>, Timeout)> {
     for index in 1..=count {
         let value = d.inputs.get_cloned(index);
         match &value {
-            Value::List(items) | Value::Tuple(items) => {
+            Value::List(items) => {
+                if index != count && !channels.is_empty() {
+                    return Err(err("通道列表后面不能再写其它参数"));
+                }
+                for item in items.iter() {
+                    push_channel(item, &mut channels)?;
+                }
+            }
+            Value::Tuple(items) => {
                 if index != count && !channels.is_empty() {
                     return Err(err("通道列表后面不能再写其它参数"));
                 }

@@ -84,9 +84,9 @@ fn zone_list(_d: &mut DicInputs) -> Result<Value, E> {
         "Australia/Sydney",
         "Pacific/Auckland",
     ];
-    Ok(Value::List(std::sync::Arc::new(
+    Ok(Value::list(
         names.iter().map(|s| Value::Str(s.to_string())).collect(),
-    )))
+    ))
 }
 
 /// `当前时区`：返回本地 UTC 偏移（如 `+08:00`）。

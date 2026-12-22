@@ -239,6 +239,8 @@ pub struct ParamName {
     pub default: Option<String>,
     /// 可选类型标注（`名:文本` 里的 `文本`）；由运行时做参数检查。
     pub ty: Option<String>,
+    /// `*名称`：声明为变量指针参数，调用时必须传指针。
+    pub ptr: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -472,9 +474,22 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
                 name: name.to_string(),
                 default: None,
                 ty,
+                ptr: false,
             });
             unlimited = true;
             continue;
+        }
+        // `*名称`：指针参数标记；指针参数不接受默认值。
+        let (ptr, head) = match head.strip_prefix('*') {
+            Some(rest) => (true, rest.trim()),
+            None => (false, head),
+        };
+        if ptr && default.is_some() {
+            return ParamSpec {
+                names: Vec::new(),
+                rest: None,
+                max: Some(0),
+            };
         }
         // 类型标注：`名:类型`。只按顶层冒号拆，结构类型里的冒号留给类型解析器。
         let (name, ty) = match split_once_top_level(head, ':') {
@@ -492,6 +507,7 @@ pub fn parse_param_spec(rule: &str) -> ParamSpec {
             name: name.to_string(),
             default,
             ty,
+            ptr,
         });
     }
     ParamSpec {
@@ -684,6 +700,13 @@ mod tests {
     /// 单独的 `..` 已移除：不再表示无上限，按非法参数处理。
     #[test]
     fn standalone_dotdot_is_rejected() {
+        let ptr = parse_param_spec("*指针 甲");
+        assert_eq!(ptr.names.len(), 2);
+        assert_eq!(ptr.names[0].name, "指针");
+        assert!(ptr.names[0].ptr);
+        assert!(!ptr.names[1].ptr);
+        assert_eq!(parse_param_spec("*指针=默认").max, Some(0));
+
         let spec = parse_param_spec("甲 ..");
         assert_eq!(spec.max, Some(0));
         assert!(spec.names.is_empty());

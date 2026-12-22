@@ -506,7 +506,7 @@ pub(super) fn merge_pointer_items(existing: Option<Value>, items: Vec<Value>) ->
     match existing {
         Some(Value::List(prev)) => {
             for v in prev.iter() {
-                keep(v);
+                keep(&v);
             }
         }
         Some(Value::Str(s)) => {
@@ -514,7 +514,7 @@ pub(super) fn merge_pointer_items(existing: Option<Value>, items: Vec<Value>) ->
             if !t.is_empty() && t != "[]" {
                 if let Some(Value::List(prev)) = crate::runtime::core::value::convert::is_json_result(t) {
                     for v in prev.iter() {
-                        keep(v);
+                        keep(&v);
                     }
                 }
             }

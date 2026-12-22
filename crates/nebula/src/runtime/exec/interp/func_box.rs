@@ -89,6 +89,14 @@ pub(super) fn run_func_box(
         funcv.set(&format!("括号{}", i), value.clone());
     }
     apply_named_params(ctx, &f.params, &funcv);
+    if let Err(err) = crate::lang::types::check_rule_ptr_frame(&f.params, &funcv) {
+        return Value::Str(handle_func_error(
+            ctx,
+            fname,
+            &crate::lang::types::encode_error(&err),
+            capture_err,
+        ));
+    }
     let bound: Vec<Value> = args.list.iter().skip(1).cloned().collect();
     apply_rest_param(&f.params, &funcv, &bound);
     // 声明的参数个数内，未传的位置补空串（与普通函数的 `参数1..N` 一致）。

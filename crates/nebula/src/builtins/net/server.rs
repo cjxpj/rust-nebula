@@ -818,7 +818,14 @@ fn parse_ws_protocols(value: Value) -> Result<Vec<String>> {
                 raw.split(',').map(|s| s.trim().to_string()).collect()
             }
         }
-        Value::List(list) | Value::Tuple(list) => list
+        Value::List(list) => list
+            .iter()
+            .map(|v| match v {
+                Value::Str(s) => Ok(s),
+                _ => Err(EngineError::new("创建WS：子协议列表只能包含字符串")),
+            })
+            .collect::<Result<Vec<String>>>()?,
+        Value::Tuple(list) => list
             .iter()
             .map(|v| match v {
                 Value::Str(s) => Ok(s.clone()),
@@ -1730,7 +1737,7 @@ fn extract_compiled_bytes(v: &Value) -> Option<Vec<u8>> {
     match v {
         Value::Bytes(b) if !b.is_empty() => Some((**b).clone()),
         Value::Map(m) => match m.get("编译数据") {
-            Some(Value::Bytes(b)) if !b.is_empty() => Some((**b).clone()),
+            Some(Value::Bytes(b)) if !b.is_empty() => Some((*b).clone()),
             _ => None,
         },
         _ => None,

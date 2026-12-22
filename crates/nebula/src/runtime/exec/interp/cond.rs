@@ -218,10 +218,7 @@ pub(super) fn put_ptr_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
     if !rest.starts_with('*') {
         match ctx.val.get_raw(rest) {
             Some(Value::Ptr(p)) if p.is_var_ptr() => {
-                if p.write_target(val) {
-                    return;
-                }
-                warn_deref_failed(ctx, key);
+                write_ptr_target(ctx, key, &p, val);
                 return;
             }
             Some(_) => {
@@ -240,8 +237,23 @@ pub(super) fn put_ptr_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
         }
     }
     match ptr_target(ctx, key) {
-        Some(p) if p.write_target(val) => {}
-        _ => warn_deref_failed(ctx, key),
+        Some(p) => write_ptr_target(ctx, key, &p, val),
+        None => warn_deref_failed(ctx, key),
+    }
+}
+
+/// 写入指针目标；若写入值会形成指针循环引用则忽略，避免内存无法释放。
+fn write_ptr_target(
+    ctx: &ExecCtx,
+    key: &str,
+    ptr: &std::sync::Arc<crate::runtime::core::value::PtrRef>,
+    val: Value,
+) {
+    if crate::runtime::core::value::ptr_write_creates_cycle(ptr, &val) {
+        return;
+    }
+    if !ptr.write_target(val) {
+        warn_deref_failed(ctx, key);
     }
 }
 

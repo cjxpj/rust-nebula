@@ -192,6 +192,7 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                 let processed = render_var(v, vv, name);
                 match &processed {
                     Value::Str(s) => result.push_str(s),
+                    Value::Map(_) | Value::List(_) if single => return processed,
                     Value::Map(_) | Value::List(_) | Value::Tuple(_) => {
                         result.push_str(&any_to_string(&processed))
                     }
@@ -202,6 +203,7 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
             Seg::Slot(id) => match resolve_slot(v, vv, *id) {
                 Some(processed) => match &processed {
                     Value::Str(s) => result.push_str(s),
+                    Value::Map(_) | Value::List(_) if single => return processed,
                     Value::Map(_) | Value::List(_) | Value::Tuple(_) => {
                         result.push_str(&any_to_string(&processed))
                     }
@@ -736,8 +738,11 @@ fn json_path_value(v: &Val, vv: Option<&Val>, path: &str) -> Option<Value> {
             None => return Some(Value::Str(String::new())),
         }
     }
-    // 保留 JSON null 的类型，让 ?? 能识别；二进制保留字节，便于直接交给 $写文件$ 等字节函数。
-    if matches!(cur, Value::Null | Value::Bytes(_)) {
+    // 保留 JSON null / 字节 / 容器句柄的类型，嵌套对象与数组保持共享引用。
+    if matches!(
+        cur,
+        Value::Null | Value::Bytes(_) | Value::Map(_) | Value::List(_)
+    ) {
         return Some(cur);
     }
     Some(Value::Str(any_to_string(&cur)))
@@ -755,8 +760,9 @@ fn optional_path_value(v: &Val, vv: Option<&Val>, base: &str, path: &str) -> Opt
             return None;
         }
         cur = match cur {
-            Value::Map(m) => m.get(key).cloned()?,
-            Value::List(l) | Value::Tuple(l) => l.get(key.parse::<usize>().ok()?).cloned()?,
+            Value::Map(m) => m.get(key)?,
+            Value::List(l) => l.get(key.parse::<usize>().ok()?)?,
+            Value::Tuple(l) => l.get(key.parse::<usize>().ok()?).cloned()?,
             Value::Class(c) => resolve(&c.local_value, None, key)?,
             Value::Str(s) => {
                 let parsed = crate::runtime::core::value::convert::is_json_result(&s)?;
@@ -770,8 +776,9 @@ fn optional_path_value(v: &Val, vv: Option<&Val>, base: &str, path: &str) -> Opt
 
 fn nav_json(v: &Value, key: &str) -> Option<Value> {
     match v {
-        Value::Map(m) => m.get(key).cloned(),
-        Value::List(l) | Value::Tuple(l) => {
+        Value::Map(m) => m.get(key),
+        Value::List(l) => l.get(key.parse().ok()?),
+        Value::Tuple(l) => {
             let idx: usize = key.parse().ok()?;
             l.get(idx).cloned()
         }

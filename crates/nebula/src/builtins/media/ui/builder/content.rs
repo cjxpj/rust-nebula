@@ -398,11 +398,16 @@ pub(super) fn register(
             let action = bind_action(d, 3)?;
             let mut items = d.inputs.string_after_list(4);
             // 允许把选项列表作为单个参数传入（列表变量或 JSON 数组文本）。
-            if let Some(Value::List(list) | Value::Tuple(list)) = d.inputs.get(4) {
+            let option_list: Option<Vec<Value>> = match d.inputs.get(4) {
+                Some(Value::List(list)) => Some(list.snapshot()),
+                Some(Value::Tuple(list)) => Some((**list).clone()),
+                _ => None,
+            };
+            if let Some(list) = option_list {
                 if d.inputs.len() == 5 {
                     items = list
                         .iter()
-                        .map(crate::runtime::core::value::convert::any_to_string)
+                        .map(|v| crate::runtime::core::value::convert::any_to_string(v))
                         .collect();
                 }
             } else if items.len() == 1 {

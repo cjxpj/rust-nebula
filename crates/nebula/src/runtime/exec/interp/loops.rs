@@ -90,6 +90,11 @@ pub(super) fn for_each_init(ctx: &ExecCtx, frames: &mut Vec<FeFrame>, depth: usi
             frames[depth].items = items;
             return frames[depth].items.len() as i64;
         }
+        // 纯 `%名%` 的真实列表保留任务对象等非 JSON 元素，避免字符串化后丢失句柄。
+        if let Some(items) = task_list_items_of(ctx, value_expr) {
+            frames[depth].items = items;
+            return frames[depth].items.len() as i64;
+        }
         let run_text = any_to_string(&runs(ctx, &any_to_string(&count_text(ctx, value_expr))));
         if let Ok(j) = serde_json::from_str::<serde_json::Value>(&run_text) {
             let items = match j {
@@ -100,7 +105,7 @@ pub(super) fn for_each_init(ctx: &ExecCtx, frames: &mut Vec<FeFrame>, depth: usi
                             serde_json::Value::String(s) => s.clone(),
                             other => other.to_string(),
                         };
-                        (Value::Str(k.clone()), s)
+                        (Value::Str(k.clone()), Value::Str(s))
                     })
                     .collect(),
                 serde_json::Value::Array(a) => a
@@ -111,7 +116,7 @@ pub(super) fn for_each_init(ctx: &ExecCtx, frames: &mut Vec<FeFrame>, depth: usi
                             serde_json::Value::String(s) => s.clone(),
                             other => other.to_string(),
                         };
-                        (Value::number(i as f64), s)
+                        (Value::number(i as f64), Value::Str(s))
                     })
                     .collect(),
                 _ => Vec::new(),
@@ -122,9 +127,35 @@ pub(super) fn for_each_init(ctx: &ExecCtx, frames: &mut Vec<FeFrame>, depth: usi
     frames[depth].items.len() as i64
 }
 
-/// `遍历` 头里的纯 `%名%`：变量是参数组时直接返回「下标 → 元素文本」，
-/// 避免先渲染成 `(A, B)` 再按 JSON 解析而丢掉全部元素。
-pub(super) fn tuple_items_of(ctx: &ExecCtx, expr: &str) -> Option<Vec<(Value, String)>> {
+/// 纯 `%名%` 变量的真实列表含任务对象时按原值展开（其余元素保持原有字符串化规则）。
+fn task_list_items_of(ctx: &ExecCtx, expr: &str) -> Option<Vec<(Value, Value)>> {
+    let name = pure_var_name(expr)?;
+    let Value::List(items) = ctx.val.get(&name)? else {
+        return None;
+    };
+    if !items.iter().any(|v| matches!(v, Value::Task(_))) {
+        return None;
+    }
+    Some(
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                let value = match v {
+                    Value::Task(_) => v,
+                    Value::Str(s) => Value::Str(s),
+                    Value::Number(n) => Value::Str(crate::runtime::core::value::number::fmt(&n)),
+                    Value::Bool(b) => Value::Str(if b { "true" } else { "false" }.to_string()),
+                    Value::Null => Value::Str("null".to_string()),
+                    other => Value::Str(any_to_string(&other)),
+                };
+                (Value::number(i as f64), value)
+            })
+            .collect(),
+    )
+}
+
+fn pure_var_name(expr: &str) -> Option<String> {
     let trimmed = expr.trim();
     let chars: Vec<char> = trimmed.chars().collect();
     if chars.len() < 3 || chars[0] != '%' || chars[chars.len() - 1] != '%' {
@@ -134,6 +165,13 @@ pub(super) fn tuple_items_of(ctx: &ExecCtx, expr: &str) -> Option<Vec<(Value, St
     if name.contains('%') {
         return None;
     }
+    Some(name)
+}
+
+/// `遍历` 头里的纯 `%名%`：变量是参数组时直接返回「下标 → 元素文本」，
+/// 避免先渲染成 `(A, B)` 再按 JSON 解析而丢掉全部元素。
+pub(super) fn tuple_items_of(ctx: &ExecCtx, expr: &str) -> Option<Vec<(Value, Value)>> {
+    let name = pure_var_name(expr)?;
     let Value::Tuple(items) = ctx.val.get(&name)? else {
         return None;
     };
@@ -146,7 +184,7 @@ pub(super) fn tuple_items_of(ctx: &ExecCtx, expr: &str) -> Option<Vec<(Value, St
                     Value::Str(s) => s.clone(),
                     other => any_to_string(other),
                 };
-                (Value::number(i as f64), text)
+                (Value::number(i as f64), Value::Str(text))
             })
             .collect(),
     )
@@ -163,6 +201,6 @@ pub(super) fn for_each_next(ctx: &ExecCtx, frames: &mut [FeFrame], depth: usize,
     let (key, value) = f.items[idx as usize].clone();
     let (v1, v2) = (f.v1.clone(), f.v2.clone());
     ctx.val.scope.set_local(&v1, key);
-    ctx.val.scope.set_local(&v2, Value::Str(value));
+    ctx.val.scope.set_local(&v2, value);
     true
 }

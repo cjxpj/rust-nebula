@@ -36,7 +36,7 @@ pub fn any_to_string(v: &Value) -> String {
                 }
             }
         },
-        Value::Task(handle) => handle.display(),
+        Value::Task(_) => "[任务]".to_string(),
         Value::Error(e) => e.text(),
         Value::Tuple(items) => tuple_text(items),
         _ => match serde_json::to_string(&value_to_json(v)) {
@@ -103,13 +103,19 @@ pub fn decode_image_marker(s: &str) -> Option<(Vec<u8>, &'static str)> {
 /// 类实例转 JSON 的最大展开层数；成员互相引用时到此退化为 `"[对象]"`，避免无限递归。
 const CLASS_JSON_MAX_DEPTH: usize = 8;
 
+/// 容器嵌套序列化的最大层数；共享容器出现循环引用时到此输出 `"[循环]"`。
+const CONTAINER_JSON_MAX_DEPTH: usize = 128;
+
 /// Value -> serde_json::Value。类实例按公开成员展开成 JSON 对象。
 pub fn value_to_json(v: &Value) -> serde_json::Value {
-    value_to_json_at(v, 0)
+    value_to_json_at(v, 0, 0)
 }
 
-fn value_to_json_at(v: &Value, depth: usize) -> serde_json::Value {
+fn value_to_json_at(v: &Value, depth: usize, container_depth: usize) -> serde_json::Value {
     use serde_json::Value as J;
+    if container_depth > CONTAINER_JSON_MAX_DEPTH {
+        return J::String("[循环]".to_string());
+    }
     if crate::runtime::core::value::is_func_list(v) {
         return J::String("[函数列表]".to_string());
     }
@@ -119,26 +125,38 @@ fn value_to_json_at(v: &Value, depth: usize) -> serde_json::Value {
         Value::Number(n) => crate::runtime::core::value::number::to_json(n),
         Value::Str(s) => J::String(s.clone()),
         Value::Bytes(b) => J::String(base64_encode(b)),
-        Value::List(l) => J::Array(l.iter().map(|x| value_to_json_at(x, depth)).collect()),
-        Value::Tuple(l) => J::Array(l.iter().map(|x| value_to_json_at(x, depth)).collect()),
+        Value::List(l) => J::Array(
+            l.iter()
+                .map(|x| value_to_json_at(&x, depth, container_depth + 1))
+                .collect(),
+        ),
+        Value::Tuple(l) => J::Array(
+            l.iter()
+                .map(|x| value_to_json_at(x, depth, container_depth + 1))
+                .collect(),
+        ),
         Value::Map(m) => {
             let mut o = serde_json::Map::new();
             for (k, val) in m.iter() {
-                o.insert(k.clone(), value_to_json_at(val, depth));
+                o.insert(k, value_to_json_at(&val, depth, container_depth + 1));
             }
             J::Object(o)
         }
         Value::Time(t) => J::String(t.to_rfc3339()),
         Value::Error(e) => e.to_json(),
-        Value::Class(c) => class_to_json(c, depth),
+        Value::Class(c) => class_to_json(c, depth, container_depth),
         Value::Func(_) => J::Null,
         Value::Ptr(_) => J::Null,
-        Value::Task(handle) => J::String(handle.display()),
+        Value::Task(_) => J::Null,
     }
 }
 
 /// 类实例 → JSON 对象：按键名排序输出全部实例字段。
-fn class_to_json(c: &crate::runtime::core::model::ClassInstance, depth: usize) -> serde_json::Value {
+fn class_to_json(
+    c: &crate::runtime::core::model::ClassInstance,
+    depth: usize,
+    container_depth: usize,
+) -> serde_json::Value {
     use serde_json::Value as J;
     if depth >= CLASS_JSON_MAX_DEPTH {
         return J::String("[对象]".to_string());
@@ -147,7 +165,7 @@ fn class_to_json(c: &crate::runtime::core::model::ClassInstance, depth: usize) -
     fields.sort_by(|a, b| a.0.cmp(&b.0));
     let mut o = serde_json::Map::with_capacity(fields.len());
     for (key, val) in fields {
-        o.insert(key, value_to_json_at(&val, depth + 1));
+        o.insert(key, value_to_json_at(&val, depth + 1, container_depth + 1));
     }
     J::Object(o)
 }

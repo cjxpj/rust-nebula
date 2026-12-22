@@ -415,7 +415,7 @@ fn request_forward(d: &mut DicInputs) -> Result<Value> {
     };
     let body = map
         .get("body")
-        .map(crate::runtime::core::value::convert::any_to_string)
+        .map(|v| crate::runtime::core::value::convert::any_to_string(&v))
         .unwrap_or_default();
 
     let agent = build_agent(&target, Some(30), false)?;
@@ -423,7 +423,7 @@ fn request_forward(d: &mut DicInputs) -> Result<Value> {
     if let Some(Value::Map(hs)) = map.get("headers") {
         for (k, v) in hs.iter() {
             if let Value::Str(s) = v {
-                req = req.set(k, s);
+                req = req.set(&k, &s);
             }
         }
     }
@@ -843,7 +843,7 @@ fn build_multipart(
     let fields: Option<Vec<(String, String)>> = match body_value {
         Some(Value::Map(m)) => Some(
             m.iter()
-                .map(|(k, v)| (k.clone(), form_value_text(v)))
+                .map(|(k, v)| (k, form_value_text(&v)))
                 .collect(),
         ),
         _ if !body.is_empty() => match serde_json::from_str::<serde_json::Value>(body) {

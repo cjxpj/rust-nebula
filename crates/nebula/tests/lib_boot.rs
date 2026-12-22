@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use nebula::startup;
@@ -431,6 +431,81 @@ fn runtime_unload_reclaims_async_owned_registrations() {
         s.close();
     }
     let _ = fs::remove_dir_all(&base);
+}
+
+/// 库返回的指针不能阻止回收库；自有指针目标存活，指向库模块槽位的指针安全失效。
+#[test]
+fn runtime_unload_lib_with_escaped_pointers() {
+    use nebula::Value;
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("hotplug-pointer");
+    let app = base.join("data");
+    fs::create_dir_all(app.join("private/system/config")).unwrap();
+
+    write_lib(
+        &base,
+        "PtrPlug",
+        "名称 = PtrPlug\n版本 = 1.0.0\n自启动 = false\n",
+        concat!(
+            "\n[f]初始化\n",
+            "*内部:初值\n",
+            "普通:原值\n",
+            "引用:%&普通%\n",
+        ),
+    );
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::broadcast::clear();
+    nebula::runner::clear_lib_init_done();
+    nebula::imports::clear_imported_libs();
+
+    nebula::startup::import_library_runtime("PtrPlug").expect("运行期加载应成功");
+    let module = nebula::runner::lib_module_get("PtrPlug").expect("库模块应存在");
+    let weak = Arc::downgrade(&module);
+    let cell_ptr = module.get_raw("内部").expect("内部指针应存在");
+    let var_ptr = module.get_raw("引用").expect("引用指针应存在");
+    drop(module);
+    assert!(matches!(cell_ptr, Value::Ptr(_)), "内部应是 Cell 指针");
+    assert!(matches!(var_ptr, Value::Ptr(_)), "引用应是变量指针");
+
+    nebula::lib_boot::unload_library("PtrPlug").expect("运行期卸载应成功");
+    assert!(
+        weak.upgrade().is_none(),
+        "返回的指针不应持有库模块强引用，否则回收库会泄漏模块"
+    );
+    if let Value::Ptr(p) = &cell_ptr {
+        assert_eq!(
+            p.read_target().map(|v| any_string(&v)),
+            Some("初值".to_string()),
+            "库模块回收后，自有目标槽位仍应由指针自身持有"
+        );
+        assert!(p.write_target(Value::Str("更新".to_string())));
+        assert_eq!(
+            p.read_target().map(|v| any_string(&v)),
+            Some("更新".to_string())
+        );
+    }
+    if let Value::Ptr(p) = &var_ptr {
+        assert!(p.read_target().is_none(), "指向已回收库模块槽位的指针不应指向残留帧");
+        assert!(!p.write_target(Value::Str("写入".to_string())));
+    }
+
+    nebula::broadcast::clear();
+    nebula::runner::clear_lib_init_done();
+    nebula::imports::clear_imported_libs();
+    for s in nebula::httpd::all() {
+        s.close();
+    }
+    let _ = fs::remove_dir_all(&base);
+}
+
+fn any_string(v: &nebula::Value) -> String {
+    match v {
+        nebula::Value::Str(s) => s.clone(),
+        other => format!("{other:?}"),
+    }
 }
 
 /// 非法库名不能被运行期加载 / 回收；管理面板不能被 `$回收库$` 回收。

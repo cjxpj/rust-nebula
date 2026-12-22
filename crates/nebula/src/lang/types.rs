@@ -375,7 +375,8 @@ pub fn substitute(ty: &Type, bindings: &HashMap<String, Type>) -> Type {
 
 fn list_value(value: &Value) -> Option<Vec<Value>> {
     match value {
-        Value::List(l) | Value::Tuple(l) => Some((**l).clone()),
+        Value::List(l) => Some(l.snapshot()),
+        Value::Tuple(l) => Some((**l).clone()),
         Value::Str(s) => json_list(s),
         _ => None,
     }
@@ -383,7 +384,7 @@ fn list_value(value: &Value) -> Option<Vec<Value>> {
 
 fn map_value(value: &Value) -> Option<indexmap::IndexMap<String, Value>> {
     match value {
-        Value::Map(m) => Some((**m).clone()),
+        Value::Map(m) => Some(m.snapshot()),
         Value::Str(s) => json_map(s),
         _ => None,
     }
@@ -428,7 +429,7 @@ fn json_list(s: &str) -> Option<Vec<Value>> {
 fn json_map(s: &str) -> Option<indexmap::IndexMap<String, Value>> {
     let j: serde_json::Value = serde_json::from_str(s.trim()).ok()?;
     match crate::runtime::core::value::convert::json_to_value(&j) {
-        Value::Map(m) => Some((*m).clone()),
+        Value::Map(m) => Some(m.snapshot()),
         _ => None,
     }
 }
@@ -482,7 +483,7 @@ pub fn type_of_value(v: &Value) -> Type {
         Value::Map(m) => {
             let fields: Vec<(String, Type)> = m
                 .iter()
-                .map(|(k, v)| (k.clone(), type_of_value(v)))
+                .map(|(k, v)| (k, type_of_value(&v)))
                 .collect();
             Type::Record(fields)
         }
@@ -531,7 +532,8 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
         }
         Type::List(inner) => {
             let list: Option<Vec<Value>> = match v {
-                Value::List(l) | Value::Tuple(l) => Some((**l).clone()),
+                Value::List(l) => Some(l.snapshot()),
+                Value::Tuple(l) => Some((**l).clone()),
                 Value::Str(s) => json_list(s),
                 _ => None,
             };
@@ -545,7 +547,7 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
         }
         Type::Map(k, val) => {
             let map: Option<indexmap::IndexMap<String, Value>> = match v {
-                Value::Map(m) => Some((**m).clone()),
+                Value::Map(m) => Some(m.snapshot()),
                 Value::Str(s) => json_map(s),
                 _ => None,
             };
@@ -561,7 +563,7 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
         }
         Type::Record(fields) => {
             let map: Option<indexmap::IndexMap<String, Value>> = match v {
-                Value::Map(m) => Some((**m).clone()),
+                Value::Map(m) => Some(m.snapshot()),
                 Value::Str(s) => json_map(s),
                 _ => None,
             };
@@ -608,7 +610,7 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
         },
         Type::Enum => {
             let map: Option<indexmap::IndexMap<String, Value>> = match v {
-                Value::Map(m) => Some((**m).clone()),
+                Value::Map(m) => Some(m.snapshot()),
                 Value::Str(s) => json_map(s),
                 _ => None,
             };
@@ -632,7 +634,8 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
         }
         Type::Tuple(ts) => {
             let list: Option<Vec<Value>> = match v {
-                Value::List(l) | Value::Tuple(l) => Some((**l).clone()),
+                Value::List(l) => Some(l.snapshot()),
+                Value::Tuple(l) => Some((**l).clone()),
                 Value::Str(s) => json_list(s),
                 _ => None,
             };
@@ -712,6 +715,30 @@ pub fn check_return_text_with(
     check_return_text(func_name, res, &substitute(ty, bindings))
 }
 
+fn ptr_type_error(name: &str, actual: &Value) -> String {
+    let shown = crate::runtime::core::value::convert::any_to_string(actual);
+    let shown: String = shown.chars().take(40).collect();
+    format!("参数「{}」需要指针类型（实际值「{}」）", name, shown)
+}
+
+/// 校验指针参数并可选校验其指向值的类型标注。
+fn check_ptr_target(
+    p: &crate::runtime::core::inputs::ParamName,
+    ptr: &std::sync::Arc<crate::runtime::core::value::PtrRef>,
+    bindings: &mut TypeBindings,
+    vars: &[String],
+) -> Result<(), String> {
+    let Some(raw_ty) = p.ty.as_deref() else {
+        return Ok(());
+    };
+    let ty = parse_type_in(raw_ty, vars)
+        .map_err(|e| format!("参数「{}」类型标注无效：{}", p.name, e))?;
+    let target = ptr.read_target().unwrap_or(Value::Null);
+    bind_value(&target, &ty, bindings);
+    let expected = substitute(&ty, bindings);
+    check_value(&target, &expected).map_err(|e| format!("参数「{}」指向的值{}", p.name, e))
+}
+
 fn check_rule_values(
     rule: &str,
     args: &[Value],
@@ -721,6 +748,19 @@ fn check_rule_values(
     let spec = parse_param_spec(rule);
     let mut bindings = TypeBindings::new();
     for (i, p) in spec.names.iter().enumerate() {
+        if p.ptr {
+            let Some(actual) = args.get(i) else {
+                return Err(format!("参数「{}」缺少，需要指针类型", p.name));
+            };
+            let Value::Ptr(ptr) = actual else {
+                return Err(ptr_type_error(&p.name, actual));
+            };
+            if !ptr.is_var_ptr() {
+                return Err(ptr_type_error(&p.name, actual));
+            }
+            check_ptr_target(p, ptr, &mut bindings, vars)?;
+            continue;
+        }
         let Some(raw_ty) = p.ty.as_deref() else {
             continue;
         };
@@ -755,6 +795,29 @@ fn check_rule_values(
     Ok(bindings)
 }
 
+/// 校验函数帧里已注入的 `*指针` 参数（函数值路径使用）。
+pub fn check_rule_ptr_frame(rule: &str, funcv: &Val) -> Result<(), String> {
+    let spec = parse_param_spec(rule);
+    let mut bindings = TypeBindings::new();
+    for (i, p) in spec.names.iter().enumerate() {
+        if !p.ptr {
+            continue;
+        }
+        let value = funcv
+            .get_raw(&p.name)
+            .or_else(|| funcv.get_raw(&format!("参数{}", i + 1)))
+            .unwrap_or(Value::Null);
+        let Value::Ptr(ptr) = &value else {
+            return Err(ptr_type_error(&p.name, &value));
+        };
+        if !ptr.is_var_ptr() {
+            return Err(ptr_type_error(&p.name, &value));
+        }
+        check_ptr_target(p, ptr, &mut bindings, &[])?;
+    }
+    Ok(())
+}
+
 /// 检查函数帧里的命名参数（普通函数、类方法），返回泛型绑定。
 pub fn check_rule_frame_bind(
     rule: &str,
@@ -765,6 +828,23 @@ pub fn check_rule_frame_bind(
     let spec = parse_param_spec(rule);
     let mut bindings = TypeBindings::new();
     for (i, p) in spec.names.iter().enumerate() {
+        if p.ptr {
+            let value = funcv
+                .get_raw(&p.name)
+                .or_else(|| funcv.get_raw(&format!("参数{}", i + 1)))
+                .unwrap_or(Value::Null);
+            if i >= argc && matches!(&value, Value::Str(s) if s.is_empty()) {
+                return Err(format!("参数「{}」缺少，需要指针类型", p.name));
+            }
+            let Value::Ptr(ptr) = &value else {
+                return Err(ptr_type_error(&p.name, &value));
+            };
+            if !ptr.is_var_ptr() {
+                return Err(ptr_type_error(&p.name, &value));
+            }
+            check_ptr_target(p, ptr, &mut bindings, vars)?;
+            continue;
+        }
         let Some(raw_ty) = p.ty.as_deref() else {
             continue;
         };
@@ -843,7 +923,7 @@ mod tests {
         assert!(check_value(&Value::Str("abc".into()), &Type::Number).is_err());
         assert!(check_value(&Value::Str("".into()), &Type::Optional(Box::new(Type::Number))).is_ok());
         assert!(check_value(
-            &Value::List(std::sync::Arc::new(vec![Value::Str("a".into())])),
+            &Value::list(vec![Value::Str("a".into())]),
             &Type::List(Box::new(Type::Text))
         )
         .is_ok());
@@ -852,7 +932,7 @@ mod tests {
             ("名".to_string(), Value::Str("甲".into())),
             ("年龄".to_string(), Value::number(18.0)),
         ]);
-        assert!(check_value(&Value::Map(std::sync::Arc::new(map)), &rec).is_ok());
+        assert!(check_value(&Value::map(map), &rec).is_ok());
     }
 
     #[test]
@@ -880,7 +960,7 @@ mod tests {
             ("名".to_string(), Value::Str("甲".into())),
             ("年龄".to_string(), Value::Str("x".into())),
         ]);
-        let err = check_value(&Value::Map(std::sync::Arc::new(map)), &rec).unwrap_err();
+        let err = check_value(&Value::map(map), &rec).unwrap_err();
         assert!(err.contains("字段「年龄」"), "{}", err);
     }
 

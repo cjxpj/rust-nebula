@@ -28,6 +28,23 @@ fn execute_returns_task_object() {
 }
 
 #[test]
+fn task_displays_placeholder_and_appends_to_array() {
+    let src = "[f]main\n列:[]\n异步=t:$计算 3 + 4$\n显示=%t%\n列+:%t%\n遍历:序号,项=%列%\n    任务:%项%\n    _:$任务.执行$\n    值:$任务.等待 2000$\n    结果:%值%\n结束\n显示=%显示% 值=%结果%\n";
+    let out = run_src(src);
+    assert!(out.contains("显示=[任务]"), "output was {out:?}");
+    assert!(out.contains("值=7"), "output was {out:?}");
+    assert!(!out.contains("任务#"), "output was {out:?}");
+}
+
+#[test]
+fn task_string_no_longer_resolves_handle() {
+    let src = "[f]main\n异步=t:$计算 1 + 1$\n_:$t.执行$\n_:$t.等待 2000$\n文本:任务#1\ntry=错:\n    $文本.状态$\n结束\n错误=%错.信息%\n";
+    let out = run_src(src);
+    assert!(!out.contains("待执行") && !out.contains("成功"), "output was {out:?}");
+    assert!(out.contains("任务") || out.contains("错误="), "output was {out:?}");
+}
+
+#[test]
 fn wait_before_execute_reports_clear_error() {
     let src = "[f]main\n异步=t:$计算 1 + 1$\ntry=错:\n    $t.等待 100$\n结束\n错误=%错.信息%\n状态=$t.状态$\n";
     let out = run_src(src);

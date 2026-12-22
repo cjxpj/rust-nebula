@@ -283,32 +283,27 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                 fail_arith(ctx, "参数组（元组）不可修改".to_string());
                 return String::new();
             }
-            let json_text = match &base_val {
-                Value::Str(s) => Some(s.clone()),
-                Value::List(_) | Value::Map(_) => Some(crate::runtime::core::value::convert::any_to_string(&base_val)),
+            let container = match &base_val {
+                Value::Map(_) | Value::List(_) => Some(base_val.clone()),
+                Value::Str(s) => is_json_result(s),
                 _ => None,
             };
-            if let Some(txt) = json_text {
-                if let Some(j) = is_json_result(&txt) {
-                    let raw = &text[value_at..];
-                    // 结构块 `键:@名{ … }` 展开成 `变量.键:@名`：这里复制结构写入字段，
-                    // 不能按普通文本存（否则字段会变成字面量 "@名"）。
-                    let j2 = match struct_ref_value(ctx, raw) {
-                        Some(v) => json_set_value_any(j, &keys, &v, str_),
-                        None => {
-                            let v = any_to_string(&runs_any(ctx, raw));
-                            json_set_value(j, &keys, &v, str_)
-                        }
-                    };
-                    match owner {
-                        Some((inst, member)) => {
-                            inst.local_value
-                                .set_field(&member, Value::Str(any_to_string(&j2)))
-                        }
-                        None => put_var(ctx, Decl::None, base, Value::Str(any_to_string(&j2))),
+            if let Some(j) = container {
+                let raw = &text[value_at..];
+                // 结构块 `键:@名{ … }` 展开成 `变量.键:@名`：这里复制结构写入字段，
+                // 不能按普通文本存（否则字段会变成字面量 "@名"）。
+                let j2 = match struct_ref_value(ctx, raw) {
+                    Some(v) => json_set_value_any(j, &keys, &v, str_),
+                    None => {
+                        let v = any_to_string(&runs_any(ctx, raw));
+                        json_set_value(j, &keys, &v, str_)
                     }
-                    return String::new();
+                };
+                match owner {
+                    Some((inst, member)) => inst.local_value.set_field(&member, j2),
+                    None => put_var(ctx, Decl::None, base, j2),
                 }
+                return String::new();
             }
         }
     }
@@ -322,32 +317,27 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                 fail_arith(ctx, "参数组（元组）不可修改".to_string());
                 return String::new();
             }
-            let json_text = match &base_val {
-                Value::Str(s) => Some(s.clone()),
-                Value::List(_) | Value::Map(_) => Some(crate::runtime::core::value::convert::any_to_string(&base_val)),
+            let container = match &base_val {
+                Value::Map(_) | Value::List(_) => Some(base_val.clone()),
+                Value::Str(s) => is_json_result(s),
                 _ => None,
             };
-            if let Some(txt) = json_text {
-                if let Some(j) = is_json_result(&txt) {
-                    let raw = &text[value_at..];
-                    let add = if str_ {
-                        Value::Str(any_to_string(&runs_any(ctx, raw)))
-                    } else {
-                        match struct_ref_value(ctx, raw) {
-                            Some(v) => v,
-                            None => json_literal_or_text(&any_to_string(&runs_any(ctx, raw))),
-                        }
-                    };
-                    let j2 = json_append_value_any(j, &keys, &add, str_);
-                    match owner {
-                        Some((inst, member)) => {
-                            inst.local_value
-                                .set_field(&member, Value::Str(any_to_string(&j2)))
-                        }
-                        None => put_var(ctx, Decl::None, base, Value::Str(any_to_string(&j2))),
+            if let Some(j) = container {
+                let raw = &text[value_at..];
+                let add = if str_ {
+                    Value::Str(any_to_string(&runs_any(ctx, raw)))
+                } else {
+                    match struct_ref_value(ctx, raw) {
+                        Some(v) => v,
+                        None => json_literal_or_text(&any_to_string(&runs_any(ctx, raw))),
                     }
-                    return String::new();
+                };
+                let j2 = json_append_value_any(j, &keys, &add, str_);
+                match owner {
+                    Some((inst, member)) => inst.local_value.set_field(&member, j2),
+                    None => put_var(ctx, Decl::None, base, j2),
                 }
+                return String::new();
             }
         }
     }

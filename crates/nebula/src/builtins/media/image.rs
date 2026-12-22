@@ -118,17 +118,27 @@ fn parse_color(v: Option<&Value>) -> Option<Rgba<u8>> {
             };
             Some(Rgba([r, g, b, a]))
         }
-        Value::List(l) | Value::Tuple(l) if l.len() >= 3 => {
+        Value::List(_) | Value::Tuple(_) => {
+            let item = |i: usize| -> Option<Value> {
+                match v? {
+                    Value::List(l) => l.get(i),
+                    Value::Tuple(l) => l.get(i).cloned(),
+                    _ => None,
+                }
+            };
+            if item(2).is_none() {
+                return None;
+            }
             let comp = |i: usize, d: u8| -> u8 {
-                match l.get(i) {
+                match item(i) {
                     Some(Value::Number(n)) => {
-                        crate::runtime::core::value::number::to_i64_lossy(n)
+                        crate::runtime::core::value::number::to_i64_lossy(&n)
                             .unwrap_or(d as i64) as u8
                     }
                     _ => d,
                 }
             };
-            let a = if l.len() >= 4 { comp(3, 255) } else { 255 };
+            let a = if item(3).is_some() { comp(3, 255) } else { 255 };
             Some(Rgba([comp(0, 0), comp(1, 0), comp(2, 0), a]))
         }
         _ => None,

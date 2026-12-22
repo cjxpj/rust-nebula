@@ -51,7 +51,7 @@ pub(super) fn create_json_struct(ctx: &ExecCtx, args: &Args, capture_err: bool) 
             }
         }
         Value::Map(_) | Value::List(_) => raw.clone(),
-        Value::Tuple(items) => Value::List(Arc::clone(items)),
+        Value::Tuple(items) => Value::list((**items).clone()),
         _ => {
             let msg = "创建JSON 原数据应为 JSON 文本或对象/数组".to_string();
             return Ok(Value::Str(handle_func_error(ctx, "创建JSON", &msg, capture_err)));

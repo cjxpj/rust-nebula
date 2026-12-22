@@ -3,7 +3,7 @@
 pub(super) fn post_value(post: &PostData, key: &str) -> Option<String> {
     match post {
         PostData::Form(m) => m.get(key).cloned().filter(|s| !s.is_empty()),
-        PostData::Json(Value::Map(m)) => m.get(key).map(any_to_string),
+        PostData::Json(Value::Map(m)) => m.get(key).map(|v| any_to_string(&v)),
         _ => None,
     }
 }

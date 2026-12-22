@@ -139,9 +139,7 @@ fn list(d: &mut DicInputs) -> Result<Value, E> {
     } else {
         return Err(err("无法识别压缩格式"));
     }
-    Ok(Value::List(std::sync::Arc::new(
-        names.into_iter().map(Value::Str).collect(),
-    )))
+    Ok(Value::list(names.into_iter().map(Value::Str).collect()))
 }
 
 pub fn register() {

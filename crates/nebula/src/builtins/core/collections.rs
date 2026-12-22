@@ -16,9 +16,10 @@ type E = crate::base::error::EngineError;
 fn number_list(d: &DicInputs, i: usize) -> Result<Vec<f64>, E> {
     let v = d.inputs.get(i);
     let values: Vec<Value> = match v {
-        Some(Value::List(items)) | Some(Value::Tuple(items)) => (**items).clone(),
+        Some(Value::List(items)) => items.snapshot(),
+        Some(Value::Tuple(items)) => (**items).clone(),
         Some(Value::Str(s)) => match crate::runtime::core::value::convert::is_json_result(s) {
-            Some(Value::List(items)) => (*items).clone(),
+            Some(Value::List(items)) => items.snapshot(),
             _ => return Err(err(format!("参数 {} 需要 JSON 数组", i))),
         },
         Some(Value::Null) | None => Vec::new(),
@@ -181,7 +182,7 @@ fn queue_data(d: &DicInputs) -> Result<Vec<Value>, E> {
     let s = d.inputs.string(1);
     match crate::runtime::core::value::convert::is_json_result(&s) {
         Some(Value::Map(m)) => match m.get("数据") {
-            Some(Value::List(items)) => Ok((**items).clone()),
+            Some(Value::List(items)) => Ok(items.snapshot()),
             _ => Err(err("队列格式错误：缺少 数据 数组")),
         },
         _ => Err(err("参数 1 需要队列对象（队列创建 的返回值）")),
@@ -227,7 +228,7 @@ fn heap_data(d: &DicInputs) -> Result<Vec<f64>, E> {
     let s = d.inputs.string(1);
     match crate::runtime::core::value::convert::is_json_result(&s) {
         Some(Value::Map(m)) => match m.get("数据") {
-            Some(Value::List(items)) => Ok(items.iter().map(util_f64).collect()),
+            Some(Value::List(items)) => Ok(items.iter().map(|v| util_f64(&v)).collect()),
             _ => Err(err("堆格式错误：缺少 数据 数组")),
         },
         _ => Err(err("参数 1 需要堆对象（堆创建 的返回值）")),

@@ -318,7 +318,12 @@ fn pointer_targets(v: &Value, out: &mut Vec<(String, String)>) -> crate::base::e
                 ))
             }
         },
-        Value::List(items) | Value::Tuple(items) => {
+        Value::List(items) => {
+            for item in items.iter() {
+                pointer_targets(&item, out)?;
+            }
+        }
+        Value::Tuple(items) => {
             for item in items.iter() {
                 pointer_targets(item, out)?;
             }

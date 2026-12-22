@@ -452,7 +452,7 @@ pub(super) fn call_entry_with_values_p(
         }
         if let Some(rest) = &spec.rest {
             let items: Vec<Value> = args.iter().skip(spec.names.len()).cloned().collect();
-            frame.set(&rest.name, Value::List(std::sync::Arc::new(items)));
+            frame.set(&rest.name, Value::list(items));
         }
     }
     if frame.parent().is_none() {

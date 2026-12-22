@@ -142,8 +142,11 @@ pub(super) fn expand_spread_args(ctx: &ExecCtx, args: &Args) -> Args {
         if let Some(rest) = s.strip_prefix("...") {
             if !rest.is_empty() {
                 match eval_arg_text(ctx, rest) {
-                    Value::List(items) | Value::Tuple(items) => {
+                    Value::List(items) => {
                         // 展开后保留元素原始类型：结构化值（数组 / 对象 / 类等）不转成字符串。
+                        out.extend(items.iter());
+                    }
+                    Value::Tuple(items) => {
                         out.extend(items.iter().cloned());
                     }
                     // 字符串按字符拆分：`$函数 ...%文本%$` 等价于每个字符一个实参。

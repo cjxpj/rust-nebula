@@ -614,7 +614,21 @@ fn value_bytes(value: &Value, depth: usize, seen: &mut HashSet<usize>, cap: usiz
         Value::Number(_) | Value::Time(_) => 16,
         Value::Str(s) => s.len().saturating_add(24),
         Value::Bytes(b) => b.len().saturating_add(24),
-        Value::List(items) | Value::Tuple(items) => {
+        Value::List(items) => {
+            let ptr = Arc::as_ptr(items) as usize;
+            if !seen.insert(ptr) {
+                return 0;
+            }
+            items.iter().take(4096).fold(24usize, |acc, item| {
+                let next = acc.saturating_add(value_bytes(&item, depth + 1, seen, cap));
+                if next >= cap {
+                    cap
+                } else {
+                    next
+                }
+            })
+        }
+        Value::Tuple(items) => {
             let ptr = Arc::as_ptr(items) as usize;
             if !seen.insert(ptr) {
                 return 0;
@@ -639,7 +653,7 @@ fn value_bytes(value: &Value, depth: usize, seen: &mut HashSet<usize>, cap: usiz
             map.iter().take(4096).fold(24usize, |acc, (k, v)| {
                 let next = acc
                     .saturating_add(k.len())
-                    .saturating_add(value_bytes(v, depth + 1, seen, cap));
+                    .saturating_add(value_bytes(&v, depth + 1, seen, cap));
                 if next >= cap {
                     cap
                 } else {

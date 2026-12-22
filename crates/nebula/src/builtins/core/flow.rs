@@ -110,7 +110,7 @@ pub fn register() {
         let mut err = ErrorValue::new(kind, msg);
         if let Some(v) = d.inputs.get(3) {
             let map = match v {
-                Value::Map(m) => Some((**m).clone()),
+                Value::Map(m) => Some(m.snapshot()),
                 Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s) {
                     Ok(serde_json::Value::Object(o)) => {
                         let mut m = indexmap::IndexMap::new();

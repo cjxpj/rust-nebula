@@ -583,14 +583,16 @@ fn process_scalar(v: &Value) -> Option<String> {
 fn parse_process_args(v: &Value) -> Result<Vec<String>, String> {
     let items = match v {
         Value::Null => return Ok(Vec::new()),
-        Value::List(items) | Value::Tuple(items) => items.as_ref().clone(),
+        Value::List(items) => items.snapshot(),
+        Value::Tuple(items) => (**items).clone(),
         Value::Str(s) if s.trim().is_empty() => return Ok(Vec::new()),
         Value::Str(s) => {
             let j: serde_json::Value =
                 serde_json::from_str(s).map_err(|e| format!("参数不是有效 JSON：{e}"))?;
             let parsed = crate::runtime::core::value::convert::json_to_value(&j);
             match parsed {
-                Value::List(items) | Value::Tuple(items) => items.as_ref().clone(),
+                Value::List(items) => items.snapshot(),
+                Value::Tuple(items) => (*items).clone(),
                 _ => return Err("参数需要 JSON 数组或列表".to_string()),
             }
         }
@@ -645,16 +647,30 @@ fn parse_process_env(v: &Value) -> Result<Vec<(String, String)>, String> {
                 if k.is_empty() || k.contains('=') || k.contains('\0') {
                     return Err(format!("环境变量名无效：{k}"));
                 }
-                let Some(s) = process_scalar(val) else {
+                let Some(s) = process_scalar(&val) else {
                     return Err(format!("环境变量 {k} 的值需要字符串"));
                 };
                 if s.contains('\0') {
                     return Err("环境变量值包含 NUL 字符".to_string());
                 }
-                out.push((k.clone(), s));
+                out.push((k, s));
             }
         }
-        Value::List(items) | Value::Tuple(items) => {
+        Value::List(items) => {
+            for item in items.iter() {
+                let Some(s) = process_scalar(&item) else {
+                    return Err("环境变量列表只能包含字符串".to_string());
+                };
+                let Some((k, val)) = s.split_once('=') else {
+                    return Err(format!("环境变量需要 键=值 形式：{s}"));
+                };
+                if k.is_empty() || k.contains('\0') || val.contains('\0') {
+                    return Err(format!("环境变量名或值无效：{s}"));
+                }
+                out.push((k.to_string(), val.to_string()));
+            }
+        }
+        Value::Tuple(items) => {
             for item in items.iter() {
                 let Some(s) = process_scalar(item) else {
                     return Err("环境变量列表只能包含字符串".to_string());
@@ -753,7 +769,7 @@ fn parse_process_options(v: &Value) -> Result<ParsedProcessOptions, String> {
     let mut out = default_process_options();
     match v {
         Value::Null => {}
-        Value::Map(m) => apply_process_options(m, &mut out)?,
+        Value::Map(m) => apply_process_options(&m.snapshot(), &mut out)?,
         Value::Str(s) if s.trim().is_empty() => {}
         Value::Str(s) => {
             let j: serde_json::Value =
@@ -762,7 +778,7 @@ fn parse_process_options(v: &Value) -> Result<ParsedProcessOptions, String> {
                 return Err("选项需要 JSON 对象或映射".to_string());
             }
             match crate::runtime::core::value::convert::json_to_value(&j) {
-                Value::Map(m) => apply_process_options(&m, &mut out)?,
+                Value::Map(m) => apply_process_options(&m.snapshot(), &mut out)?,
                 _ => return Err("选项需要 JSON 对象或映射".to_string()),
             }
         }

@@ -184,7 +184,11 @@ pub(crate) fn collect_var_scope(lines: &[String]) -> VarScope {
         if let Some(a) = crate::lang::syntax::lex_assign(t) {
             if !a.key.is_empty() && !is_block_key(&a.key) {
                 for key in a.key.split(',') {
-                    s.declare(key);
+                    // `*变量:值` 创建 / 写入指针变量，声明的是去掉 `*` 后的变量名。
+                    let key = key.trim().trim_start_matches('*');
+                    if !key.is_empty() {
+                        s.declare(key);
+                    }
                 }
             }
             // 函数框头 `变量:[函数]甲 乙=默认值 => 类型`：参数名计入作用域。

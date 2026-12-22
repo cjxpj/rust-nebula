@@ -79,6 +79,7 @@ fn colon_block_heads_run() {
 /// 返回 文案 的文案与普通输出行一样求值（%变量% / $函数$）。
 #[test]
 fn halt_out_evaluates_text() {
+    nebula::init();
     let src = "\n[f]main\n名:世界\n返回 你好%名% $计算 1 + 2$\n不该出现\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "你好世界 3");

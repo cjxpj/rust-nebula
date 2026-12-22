@@ -66,16 +66,18 @@ pub enum Value {
     Number(bigdecimal::BigDecimal),
     Str(String),
     Bytes(Arc<Vec<u8>>),
-    List(Arc<Vec<Value>>),
+    /// 共享有序列表（`[]`）：赋值 / 传参 / 异步任务共享同一句柄。
+    List(Arc<collection::SharedList>),
     /// 参数组（元组）：变长参数 `...名称` 收集出的只读序列，JSON 视图等同数组。
     Tuple(Arc<Vec<Value>>),
-    Map(Arc<IndexMap<String, Value>>),
+    /// 共享有序映射（`{}`）：赋值 / 传参 / 异步任务共享同一句柄。
+    Map(Arc<collection::SharedMap>),
     Class(Arc<ClassInstance>),
     Func(Arc<FuncBox>),
     Ptr(Arc<PtrRef>),
     Time(chrono::DateTime<chrono::Local>),
     Error(Arc<ErrorValue>),
-    /// 后台任务对象（`异步=变量:语句` 创建），文本形态为 `任务#<id>`。
+    /// 后台任务对象（`异步=变量:语句` 创建），按对象引用传递。
     Task(Arc<crate::runtime::state::task::TaskHandle>),
 }
 
@@ -405,29 +407,29 @@ impl Value {
         }
     }
     pub fn map_empty() -> Value {
-        Value::Map(Arc::new(IndexMap::new()))
+        Value::Map(collection::SharedMap::empty())
     }
     pub fn list(items: Vec<Value>) -> Value {
-        Value::List(Arc::new(items))
+        Value::List(collection::SharedList::from_vec(items))
     }
     pub fn tuple(items: Vec<Value>) -> Value {
         Value::Tuple(Arc::new(items))
     }
     pub fn map(items: IndexMap<String, Value>) -> Value {
-        Value::Map(Arc::new(items))
-    }
-    /// 序列（列表 / 参数组）的元素切片视图。
-    pub fn as_seq(&self) -> Option<&[Value]> {
-        match self {
-            Value::List(items) | Value::Tuple(items) => Some(items.as_slice()),
-            _ => None,
-        }
+        Value::Map(collection::SharedMap::from_map(items))
     }
     pub fn is_tuple(&self) -> bool {
         matches!(self, Value::Tuple(_))
     }
     /// 值 → JSON（供插件/控制面板序列化；不依赖 serde derive）。
     pub fn to_json(&self) -> serde_json::Value {
+        self.to_json_at(0)
+    }
+
+    fn to_json_at(&self, depth: usize) -> serde_json::Value {
+        if depth > 128 {
+            return serde_json::Value::String("[循环]".to_string());
+        }
         if is_func_list(self) {
             return serde_json::Value::String("[函数列表]".to_string());
         }
@@ -438,23 +440,23 @@ impl Value {
             Value::Str(s) => serde_json::Value::String(s.clone()),
             Value::Bytes(b) => serde_json::Value::String(String::from_utf8_lossy(b).to_string()),
             Value::Time(t) => serde_json::Value::String(t.format("%Y-%m-%d %H:%M:%S").to_string()),
-            Value::List(items) => {
-                serde_json::Value::Array(items.iter().map(|v| v.to_json()).collect())
-            }
-            Value::Tuple(items) => {
-                serde_json::Value::Array(items.iter().map(|v| v.to_json()).collect())
-            }
+            Value::List(items) => serde_json::Value::Array(
+                items.iter().map(|v| v.to_json_at(depth + 1)).collect(),
+            ),
+            Value::Tuple(items) => serde_json::Value::Array(
+                items.iter().map(|v| v.to_json_at(depth + 1)).collect(),
+            ),
             Value::Map(m) => {
                 let mut o = serde_json::Map::new();
                 for (k, v) in m.iter() {
-                    o.insert(k.clone(), v.to_json());
+                    o.insert(k, v.to_json_at(depth + 1));
                 }
                 serde_json::Value::Object(o)
             }
             Value::Error(e) => e.to_json(),
             Value::Class(_) | Value::Func(_) => serde_json::Value::String("[对象]".to_string()),
             Value::Ptr(_) => serde_json::Value::String("[指针]".to_string()),
-            Value::Task(handle) => serde_json::Value::String(handle.display()),
+            Value::Task(_) => serde_json::Value::String("[任务]".to_string()),
         }
     }
 
@@ -486,7 +488,7 @@ pub fn func_list_get(v: &Value, key: &str) -> Option<Value> {
         return None;
     }
     match v {
-        Value::Map(m) if is_func_list(v) => m.get(key).cloned(),
+        Value::Map(m) if is_func_list(v) => m.get(key),
         _ => None,
     }
 }
@@ -498,7 +500,7 @@ pub fn func_list_insert(v: &Value, key: &str, item: Value) -> Option<Value> {
     }
     match v {
         Value::Map(m) if is_func_list(v) => {
-            let mut mm = (**m).clone();
+            let mut mm = m.snapshot();
             mm.insert(key.to_string(), item);
             Some(Value::map(mm))
         }
@@ -533,6 +535,45 @@ pub fn transparent_value(mut v: Value) -> Value {
         }
     }
     v
+}
+
+/// 把指针值写入目标槽位前检查是否会形成循环引用（如 `*p:%&p%`），避免 Arc 环泄漏。
+pub fn ptr_write_creates_cycle(target: &Arc<PtrRef>, value: &Value) -> bool {
+    fn walk(
+        v: &Value,
+        target: &Arc<PtrRef>,
+        seen: &mut HashSet<usize>,
+        depth: usize,
+    ) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        match v {
+            Value::Ptr(p) => {
+                if Arc::ptr_eq(p, target) {
+                    return true;
+                }
+                if !seen.insert(Arc::as_ptr(p) as usize) {
+                    return false;
+                }
+                match p.read_target() {
+                    Some(inner) => walk(&inner, target, seen, depth + 1),
+                    None => false,
+                }
+            }
+            Value::List(items) => items
+                .iter()
+                .any(|item| walk(&item, target, seen, depth + 1)),
+            Value::Tuple(items) => {
+                items.iter().any(|item| walk(item, target, seen, depth + 1))
+            }
+            Value::Map(map) => map
+                .iter()
+                .any(|(_, item)| walk(&item, target, seen, depth + 1)),
+            _ => false,
+        }
+    }
+    walk(value, target, &mut HashSet::new(), 0)
 }
 
 thread_local! {
@@ -587,14 +628,26 @@ impl Default for Val {
     }
 }
 
-/// 深拷贝值：递归拷贝 map/slice/类实例成员变量；基本类型与只读对象保持引用。
+/// 深拷贝值：类实例成员按值复制；`{}` / `[]` 共享可变句柄按引用保留（跨任务共享同一份数据）。
 pub fn deep_copy(v: &Value) -> Value {
     match v {
-        Value::List(l) => Value::list(l.iter().map(deep_copy).collect()),
+        Value::Class(c) => Value::Class(Arc::new(ClassInstance {
+            local_value: c.local_value.clone_deep(),
+            dic_funcs: c.dic_funcs.clone(),
+            fn_map: c.fn_map.clone(),
+        })),
+        _ => v.clone(),
+    }
+}
+
+/// 结构复制：为 `{}` / `[]` 新建独立句柄并递归复制内容（`@结构体` / `@%变量%` 取值用）。
+pub fn copy_value(v: &Value) -> Value {
+    match v {
+        Value::List(l) => Value::list(l.iter().map(|x| copy_value(&x)).collect()),
         Value::Map(m) => {
             let mut nm = IndexMap::with_capacity(m.len());
             for (k, val) in m.iter() {
-                nm.insert(k.clone(), deep_copy(val));
+                nm.insert(k, copy_value(&val));
             }
             Value::map(nm)
         }
@@ -714,6 +767,7 @@ impl DicVal {
 
 }
 
+pub mod collection;
 pub mod convert;
 pub mod number;
 mod interner;

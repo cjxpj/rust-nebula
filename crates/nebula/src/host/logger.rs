@@ -526,7 +526,7 @@ pub fn fields_from_map(value: &crate::runtime::core::value::Value) -> Result<Vec
         crate::runtime::core::value::Value::Null => Ok(Vec::new()),
         crate::runtime::core::value::Value::Map(map) => Ok(map
             .iter()
-            .map(|(k, v)| (k.clone(), crate::runtime::core::value::convert::any_to_string(v)))
+            .map(|(k, v)| (k, crate::runtime::core::value::convert::any_to_string(&v)))
             .collect()),
         other => Err(format!(
             "日志字段必须是映射，得到的是 {}",

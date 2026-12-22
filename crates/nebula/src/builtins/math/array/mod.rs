@@ -174,32 +174,35 @@ impl Nd {
             )),
             Value::Bool(b) => Ok(Nd::scalar(if *b { 1.0 } else { 0.0 })),
             Value::Null => Ok(Nd::scalar(f64::NAN)),
-            Value::List(items) | Value::Tuple(items) => {
-                if items.is_empty() {
-                    return Ok(Nd {
-                        shape: vec![0],
-                        data: Vec::new(),
-                    });
-                }
-                let mut data = Vec::new();
-                let mut sub: Option<Vec<usize>> = None;
-                for it in items.iter() {
-                    let part = Self::from_value(it)?;
-                    match &sub {
-                        None => sub = Some(part.shape.clone()),
-                        Some(s) if *s != part.shape => {
-                            return Err(err("数组必须为规则矩形（各层长度一致）"));
-                        }
-                        _ => {}
-                    }
-                    data.extend_from_slice(&part.data);
-                }
-                let mut shape = vec![items.len()];
-                shape.extend(sub.unwrap_or_default());
-                Self::new(shape, data)
-            }
+            Value::List(items) => Self::from_items(&items.snapshot()),
+            Value::Tuple(items) => Self::from_items(items),
             _ => Err(err("参数不是数组")),
         }
+    }
+
+    fn from_items(items: &[Value]) -> Result<Self> {
+        if items.is_empty() {
+            return Ok(Nd {
+                shape: vec![0],
+                data: Vec::new(),
+            });
+        }
+        let mut data = Vec::new();
+        let mut sub: Option<Vec<usize>> = None;
+        for it in items {
+            let part = Self::from_value(it)?;
+            match &sub {
+                None => sub = Some(part.shape.clone()),
+                Some(s) if *s != part.shape => {
+                    return Err(err("数组必须为规则矩形（各层长度一致）"));
+                }
+                _ => {}
+            }
+            data.extend_from_slice(&part.data);
+        }
+        let mut shape = vec![items.len()];
+        shape.extend(sub.unwrap_or_default());
+        Self::new(shape, data)
     }
 
     /// 序列化为 JSON 文本。

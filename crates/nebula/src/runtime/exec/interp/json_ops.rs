@@ -117,7 +117,7 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
                     _ => false,
                 };
                 if is_struct {
-                    put_var_typed(ctx, decl, prefix, v, ty);
+                    put_var_typed(ctx, decl, prefix, crate::runtime::core::value::copy_value(&v), ty);
                     return;
                 }
             }
@@ -134,9 +134,9 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
                     };
                     if is_struct {
                         let inst = if parts.len() > 1 {
-                            fill_json_struct_fields(ctx, v, name, &parts[1..])
+                            fill_json_struct_fields(ctx, crate::runtime::core::value::copy_value(&v), name, &parts[1..])
                         } else {
-                            v
+                            crate::runtime::core::value::copy_value(&v)
                         };
                         put_var_typed(ctx, decl, prefix, inst, ty);
                         return;
@@ -182,7 +182,7 @@ pub(super) fn empty_struct_literal_name(text: &str) -> Option<&str> {
 pub(super) fn struct_copy(ctx: &ExecCtx, name: &str) -> Option<Value> {
     let v = ctx.val.get(name)?;
     match &v {
-        Value::Map(_) | Value::List(_) | Value::Tuple(_) => Some(v),
+        Value::Map(_) | Value::List(_) | Value::Tuple(_) => Some(crate::runtime::core::value::copy_value(&v)),
         Value::Str(s) if crate::runtime::core::value::convert::is_json(s) => Some(v),
         _ => None,
     }
@@ -201,7 +201,7 @@ pub(super) fn struct_ref_value(ctx: &ExecCtx, text: &str) -> Option<Value> {
         }
         let v = ctx.val.get(name)?;
         return match &v {
-            Value::Map(_) | Value::List(_) | Value::Tuple(_) => Some(v),
+            Value::Map(_) | Value::List(_) | Value::Tuple(_) => Some(crate::runtime::core::value::copy_value(&v)),
             Value::Str(s) if crate::runtime::core::value::convert::is_json(s) => Some(v),
             _ => None,
         };
@@ -328,7 +328,7 @@ pub(super) fn fill_json_struct_fields(
     let fields: Vec<(String, Type)> = match ctx.dic.json_fields.get(name) {
         Some(f) => f.clone(),
         None => match &inst {
-            Value::Map(m) => m.keys().map(|k| (k.clone(), Type::Any)).collect(),
+            Value::Map(m) => m.keys().into_iter().map(|k| (k, Type::Any)).collect(),
             _ => Vec::new(),
         },
     };
@@ -425,45 +425,41 @@ pub(super) fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix:
             if left.is_tuple() {
                 return fail_arith(ctx, "参数组（元组）不可追加".to_string());
             }
-            let json_text = match &left {
-                Value::Str(s) => Some(s.clone()),
-                Value::List(_) | Value::Map(_) => Some(any_to_string(&left)),
+            // 任务对象不是 JSON 值：追加进 `[]` 时按原值保存，保留对象句柄。
+            if !force_string && !is_struct && matches!(right, Value::Task(_)) {
+                if let Value::List(items) = &left {
+                    items.push(right);
+                    return true;
+                }
+            }
+            let container = match &left {
+                Value::List(_) | Value::Map(_) => Some(left.clone()),
+                Value::Str(s) => is_json_result(s),
                 _ => None,
             };
-            if let Some(s) = json_text {
-                if let Some(j) = is_json_result(&s) {
-                    let add = any_to_string(&right);
-                    // JSON 对象 / 数组按结构追加，其余仍按文本；`+::` 强制按文本。
-                    let add_value = if force_string {
-                        Value::Str(add)
-                    } else if is_struct {
-                        right.clone()
-                    } else {
-                        json_literal_or_text(&add)
-                    };
-                    match j {
-                        Value::List(l) => {
-                            let mut list = (*l).clone();
-                            list.push(add_value);
-                            if let Ok(js) = serde_json::to_string(&crate::runtime::core::value::convert::value_to_json(
-                                &Value::list(list),
-                            )) {
-                                put_var(ctx, decl, prefix, Value::Str(js));
-                                return true;
-                            }
-                        }
-                        Value::Map(m) => {
-                            let mut mm = (*m).clone();
-                            mm.insert(mm.len().to_string(), add_value);
-                            if let Ok(js) =
-                                serde_json::to_string(&crate::runtime::core::value::convert::value_to_json(&Value::map(mm)))
-                            {
-                                put_var(ctx, decl, prefix, Value::Str(js));
-                                return true;
-                            }
-                        }
-                        _ => {}
+            if let Some(j) = container {
+                let add = any_to_string(&right);
+                // JSON 对象 / 数组按结构追加，其余仍按文本；`+::` 强制按文本。
+                let add_value = if force_string {
+                    Value::Str(add)
+                } else if is_struct {
+                    right.clone()
+                } else {
+                    json_literal_or_text(&add)
+                };
+                match &j {
+                    Value::List(l) => {
+                        l.push(add_value);
+                        put_var(ctx, decl, prefix, j);
+                        return true;
                     }
+                    Value::Map(m) => {
+                        let key = m.len().to_string();
+                        m.insert(key, add_value);
+                        put_var(ctx, decl, prefix, j);
+                        return true;
+                    }
+                    _ => {}
                 }
             }
             match num_add(&left, &right) {
@@ -535,62 +531,34 @@ pub fn json_set_value(data: Value, keys: &[String], dvalue: &str, str_: bool) ->
     json_set_value_any(data, keys, &Value::Str(dvalue.to_string()), str_)
 }
 
+/// 把字符串形式的 JSON 容器转成共享句柄；其余值原样返回。
+pub fn as_json_container(data: Value) -> Value {
+    match &data {
+        Value::Map(_) | Value::List(_) => data,
+        Value::Str(s) => is_json_result(s).unwrap_or(data),
+        _ => data,
+    }
+}
+
 /// 同 [json_set_value]，但值可以是真实结构（原样 JSON 框 / 类实例等）： 非字符串值按原值写入，字符串仍按 str_ 决定是否解析为 JSON。
+///
+/// 目标是共享容器（`{}` / `[]`）时原地写入并返回同一句柄；文本形式先解析成句柄再写。
 pub fn json_set_value_any(data: Value, keys: &[String], dvalue: &Value, str_: bool) -> Value {
     if keys.is_empty() {
         return data;
     }
-    let leaf = || json_leaf_value(dvalue, str_);
+    let leaf = json_leaf_value(dvalue, str_);
+    let data = as_json_container(data);
     match &data {
         Value::Map(m) => {
-            let mut mm = (**m).clone();
-            let key = &keys[0];
-            if keys.len() == 1 {
-                mm.insert(key.clone(), leaf());
-            } else {
-                let child = mm.get(key).cloned().unwrap_or(Value::Null);
-                let child = if child.is_null() {
-                    if keys[1].parse::<i64>().is_ok() {
-                        Value::list(Vec::new())
-                    } else {
-                        Value::map_empty()
-                    }
-                } else {
-                    child
-                };
-                mm.insert(
-                    key.clone(),
-                    json_set_value_any(child, &keys[1..], dvalue, str_),
-                );
-            }
-            Value::map(mm)
+            m.set_path(keys, leaf);
+            data
         }
         Value::List(l) => {
-            if let Ok(idx) = keys[0].parse::<usize>() {
-                let mut list = (**l).clone();
-                while idx >= list.len() {
-                    list.push(Value::Null);
-                }
-                if keys.len() == 1 {
-                    list[idx] = leaf();
-                } else {
-                    let child = list[idx].clone();
-                    let child = if child.is_null() {
-                        if keys[1].parse::<i64>().is_ok() {
-                            Value::list(Vec::new())
-                        } else {
-                            Value::map_empty()
-                        }
-                    } else {
-                        child
-                    };
-                    list[idx] = json_set_value_any(child, &keys[1..], dvalue, str_);
-                }
-                return Value::list(list);
-            }
-            data.clone()
+            l.set_path(keys, leaf);
+            data
         }
-        _ => data.clone(),
+        _ => data,
     }
 }
 
@@ -615,80 +583,17 @@ pub fn json_append_value_any(data: Value, keys: &[String], dvalue: &Value, str_:
         return data;
     }
     let leaf = json_leaf_value(dvalue, str_);
+    let data = as_json_container(data);
     match &data {
         Value::Map(m) => {
-            let mut mm = (**m).clone();
-            let key = &keys[0];
-            if keys.len() == 1 {
-                let cur = mm.get(key).cloned().unwrap_or(Value::Null);
-                mm.insert(key.clone(), json_append_into(cur, leaf));
-            } else {
-                let child = mm.get(key).cloned().unwrap_or(Value::Null);
-                let child = if child.is_null() {
-                    if keys[1].parse::<i64>().is_ok() {
-                        Value::list(Vec::new())
-                    } else {
-                        Value::map_empty()
-                    }
-                } else {
-                    child
-                };
-                mm.insert(
-                    key.clone(),
-                    json_append_value_any(child, &keys[1..], dvalue, str_),
-                );
-            }
-            Value::map(mm)
+            m.append_path(keys, leaf);
+            data
         }
         Value::List(l) => {
-            if let Ok(idx) = keys[0].parse::<usize>() {
-                let mut list = (**l).clone();
-                while idx >= list.len() {
-                    list.push(Value::Null);
-                }
-                if keys.len() == 1 {
-                    let cur = std::mem::replace(&mut list[idx], Value::Null);
-                    list[idx] = json_append_into(cur, leaf);
-                } else {
-                    let child = list[idx].clone();
-                    let child = if child.is_null() {
-                        if keys[1].parse::<i64>().is_ok() {
-                            Value::list(Vec::new())
-                        } else {
-                            Value::map_empty()
-                        }
-                    } else {
-                        child
-                    };
-                    list[idx] = json_append_value_any(child, &keys[1..], dvalue, str_);
-                }
-                return Value::list(list);
-            }
-            data.clone()
+            l.append_path(keys, leaf);
+            data
         }
-        _ => data.clone(),
-    }
-}
-
-/// 追加到已有值：数组 push、对象按数字键插入、文本拼接；空值新建单元素数组。
-pub(super) fn json_append_into(cur: Value, add: Value) -> Value {
-    match cur {
-        Value::Null => Value::list(vec![add]),
-        Value::List(l) => {
-            let mut list = (*l).clone();
-            list.push(add);
-            Value::list(list)
-        }
-        Value::Map(m) => {
-            let mut mm = (*m).clone();
-            mm.insert(mm.len().to_string(), add);
-            Value::map(mm)
-        }
-        other => Value::Str(format!(
-            "{}{}",
-            any_to_string(&other),
-            any_to_string(&add)
-        )),
+        _ => data,
     }
 }
 
@@ -807,16 +712,16 @@ pub(super) fn apply_json_placeholders(v: Value, val: &DicVal, injected: &[Value]
             }
             Value::Str(s)
         }
-        Value::Map(m) => Value::Map(Arc::new(
+        Value::Map(m) => Value::map(
             m.iter()
-                .map(|(k, x)| (k.clone(), apply_json_placeholders(x.clone(), val, injected)))
+                .map(|(k, x)| (k, apply_json_placeholders(x, val, injected)))
                 .collect(),
-        )),
-        Value::List(l) => Value::List(Arc::new(
+        ),
+        Value::List(l) => Value::list(
             l.iter()
-                .map(|x| apply_json_placeholders(x.clone(), val, injected))
+                .map(|x| apply_json_placeholders(x, val, injected))
                 .collect(),
-        )),
+        ),
         other => other,
     }
 }

@@ -1,9 +1,8 @@
 //! 任务对象：`异步=变量:语句` / `异步=变量:函数名` 创建，`$变量.执行$` 时才运行。
 
-use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// 任务已创建但尚未执行。
@@ -93,7 +92,6 @@ struct Inner {
 
 /// 任务对象：脚本变量里保存的就是它的 [Arc]。
 pub struct TaskHandle {
-    id: u64,
     /// 取消标记；线程内登记到取消链，也写进子执行上下文的 SysState。
     pub cancel: Arc<AtomicBool>,
     inner: Mutex<Inner>,
@@ -102,19 +100,17 @@ pub struct TaskHandle {
 
 impl fmt::Debug for TaskHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "TaskHandle#{}", self.id)
+        write!(f, "TaskHandle")
     }
 }
 
 impl TaskHandle {
-    /// 新建并登记待执行句柄：任务体先保存，调用 [Self::execute] 时才提交线程池。
+    /// 新建待执行句柄：任务体先保存，调用 [Self::execute] 时才提交线程池。
     pub fn new(
         cancel: Arc<AtomicBool>,
         body: Box<dyn FnOnce() -> TaskOutcome + Send>,
     ) -> Arc<TaskHandle> {
-        let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
-        let handle = Arc::new(TaskHandle {
-            id,
+        Arc::new(TaskHandle {
             cancel,
             inner: Mutex::new(Inner {
                 status: PENDING,
@@ -124,18 +120,7 @@ impl TaskHandle {
                 body: Some(body),
             }),
             done: Condvar::new(),
-        });
-        register(&handle);
-        handle
-    }
-
-    pub fn id(&self) -> u64 {
-        self.id
-    }
-
-    /// 脚本里看到的文本：`任务#<id>`。
-    pub fn display(&self) -> String {
-        format!("任务#{}", self.id)
+        })
     }
 
     pub fn status(&self) -> i64 {
@@ -308,52 +293,3 @@ fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
     format!("任务线程异常：{}", detail)
 }
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-/// 保活表：句柄放进 JSON 数组 / 跨函数传递后只剩 `任务#N` 文本，仍要能查回句柄。
-/// 超过上限时优先回收已结束的最早任务，运行中的任务不回收。
-static TASKS: OnceLock<Mutex<HashMap<u64, Arc<TaskHandle>>>> = OnceLock::new();
-const KEEP_TASKS: usize = 4096;
-
-fn registry() -> &'static Mutex<HashMap<u64, Arc<TaskHandle>>> {
-    TASKS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn register(handle: &Arc<TaskHandle>) {
-    let mut map = registry().lock().unwrap_or_else(|e| e.into_inner());
-    if map.len() >= KEEP_TASKS {
-        let mut finished: Vec<u64> = map
-            .values()
-            .filter(|h| h.status() != RUNNING)
-            .map(|h| h.id())
-            .collect();
-        // 少回收一点，避免之后每次注册都触发一轮清理。
-        finished.sort_unstable();
-        let target = KEEP_TASKS / 2;
-        for id in finished {
-            if map.len() <= target {
-                break;
-            }
-            map.remove(&id);
-        }
-    }
-    map.insert(handle.id, Arc::clone(handle));
-}
-
-/// 按脚本文本 `任务#<id>` 查回句柄；超出保活上限被回收后才查不到。
-pub fn lookup(text: &str) -> Option<Arc<TaskHandle>> {
-    let id = parse_id(text)?;
-    registry()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&id)
-        .cloned()
-}
-
-fn parse_id(text: &str) -> Option<u64> {
-    let text = text.trim();
-    let rest = text.strip_prefix("任务#")?;
-    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    rest.parse::<u64>().ok()
-}

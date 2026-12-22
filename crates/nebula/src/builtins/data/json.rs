@@ -38,7 +38,7 @@ fn json_input(d: &DicInputs, i: usize) -> Option<Value> {
         | Value::Bool(_)
         | Value::Number(_)) => Some(match v {
             // 参数组按数组读取：元组在 JSON 里当作数组处理。
-            Value::Tuple(items) => Value::List(items.clone()),
+            Value::Tuple(items) => Value::list((**items).clone()),
             other => other.clone(),
         }),
         v => parse(&crate::runtime::core::value::convert::any_to_string(v)).map(|j| crate::runtime::core::value::convert::json_to_value(&j)),
@@ -197,17 +197,17 @@ fn query_json(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     let keys: Vec<String> = (2..=len).map(|i| d.inputs.string(i)).collect();
     let mut input = d.inputs.get_cloned(1);
     if let Value::Tuple(items) = input {
-        input = Value::List(items);
+        input = Value::list((*items).clone());
     }
     if matches!(input, Value::Map(_) | Value::List(_)) {
         let mut cur = input;
         for key in &keys {
             cur = match cur {
                 Value::Map(m) => match m.get(key.as_str()) {
-                    Some(v) => v.clone(),
+                    Some(v) => v,
                     None => return Ok(str_value(String::new())),
                 },
-                Value::List(l) => match key.parse::<usize>().ok().and_then(|i| l.get(i)).cloned() {
+                Value::List(l) => match key.parse::<usize>().ok().and_then(|i| l.get(i)) {
                     Some(v) => v,
                     None => return Ok(str_value(String::new())),
                 },
@@ -232,10 +232,10 @@ fn query_json(d: &mut DicInputs) -> crate::base::error::Result<Value> {
                 return Ok(str_value(s));
             }
             Value::Map(m) => match m.get(key.as_str()) {
-                Some(v) => v.clone(),
+                Some(v) => v,
                 None => return Ok(str_value(String::new())),
             },
-            Value::List(a) => match key.parse::<usize>().ok().and_then(|i| a.get(i)).cloned() {
+            Value::List(a) => match key.parse::<usize>().ok().and_then(|i| a.get(i)) {
                 Some(v) => v,
                 None => return Ok(str_value(String::new())),
             },
@@ -245,6 +245,7 @@ fn query_json(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     match obj {
         Value::Str(s) => Ok(str_value(s)),
         Value::Number(n) => Ok(Value::number(n)),
+        other @ (Value::Map(_) | Value::List(_)) => Ok(other),
         other => Ok(str_value(to_json_str(&crate::runtime::core::value::convert::value_to_json(&other)))),
     }
 }
@@ -277,9 +278,7 @@ fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::base::error::Resu
     let keys: Vec<String> = (2..len).map(|i| d.inputs.string(i)).collect();
     let value = d.inputs.get_cloned(len);
     let updated = crate::runtime::exec::interp::json_set_value_any(obj, &keys, &value, as_string);
-    Ok(str_value(to_json_str(&crate::runtime::core::value::convert::value_to_json(
-        &updated,
-    ))))
+    Ok(updated)
 }
 
 /// JSON追加 / JSON追加文本
@@ -288,7 +287,7 @@ fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::base::error::Resu
     if matches!(input, Value::Tuple(_)) {
         return Err(err("参数组（元组）不可修改"));
     }
-    let mut obj = match &input {
+    let obj = match &input {
         Value::Map(_) | Value::List(_) => input,
         Value::Str(s) if s.is_empty() => return Err(err("不是json格式")),
         Value::Str(s) => match parse(s) {
@@ -314,7 +313,7 @@ fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::base::error::Resu
         }
     };
 
-    if let Value::Map(root) = &mut obj {
+    if let Value::Map(root) = &obj {
         let keys: Vec<String> = split_path(d, &d.inputs.string(2));
         let last_val = if d.inputs.len() > 2 {
             add_value(d, 3)
@@ -324,24 +323,32 @@ fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::base::error::Resu
             Value::Null
         };
         let last_idx = keys.len().saturating_sub(1);
-        let mut cur = std::sync::Arc::make_mut(root);
+        let mut cur = root.clone();
         for (i, key) in keys.iter().enumerate() {
             if i == last_idx {
                 cur.insert(key.clone(), last_val.clone());
                 break;
             }
-            let next = cur.entry(key.clone()).or_insert_with(Value::map_empty);
+            let next = cur.get(key).unwrap_or(Value::Null);
             match next {
-                Value::Map(m) => cur = std::sync::Arc::make_mut(m),
+                Value::Map(m) => cur = m,
+                Value::Null => {
+                    let (next_val, next_map) = match Value::map_empty() {
+                        Value::Map(m) => (Value::Map(m.clone()), m),
+                        _ => unreachable!(),
+                    };
+                    cur.insert(key.clone(), next_val);
+                    cur = next_map;
+                }
                 _ => return Err(err("路径中存在非对象类型")),
             }
         }
-        return Ok(str_value(to_json_str(&crate::runtime::core::value::convert::value_to_json(&obj))));
+        return Ok(obj);
     }
 
-    if let Value::List(root) = &mut obj {
-        std::sync::Arc::make_mut(root).push(add_value(d, 2));
-        return Ok(str_value(to_json_str(&crate::runtime::core::value::convert::value_to_json(&obj))));
+    if let Value::List(root) = &obj {
+        root.push(add_value(d, 2));
+        return Ok(obj);
     }
 
     Err(err("JSON追加仅支持对象或数组"))
@@ -353,7 +360,7 @@ fn json_delete(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     if matches!(input, Value::Tuple(_)) {
         return Err(err("参数组（元组）不可修改"));
     }
-    let mut obj = match &input {
+    let obj = match &input {
         Value::Map(_) | Value::List(_) => input,
         Value::Str(s) if s.is_empty() => return Err(err("不是json格式")),
         Value::Str(s) => match parse(s) {
@@ -363,31 +370,17 @@ fn json_delete(d: &mut DicInputs) -> crate::base::error::Result<Value> {
         other => other.clone(),
     };
 
-    if let Value::Map(root) = &mut obj {
+    if let Value::Map(root) = &obj {
         let keys: Vec<String> = split_path(d, &d.inputs.string(2));
-        let last_idx = keys.len().saturating_sub(1);
-        let mut cur = std::sync::Arc::make_mut(root);
-        for (i, key) in keys.iter().enumerate() {
-            if i == last_idx {
-                cur.shift_remove(key);
-                break;
-            }
-            match cur.get_mut(key) {
-                Some(Value::Map(next)) => cur = std::sync::Arc::make_mut(next),
-                Some(_) => return Err(err("路径中存在非对象类型")),
-                None => return Err(err("路径不存在")),
-            }
-        }
-        return Ok(str_value(to_json_str(&crate::runtime::core::value::convert::value_to_json(&obj))));
+        root.remove_path(&keys).map_err(err)?;
+        return Ok(obj);
     }
 
-    if let Value::List(root) = &mut obj {
+    if let Value::List(root) = &obj {
         let key = d.inputs.string(2);
         if let Ok(idx) = key.parse::<usize>() {
-            let list = std::sync::Arc::make_mut(root);
-            if idx < list.len() {
-                list.remove(idx);
-                return Ok(str_value(to_json_str(&crate::runtime::core::value::convert::value_to_json(&obj))));
+            if root.remove(idx).is_some() {
+                return Ok(obj);
             }
         }
         return Err(err("数组索引无效"));
@@ -403,7 +396,7 @@ fn json_is_key(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     };
     let path = d.inputs.string(2);
     let keys: Vec<String> = split_path(d, &path);
-    let mut cur = &obj;
+    let mut cur = obj;
     for (i, key) in keys.iter().enumerate() {
         let last = i == keys.len() - 1;
         match cur {
@@ -420,13 +413,13 @@ fn json_is_key(d: &mut DicInputs) -> crate::base::error::Result<Value> {
                 let Ok(idx) = key.parse::<usize>() else {
                     return Ok(Value::Bool(false));
                 };
-                if idx >= a.len() {
+                let Some(next) = a.get(idx) else {
                     return Ok(Value::Bool(false));
-                }
+                };
                 if last {
                     return Ok(Value::Bool(true));
                 }
-                cur = &a[idx];
+                cur = next;
             }
             _ => return Ok(Value::Bool(false)),
         }
@@ -460,7 +453,7 @@ fn json_keys(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     };
     match obj {
         Value::Map(m) => {
-            let mut keys: Vec<String> = m.keys().cloned().collect();
+            let mut keys: Vec<String> = m.keys();
             keys.sort();
             let arr: Vec<J> = keys.into_iter().map(J::String).collect();
             Ok(str_value(to_json_str(&J::Array(arr))))
@@ -636,14 +629,14 @@ fn json_find(d: &mut DicInputs, mode: FindMode) -> crate::base::error::Result<Va
     match &obj {
         Value::Map(m) => {
             for (k, v) in m.iter() {
-                if matches(v)? {
-                    return Ok(str_value(k.clone()));
+                if matches(&v)? {
+                    return Ok(str_value(k));
                 }
             }
         }
         Value::List(a) => {
             for (i, v) in a.iter().enumerate() {
-                if matches(v)? {
+                if matches(&v)? {
                     return Ok(Value::number(i as f64));
                 }
             }
@@ -673,22 +666,23 @@ fn json_split(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     let mut result: Vec<Value> = Vec::new();
     match &obj {
         Value::List(a) => {
+            let items = a.snapshot();
             let mut i = 0;
-            while i < a.len() {
-                let end = (i + n).min(a.len());
-                result.push(Value::list(a[i..end].to_vec()));
+            while i < items.len() {
+                let end = (i + n).min(items.len());
+                result.push(Value::list(items[i..end].to_vec()));
                 i += n;
             }
         }
         Value::Map(m) => {
-            let mut keys: Vec<String> = m.keys().cloned().collect();
+            let mut keys: Vec<String> = m.keys();
             keys.sort();
             let mut i = 0;
             while i < keys.len() {
                 let end = (i + n).min(keys.len());
                 let mut chunk = indexmap::IndexMap::new();
                 for k in &keys[i..end] {
-                    chunk.insert(k.clone(), m.get(k).unwrap().clone());
+                    chunk.insert(k.clone(), m.get(k).unwrap());
                 }
                 result.push(Value::map(chunk));
                 i += n;
@@ -758,7 +752,7 @@ fn short_text(raw: &str) -> String {
 fn json_obj_of(input: Value) -> crate::base::error::Result<Value> {
     match input {
         Value::Map(_) | Value::List(_) => Ok(input),
-        Value::Tuple(items) => Ok(Value::List(items)),
+        Value::Tuple(items) => Ok(Value::list((*items).clone())),
         Value::Str(s) if s.is_empty() => Err(err("不是json格式")),
         Value::Str(s) => match parse(&s) {
             Some(v) => Ok(crate::runtime::core::value::convert::json_to_value(&v)),
@@ -775,11 +769,10 @@ fn json_key_delete(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     if key.is_empty() {
         return Err(err("JSON键删：键不能为空"));
     }
-    let mut j = crate::runtime::core::value::convert::value_to_json(&obj);
-    if let Some(map) = j.as_object_mut() {
-        map.shift_remove(&key);
+    if let Value::Map(m) = &obj {
+        m.remove(&key);
     }
-    Ok(str_value(to_json_str(&j)))
+    Ok(obj)
 }
 
 fn json_schema_of_type(d: &mut DicInputs) -> crate::base::error::Result<Value> {

@@ -818,7 +818,6 @@ mod tests {
     fn vars_snapshot_groups_by_func_file_and_lib_and_masks_secrets() {
         use indexmap::IndexMap;
         use std::collections::HashMap;
-        use std::sync::Arc;
 
         let mut locals: HashMap<String, Value> = HashMap::new();
         locals.insert("甲".to_string(), Value::number(1.0));
@@ -826,7 +825,7 @@ mod tests {
         let mut map = IndexMap::new();
         map.insert("名字".to_string(), Value::Str("小明".to_string()));
         map.insert("密码".to_string(), Value::Str("secret".to_string()));
-        locals.insert("m".to_string(), Value::Map(Arc::new(map)));
+        locals.insert("m".to_string(), Value::map(map));
 
         let mut file_vars: HashMap<String, Value> = HashMap::new();
         file_vars.insert("文件变量".to_string(), Value::number(2.0));

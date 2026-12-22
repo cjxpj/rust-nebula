@@ -532,10 +532,10 @@ fn extra_field(value: &Value, ty: &Type) -> Option<String> {
 
 fn as_map(value: &Value) -> Option<IndexMap<String, Value>> {
     match value {
-        Value::Map(m) => Some((**m).clone()),
+        Value::Map(m) => Some(m.snapshot()),
         Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s.trim()) {
             Ok(j) => match crate::runtime::core::value::convert::json_to_value(&j) {
-                Value::Map(m) => Some((*m).clone()),
+                Value::Map(m) => Some(m.snapshot()),
                 _ => None,
             },
             Err(_) => None,
@@ -546,10 +546,10 @@ fn as_map(value: &Value) -> Option<IndexMap<String, Value>> {
 
 fn as_list(value: &Value) -> Option<Vec<Value>> {
     match value {
-        Value::List(l) => Some((**l).clone()),
+        Value::List(l) => Some(l.snapshot()),
         Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s.trim()) {
             Ok(j) => match crate::runtime::core::value::convert::json_to_value(&j) {
-                Value::List(l) => Some((*l).clone()),
+                Value::List(l) => Some(l.snapshot()),
                 _ => None,
             },
             Err(_) => None,

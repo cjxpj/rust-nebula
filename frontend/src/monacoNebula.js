@@ -1013,7 +1013,6 @@ function inferVarValue(expr, known, returns) {
     const head = e.slice(1, -1).trim().split(/\s+/)[0] || ''
     if (head === 'new') return '面对象'
     if (head === '创建JSON') return '对象'
-    if (head === '创建列表') return '面对象'
     if (head === '创建函数') return '函数'
     if (head === '创建任务' || head === '创建定时任务') return '任务'
     if (head === '创建错误') return '错误'
@@ -1023,8 +1022,9 @@ function inferVarValue(expr, known, returns) {
       const method = head.slice(dot + 1)
       if (!recvTy) return null
       if (recvTy === '文本' && method === '长度') return '整数'
-      if (recvTy === '列表' && method === '数量') return '整数'
-      if (recvTy === '对象' && method === '键列表') return '列表'
+      if (recvTy === '列表' && (method === '数量' || method === '长度')) return '整数'
+      if (recvTy === '对象' && method === '长度') return '整数'
+      if (recvTy === '对象' && (method === '键列表' || method === '键')) return '列表'
       if ((recvTy === '文本' || recvTy === '字节') && ['转PNG', '转JPG', '转JPEG', '转ICO'].includes(method)) return '字节'
       if (recvTy === '文本' && ['大写', '小写', '取'].includes(method)) return '文本'
       return null

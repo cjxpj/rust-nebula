@@ -475,13 +475,17 @@ pub fn value_text(v: &Value) -> String {
         Value::Bytes(b) => String::from_utf8_lossy(b).to_string(),
         Value::Time(t) => t.format("%Y-%m-%d %H:%M:%S").to_string(),
         Value::Error(e) => e.text(),
-        Value::List(items) | Value::Tuple(items) => {
+        Value::List(items) => {
+            let parts: Vec<String> = items.iter().map(|v| value_text(&v)).collect();
+            parts.join(",")
+        }
+        Value::Tuple(items) => {
             let parts: Vec<String> = items.iter().map(value_text).collect();
             parts.join(",")
         }
         Value::Map(_) => v.to_json().to_string(),
         Value::Class(_) | Value::Func(_) => "[对象]".to_string(),
         Value::Ptr(_) => "[指针]".to_string(),
-        Value::Task(handle) => handle.display(),
+        Value::Task(_) => "[任务]".to_string(),
     }
 }

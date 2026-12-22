@@ -29,6 +29,53 @@ fn created_pointer_passes_as_normal_value() {
     assert_eq!(out, "内容");
 }
 
+/// 函数内用 `*变量:初值` 创建的指针带回外层后，目标槽位不随函数帧回收。
+#[test]
+fn owned_pointer_survives_creator_frame() {
+    nebula::init();
+    let src = "存:旧\n\n[f]main\n$造$\n读=%存%\n*存:改后\n外层=%存%\n\n[f]造\n*局部:初值\n存:%&局部%\n";
+    let dic = NebulaDic::from_text("ptr_owned_life.n", src);
+    let out = dic_run(&dic, "main");
+    assert!(out.contains("读=初值"), "指针跨帧失效：{out}");
+    assert!(out.contains("外层=改后"), "指针跨帧写入失效：{out}");
+}
+
+/// 指针自引用写入会被忽略，避免形成 Arc 循环引用导致无法回收。
+#[test]
+fn pointer_self_write_does_not_create_cycle() {
+    nebula::init();
+    let src = "\n[f]main\n*变量:初值\n*变量:%&变量%\n%变量%\n";
+    let dic = NebulaDic::from_text("ptr_cycle_guard.n", src);
+    let out = dic_run(&dic, "main");
+    assert_eq!(out, "初值");
+}
+
+/// 透明写入改写的是指针目标，不会替换 / 回收指针本身，别名仍共享同一目标。
+#[test]
+fn transparent_write_keeps_pointer_and_alias() {
+    nebula::init();
+    let src = "\n[f]main\n*变量:初始\n别名:%&变量%\n变量:修改\n%变量%|%别名%\n";
+    let dic = NebulaDic::from_text("ptr_alias_keep.n", src);
+    let out = dic_run(&dic, "main");
+    assert_eq!(out, "修改|修改");
+}
+
+/// `*参数` 声明指针类型参数：调用传指针，传普通值报类型错误。
+#[test]
+fn pointer_param_declaration_and_type_check() {
+    nebula::init();
+    let ok = "\n[f]改 *指针\n*指针:新值\n值=%指针%\n\n[f]main\n*变量:旧值\n$改 %&变量%$\n结果=%变量%\n";
+    let dic = NebulaDic::from_text("ptr_param.n", ok);
+    let out = dic_run(&dic, "main");
+    assert!(out.contains("值=新值"), "函数内应透明读取指针目标：{out}");
+    assert!(out.contains("结果=新值"), "函数应通过指针改写调用方目标：{out}");
+
+    let bad = "\n[f]改 *指针\n*指针:新值\n\n[f]main\n*变量:旧值\n$改 %变量%$\n";
+    let dic = NebulaDic::from_text("ptr_param_bad.n", bad);
+    let out = dic_run(&dic, "main");
+    assert!(out.contains("需要指针类型"), "传普通值应报参数类型错误：{out}");
+}
+
 /// `%变量%` 传内容，`%&变量%` 传指针本身；函数内透明读取 / 通过指针改写调用方目标。
 #[test]
 fn pointer_pass_value_and_handle() {

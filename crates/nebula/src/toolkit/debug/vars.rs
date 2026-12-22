@@ -324,9 +324,36 @@ fn snapshot_limited(
         return snap;
     }
     match value {
-        Value::List(items) | Value::Tuple(items) => {
-            snap.shown = format!("列表（{} 项）", items.len());
-            if items.is_empty() {
+        Value::List(items) => {
+            let len = items.len();
+            snap.shown = format!("列表（{} 项）", len);
+            if len == 0 {
+                return snap;
+            }
+            snap.has_children = true;
+            if depth >= limits.max_depth {
+                snap.note = Some(depth_note(limits.max_depth));
+                return snap;
+            }
+            let mut kids = Vec::new();
+            for (index, item) in items.iter().take(limits.max_per).enumerate() {
+                kids.push(snapshot_limited(
+                    &index.to_string(),
+                    &item,
+                    depth + 1,
+                    this,
+                    limits,
+                ));
+            }
+            snap.children = kids;
+            if len > limits.max_per {
+                snap.note = Some(limit_note(len, limits.max_per));
+            }
+        }
+        Value::Tuple(items) => {
+            let len = items.len();
+            snap.shown = format!("列表（{} 项）", len);
+            if len == 0 {
                 return snap;
             }
             snap.has_children = true;
@@ -345,13 +372,14 @@ fn snapshot_limited(
                 ));
             }
             snap.children = kids;
-            if items.len() > limits.max_per {
-                snap.note = Some(limit_note(items.len(), limits.max_per));
+            if len > limits.max_per {
+                snap.note = Some(limit_note(len, limits.max_per));
             }
         }
         Value::Map(map) => {
-            snap.shown = format!("映射（{} 项）", map.len());
-            if map.is_empty() {
+            let len = map.len();
+            snap.shown = format!("映射（{} 项）", len);
+            if len == 0 {
                 return snap;
             }
             snap.has_children = true;
@@ -361,11 +389,11 @@ fn snapshot_limited(
             }
             let mut kids = Vec::new();
             for (key, item) in map.iter().take(limits.max_per) {
-                kids.push(snapshot_limited(key, item, depth + 1, this, limits));
+                kids.push(snapshot_limited(&key, &item, depth + 1, this, limits));
             }
             snap.children = kids;
-            if map.len() > limits.max_per {
-                snap.note = Some(limit_note(map.len(), limits.max_per));
+            if len > limits.max_per {
+                snap.note = Some(limit_note(len, limits.max_per));
             }
         }
         Value::Class(class) => {
@@ -411,6 +439,7 @@ fn scalar_text(value: &Value) -> String {
         Value::Bytes(bytes) => format!("<二进制 {} 字节>", bytes.len()),
         Value::Func(_) => "<函数>".to_string(),
         Value::Ptr(_) => "<指针>".to_string(),
+        Value::Task(_) => "<任务>".to_string(),
         other => crate::runtime::core::value::convert::any_to_string(other),
     };
     truncate(text)

@@ -230,7 +230,6 @@ pub(super) fn funcs_impl(
             } else {
                 match ctx.val.get(var_name) {
                     Some(Value::Task(handle)) => Some(handle),
-                    Some(Value::Str(text)) => crate::runtime::state::task::lookup(&text),
                     _ => None,
                 }
             };

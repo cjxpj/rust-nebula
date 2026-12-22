@@ -290,7 +290,6 @@ pub(super) fn infer_value_type(
         }
         match head {
             "创建JSON" => return Some("对象".to_string()),
-            "创建列表" => return Some("面对象".to_string()),
             "创建函数" => return Some("函数".to_string()),
             "创建任务" | "创建定时任务" => return Some("任务".to_string()),
             "创建错误" => return Some("错误".to_string()),
@@ -300,8 +299,8 @@ pub(super) fn infer_value_type(
             let recv_ty = known.get(recv)?;
             let ty = match (recv_ty.as_str(), method) {
                 ("文本", "长度") => "数值",
-                ("列表", "数量") => "数值",
-                ("对象", "键列表") => "列表",
+                ("列表", "数量") | ("列表", "长度") | ("对象", "长度") => "数值",
+                ("对象", "键列表") | ("对象", "键") => "列表",
                 ("文本" | "字节", "转PNG" | "转JPG" | "转JPEG" | "转ICO") => "字节",
                 ("文本", "大写" | "小写" | "取") => "文本",
                 _ => return None,

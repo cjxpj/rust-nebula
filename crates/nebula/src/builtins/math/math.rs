@@ -26,22 +26,27 @@ fn finite_value(f: f64) -> Result<Value, crate::base::error::EngineError> {
 /// 单参数且为 JSON 数组（或原样 JSON 框存下的列表）时解析数组，否则逐参数严格取数值。
 fn parse_decimal_list(d: &DicInputs) -> Result<Vec<BigDecimal>, crate::base::error::EngineError> {
     if d.inputs.len() == 1 {
-        match d.inputs.get(1) {
-            Some(Value::List(items)) | Some(Value::Tuple(items)) => {
-                let mut out = Vec::with_capacity(items.len());
-                for v in items.iter() {
-                    match v {
-                        Value::Number(n) => out.push(n.clone()),
-                        Value::Str(s) => {
-                            if let Some(n) = number::parse(s) {
-                                out.push(n);
-                            }
+        let list: Option<Vec<Value>> = match d.inputs.get(1) {
+            Some(Value::List(items)) => Some(items.snapshot()),
+            Some(Value::Tuple(items)) => Some((**items).clone()),
+            _ => None,
+        };
+        if let Some(items) = list {
+            let mut out = Vec::with_capacity(items.len());
+            for v in items.iter() {
+                match v {
+                    Value::Number(n) => out.push(n.clone()),
+                    Value::Str(s) => {
+                        if let Some(n) = number::parse(s) {
+                            out.push(n);
                         }
-                        _ => {}
                     }
+                    _ => {}
                 }
-                return Ok(out);
             }
+            return Ok(out);
+        }
+        match d.inputs.get(1) {
             Some(Value::Str(s)) => {
                 let s = s.trim();
                 if s.starts_with('[') {
@@ -124,23 +129,28 @@ fn parse_flow_list(
     start: usize,
 ) -> Result<Vec<BigDecimal>, crate::base::error::EngineError> {
     if d.inputs.len() == start {
-        if let Some(v) = d.inputs.get(start) {
-            match v {
-                Value::List(items) | Value::Tuple(items) => {
-                    let mut out = Vec::with_capacity(items.len());
-                    for it in items.iter() {
-                        match it {
-                            Value::Number(n) => out.push(n.clone()),
-                            Value::Str(s) => {
-                                if let Some(n) = number::parse(s) {
-                                    out.push(n);
-                                }
-                            }
-                            _ => {}
+        let list: Option<Vec<Value>> = match d.inputs.get(start) {
+            Some(Value::List(items)) => Some(items.snapshot()),
+            Some(Value::Tuple(items)) => Some((**items).clone()),
+            _ => None,
+        };
+        if let Some(items) = list {
+            let mut out = Vec::with_capacity(items.len());
+            for it in items.iter() {
+                match it {
+                    Value::Number(n) => out.push(n.clone()),
+                    Value::Str(s) => {
+                        if let Some(n) = number::parse(s) {
+                            out.push(n);
                         }
                     }
-                    return Ok(out);
+                    _ => {}
                 }
+            }
+            return Ok(out);
+        }
+        if let Some(v) = d.inputs.get(start) {
+            match v {
                 Value::Str(s) if s.trim().starts_with('[') => {
                     let arr: Vec<J> = serde_json::from_str(s.trim()).map_err(|_| {
                         super::err("现金流数组不是合法 JSON")
@@ -266,11 +276,33 @@ fn irr_at(flows: &[BigDecimal]) -> Result<BigDecimal, String> {
 /// 矩阵参数：原样 JSON 框存下的二维数组直接使用，字符串按 JSON 文本解析。
 fn matrix_arg(d: &DicInputs, i: usize) -> Option<Vec<Vec<BigDecimal>>> {
     match d.inputs.get(i)? {
-        Value::List(rows) | Value::Tuple(rows) => {
+        Value::List(rows) => {
+            let rows = rows.snapshot();
             let mut out = Vec::with_capacity(rows.len());
             for row in rows.iter() {
-                let (Value::List(cells) | Value::Tuple(cells)) = row else {
-                    return None;
+                let cells: Vec<Value> = match row {
+                    Value::List(cells) => cells.snapshot(),
+                    Value::Tuple(cells) => (**cells).clone(),
+                    _ => return None,
+                };
+                let mut r = Vec::with_capacity(cells.len());
+                for c in cells.iter() {
+                    match c {
+                        Value::Number(n) => r.push(n.clone()),
+                        _ => return None,
+                    }
+                }
+                out.push(r);
+            }
+            Some(out)
+        }
+        Value::Tuple(rows) => {
+            let mut out = Vec::with_capacity(rows.len());
+            for row in rows.iter() {
+                let cells: Vec<Value> = match row {
+                    Value::List(cells) => cells.snapshot(),
+                    Value::Tuple(cells) => (**cells).clone(),
+                    _ => return None,
                 };
                 let mut r = Vec::with_capacity(cells.len());
                 for c in cells.iter() {

@@ -16,9 +16,10 @@ type E = crate::base::error::EngineError;
 
 fn list_arg(d: &DicInputs, i: usize) -> Result<Vec<Value>, E> {
     match d.inputs.get(i) {
-        Some(Value::List(items)) | Some(Value::Tuple(items)) => Ok((**items).clone()),
+        Some(Value::List(items)) => Ok(items.snapshot()),
+        Some(Value::Tuple(items)) => Ok((**items).clone()),
         Some(Value::Str(s)) => match crate::runtime::core::value::convert::is_json_result(s) {
-            Some(Value::List(items)) => Ok((*items).clone()),
+            Some(Value::List(items)) => Ok(items.snapshot()),
             _ => Err(err(format!("参数 {} 需要数组", i))),
         },
         _ => Err(err(format!("参数 {} 需要数组", i))),

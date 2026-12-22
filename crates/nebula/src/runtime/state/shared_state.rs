@@ -4,10 +4,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use indexmap::IndexMap;
-
 use crate::base::cancel;
-use crate::runtime::core::value::Value;
 
 /// 阻塞等待期间检查取消的间隔。
 const CANCEL_POLL: Duration = Duration::from_millis(250);
@@ -181,147 +178,6 @@ pub fn create_atomic(initial: i64) -> Arc<AtomicHandle> {
     })
 }
 
-// ---------------------------------------------------------------- 字典
-
-/// 一个可在并发单元 / 任务之间共享的字符串键映射。
-///
-/// 与 `$db_写$` 的区别：只在进程内存、不做序列化，读写都是 O(1)；
-/// 与 `$临时写$` 的区别：键值对整体加锁，支持按表隔离和原子计数。
-pub struct DictHandle {
-    entries: Mutex<IndexMap<String, Value>>,
-}
-
-impl DictHandle {
-    /// 读一个键；不存在返回 `None`。
-    pub fn get(&self, key: &str) -> Option<Value> {
-        lock(&self.entries).get(key).cloned()
-    }
-
-    /// 写入一个键，返回旧值（不存在时 `None`）。
-    pub fn set(&self, key: String, value: Value) -> Option<Value> {
-        lock(&self.entries).insert(key, value)
-    }
-
-    /// 删除一个键，返回是否删掉。
-    pub fn remove(&self, key: &str) -> bool {
-        lock(&self.entries).shift_remove(key).is_some()
-    }
-
-    /// 键是否存在。
-    pub fn contains(&self, key: &str) -> bool {
-        lock(&self.entries).contains_key(key)
-    }
-
-    /// 全部键，按插入顺序。
-    pub fn keys(&self) -> Vec<String> {
-        lock(&self.entries).keys().cloned().collect()
-    }
-
-    /// 键值对快照，按插入顺序。
-    pub fn snapshot(&self) -> IndexMap<String, Value> {
-        lock(&self.entries).clone()
-    }
-
-    /// 键数量。
-    pub fn len(&self) -> usize {
-        lock(&self.entries).len()
-    }
-
-    /// 是否为空。
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// 清空。
-    pub fn clear(&self) {
-        lock(&self.entries).clear();
-    }
-
-    /// 原子加：键不存在按 0 起算，返回加完后的值；非整数或溢出报错。
-    pub fn add(&self, key: &str, delta: i64) -> Result<i64, String> {
-        let mut entries = lock(&self.entries);
-        let current = match entries.get(key) {
-            None => 0,
-            Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_lossy(n)
-                .ok_or_else(|| format!("字典键 {key} 不是整数"))?,
-            Some(Value::Str(text)) => text
-                .trim()
-                .parse::<i64>()
-                .map_err(|_| format!("字典键 {key} 不是整数"))?,
-            Some(_) => return Err(format!("字典键 {key} 不是整数")),
-        };
-        let next = current
-            .checked_add(delta)
-            .ok_or_else(|| "字典原子加溢出".to_string())?;
-        entries.insert(key.to_string(), Value::number(next));
-        Ok(next)
-    }
-}
-
-/// 新建一个空字典。
-pub fn create_dict() -> Arc<DictHandle> {
-    Arc::new(DictHandle {
-        entries: Mutex::new(IndexMap::new()),
-    })
-}
-
-// ---------------------------------------------------------------- 列表
-
-/// 单个列表创建时允许预分配的最大容量。
-pub const MAX_LIST_CAPACITY: usize = 1_000_000;
-
-/// 一个可在并发单元 / 任务之间共享的顺序容器。
-///
-/// 创建时按容量预分配，追加是 O(1) 摊还；元素按 `Value` 原样保存，
-/// `列表完成` 时才整体序列化成 JSON，避免 `+:` 每次追加都重新解析 / 序列化。
-pub struct ListHandle {
-    items: Mutex<Vec<Value>>,
-}
-
-impl ListHandle {
-    /// 追加一批元素，返回追加后的长度。
-    pub fn extend(&self, values: Vec<Value>) -> usize {
-        let mut items = lock(&self.items);
-        items.extend(values);
-        items.len()
-    }
-
-    /// 读一个元素，支持负索引（-1 为最后一个）；越界报错。
-    pub fn get(&self, index: i64) -> Result<Value, String> {
-        let items = lock(&self.items);
-        let len = items.len() as i64;
-        let idx = if index < 0 { len + index } else { index };
-        if idx < 0 || idx >= len {
-            return Err(format!("列表取：索引越界：{index}（长度 {len}）"));
-        }
-        Ok(items[idx as usize].clone())
-    }
-
-    /// 元素个数。
-    pub fn len(&self) -> usize {
-        lock(&self.items).len()
-    }
-
-    /// 元素快照，按追加顺序。
-    pub fn snapshot(&self) -> Vec<Value> {
-        lock(&self.items).clone()
-    }
-}
-
-/// 新建一个空列表，按容量预分配。
-pub fn create_list(capacity: usize) -> Result<Arc<ListHandle>, String> {
-    if capacity > MAX_LIST_CAPACITY {
-        return Err(format!("容量需要 0 到 {MAX_LIST_CAPACITY} 之间的整数"));
-    }
-    let bytes = capacity
-        .checked_mul(std::mem::size_of::<Value>())
-        .ok_or_else(|| "单次分配超限：列表容量过大".to_string())?;
-    crate::security::limits::check(bytes, "列表容量")?;
-    Ok(Arc::new(ListHandle {
-        items: Mutex::new(Vec::with_capacity(capacity)),
-    }))
-}
-
 // ---------------------------------------------------------------- 限流器
 
 /// 令牌桶内部状态。
@@ -482,60 +338,6 @@ mod tests {
     }
 
     #[test]
-    fn dict_roundtrip_and_order() {
-        let dict = create_dict();
-        assert!(dict.is_empty());
-        assert!(dict.set("甲".to_string(), Value::number(1.0)).is_none());
-        assert!(dict
-            .set("乙".to_string(), Value::Str("二".into()))
-            .is_none());
-        assert_eq!(dict.len(), 2);
-        assert!(matches!(dict.get("甲"), Some(Value::Number(n)) if n == bigdecimal::BigDecimal::from(1)));
-        assert!(dict.contains("乙"));
-        assert_eq!(dict.keys(), vec!["甲".to_string(), "乙".to_string()]);
-        assert_eq!(
-            dict.snapshot().keys().cloned().collect::<Vec<_>>(),
-            vec!["甲".to_string(), "乙".to_string()]
-        );
-        assert!(dict.remove("甲"));
-        assert!(!dict.remove("甲"));
-        assert_eq!(dict.len(), 1);
-        dict.clear();
-        assert!(dict.is_empty());
-    }
-
-    #[test]
-    fn dict_add_is_shared_between_threads() {
-        let dict = create_dict();
-        let mut workers = Vec::new();
-        for _ in 0..4 {
-            let dict = Arc::clone(&dict);
-            workers.push(std::thread::spawn(move || {
-                for _ in 0..250 {
-                    dict.add("计数", 1).unwrap();
-                }
-            }));
-        }
-        for worker in workers {
-            worker.join().unwrap();
-        }
-        assert!(matches!(dict.get("计数"), Some(Value::Number(n)) if n == bigdecimal::BigDecimal::from(1000)));
-    }
-
-    #[test]
-    fn dict_add_rejects_non_integer_and_overflow() {
-        let dict = create_dict();
-        dict.set("文本".to_string(), Value::Str("abc".into()));
-        assert_eq!(
-            dict.add("文本", 1).unwrap_err(),
-            "字典键 文本 不是整数"
-        );
-        dict.set("满".to_string(), Value::number(i64::MAX));
-        assert_eq!(dict.add("满", 1).unwrap_err(), "字典原子加溢出");
-        assert!(matches!(dict.get("满"), Some(Value::Number(n)) if n == bigdecimal::BigDecimal::from(i64::MAX)));
-    }
-
-    #[test]
     fn limiter_bursts_then_refills() {
         let limiter = create_limiter(100.0, 2.0).unwrap();
         assert!(limiter.take(1.0));
@@ -555,41 +357,5 @@ mod tests {
         assert!(create_limiter(-1.0, 1.0).is_err());
         assert!(create_limiter(f64::NAN, 1.0).is_err());
         assert!(create_limiter(1.0, 0.5).is_err());
-    }
-
-    #[test]
-    fn list_roundtrip_and_negative_index() {
-        let list = create_list(4).unwrap();
-        assert_eq!(list.len(), 0);
-        assert_eq!(list.extend(vec![Value::number(1.0), Value::Str("二".into())]), 2);
-        assert!(matches!(list.get(0), Ok(Value::Number(n)) if n == bigdecimal::BigDecimal::from(1)));
-        assert!(matches!(list.get(-1), Ok(Value::Str(text)) if text == "二"));
-        assert_eq!(list.get(2).unwrap_err(), "列表取：索引越界：2（长度 2）");
-        assert_eq!(list.get(-3).unwrap_err(), "列表取：索引越界：-3（长度 2）");
-        assert_eq!(list.snapshot().len(), 2);
-    }
-
-    #[test]
-    fn list_capacity_is_bounded() {
-        assert!(create_list(MAX_LIST_CAPACITY + 1).is_err());
-        assert!(create_list(0).is_ok());
-    }
-
-    #[test]
-    fn list_appends_are_shared_between_threads() {
-        let list = create_list(0).unwrap();
-        let mut workers = Vec::new();
-        for _ in 0..4 {
-            let list = Arc::clone(&list);
-            workers.push(std::thread::spawn(move || {
-                for _ in 0..250 {
-                    list.extend(vec![Value::number(1.0)]);
-                }
-            }));
-        }
-        for worker in workers {
-            worker.join().unwrap();
-        }
-        assert_eq!(list.len(), 1000);
     }
 }
