@@ -284,7 +284,10 @@ fn parse(input: &str) -> Result<Vec<IfExpr>, String> {
 }
 
 fn cmp_num_or_str(a: &str, c: &str, op: &str) -> bool {
-    if let (Ok(x), Ok(y)) = (a.parse::<f64>(), c.parse::<f64>()) {
+    if let (Some(x), Some(y)) = (
+        crate::runtime::core::value::number::parse(a),
+        crate::runtime::core::value::number::parse(c),
+    ) {
         return match op {
             ">" => x > y,
             "<" => x < y,

@@ -588,7 +588,7 @@ fn runner_compile_path(d: &DicInputs, workdir: &str, file_name: &str) -> Option<
 fn json_scalar(value: &Value) -> Option<serde_json::Value> {
     match value {
         Value::Str(s) => Some(serde_json::Value::String(s.clone())),
-        Value::Number(n) => Some(crate::runtime::core::value::number::to_json(*n)),
+        Value::Number(n) => Some(crate::runtime::core::value::number::to_json(n)),
         Value::Bool(b) => Some(serde_json::Value::Bool(*b)),
         _ => None,
     }

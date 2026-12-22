@@ -1,3 +1,5 @@
+use bigdecimal::BigDecimal;
+
 use crate::runtime::core::value::number;
 use crate::runtime::core::value::Value;
 use crate::runtime::num::number_ops;
@@ -15,7 +17,7 @@ enum BinOp {
 
 #[derive(Clone, Debug)]
 enum Node {
-    Num(f64),
+    Num(BigDecimal),
     Str(String),
     Var(u32),
     Neg(Box<Node>),
@@ -24,7 +26,7 @@ enum Node {
 
 #[derive(Clone, Debug)]
 enum Num {
-    Num(f64),
+    Num(BigDecimal),
     Str(String),
 }
 
@@ -57,13 +59,14 @@ impl ExprPlan {
         })
     }
 
-    /// 统一 f64 表达式 JIT 程序：只接受数值常量、变量、+ - * / 与一元负号；其余回退解释器。
+    /// 只接受「整数常量 + 变量 + 加减乘与一元负号」的表达式 JIT；
+    /// 其余（除法 / 幂 / 小数常量）由 BigDecimal 解释器求值，避免二进制浮点误差。
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub(crate) fn any_jit_program(&self) -> Option<crate::runtime::exec::jit::JitProgram> {
         use crate::runtime::exec::jit::JitProgram;
         let mut vars = Vec::new();
         let mut ops = Vec::new();
-        emit_float(&self.root, &mut vars, &mut ops)?;
+        emit_int_expr(&self.root, &mut vars, &mut ops)?;
         Some(JitProgram { vars, ops })
     }
 }
@@ -81,39 +84,38 @@ fn jit_var(id: u32, vars: &mut Vec<u32>, ops: &mut Vec<crate::runtime::exec::jit
 }
 
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-fn emit_float(
+fn emit_int_expr(
     node: &Node,
     vars: &mut Vec<u32>,
     ops: &mut Vec<crate::runtime::exec::jit::JitOp>,
 ) -> Option<()> {
     use crate::runtime::exec::jit::JitOp;
     match node {
-        Node::Num(v) => ops.push(JitOp::ConstF(v.to_bits())),
+        Node::Num(v) => {
+            if !number::is_safe_int(v) {
+                return None;
+            }
+            let i = number::to_i64(v)?;
+            ops.push(JitOp::ConstF((i as f64).to_bits()));
+        }
         Node::Var(id) => jit_var(*id, vars, ops),
         Node::Neg(v) => {
-            emit_float(v, vars, ops)?;
+            emit_int_expr(v, vars, ops)?;
             ops.push(JitOp::FNeg);
         }
         Node::Bin(op, l, r) => {
-            emit_float(l, vars, ops)?;
-            emit_float(r, vars, ops)?;
+            emit_int_expr(l, vars, ops)?;
+            emit_int_expr(r, vars, ops)?;
             ops.push(match op {
                 BinOp::Add => JitOp::FAdd,
                 BinOp::Sub => JitOp::FSub,
                 BinOp::Mul => JitOp::FMul,
-                BinOp::Div => JitOp::FDiv,
                 _ => return None,
             });
         }
         Node::Str(_) => return None,
     }
     Some(())
-}
-
-/// 变量 → 浮点：Number 或可解析数值文本。
-#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-pub(crate) fn value_to_f64(v: &Value) -> Option<f64> {
-    crate::runtime::core::value::number::as_number_coerced(v)
 }
 
 struct Parser<'a> {
@@ -271,13 +273,13 @@ impl<'a> Parser<'a> {
             }
         }
         let s = std::str::from_utf8(&self.s[start..self.pos]).ok()?;
-        s.parse::<f64>().ok().map(Node::Num)
+        number::parse(s).map(Node::Num)
     }
 }
 
 fn eval_node(node: &Node, get: &mut impl FnMut(u32) -> Option<Value>) -> Option<Num> {
     match node {
-        Node::Num(v) => Some(Num::Num(*v)),
+        Node::Num(v) => Some(Num::Num(v.clone())),
         Node::Str(s) => Some(Num::Str(s.clone())),
         Node::Var(id) => value_to_num(&get(*id)?),
         Node::Neg(v) => match eval_node(v, get)? {
@@ -310,17 +312,17 @@ fn eval_bin(op: BinOp, l: Num, r: Num) -> Option<Num> {
         BinOp::Add => a + b,
         BinOp::Sub => a - b,
         BinOp::Mul => a * b,
-        BinOp::Div => number_ops::div(a, b).ok()?,
-        BinOp::Pow => a.powf(b),
-        BinOp::Shl => number_ops::shl(a, b).ok()?,
-        BinOp::Shr => number_ops::shr(a, b).ok()?,
+        BinOp::Div => number_ops::div(&a, &b).ok()?,
+        BinOp::Pow => number_ops::pow(&a, &b).ok()?,
+        BinOp::Shl => number_ops::shl(&a, &b).ok()?,
+        BinOp::Shr => number_ops::shr(&a, &b).ok()?,
     }))
 }
 
 /// 运行期变量 → 数字：只接受 Number / 可等价解析的数字字符串，其余作为文本处理。
 fn value_to_num(v: &Value) -> Option<Num> {
     match v {
-        Value::Number(n) => Some(Num::Num(*n)),
+        Value::Number(n) => Some(Num::Num(n.clone())),
         Value::Str(s) => num_from_str(s).or_else(|| Some(Num::Str(s.clone()))),
         _ => None,
     }

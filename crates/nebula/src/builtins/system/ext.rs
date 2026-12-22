@@ -49,7 +49,7 @@ fn intercept_output(d: &mut DicInputs) -> Result<Value> {
 /// 数值参数判定：仅接受整数或可解析为整数的字符串。
 fn input_int_ok(v: Option<&Value>) -> Option<i64> {
     match v {
-        Some(Value::Number(n)) => Some(*n as i64),
+        Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_lossy(n),
         Some(Value::Str(s)) => crate::runtime::core::value::number::to_i64_checked(
             &Value::Str(s.clone()),
             i64::MIN,

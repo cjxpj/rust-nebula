@@ -53,8 +53,9 @@ fn call(d: &mut DicInputs, f: &Arc<FuncBox>, args: Vec<Value>) -> Result<Value> 
 /// 排序键比较：两侧都能当数字时按数值，否则按文本。
 fn cmp_key(a: &Value, b: &Value) -> Ordering {
     let num = |v: &Value| match v {
-        Value::Number(f) => Some(*f),
-        Value::Str(s) => crate::runtime::core::value::number::parse(s),
+        Value::Number(f) => Some(crate::runtime::core::value::number::to_f64(f)),
+        Value::Str(s) => crate::runtime::core::value::number::parse(s)
+            .map(|n| crate::runtime::core::value::number::to_f64(&n)),
         _ => None,
     };
     match (num(a), num(b)) {

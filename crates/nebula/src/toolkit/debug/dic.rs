@@ -470,7 +470,7 @@ pub fn value_text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         Value::Bool(b) => b.to_string(),
-        Value::Number(n) => crate::runtime::core::value::number::fmt(*n),
+        Value::Number(n) => crate::runtime::core::value::number::fmt(n),
         Value::Str(s) => s.clone(),
         Value::Bytes(b) => String::from_utf8_lossy(b).to_string(),
         Value::Time(t) => t.format("%Y-%m-%d %H:%M:%S").to_string(),

@@ -8,15 +8,62 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
+use bigdecimal::Zero;
 use indexmap::IndexMap;
 
 use crate::runtime::core::model::{ClassInstance, FuncBox};
+
+/// 数值构造输入：支持整数、f64 与 BigDecimal。
+pub trait IntoNumber {
+    fn into_decimal(self) -> bigdecimal::BigDecimal;
+}
+
+impl IntoNumber for bigdecimal::BigDecimal {
+    fn into_decimal(self) -> bigdecimal::BigDecimal {
+        self
+    }
+}
+
+impl IntoNumber for f64 {
+    fn into_decimal(self) -> bigdecimal::BigDecimal {
+        crate::runtime::core::value::number::from_f64_lossy(self)
+    }
+}
+
+impl IntoNumber for f32 {
+    fn into_decimal(self) -> bigdecimal::BigDecimal {
+        crate::runtime::core::value::number::from_f64_lossy(self as f64)
+    }
+}
+
+macro_rules! impl_into_number_int {
+    ($($t:ty),*) => {$(
+        impl IntoNumber for $t {
+            fn into_decimal(self) -> bigdecimal::BigDecimal {
+                bigdecimal::BigDecimal::from(self)
+            }
+        }
+    )*};
+}
+impl_into_number_int!(i8, i16, i32, i64, u8, u16, u32, u64, i128, u128);
+
+impl IntoNumber for isize {
+    fn into_decimal(self) -> bigdecimal::BigDecimal {
+        bigdecimal::BigDecimal::from(self as i64)
+    }
+}
+
+impl IntoNumber for usize {
+    fn into_decimal(self) -> bigdecimal::BigDecimal {
+        bigdecimal::BigDecimal::from(self as u64)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum Value {
     Null,
     Bool(bool),
-    Number(f64),
+    Number(bigdecimal::BigDecimal),
     Str(String),
     Bytes(Arc<Vec<u8>>),
     List(Arc<Vec<Value>>),
@@ -334,8 +381,13 @@ impl PtrRef {
 
 impl Value {
     /// 唯一数值构造器：把 `-0` 归一为 `0`。
-    pub fn number(v: f64) -> Value {
-        Value::Number(if v == 0.0 { 0.0 } else { v })
+    pub fn number<T: IntoNumber>(v: T) -> Value {
+        let v = v.into_decimal();
+        if v.is_zero() {
+            Value::Number(bigdecimal::BigDecimal::zero())
+        } else {
+            Value::Number(v)
+        }
     }
     pub fn map_empty() -> Value {
         Value::Map(Arc::new(IndexMap::new()))
@@ -367,7 +419,7 @@ impl Value {
         match self {
             Value::Null => serde_json::Value::Null,
             Value::Bool(b) => serde_json::Value::Bool(*b),
-            Value::Number(n) => crate::runtime::core::value::number::to_json(*n),
+            Value::Number(n) => crate::runtime::core::value::number::to_json(n),
             Value::Str(s) => serde_json::Value::String(s.clone()),
             Value::Bytes(b) => serde_json::Value::String(String::from_utf8_lossy(b).to_string()),
             Value::Time(t) => serde_json::Value::String(t.format("%Y-%m-%d %H:%M:%S").to_string()),
@@ -577,8 +629,8 @@ impl DicVal {
     /// 整数快读：作用域链命中安全整数 Number 时直接返回；否则 None 交回通用路径。
     pub fn get_int_id(&self, id: u32) -> Option<i64> {
         match self.scope.get_raw_id(id) {
-            Some(Value::Number(n)) if crate::runtime::core::value::number::is_safe_int(n) => {
-                Some(n as i64)
+            Some(Value::Number(n)) if crate::runtime::core::value::number::is_safe_int(&n) => {
+                crate::runtime::core::value::number::to_i64(&n)
             }
             _ => None,
         }
@@ -592,8 +644,8 @@ impl DicVal {
     /// GetInt64：沿作用域链读取。
     pub fn get_int64(&self, key: &str) -> Option<i64> {
         match self.get(key) {
-            Some(Value::Number(n)) if crate::runtime::core::value::number::is_safe_int(n) => {
-                Some(n as i64)
+            Some(Value::Number(n)) if crate::runtime::core::value::number::is_safe_int(&n) => {
+                crate::runtime::core::value::number::to_i64(&n)
             }
             _ => None,
         }

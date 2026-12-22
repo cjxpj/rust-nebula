@@ -63,7 +63,7 @@ pub(super) fn num_mul(a: &Value, b: &Value) -> std::result::Result<Option<Value>
 /// 数值除法：除零报错。
 pub(super) fn num_div(a: &Value, b: &Value) -> std::result::Result<Option<Value>, String> {
     match (as_number_coerced(a), as_number_coerced(b)) {
-        (Some(x), Some(y)) => crate::runtime::num::number_ops::div(x, y).map(|v| Some(Value::number(v))),
+        (Some(x), Some(y)) => crate::runtime::num::number_ops::div(&x, &y).map(|v| Some(Value::number(v))),
         _ => Ok(None),
     }
 }

@@ -242,7 +242,8 @@ impl DictHandle {
         let mut entries = lock(&self.entries);
         let current = match entries.get(key) {
             None => 0,
-            Some(Value::Number(n)) => *n as i64,
+            Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_lossy(n)
+                .ok_or_else(|| format!("字典键 {key} 不是整数"))?,
             Some(Value::Str(text)) => text
                 .trim()
                 .parse::<i64>()
@@ -252,7 +253,7 @@ impl DictHandle {
         let next = current
             .checked_add(delta)
             .ok_or_else(|| "字典原子加溢出".to_string())?;
-        entries.insert(key.to_string(), Value::number(next as f64));
+        entries.insert(key.to_string(), Value::number(next));
         Ok(next)
     }
 }
@@ -489,7 +490,7 @@ mod tests {
             .set("乙".to_string(), Value::Str("二".into()))
             .is_none());
         assert_eq!(dict.len(), 2);
-        assert!(matches!(dict.get("甲"), Some(Value::Number(n)) if n == 1.0));
+        assert!(matches!(dict.get("甲"), Some(Value::Number(n)) if n == bigdecimal::BigDecimal::from(1)));
         assert!(dict.contains("乙"));
         assert_eq!(dict.keys(), vec!["甲".to_string(), "乙".to_string()]);
         assert_eq!(
@@ -518,7 +519,7 @@ mod tests {
         for worker in workers {
             worker.join().unwrap();
         }
-        assert!(matches!(dict.get("计数"), Some(Value::Number(n)) if n == 1000.0));
+        assert!(matches!(dict.get("计数"), Some(Value::Number(n)) if n == bigdecimal::BigDecimal::from(1000)));
     }
 
     #[test]
@@ -529,9 +530,9 @@ mod tests {
             dict.add("文本", 1).unwrap_err(),
             "字典键 文本 不是整数"
         );
-        dict.set("满".to_string(), Value::number(i64::MAX as f64));
+        dict.set("满".to_string(), Value::number(i64::MAX));
         assert_eq!(dict.add("满", 1).unwrap_err(), "字典原子加溢出");
-        assert!(matches!(dict.get("满"), Some(Value::Number(n)) if n == i64::MAX as f64));
+        assert!(matches!(dict.get("满"), Some(Value::Number(n)) if n == bigdecimal::BigDecimal::from(i64::MAX)));
     }
 
     #[test]
@@ -561,7 +562,7 @@ mod tests {
         let list = create_list(4).unwrap();
         assert_eq!(list.len(), 0);
         assert_eq!(list.extend(vec![Value::number(1.0), Value::Str("二".into())]), 2);
-        assert!(matches!(list.get(0), Ok(Value::Number(n)) if n == 1.0));
+        assert!(matches!(list.get(0), Ok(Value::Number(n)) if n == bigdecimal::BigDecimal::from(1)));
         assert!(matches!(list.get(-1), Ok(Value::Str(text)) if text == "二"));
         assert_eq!(list.get(2).unwrap_err(), "列表取：索引越界：2（长度 2）");
         assert_eq!(list.get(-3).unwrap_err(), "列表取：索引越界：-3（长度 2）");

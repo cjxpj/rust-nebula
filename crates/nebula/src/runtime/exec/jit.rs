@@ -132,20 +132,40 @@ pub(crate) struct JitFunc {
     version: FuncVersion,
 }
 
+/// 数值是否为可精确往返 f64 的安全整数。
+fn is_safe_jit_result(v: f64) -> bool {
+    v.is_finite()
+        && v.fract() == 0.0
+        && v.abs() <= crate::runtime::core::value::number::MAX_SAFE_INT
+}
+
+/// 读取 JIT 数值参数：Number 或数字文本必须落在安全整数范围。
+fn value_to_jit_f64(v: &Value) -> Option<f64> {
+    let n = crate::runtime::core::value::number::as_number_coerced(v)?;
+    if !crate::runtime::core::value::number::is_safe_int(&n) {
+        return None;
+    }
+    crate::runtime::core::value::number::to_i64(&n).map(|i| i as f64)
+}
+
 impl JitFunc {
-    /// 从函数帧读取参数并调用原生代码；任一步不满足（缺参 / 非数字 / 溢出）返回 None。
+    /// 从函数帧读取参数并调用原生代码；任一步不满足（缺参 / 非安全整数 / 溢出）返回 None。
     fn invoke(&self, funcv: &Val) -> Option<String> {
         match self.call {
             JitCall::Float(f) => {
                 let mut args = [0f64; MAX_ARGS];
                 for (i, &pi) in self.params.iter().enumerate() {
-                    args[i] = crate::lang::expr::value_to_f64(&self.arg(funcv, pi)?)?;
+                    args[i] = value_to_jit_f64(&self.arg(funcv, pi)?)?;
                 }
                 let mut out = 0f64;
                 if unsafe { f(args.as_ptr(), &mut out) } != 0 {
                     return None;
                 }
-                Some(crate::base::util::fmt_float(out))
+                if !is_safe_jit_result(out) {
+                    return None;
+                }
+                crate::runtime::core::value::number::from_f64(out)
+                    .map(|n| crate::runtime::core::value::number::fmt(&n))
             }
         }
     }
@@ -189,6 +209,7 @@ enum Compile<T> {
     Skipped,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum JitOp {
     /// 浮点常量（存 IEEE-754 位模式，保持 `Eq` / `Copy`）。
@@ -656,7 +677,8 @@ fn compile_loop_float(ctx: &ExecCtx, kind: &LoopKind, budget: &JitBudget) -> Com
         // - -0 会被格式化成 "-0"，重新解析成整数 0，符号语义改变。
         // 这些情况整体回退解释器，保证语义完全一致。
         let abs = b.ins().fabs(next);
-        let limit = b.ins().f64const(9223372036854775808.0);
+        // 超过安全整数范围后 f64 不再精确，整体回退解释器按 BigDecimal 重算。
+        let limit = b.ins().f64const(9007199254740992.0);
         let finite = b.ins().fcmp(FloatCC::LessThan, abs, limit);
         let zero_f = b.ins().f64const(0.0);
         let is_zero = b.ins().fcmp(FloatCC::Equal, next, zero_f);
@@ -916,19 +938,19 @@ pub(crate) fn run_loop(ctx: &ExecCtx, in_: &Instr) -> bool {
             }
             match &code.kind {
                 LoopKind::Int { .. } => {
-                    crate::runtime::exec::interp::put_var_slot(ctx, code.target_id, Value::number(acc as f64));
+                    crate::runtime::exec::interp::put_var_slot(ctx, code.target_id, Value::number(acc));
                 }
                 LoopKind::Expr { .. } | LoopKind::Call { .. } => {
                     crate::runtime::exec::interp::put_var_slot(
                         ctx,
                         code.target_id,
-                        Value::number(acc as f64),
+                        Value::number(acc),
                     );
                 }
             }
         }
         JitLoopFunc::Float(f) => {
-            let Some(init) = crate::lang::expr::value_to_f64(&init_v) else {
+            let Some(init) = value_to_jit_f64(&init_v) else {
                 return false;
             };
             let mut acc = init;
@@ -943,6 +965,9 @@ pub(crate) fn run_loop(ctx: &ExecCtx, in_: &Instr) -> bool {
                 }
                 acc = out;
                 left -= chunk;
+            }
+            if !is_safe_jit_result(acc) {
+                return false;
             }
             crate::runtime::exec::interp::put_var_slot(
                 ctx,
@@ -1044,7 +1069,7 @@ fn plan_loop(ctx: &ExecCtx, in_: &Instr) -> Option<(LoopKind, u32, u32)> {
 /// 与 ExprPlan 的 num_from_str 一致的严格整数解析：可选负号 + 十进制数字。
 pub(crate) fn value_to_i64(v: &Value) -> Option<i64> {
     match v {
-        Value::Number(n) => Some(*n as i64),
+        Value::Number(n) => crate::runtime::core::value::number::to_i64_lossy(n),
         Value::Str(s) => {
             let s = s.trim();
             let b = s.as_bytes();

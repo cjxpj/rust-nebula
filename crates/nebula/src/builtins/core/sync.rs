@@ -17,8 +17,9 @@ use super::err;
 fn float_arg(d: &DicInputs, index: usize) -> Result<f64> {
     let value = d.inputs.get_cloned(index);
     match value {
-        Value::Number(n) => Ok(n),
+        Value::Number(n) => Ok(crate::runtime::core::value::number::to_f64(&n)),
         Value::Str(ref text) => crate::runtime::core::value::number::parse(text)
+            .map(|n| crate::runtime::core::value::number::to_f64(&n))
             .ok_or_else(|| err(format!("需要数字，实际为：{}", shown(text)))),
         Value::Null => Err(err("需要数字，实际为：空")),
         other => Err(err(format!(

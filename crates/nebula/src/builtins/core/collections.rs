@@ -60,7 +60,7 @@ fn handle_json(kind: &str, data: &Value) -> Value {
 
 fn util_f64(v: &Value) -> f64 {
     match v {
-        Value::Number(n) => *n,
+        Value::Number(n) => crate::runtime::core::value::number::to_f64(n),
         Value::Bool(b) => {
             if *b {
                 1.0
@@ -68,7 +68,9 @@ fn util_f64(v: &Value) -> f64 {
                 0.0
             }
         }
-        Value::Str(s) => crate::runtime::core::value::number::parse(s).unwrap_or(0.0),
+        Value::Str(s) => crate::runtime::core::value::number::parse(s)
+            .map(|n| crate::runtime::core::value::number::to_f64(&n))
+            .unwrap_or(0.0),
         _ => 0.0,
     }
 }

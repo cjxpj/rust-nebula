@@ -610,7 +610,7 @@ fn parse_process_args(v: &Value) -> Result<Vec<String>, String> {
 fn parse_process_bool(v: &Value) -> Result<bool, String> {
     match v {
         Value::Bool(b) => Ok(*b),
-        Value::Number(n) => Ok(*n != 0.0 && !n.is_nan()),
+        Value::Number(n) => Ok(!crate::runtime::core::value::number::is_zero(n)),
         Value::Str(s) => match s.trim().to_ascii_lowercase().as_str() {
             "true" | "1" | "yes" | "on" | "是" | "开启" => Ok(true),
             "false" | "0" | "no" | "off" | "否" | "关闭" => Ok(false),
@@ -623,7 +623,10 @@ fn parse_process_bool(v: &Value) -> Result<bool, String> {
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_process_int(v: &Value) -> Result<i64, String> {
     match v {
-        Value::Number(n) if crate::runtime::core::value::number::is_safe_int(*n) => Ok(*n as i64),
+        Value::Number(n) if crate::runtime::core::value::number::is_safe_int(n) => {
+            crate::runtime::core::value::number::to_i64(n)
+                .ok_or_else(|| "整数选项超出范围".to_string())
+        }
         Value::Str(s) => s
             .trim()
             .parse::<i64>()

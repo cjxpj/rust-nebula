@@ -8,6 +8,7 @@ import { isDbFile, isDbSidecar, isDbOpenable, dbMainPath } from '@/utils/dbFile.
 import { copyTextToClipboard } from '@/utils/clipboard.js'
 import { monaco } from '@/monacoNebula.js'
 import { peekModelText, peekModel } from '@/editorModels.js'
+import { readFileDraft, saveFileDraft, clearFileDraft } from '@/fileDrafts.js'
 import { panelPrefs, loadPanelPrefs } from '@/panelPrefs.js'
 import RunOutputPanel from '@/components/RunOutputPanel.vue'
 import {
@@ -404,6 +405,18 @@ async function onSearchResultClick(entry) {
 // 词库文件：.n（普通词库）与 .wn（网页词库）都在编辑区打开
 function isDicFile(path) {
   return /\.(n|wn)$/i.test(path)
+}
+
+// 词库文件优先恢复本地未保存草稿，草稿与磁盘一致时顺手清掉
+function applyFileDraft(path, diskContent) {
+  if (!isDicFile(path)) return diskContent
+  const draft = readFileDraft(path)
+  if (draft == null) return diskContent
+  if (draft === diskContent) {
+    clearFileDraft(path)
+    return diskContent
+  }
+  return draft
 }
 
 // 在编辑区打开文件（桌面标签页 / 手机全屏编辑）
@@ -1032,6 +1045,16 @@ watch(
   },
 )
 
+// 手机端编辑区改动实时写入本地草稿，刷新 / 关闭后重新打开可恢复
+watch(
+  () => [editPath.value, editContent.value, editLoadedContent.value, editLoading.value, editBinary.value, editVisible.value],
+  ([path, content, loaded, loading, binary, visible]) => {
+    if (!path || singleMode.value || !visible || loading || binary || !isDicFile(path)) return
+    if (content === loaded) clearFileDraft(path)
+    else saveFileDraft(path, content)
+  },
+)
+
 // 把标签缓存应用到编辑区；show=false 时只切换当前标签，不重新打开编辑区
 function applyEditTab(tab, show = true) {
   editPath.value = tab.path
@@ -1074,9 +1097,10 @@ async function openEditDialog(path) {
     const { content, binary } = await readEditFile(path)
     const current = findEditTab(path)
     if (!current) return
+    const restored = binary ? content : applyFileDraft(path, content)
     current.binary = binary
     if (!binary) {
-      current.content = content
+      current.content = restored
       current.loadedContent = content
     }
     current.loading = false
@@ -1084,7 +1108,7 @@ async function openEditDialog(path) {
     if (editPath.value === path) {
       editBinary.value = binary
       if (!binary) {
-        editContent.value = content
+        editContent.value = restored
         editLoadedContent.value = content
       }
       editLoading.value = false
@@ -1154,6 +1178,7 @@ async function closeEditTab(tab) {
   if (!tab) return
   const ok = await confirmCloseEditTab(tab)
   if (!ok) return
+  clearFileDraft(tab.path)
   const wasActive = editPath.value === tab.path
   editTabs.value = editTabs.value.filter((t) => t.path !== tab.path)
   if (!wasActive) return
@@ -1200,6 +1225,7 @@ async function onEditPopState() {
     editHistoryActive = true
     return
   }
+  clearFileDraft(tab.path)
   editTabs.value = editTabs.value.filter((t) => t.path !== tab.path)
   const next = editTabs.value[editTabs.value.length - 1]
   if (next) {
@@ -1252,6 +1278,7 @@ async function reloadEditFromDisk() {
     editContent.value = content
     editLoadedContent.value = content
     editExternalChanged.value = false
+    clearFileDraft(editPath.value)
     ElMessage.success('已重新加载文件')
   } catch (e) {
     ElMessage.error('重新加载失败: ' + (e.message || '未知错误'))
@@ -1273,6 +1300,7 @@ async function saveEdit() {
     if (written !== saved && !applyModelText(editPath.value, written)) editContent.value = written
     editLoadedContent.value = written
     editExternalChanged.value = false
+    clearFileDraft(editPath.value)
     ElMessage.success('文件已保存')
     refreshBoth()
     return true
@@ -1840,7 +1868,7 @@ async function openDesktopTab(rawPath) {
         // 共享 model 里已有内容（另一个编辑器组打开着，可能还有未保存改动）就以它为准，
         // 磁盘读到的内容只当「已保存」基线，否则会把对面的编辑覆盖掉
         const live = peekModelText(path)
-        tab.content = live != null && live !== '' ? live : content
+        tab.content = live != null && live !== '' ? live : applyFileDraft(path, content)
         tab.loadedContent = content
       }
     }
@@ -1873,6 +1901,21 @@ watch(
   },
 )
 
+// 桌面端词库文件编辑后把未保存内容写入本地草稿，刷新后按路径恢复
+watch(
+  () => {
+    const tab = activeTab.value
+    return tab
+      ? [tab.path, tab.content, tab.loadedContent, tab.loading, tab.binary, tab.db, tab.image]
+      : []
+  },
+  ([path, content, loaded, loading, binary, db, image]) => {
+    if (!path || !isDicFile(path) || loading || binary || db || image) return
+    if (content === loaded) clearFileDraft(path)
+    else saveFileDraft(path, content)
+  },
+)
+
 async function saveDesktopTab(tab) {
   if (!tab || tab.loading || tab.binary || tab.saving) return
   tab.saving = true
@@ -1885,6 +1928,7 @@ async function saveDesktopTab(tab) {
     tab.loadedContent = written
     tab.content = written
     tab.externalChanged = false
+    clearFileDraft(tab.path)
     // 同一文件可能同时开在另一个编辑器组里，广播一次让那边的「已保存」基线跟上，
     // 否则内容虽然同步了，另一边的未保存圆点还会一直亮着
     window.dispatchEvent(
@@ -1913,6 +1957,7 @@ async function reloadDesktopTab(tab) {
     tab.content = content
     tab.loadedContent = content
     tab.externalChanged = false
+    clearFileDraft(tab.path)
     // 共享 model 下这份内容会同步到另一个编辑器组，那边的基线也要跟着更新
     window.dispatchEvent(
       new CustomEvent(FILE_SAVED_EVENT, { detail: { path: tab.path, content } }),
@@ -1937,6 +1982,7 @@ async function closeDesktopTab(tab) {
       return
     }
   }
+  clearFileDraft(tab.path)
   removeTabByPath(tab.path)
 }
 

@@ -174,8 +174,8 @@ fn cancel_check() -> Result<()> {
 /// 从参数值解析数据库句柄 id：整数句柄（旧式）或 打开sqlite/创建mysql 返回的对象。
 fn db_handle_id(v: &Value) -> Option<i64> {
     match v {
-        Value::Number(n) if *n > 0.0 && crate::runtime::core::value::number::is_safe_int(*n) => {
-            Some(*n as i64)
+        Value::Number(n) if crate::runtime::core::value::number::is_safe_int(n) => {
+            crate::runtime::core::value::number::to_i64(n).filter(|id| *id > 0)
         }
         Value::Class(c) => {
             let id = c.local_value.get_int(DB_HANDLE_KEY);
@@ -412,13 +412,16 @@ fn bind_from_value(v: &Value) -> std::result::Result<Bind, String> {
         Value::Null => Ok(Bind::Null),
         Value::Bool(b) => Ok(Bind::Int(if *b { 1 } else { 0 })),
         Value::Number(n) => {
-            if !n.is_finite() {
+            let f = crate::runtime::core::value::number::to_f64(n);
+            if !f.is_finite() {
                 return Err("数值超出范围".to_string());
             }
-            if n.fract() == 0.0 && crate::runtime::core::value::number::is_safe_int(*n) {
-                Ok(Bind::Int(*n as i64))
+            if crate::runtime::core::value::number::is_safe_int(n) {
+                crate::runtime::core::value::number::to_i64(n)
+                    .map(Bind::Int)
+                    .ok_or_else(|| "数值超出范围".to_string())
             } else {
-                Ok(Bind::Float(*n))
+                Ok(Bind::Float(f))
             }
         }
         Value::Str(s) => Ok(Bind::Text(s.clone())),

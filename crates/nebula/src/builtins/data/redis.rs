@@ -977,8 +977,8 @@ fn reply_to_value(v: &RedisValue) -> Value {
         RedisValue::VerbatimString { text, .. } => Value::Str(text.clone()),
         RedisValue::BigNumber(n) => {
             let text = n.to_string();
-            match text.parse::<f64>() {
-                Ok(f) if crate::runtime::core::value::number::is_safe_int(f) => Value::number(f),
+            match crate::runtime::core::value::number::parse(&text) {
+                Some(d) if crate::runtime::core::value::number::is_safe_int(&d) => Value::number(d),
                 _ => Value::Str(text),
             }
         }

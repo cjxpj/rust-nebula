@@ -78,7 +78,7 @@ fn accumulating_call_loop_is_fused() {
 #[test]
 fn fused_call_loop_overflow_falls_back() {
     let src = "\n[函数]翻倍 参数1\nr:[%参数1%*2]\n%r%\n\n[f]main\na:1\n循环:i=300\n    a:$翻倍 %a%$\n结束\n%a%|%r%";
-    let expect = nebula::value::number::fmt(2f64.powi(300));
+    let expect = nebula::value::number::fmt(&bigdecimal::BigDecimal::from(2).powi(300));
     assert_eq!(run_main(src), format!("{expect}|%r%"));
 }
 
@@ -124,67 +124,69 @@ fn expr_loop_is_jitted() {
     assert!(compiled > 0);
 }
 
-/// f64 上溢得到 +Inf，不报错。
+/// 超出安全整数后溢出检测回退解释器，按 BigDecimal 精确计算。
 #[test]
 fn expr_loop_overflow_falls_back() {
+    let exact = num_bigint::BigInt::from(2u32).pow(5000);
+    let expect = nebula::value::number::fmt(
+        &exact.to_string().parse::<bigdecimal::BigDecimal>().unwrap(),
+    );
     assert_eq!(
         run_main("\n[f]main\na:1\n循环:i=5000\n    a:[%a%*2]\n结束\n%a%"),
-        "+Inf"
+        expect
     );
 }
 
-/// 除法走统一 f64（不再整数地板除）；位移回退解释器但语义一致。
+/// 除法与位移表达式不走 JIT，结果按 BigDecimal 解释执行。
 #[test]
 fn div_and_shift_loops_match_interpreter() {
     let cases = [
-        ("a:0\n循环:i=5000\n    a:[%a%+7/2]\n结束\n%a%", "17500", true),
-        ("a:0\n循环:i=5000\n    a:[%a%+-7/2]\n结束\n%a%", "-17500", true),
-        ("a:1\n循环:i=5000\n    a:[%a%<<0]\n结束\n%a%", "1", false),
-        ("a:-8\n循环:i=5000\n    a:[%a%>>3]\n结束\n%a%", "-1", false),
-        ("a:1024\n循环:i=5000\n    a:[%a%>>1]\n结束\n%a%", "0", false),
+        ("a:0\n循环:i=5000\n    a:[%a%+7/2]\n结束\n%a%", "17500"),
+        ("a:0\n循环:i=5000\n    a:[%a%+-7/2]\n结束\n%a%", "-17500"),
+        ("a:1\n循环:i=5000\n    a:[%a%<<0]\n结束\n%a%", "1"),
+        ("a:-8\n循环:i=5000\n    a:[%a%>>3]\n结束\n%a%", "-1"),
+        ("a:1024\n循环:i=5000\n    a:[%a%>>1]\n结束\n%a%", "0"),
     ];
-    for (src, expect, jitted) in cases {
+    for (src, expect) in cases {
         let (out, compiled) = run_dic(&format!("\n[f]main\n{src}"));
         assert_eq!(out, expect, "源码：{src}");
-        if jitted {
-            assert!(compiled > 0, "应走原生代码：{src}");
-        }
+        assert_eq!(compiled, 0, "除法 / 位移不进入 JIT：{src}");
     }
     let src = "\n[f]main\na:5\ntry=错:\n循环:i=5000\n    a:[%a%/0]\n结束\n结束\n%错%";
     assert!(run_main(src).contains("除零"));
 }
 
-/// 浮点表达式循环 / 浮点函数走原生代码，结果与解释执行一致。
+/// 小数常量表达式不走 f64 JIT，全部由 BigDecimal 解释器精确求值。
 #[test]
 fn float_loops_and_functions_are_jitted() {
     let cases = [
-        ("a:1.0\n循环:i=5000\n    a:[%a%*0.5]\n结束\n%a%", "0"),
-        ("a:0\n循环:i=5000\n    a:[%a%+0.25]\n结束\n%a%", "1250"),
-        ("a:1024\n循环:i=5000\n    a:[%a%/2.0]\n结束\n%a%", "0"),
-        ("a:1.0\n循环:i=5000\n    a:[%a%*1.0]\n结束\n%a%", "1"),
+        ("a:0\n循环:i=5000\n    a:[%a%+0.1]\n结束\n%a%", "500"),
+        ("a:1\n循环:i=10\n    a:[%a%*0.5]\n结束\n%a%", "0.0009765625"),
+        ("a:1024\n循环:i=10\n    a:[%a%/2.0]\n结束\n%a%", "1"),
+        ("a:2\n循环:i=2\n    a:[%a%*1.5]\n结束\n%a%", "4.5"),
     ];
     for (src, expect) in cases {
         let (out, compiled) = run_dic(&format!("\n[f]main\n{src}"));
         assert_eq!(out, expect, "源码：{src}");
-        assert!(compiled > 0, "浮点循环应走原生代码：{src}");
+        assert_eq!(compiled, 0, "小数表达式不进入 f64 JIT：{src}");
     }
 
     let src = "\n[函数]折扣 参数1\nr:[%参数1%*0.5+0.5]\n%r%\n\n[f]main\na:0\n循环:i=300\n    a:$折扣 5$\n结束\n%a%";
     let (out, compiled) = run_dic(src);
     assert_eq!(out, "3");
-    assert!(compiled > 0, "浮点函数应被编译");
+    assert_eq!(compiled, 0, "小数函数由解释器执行");
 
-    // 函数最终结果是 Inf 时仍按 number::fmt 输出，不需要回退（除数为 0 会报错，用上溢产生 Inf）。
+    // 整数常量表达式可编译，但超大实参不是安全整数时回退解释器，按 BigDecimal 精确计算。
     let src = "\n[函数]溢 参数1\nr:[%参数1%*10.0]\n%r%\n\n[f]main\na:0\n循环:i=300\n    a:$溢 1e308$\n结束\n%a%";
     let (out, compiled) = run_dic(src);
-    assert_eq!(out, "+Inf");
-    assert!(compiled > 0);
+    assert_eq!(out, "1e309");
+    assert!(compiled > 0, "安全整数表达式可编译，超大值运行期回退");
 
-    // 浮点函数被内联进累加循环（Call 形态）。
-    let src = "\n[函数]半 参数1\nr:[%参数1%*0.5]\n%r%\n\n[f]main\na:1024\n循环:i=5000\n    a:$半 %a%$\n结束\n%a%";
+    // 小数函数调用循环同样由解释器执行。
+    let src = "\n[函数]半 参数1\nr:[%参数1%*0.5]\n%r%\n\n[f]main\na:1024\n循环:i=10\n    a:$半 %a%$\n结束\n%a%";
     let (out, compiled) = run_dic(src);
-    assert_eq!(out, "0");
-    assert!(compiled > 0, "浮点调用循环应被编译");
+    assert_eq!(out, "1");
+    assert_eq!(compiled, 0, "小数调用循环由解释器执行");
 }
 
 /// 统一 f64 后 `1/2+0.5` 为 1，可走浮点原生循环。
@@ -212,7 +214,10 @@ fn pow_is_jitted_with_constant_exponent() {
     assert_eq!(out, "1");
 
     let src = "\n[函数]大幂 参数1\nr:[%参数1%^64]\n%r%\n\n[f]main\na:0\n循环:i=300\n    a:$大幂 1$\n结束\na:$大幂 2$\n%a%";
-    assert_eq!(run_main(src), nebula::value::number::fmt(2f64.powi(64)));
+    assert_eq!(
+        run_main(src),
+        nebula::value::number::fmt(&bigdecimal::BigDecimal::from(2).powi(64))
+    );
 
     let src = "\n[函数]零次 参数1\nr:[%参数1%^0]\n%r%\n\n[f]main\na:0\n循环:i=300\n    a:$零次 9$\n结束\n%a%";
     let (out, _compiled) = run_dic(src);

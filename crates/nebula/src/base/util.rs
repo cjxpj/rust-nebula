@@ -27,9 +27,15 @@ pub fn expand_env_path(s: &str) -> String {
     out
 }
 
-/// 浮点格式化：统一走 `number::fmt`（最短往返、无科学计数法、整值不带小数、`-0` 归一为 `0`）。
+/// 浮点格式化：统一走 `number::fmt`（最短往返、整值不带小数、`-0` 归一为 `0`）。
 pub fn fmt_float(v: f64) -> String {
-    crate::runtime::core::value::number::fmt(v)
+    if v.is_nan() {
+        return "NaN".to_string();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { "+Inf" } else { "-Inf" }.to_string();
+    }
+    crate::runtime::core::value::number::fmt(&crate::runtime::core::value::number::from_f64_lossy(v))
 }
 
 /// 按行切分（按 \n 切分、去除行尾 \r、 且丢弃文件末尾换行产生的最后一个空元素）。

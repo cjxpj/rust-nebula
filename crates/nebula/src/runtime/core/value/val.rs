@@ -139,7 +139,7 @@ impl Val {
 
     /// 整数写入（按 ID）。
     pub fn set_int_id(&self, id: u32, val: i64) {
-        self.set_id(id, Value::number(val as f64));
+        self.set_id(id, Value::number(val));
     }
 
     /// 整数读取（按 ID，返回原始值）。
@@ -432,20 +432,13 @@ impl Val {
 
     /// SetInt64 等价（内部整数在值边界转 Number）。
     pub fn set_int64(&self, key: &str, val: i64) {
-        self.set(key, Value::number(val as f64));
+        self.set(key, Value::number(val));
     }
 
-    /// GetInt64：仅安全整数命中。
+    /// GetInt64：仅整数命中。
     pub fn get_int64(&self, key: &str) -> Option<i64> {
         match self.get(key) {
-            Some(Value::Number(n)) => {
-                crate::runtime::core::value::number::to_i64_checked(
-                    &Value::Number(n),
-                    i64::MIN,
-                    i64::MAX,
-                )
-                .ok()
-            }
+            Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64(&n),
             _ => None,
         }
     }
@@ -459,7 +452,9 @@ impl Val {
 
     pub fn get_int(&self, key: &str) -> i64 {
         match self.get(key) {
-            Some(Value::Number(f)) => f as i64,
+            Some(Value::Number(f)) => {
+                crate::runtime::core::value::number::to_i64_lossy(&f).unwrap_or(0)
+            }
             _ => 0,
         }
     }

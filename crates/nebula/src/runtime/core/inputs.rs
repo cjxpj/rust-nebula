@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use bigdecimal::Zero;
+
 use crate::runtime::core::model::{BuildValue, SingleValue};
 use crate::runtime::core::value::{DicVal, Val, Value};
 
@@ -78,7 +80,7 @@ impl Args {
     pub fn int(&self, i: usize) -> i64 {
         match self.list.get(i) {
             Some(v) => crate::runtime::core::value::number::as_number_coerced(v)
-                .map(|f| f as i64)
+                .and_then(|f| crate::runtime::core::value::number::to_i64_lossy(&f))
                 .unwrap_or(0),
             None => 0,
         }
@@ -87,8 +89,32 @@ impl Args {
     /// 宽松浮点读取。
     pub fn float(&self, i: usize) -> f64 {
         match self.list.get(i) {
-            Some(v) => crate::runtime::core::value::number::as_number_coerced(v).unwrap_or(0.0),
+            Some(v) => crate::runtime::core::value::number::as_number_coerced(v)
+                .map(|f| crate::runtime::core::value::number::to_f64(&f))
+                .unwrap_or(0.0),
             None => 0.0,
+        }
+    }
+
+    /// 宽松大数读取。
+    pub fn decimal(&self, i: usize) -> bigdecimal::BigDecimal {
+        match self.list.get(i) {
+            Some(v) => crate::runtime::core::value::number::as_number_coerced(v)
+                .unwrap_or_else(bigdecimal::BigDecimal::zero),
+            None => bigdecimal::BigDecimal::zero(),
+        }
+    }
+
+    /// 严格大数读取：缺失或非数值返回参数错误。
+    pub fn decimal_checked(&self, i: usize) -> Result<bigdecimal::BigDecimal, String> {
+        match self.list.get(i) {
+            Some(v) => crate::runtime::core::value::number::as_number_coerced(v).ok_or_else(|| {
+                format!(
+                    "参数错误：需要数值，实际 {}",
+                    crate::runtime::core::value::convert::any_to_string(v)
+                )
+            }),
+            None => Err(format!("参数错误：缺少第 {} 个参数", i)),
         }
     }
 
@@ -130,12 +156,14 @@ impl Args {
     /// 严格浮点读取：必须能解析为数值。
     pub fn float_checked(&self, i: usize) -> Result<f64, String> {
         match self.list.get(i) {
-            Some(v) => crate::runtime::core::value::number::as_number_coerced(v).ok_or_else(|| {
-                format!(
-                    "参数错误：需要数值，实际 {}",
-                    crate::runtime::core::value::convert::any_to_string(v)
-                )
-            }),
+            Some(v) => crate::runtime::core::value::number::as_number_coerced(v)
+                .map(|n| crate::runtime::core::value::number::to_f64(&n))
+                .ok_or_else(|| {
+                    format!(
+                        "参数错误：需要数值，实际 {}",
+                        crate::runtime::core::value::convert::any_to_string(v)
+                    )
+                }),
             None => Err(format!("参数错误：缺少第 {} 个参数", i)),
         }
     }

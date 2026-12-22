@@ -261,7 +261,7 @@ impl<'a> Runtime for Interp<'a> {
     fn loop_var_changed(&mut self, name: &str, cur: i64) -> (i64, bool, bool) {
         match self.ctx.val.scope.get(name) {
             Some(Value::Number(n)) => {
-                let n = n as i64;
+                let n = crate::runtime::core::value::number::to_i64_lossy(&n).unwrap_or(cur);
                 if n != cur {
                     (n, true, false)
                 } else {
@@ -285,7 +285,7 @@ impl<'a> Runtime for Interp<'a> {
     fn loop_var_changed_id(&mut self, id: u32, cur: i64) -> (i64, bool, bool) {
         match self.ctx.val.scope.get_raw_id(id) {
             Some(Value::Number(n)) => {
-                let n = n as i64;
+                let n = crate::runtime::core::value::number::to_i64_lossy(&n).unwrap_or(cur);
                 if n != cur {
                     (n, true, false)
                 } else {
@@ -346,7 +346,7 @@ impl<'a> Runtime for Interp<'a> {
             }
         }
         let left = self.ctx.val.get_id(id).unwrap_or(Value::Null);
-        let right = Value::number(arg as f64);
+        let right = Value::number(arg);
         match v_type {
             1 => match num_sub(&left, &right) {
                 Ok(Some(res)) => {
@@ -367,7 +367,7 @@ impl<'a> Runtime for Interp<'a> {
                         Value::Str(s) => s,
                         other => concat_left_str(&other),
                     };
-                    buf.push_str(&crate::runtime::core::value::number::fmt(arg as f64));
+                    buf.push_str(&crate::runtime::core::value::number::fmt(&bigdecimal::BigDecimal::from(arg)));
                     put_var_slot(self.ctx, id, Value::Str(buf));
                     true
                 }
@@ -400,13 +400,12 @@ impl<'a> Runtime for Interp<'a> {
         true
     }
 
-    fn assign_const_fast(&mut self, id: u32, value: &str, num: Option<f64>) -> bool {
-        let v = match num {
+    fn assign_const_fast(&mut self, id: u32, value: &str) -> bool {
+        let v = match crate::runtime::core::value::number::parse_canonical_literal(value)
+            .or_else(|| crate::runtime::core::value::number::parse(value))
+        {
             Some(n) => Value::number(n),
-            None => match crate::runtime::core::value::number::parse_canonical_literal(value) {
-                Some(n) => Value::number(n),
-                None => Value::Str(value.to_string()),
-            },
+            None => Value::Str(value.to_string()),
         };
         put_var_slot(self.ctx, id, v);
         true

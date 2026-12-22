@@ -596,14 +596,15 @@ pub fn register() {
 
     reg("RSA生成密钥", 1, false, |d| {
         let bits = match d.inputs.get(1) {
-            Some(Value::Number(n)) => *n as i64,
+            Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_lossy(n)
+                .unwrap_or(2048),
             Some(Value::Str(s)) => {
                 let t = s.trim();
                 if t.is_empty() {
                     2048
                 } else {
                     crate::runtime::core::value::number::parse(t)
-                        .map(|f| f as i64)
+                        .and_then(|v| crate::runtime::core::value::number::to_i64_lossy(&v))
                         .unwrap_or(2048)
                 }
             }

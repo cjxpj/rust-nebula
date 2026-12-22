@@ -256,7 +256,7 @@ pub(crate) fn current_lib_owner(d: &crate::runtime::core::inputs::DicInputs) -> 
 pub(crate) fn truthy(v: &Value) -> bool {
     match v {
         Value::Bool(b) => *b,
-        Value::Number(n) => *n != 0.0 && !n.is_nan(),
+        Value::Number(n) => !crate::runtime::core::value::number::is_zero(n),
         Value::Null => false,
         other => {
             let t = crate::runtime::core::value::convert::any_to_string(other);

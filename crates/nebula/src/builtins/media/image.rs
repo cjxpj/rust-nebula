@@ -28,12 +28,7 @@ use crate::runtime::core::value::{Val, Value};
 /// 读取 int 参数（整数 / 浮点 / 可解析为整数的字符串都接受）。
 fn v_int(v: Option<&Value>) -> Option<i64> {
     match v {
-        Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_checked(
-            &Value::Number(*n),
-            i64::MIN,
-            i64::MAX,
-        )
-        .ok(),
+        Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64(n),
         Some(Value::Str(s)) => s.trim().parse::<i64>().ok(),
         _ => None,
     }
@@ -42,8 +37,9 @@ fn v_int(v: Option<&Value>) -> Option<i64> {
 /// 读取 float 参数（浮点 / 整数 / 可解析为浮点的字符串都接受）。
 fn v_float(v: Option<&Value>) -> Option<f64> {
     match v {
-        Some(Value::Number(n)) => Some(*n),
-        Some(Value::Str(s)) => crate::runtime::core::value::number::parse(s),
+        Some(Value::Number(n)) => Some(crate::runtime::core::value::number::to_f64(n)),
+        Some(Value::Str(s)) => crate::runtime::core::value::number::parse(s)
+            .map(|n| crate::runtime::core::value::number::to_f64(&n)),
         _ => None,
     }
 }
@@ -52,7 +48,7 @@ fn v_float(v: Option<&Value>) -> Option<f64> {
 fn v_bool(v: Option<&Value>) -> Option<bool> {
     match v {
         Some(Value::Bool(b)) => Some(*b),
-        Some(Value::Number(n)) => Some(*n != 0.0 && !n.is_nan()),
+        Some(Value::Number(n)) => Some(!crate::runtime::core::value::number::is_zero(n)),
         Some(Value::Str(s)) => {
             let t = s.trim().to_ascii_lowercase();
             Some(matches!(t.as_str(), "true" | "1" | "yes" | "on" | "是"))
@@ -125,7 +121,10 @@ fn parse_color(v: Option<&Value>) -> Option<Rgba<u8>> {
         Value::List(l) | Value::Tuple(l) if l.len() >= 3 => {
             let comp = |i: usize, d: u8| -> u8 {
                 match l.get(i) {
-                    Some(Value::Number(n)) => *n as u8,
+                    Some(Value::Number(n)) => {
+                        crate::runtime::core::value::number::to_i64_lossy(n)
+                            .unwrap_or(d as i64) as u8
+                    }
                     _ => d,
                 }
             };
@@ -2464,7 +2463,7 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
 fn parse_radii(v: Option<&Value>, w: f64, h: f64) -> [f64; 4] {
     let mut radii = [0.0f64; 4];
     match v {
-        Some(Value::Number(n)) => radii = [*n; 4],
+        Some(Value::Number(n)) => radii = [crate::runtime::core::value::number::to_f64(n); 4],
         Some(Value::Str(s)) if !s.is_empty() => {
             let parts: Vec<&str> = s.split(',').map(|p| p.trim()).collect();
             if parts.len() == 1 {

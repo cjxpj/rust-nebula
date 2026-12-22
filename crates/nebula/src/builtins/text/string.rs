@@ -6,12 +6,7 @@ use serde_json::Value as J;
 /// 取整数参数（整数或可解析字符串）。
 fn int_ok(d: &DicInputs, i: usize) -> Option<i64> {
     match d.inputs.get(i) {
-        Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_checked(
-            &Value::Number(*n),
-            i64::MIN,
-            i64::MAX,
-        )
-        .ok(),
+        Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64(n),
         Some(Value::Str(s)) => s.parse::<i64>().ok(),
         _ => None,
     }
@@ -20,8 +15,9 @@ fn int_ok(d: &DicInputs, i: usize) -> Option<i64> {
 /// 取浮点参数（浮点/整数或可解析字符串）。
 fn float_ok(d: &DicInputs, i: usize) -> Option<f64> {
     match d.inputs.get(i) {
-        Some(Value::Number(n)) => Some(*n),
-        Some(Value::Str(s)) => crate::runtime::core::value::number::parse(s),
+        Some(Value::Number(n)) => Some(crate::runtime::core::value::number::to_f64(n)),
+        Some(Value::Str(s)) => crate::runtime::core::value::number::parse(s)
+            .map(|n| crate::runtime::core::value::number::to_f64(&n)),
         _ => None,
     }
 }

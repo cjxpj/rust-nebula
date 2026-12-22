@@ -41,6 +41,13 @@ pub(super) fn shape_len(shape: &[usize]) -> Result<usize> {
     Ok(n)
 }
 
+/// f64 标量 → 值：NaN / Inf 统一视为空值（与数组 JSON 的 null 语义一致）。
+pub(super) fn scalar_value(v: f64) -> Value {
+    crate::runtime::core::value::number::from_f64(v)
+        .map(Value::number)
+        .unwrap_or(Value::Null)
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Nd {
     pub shape: Vec<usize>,
@@ -162,7 +169,9 @@ impl Nd {
     pub(super) fn from_value(v: &Value) -> Result<Self> {
         match v {
             Value::Str(s) => Self::parse(s),
-            Value::Number(n) => Ok(Nd::scalar(*n)),
+            Value::Number(n) => Ok(Nd::scalar(
+                crate::runtime::core::value::number::to_f64(n),
+            )),
             Value::Bool(b) => Ok(Nd::scalar(if *b { 1.0 } else { 0.0 })),
             Value::Null => Ok(Nd::scalar(f64::NAN)),
             Value::List(items) | Value::Tuple(items) => {
@@ -221,10 +230,10 @@ impl Nd {
         out.push(']');
     }
 
-    /// 标量 → 浮点值，数组 → JSON 文本，方便直接作为函数返回值。
+    /// 标量 → 数值（非有限值按空处理），数组 → JSON 文本，方便直接作为函数返回值。
     pub(super) fn into_value(self) -> Value {
         if self.shape.is_empty() {
-            Value::number(self.data[0])
+            scalar_value(self.data[0])
         } else {
             Value::Str(self.to_json())
         }

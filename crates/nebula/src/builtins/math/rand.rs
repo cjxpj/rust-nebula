@@ -50,7 +50,7 @@ fn rand_float(d: &mut DicInputs) -> Result<Value> {
         let r: f64 = rng.gen();
         Ok(Value::number(min + r * (max - min)))
     } else {
-        Ok(Value::number(rng.gen()))
+        Ok(Value::number(rng.gen::<f64>()))
     }
 }
 

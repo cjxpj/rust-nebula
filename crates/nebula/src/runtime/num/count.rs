@@ -1,18 +1,21 @@
-use crate::base::util::fmt_float;
+use bigdecimal::BigDecimal;
+use num_traits::{Signed, Zero};
+
 use crate::runtime::core::value::convert::any_to_string;
+use crate::runtime::core::value::number;
 use crate::runtime::core::value::{DicVal, Value};
 use crate::runtime::num::number_ops;
 
 #[derive(Clone, Debug)]
 enum Cv {
     Null,
-    Num(f64),
+    Num(BigDecimal),
     Str(String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
 enum Tok {
-    Num(f64),
+    Num(BigDecimal),
     Str(String),
     Plus,
     Minus,
@@ -266,9 +269,9 @@ impl<'a> Lexer<'a> {
             }
         }
         let s = std::str::from_utf8(&self.text[start..self.pos]).unwrap_or("");
-        s.parse::<f64>()
+        number::parse(s)
             .map(Tok::Num)
-            .map_err(|_| "数字解析失败".to_string())
+            .ok_or_else(|| "数字解析失败".to_string())
     }
 }
 
@@ -330,7 +333,7 @@ impl<'a> Parser<'a> {
             self.eat(Tok::BitNot);
             let v = self.factor()?;
             return match v {
-                Cv::Num(n) => match number_ops::bit_not(n) {
+                Cv::Num(n) => match number_ops::bit_not(&n) {
                     Ok(r) => Some(Cv::Num(r)),
                     Err(e) => Err2(&mut self.err, &e),
                 },
@@ -344,7 +347,7 @@ impl<'a> Parser<'a> {
                 Some(Cv::Null)
             }
             Tok::Num(n) => {
-                self.eat(Tok::Num(0.0));
+                self.eat(Tok::Num(BigDecimal::zero()));
                 Some(Cv::Num(n))
             }
             Tok::Str(s) => {
@@ -373,7 +376,10 @@ impl<'a> Parser<'a> {
             self.eat(Tok::Pow);
             let right = self.power()?;
             return match (left, right) {
-                (Cv::Num(l), Cv::Num(r)) => Some(Cv::Num(l.powf(r))),
+                (Cv::Num(l), Cv::Num(r)) => match number_ops::pow(&l, &r) {
+                    Ok(v) => Some(Cv::Num(v)),
+                    Err(e) => Err2(&mut self.err, &e),
+                },
                 (Cv::Str(_), _) | (_, Cv::Str(_)) => Err2(&mut self.err, "文本不支持幂运算"),
                 _ => Err2(&mut self.err, "空值不支持幂运算"),
             };
@@ -397,16 +403,16 @@ impl<'a> Parser<'a> {
                 return Err2(&mut self.err, "空值不能参与算术运算");
             }
             let (l, r) = match (&result, &rhs) {
-                (Cv::Num(l), Cv::Num(r)) => (*l, *r),
+                (Cv::Num(l), Cv::Num(r)) => (l.clone(), r.clone()),
                 _ => return Err2(&mut self.err, "文本只能使用 + 拼接"),
             };
             let v = match op {
                 Tok::Mul => l * r,
-                Tok::Div => match number_ops::div(l, r) {
+                Tok::Div => match number_ops::div(&l, &r) {
                     Ok(v) => v,
                     Err(e) => return Err2(&mut self.err, &e),
                 },
-                _ => match number_ops::euclid_mod(l, r) {
+                _ => match number_ops::euclid_mod(&l, &r) {
                     Ok(v) => v,
                     Err(e) => return Err2(&mut self.err, &e),
                 },
@@ -441,9 +447,11 @@ impl<'a> Parser<'a> {
                 return Err2(&mut self.err, "文本只能使用 + 拼接");
             }
             result = match (&result, &rhs) {
-                (Cv::Num(l), Cv::Num(r)) => {
-                    Cv::Num(if op == Tok::Plus { l + r } else { l - r })
-                }
+                (Cv::Num(l), Cv::Num(r)) => Cv::Num(if op == Tok::Plus {
+                    l + r
+                } else {
+                    l - r
+                }),
                 _ => return Err2(&mut self.err, "非法加减"),
             };
         }
@@ -463,16 +471,16 @@ impl<'a> Parser<'a> {
             self.eat(op.clone());
             let rhs = self.expr()?;
             let (l, r) = match (&result, &rhs) {
-                (Cv::Num(l), Cv::Num(r)) => (*l, *r),
+                (Cv::Num(l), Cv::Num(r)) => (l.clone(), r.clone()),
                 (Cv::Str(_), _) | (_, Cv::Str(_)) => {
                     return Err2(&mut self.err, "文本不支持位移")
                 }
                 _ => return Err2(&mut self.err, "空值不支持位移"),
             };
             let v = if op == Tok::Shl {
-                number_ops::shl(l, r)
+                number_ops::shl(&l, &r)
             } else {
-                number_ops::shr(l, r)
+                number_ops::shr(&l, &r)
             };
             result = match v {
                 Ok(v) => Cv::Num(v),
@@ -548,7 +556,7 @@ impl<'a> Parser<'a> {
                     Tok::Colon,
                     Tok::RBracket,
                 ]);
-                left = Cv::Num(1.0);
+                left = Cv::Num(bool_num(true));
             } else {
                 let right = self.and_expr()?;
                 left = Cv::Num(bool_num(truthy(&left) || truthy(&right)));
@@ -570,7 +578,7 @@ impl<'a> Parser<'a> {
                     Tok::Colon,
                     Tok::RBracket,
                 ]);
-                left = Cv::Num(0.0);
+                left = Cv::Num(bool_num(false));
             } else {
                 let right = self.not_expr()?;
                 left = Cv::Num(bool_num(truthy(&left) && truthy(&right)));
@@ -611,7 +619,7 @@ impl<'a> Parser<'a> {
             self.eat(Tok::BitOr);
             let right = self.bit_xor()?;
             left = match (&left, &right) {
-                (Cv::Num(a), Cv::Num(b)) => match number_ops::bit_or(*a, *b) {
+                (Cv::Num(a), Cv::Num(b)) => match number_ops::bit_or(a, b) {
                     Ok(v) => Cv::Num(v),
                     Err(e) => return Err2(&mut self.err, &e),
                 },
@@ -627,7 +635,7 @@ impl<'a> Parser<'a> {
             self.eat(Tok::BitXor);
             let right = self.bit_and()?;
             left = match (&left, &right) {
-                (Cv::Num(a), Cv::Num(b)) => match number_ops::bit_xor(*a, *b) {
+                (Cv::Num(a), Cv::Num(b)) => match number_ops::bit_xor(a, b) {
                     Ok(v) => Cv::Num(v),
                     Err(e) => return Err2(&mut self.err, &e),
                 },
@@ -643,7 +651,7 @@ impl<'a> Parser<'a> {
             self.eat(Tok::BitAnd);
             let right = self.cmp()?;
             left = match (&left, &right) {
-                (Cv::Num(a), Cv::Num(b)) => match number_ops::bit_and(*a, *b) {
+                (Cv::Num(a), Cv::Num(b)) => match number_ops::bit_and(a, b) {
                     Ok(v) => Cv::Num(v),
                     Err(e) => return Err2(&mut self.err, &e),
                 },
@@ -686,28 +694,28 @@ fn Err2(err: &mut Option<String>, msg: &str) -> Option<Cv> {
     None
 }
 
-/// 逻辑真值（对齐 PHP）：`Null`、`0`、`-0`、`NaN`、空文本、文本 `"0"` 为假。
+/// 逻辑真值（对齐 PHP）：`Null`、`0`、`-0`、空文本、文本 `"0"` 为假。
 fn truthy(v: &Cv) -> bool {
     match v {
         Cv::Null => false,
-        Cv::Num(n) => *n != 0.0 && !n.is_nan(),
+        Cv::Num(n) => !n.is_zero(),
         Cv::Str(s) => !(s.is_empty() || s == "0"),
     }
 }
 
 /// 逻辑运算结果统一为 1 / 0。
-fn bool_num(b: bool) -> f64 {
+fn bool_num(b: bool) -> BigDecimal {
     if b {
-        1.0
+        BigDecimal::from(1u32)
     } else {
-        0.0
+        BigDecimal::zero()
     }
 }
 
 fn cv_text(v: &Cv) -> String {
     match v {
         Cv::Null => String::new(),
-        Cv::Num(n) => fmt_float(*n),
+        Cv::Num(n) => number::fmt(n),
         Cv::Str(s) => s.clone(),
     }
 }
@@ -1123,12 +1131,12 @@ pub fn replace_processed_content(
     result
 }
 
-/// 解析一个操作数：按 f64 解析（允许科学计数法）。
-fn calc_parse(s: &str) -> Option<f64> {
+/// 解析一个操作数（允许科学计数法）。
+fn calc_parse(s: &str) -> Option<BigDecimal> {
     if s.is_empty() {
         return None;
     }
-    crate::runtime::core::value::number::parse(s).filter(|f| f.is_finite())
+    number::parse(s)
 }
 
 /// 参数是否只由数字、小数点、运算符与 `[...]` 分组组成（可交给统一表达式求值器）。
@@ -1189,7 +1197,7 @@ pub fn do_count_seq(d: &crate::runtime::core::inputs::DicInputs) -> Result<Value
             return err();
         };
         i = 3;
-        match number_ops::bit_not(v) {
+        match number_ops::bit_not(&v) {
             Ok(v) => v,
             Err(e) => return Err(e),
         }
@@ -1203,26 +1211,30 @@ pub fn do_count_seq(d: &crate::runtime::core::inputs::DicInputs) -> Result<Value
         let op = arg(i);
 
         if op == "根号" || op == "sqrt" {
-            if result < 0.0 {
+            if result.is_negative() {
                 return err();
             }
-            result = result.sqrt();
+            result = match result.sqrt() {
+                Some(v) => v,
+                None => return err(),
+            };
             i += 1;
             continue;
         }
         if op == "四舍五入" {
             i += 1;
             let digits = if i <= l {
-                match calc_parse(&arg(i)) {
+                match calc_parse(&arg(i)).and_then(|v| number::to_i64_lossy(&v)) {
                     Some(v) => v,
                     None => return err(),
                 }
             } else {
-                0.0
+                0
             };
-            let factor = 10f64.powf(digits.trunc());
-            let scaled = result * factor;
-            let rounded = (scaled + 0.5).trunc();
+            let factor = BigDecimal::from(10u32).powi(digits);
+            let scaled = result * &factor;
+            let half = number::parse("0.5").unwrap_or_else(BigDecimal::zero);
+            let rounded = number::trunc(&(scaled + half));
             result = rounded / factor;
             i += 1;
             continue;
@@ -1241,15 +1253,15 @@ pub fn do_count_seq(d: &crate::runtime::core::inputs::DicInputs) -> Result<Value
             "加" | "+" => result + operand,
             "减" | "-" => result - operand,
             "乘" | "*" => result * operand,
-            "除" | "/" => number_ops::div(result, operand)?,
-            "^" | "幂" | "次方" => result.powf(operand),
-            "整除" => number_ops::euclid_div(result, operand)?,
-            "除余" | "%" => number_ops::euclid_mod(result, operand)?,
-            "按位或" | "|" => number_ops::bit_or(result, operand)?,
-            "按位与" | "&" => number_ops::bit_and(result, operand)?,
-            "异或" | "按位异或" => number_ops::bit_xor(result, operand)?,
-            "右移" | ">>" => number_ops::shr(result, operand)?,
-            "左移" | "<<" => number_ops::shl(result, operand)?,
+            "除" | "/" => number_ops::div(&result, &operand)?,
+            "^" | "幂" | "次方" => number_ops::pow(&result, &operand)?,
+            "整除" => number_ops::euclid_div(&result, &operand)?,
+            "除余" | "%" => number_ops::euclid_mod(&result, &operand)?,
+            "按位或" | "|" => number_ops::bit_or(&result, &operand)?,
+            "按位与" | "&" => number_ops::bit_and(&result, &operand)?,
+            "异或" | "按位异或" => number_ops::bit_xor(&result, &operand)?,
+            "右移" | ">>" => number_ops::shr(&result, &operand)?,
+            "左移" | "<<" => number_ops::shl(&result, &operand)?,
             _ => return Err("未知算法".to_string()),
         };
         i += 1;
@@ -1368,9 +1380,21 @@ mod tests {
         assert_eq!(calc(&["2", "幂", "0"]), "1");
         assert_eq!(calc(&["2", "幂", "2.6"]), "6.062866266041593");
         assert_eq!(calc(&["2", "幂", "-2"]), "0.25");
-        assert_eq!(calc(&["0", "幂", "-2"]), "+Inf");
-        // f64 上溢为 +Inf，不报错。
-        assert_eq!(calc(&["2", "^", "4294967295"]), "+Inf");
+        assert_eq!(calc(&["0", "幂", "-2"]), "除零");
+        // 正指数整数幂按结果位数取精度，不受 BigDecimal 默认 100 位限制。
+        assert_eq!(
+            calc(&["2", "^", "400"]),
+            crate::runtime::core::value::number::fmt(&bigdecimal::BigDecimal::from(
+                num_bigint::BigInt::from(2u32).pow(400)
+            ))
+        );
+        assert_eq!(
+            calc(&["2", "^", "1000000"]),
+            crate::runtime::core::value::number::fmt(&bigdecimal::BigDecimal::from(
+                num_bigint::BigInt::from(2u32).pow(1_000_000)
+            ))
+        );
+        assert!(calc(&["2", "^", "4294967295"]).contains("幂运算结果超出范围"));
         assert_eq!(calc(&["1", "^", "4294967295"]), "1");
         assert_eq!(calc(&["-1", "^", "4294967295"]), "-1");
     }

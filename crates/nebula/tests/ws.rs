@@ -1084,13 +1084,13 @@ fn ws_broadcast_returns_count() {
     let f = funcs::get_func("WS广播").unwrap();
     let mut d = inputs(vec![s("WS广播"), s("/none_match"), s("x")]);
     match (f.func)(&mut d) {
-        Ok(Value::Number(n)) => assert_eq!(n, 0.0, "无匹配连接时应返回 0"),
+        Ok(Value::Number(n)) => assert_eq!(n, bigdecimal::BigDecimal::from(0), "无匹配连接时应返回 0"),
         other => panic!("无匹配连接返回值异常：{:?}", other),
     }
 
     let mut d = inputs(vec![s("WS广播"), s(&path), s("hello")]);
     match (f.func)(&mut d) {
-        Ok(Value::Number(n)) => assert_eq!(n, 1.0, "应命中 1 个连接"),
+        Ok(Value::Number(n)) => assert_eq!(n, bigdecimal::BigDecimal::from(1), "应命中 1 个连接"),
         other => panic!("广播返回值异常：{:?}", other),
     }
     let (op, payload) = c.read_frame();

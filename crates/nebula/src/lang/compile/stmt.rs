@@ -118,8 +118,7 @@ impl Compiler {
                                         in_.line = line;
                                         in_.text = text.to_string();
                                         in_.prefix = a.key.clone();
-                                        in_.suffix = crate::runtime::core::value::number::fmt(n);
-                                        in_.const_num = Some(n);
+                                        in_.suffix = crate::runtime::core::value::number::fmt(&n);
                                         self.emit(in_);
                                         return;
                                     }

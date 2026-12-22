@@ -100,7 +100,9 @@ impl WebCtx {
     pub(super) fn response_status(&self) -> u16 {
         match self.g.get_raw("响应状态") {
             Some(Value::Str(s)) => s.trim().parse::<u16>().unwrap_or(200),
-            Some(Value::Number(n)) => n as u16,
+            Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_lossy(&n)
+                .and_then(|v| u16::try_from(v).ok())
+                .unwrap_or(200),
             _ => 200,
         }
     }

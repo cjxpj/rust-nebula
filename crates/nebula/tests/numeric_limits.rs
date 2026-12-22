@@ -1,4 +1,4 @@
-//! 统一 number：f64 精度契约与除零报错。
+//! 统一 number：BigDecimal 精确运算与除零报错。
 use nebula::{dic_run, init, NebulaDic};
 
 fn run(src: &str) -> String {
@@ -8,9 +8,9 @@ fn run(src: &str) -> String {
 }
 
 #[test]
-fn large_integer_literals_round_to_binary64() {
+fn large_integer_literals_preserve_decimal() {
     let out = run("\n[f]main\na:9223372036854775807\n%a%\n");
-    assert_eq!(out.trim(), "9223372036854775808", "输出={out:?}");
+    assert_eq!(out.trim(), "9223372036854775807", "输出={out:?}");
 }
 
 #[test]
@@ -22,7 +22,7 @@ fn integer_overflow_no_longer_errors() {
 #[test]
 fn multiply_overflow_is_not_reported() {
     let out = run("\n[f]main\na:9223372036854775807\ntry=错:\n    a*:2\n结束\n%a%|%错%\n");
-    assert!(out.starts_with("18446744073709551616|"), "输出={out:?}");
+    assert!(out.starts_with("18446744073709551614|"), "输出={out:?}");
 }
 
 #[test]
@@ -35,6 +35,14 @@ fn division_by_zero_is_reported() {
 fn normal_large_integer_still_works() {
     let out = run("\n[f]main\na:9007199254740991\na+:0\n%a%\n");
     assert_eq!(out.trim(), "9007199254740991", "输出={out:?}");
+}
+
+#[test]
+fn decimal_arithmetic_is_exact_and_huge_power_is_not_inf() {
+    assert_eq!(run("\n[f]main\na:[0.1+0.2]\n%a%\n").trim(), "0.3");
+    let out = run("\n[f]main\na:[2^4294967295]\n%a%\n");
+    assert!(out.starts_with("1.5516402719"), "输出={out:?}");
+    assert!(!out.contains("Inf"), "输出={out:?}");
 }
 
 #[test]

@@ -184,8 +184,10 @@ pub(super) fn register(
         "设置伸展".into(),
         html_method(state.clone(), node, |st, d| {
             let weight = match d.inputs.get(1) {
-                Some(Value::Number(n)) => *n,
-                Some(Value::Str(s)) => crate::runtime::core::value::number::parse(s).unwrap_or(1.0),
+                Some(Value::Number(n)) => crate::runtime::core::value::number::to_f64(n),
+                Some(Value::Str(s)) => crate::runtime::core::value::number::parse(s)
+                    .map(|n| crate::runtime::core::value::number::to_f64(&n))
+                    .unwrap_or(1.0),
                 _ => 1.0,
             };
             if weight <= 0.0 {

@@ -15,10 +15,10 @@ fn is_null_like(s: &str) -> bool {
     )
 }
 
-/// 匹配整数：Number 须为有限整数（fract == 0），文本按 i64 解析（D11）。
+/// 匹配整数：Number 须为整数，文本按 i64 解析（D11）。
 fn is_int_like(v: Option<&Value>) -> bool {
     match v {
-        Some(Value::Number(n)) => n.is_finite() && n.fract() == 0.0,
+        Some(Value::Number(n)) => crate::runtime::core::value::number::is_integer(n),
         Some(Value::Str(s)) => s.trim().parse::<i64>().is_ok(),
         _ => false,
     }
@@ -190,7 +190,7 @@ pub fn register() {
             return Err(super::err("继续执行：仅允许在正则触发词下使用"));
         }
         let cur = match d.v.scope.get_raw("_触发词下标_") {
-            Some(Value::Number(n)) => n as i64,
+            Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_lossy(&n).unwrap_or(0),
             _ => 0,
         };
         let trigger = d.v.scope.get_str("触发词");
@@ -203,7 +203,7 @@ pub fn register() {
                 None => return Ok(Value::Str(String::new())),
             };
         d.v.scope
-            .set_raw("_触发词下标_", Value::number(next_idx as f64));
+            .set_raw("_触发词下标_", Value::number(next_idx));
         d.v.scope.set("触发", Value::Str(mt.clone()));
         crate::runtime::exec::interp::run_trigger(&trigger, &mt, &d.v.scope);
         let owner = list.get(next_idx).and_then(|e| e.owner.clone());

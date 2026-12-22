@@ -487,8 +487,10 @@ pub(super) fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix:
                 Err(e) => return fail_arith(ctx, e),
                 Ok(None) => {
                     if let Some(n) = crate::runtime::core::value::number::as_number_coerced(&right) {
-                        if n >= 0.0 {
-                            match crate::security::limits::repeat_str(&concat_left_str(&left), n as usize) {
+                        if !num_traits::Signed::is_negative(&n) {
+                            let times = crate::runtime::core::value::number::to_usize_checked(&right)
+                                .unwrap_or(usize::MAX);
+                            match crate::security::limits::repeat_str(&concat_left_str(&left), times) {
                                 Ok(text) => put_var(ctx, decl, prefix, Value::Str(text)),
                                 Err(e) => return fail_arith(ctx, e),
                             }
@@ -766,7 +768,7 @@ pub(super) fn json_placeholder_value(val: &DicVal, name: &str) -> Value {
     match val.get(name) {
         Some(Value::Str(s)) => {
             if let Some(n) = crate::runtime::core::value::number::parse(s.as_str()) {
-                if crate::runtime::core::value::number::is_safe_int(n) && n.fract() == 0.0 {
+                if crate::runtime::core::value::number::is_safe_int(&n) {
                     return Value::number(n);
                 }
             }

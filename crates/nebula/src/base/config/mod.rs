@@ -63,8 +63,10 @@ impl Node {
             Node::Null => String::new(),
             Node::Str(s) => s.clone(),
             Node::Bool(b) => if *b { "true" } else { "false" }.to_string(),
-            Node::Int(n) => crate::runtime::core::value::number::fmt(*n as f64),
-            Node::Float(f) => crate::runtime::core::value::number::fmt(*f),
+            Node::Int(n) => crate::runtime::core::value::number::fmt(&bigdecimal::BigDecimal::from(*n)),
+            Node::Float(f) => crate::runtime::core::value::number::fmt(
+                &crate::runtime::core::value::number::from_f64_lossy(*f),
+            ),
             Node::Map(_) | Node::Seq(_) => yaml_dump(self, 0),
         }
     }
@@ -74,7 +76,7 @@ impl Node {
             Node::Null => Value::Null,
             Node::Str(s) => Value::Str(s.clone()),
             Node::Bool(b) => Value::Bool(*b),
-            Node::Int(n) => Value::number(*n as f64),
+            Node::Int(n) => Value::number(*n),
             Node::Float(f) => Value::number(*f),
             Node::Map(m) => Value::map(
                 m.iter()

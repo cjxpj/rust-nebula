@@ -355,8 +355,9 @@ pub(crate) fn value_to_int(v: &Value) -> Option<i64> {
 
 pub(crate) fn parse_number(v: Option<&Value>) -> Option<f64> {
     match v {
-        Some(Value::Number(n)) => Some(*n),
-        Some(Value::Str(s)) => crate::runtime::core::value::number::parse(s),
+        Some(Value::Number(n)) => Some(crate::runtime::core::value::number::to_f64(n)),
+        Some(Value::Str(s)) => crate::runtime::core::value::number::parse(s)
+            .map(|n| crate::runtime::core::value::number::to_f64(&n)),
         _ => None,
     }
 }

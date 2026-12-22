@@ -505,7 +505,12 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
         },
         Type::Bool => match v {
             Value::Bool(_) => Ok(()),
-            Value::Number(n) if *n == 0.0 || *n == 1.0 => Ok(()),
+            Value::Number(n)
+                if crate::runtime::core::value::number::is_zero(n)
+                    || crate::runtime::core::value::number::is_one(n) =>
+            {
+                Ok(())
+            }
             Value::Str(s) if matches!(s.trim(), "true" | "false" | "1" | "0") => Ok(()),
             _ => Err(mismatch(ty, v)),
         },
@@ -834,7 +839,7 @@ mod tests {
     fn checks_scalars_lists_maps_and_records() {
         assert!(check_value(&Value::Str("abc".into()), &Type::Text).is_ok());
         assert!(check_value(&Value::Str("12".into()), &Type::Number).is_ok());
-        assert!(check_value(&Value::Number(1.5), &Type::Number).is_ok());
+        assert!(check_value(&Value::number(1.5), &Type::Number).is_ok());
         assert!(check_value(&Value::Str("abc".into()), &Type::Number).is_err());
         assert!(check_value(&Value::Str("".into()), &Type::Optional(Box::new(Type::Number))).is_ok());
         assert!(check_value(
@@ -845,7 +850,7 @@ mod tests {
         let rec = parse_type("{名:文本, 年龄:整数}").unwrap();
         let map = indexmap::IndexMap::from([
             ("名".to_string(), Value::Str("甲".into())),
-            ("年龄".to_string(), Value::Number(18.0)),
+            ("年龄".to_string(), Value::number(18.0)),
         ]);
         assert!(check_value(&Value::Map(std::sync::Arc::new(map)), &rec).is_ok());
     }
@@ -896,7 +901,7 @@ mod tests {
         assert!(parse_type_in("V", &vars).is_err());
 
         let mut bindings = HashMap::new();
-        bind_value(&Value::Number(7.0), &Type::Var("T".into()), &mut bindings);
+        bind_value(&Value::number(7.0), &Type::Var("T".into()), &mut bindings);
         bind_value(
             &Value::list(vec![Value::Str("a".into()), Value::Str("b".into())]),
             &Type::List(Box::new(Type::Var("U".into()))),
@@ -933,13 +938,13 @@ mod tests {
     #[test]
     fn generic_rule_checks_bind_and_substitute() {
         let vars = vec!["T".to_string()];
-        let ok = check_rule_args_bind("甲:T 乙:T", &[Value::Number(1.0), Value::Number(2.0)], &vars)
+        let ok = check_rule_args_bind("甲:T 乙:T", &[Value::number(1.0), Value::number(2.0)], &vars)
             .expect("同类型实参应通过");
         assert_eq!(ok.get("T"), Some(&Type::Number));
 
         let err = check_rule_args_bind(
             "甲:T 乙:T",
-            &[Value::Number(1.0), Value::Str("你好".into())],
+            &[Value::number(1.0), Value::Str("你好".into())],
             &vars,
         )
         .expect_err("不同类型实参必须失败");

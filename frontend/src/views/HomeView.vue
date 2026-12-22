@@ -719,6 +719,7 @@ import RunOutputPanel from '@/components/RunOutputPanel.vue'
 import { useMobile } from '@/composables/useMobile.js'
 import { isDbOpenable, dbMainPath } from '@/utils/dbFile.js'
 import { copyTextToClipboard } from '@/utils/clipboard.js'
+import { clearFileDraft, migrateFileDraft } from '@/fileDrafts.js'
 import {
   createTempDic,
   ensureTempDic,
@@ -1502,6 +1503,7 @@ function updateTabsAfterPathChange(oldPath, newPath) {
     else if (tab.path.startsWith(oldPath + '/')) next = newPath + tab.path.slice(oldPath.length)
     if (!next) continue
     const wasActive = activeTabId.value === tab.id
+    if (tab.type === 'file') migrateFileDraft(tab.path, next)
     tab.path = next
     if (tab.type === 'output') {
       tab.name = '输出 · ' + (next.split('/').pop() || next)
@@ -1521,6 +1523,7 @@ function updateTabsAfterPathChange(oldPath, newPath) {
       else if (t.path.startsWith(oldPath + '/')) next = newPath + t.path.slice(oldPath.length)
       if (!next) continue
       const oldKey = paneTabKey(t)
+      if (t.kind === 'file') migrateFileDraft(t.path, next)
       t.path = next
       if (t.kind === 'output') {
         t.name = '输出 · ' + (next.split('/').pop() || next)
@@ -1533,15 +1536,37 @@ function updateTabsAfterPathChange(oldPath, newPath) {
   }
 }
 
+// 清除不再被任何标签引用的词库草稿
+function clearUnusedFileDraft(path) {
+  if (!path) return
+  const stillOpen =
+    openTabs.value.some((t) => t.type === 'file' && t.path === path) ||
+    splitPanes.value.some((p) => p.tabs.some((t) => t.kind === 'file' && t.path === path))
+  if (!stillOpen) clearFileDraft(path)
+}
+
 // 关闭被删除路径下的文件标签
 function closeTabsUnder(path) {
+  const draftPaths = new Set()
+  for (const p of splitPanes.value) {
+    for (const t of p.tabs) {
+      if (t.kind === 'file' && (t.path === path || t.path.startsWith(path + '/'))) draftPaths.add(t.path)
+    }
+  }
+  for (const t of openTabs.value) {
+    if (t.type === 'file' && (t.path === path || t.path.startsWith(path + '/'))) draftPaths.add(t.path)
+  }
   closeSplitPanesOf(path)
   const closing = openTabs.value.filter(
     (t) => t.type !== 'page' && (t.path === path || t.path.startsWith(path + '/')),
   )
-  if (!closing.length) return
+  if (!closing.length) {
+    for (const p of draftPaths) clearUnusedFileDraft(p)
+    return
+  }
   const activeClosed = closing.some((t) => t.id === activeTabId.value)
   openTabs.value = openTabs.value.filter((t) => !closing.includes(t))
+  for (const p of draftPaths) clearUnusedFileDraft(p)
   if (!activeClosed) return
   const next = openTabs.value[openTabs.value.length - 1]
   if (next) activateTab(next.id)
@@ -2654,6 +2679,7 @@ async function closePaneTab(pane, t) {
     }
   }
   takePaneTab(pane, paneTabKey(t))
+  if (t.kind === 'file') clearUnusedFileDraft(t.path)
 }
 
 // 关闭整格（连带里面所有标签）
@@ -2673,7 +2699,9 @@ async function closeSplitPane(id) {
       return
     }
   }
+  const filePaths = pane.tabs.filter((t) => t.kind === 'file').map((t) => t.path)
   splitPanes.value.splice(idx, 1)
+  for (const p of filePaths) clearUnusedFileDraft(p)
 }
 
 // 关闭引用被删除路径的标签（与关闭标签无关，拆分编辑器各自独立）
@@ -2717,6 +2745,7 @@ async function closeTab(id) {
   // 关掉顶部输出标签前先把内容存进窗格快照，拆分窗格继续显示
   if (tab.type === 'output') syncPaneOutputTabs(tab)
   openTabs.value.splice(idx, 1)
+  if (tab.type === 'file') clearUnusedFileDraft(tab.path)
   if (activeTabId.value !== id) return
   const next = openTabs.value[idx] || openTabs.value[idx - 1]
   if (next) activateTab(next.id)
@@ -2798,6 +2827,9 @@ async function closeOtherTabs(keepId) {
   const closing = openTabs.value.filter((t) => t.id !== keepId)
   if (!(await confirmDiscardDirty(dirtyFileNames(closing), '关闭其他标签页'))) return
   openTabs.value = [keep]
+  for (const t of closing) {
+    if (t.type === 'file') clearUnusedFileDraft(t.path)
+  }
   activateTab(keepId)
 }
 
@@ -2811,9 +2843,16 @@ async function closeAllTabs() {
     ),
   ]
   if (!(await confirmDiscardDirty(dirty, '全部关闭'))) return
+  const filePaths = [
+    ...openTabs.value.filter((t) => t.type === 'file').map((t) => t.path),
+    ...splitPanes.value.flatMap((p) =>
+      p.tabs.filter((t) => t.kind === 'file').map((t) => t.path),
+    ),
+  ]
   openTabs.value = []
   splitPanes.value = []
   activeTabId.value = ''
+  for (const p of filePaths) clearUnusedFileDraft(p)
   openPage(isMobile.value ? 'file-manager' : DEFAULT_PAGE)
 }
 

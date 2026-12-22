@@ -2,7 +2,10 @@
 
 use std::collections::HashMap;
 
+use bigdecimal::BigDecimal;
 use serde_json::Value as Json;
+
+use crate::runtime::core::value::number;
 
 /// 编译后的模式。
 #[derive(Debug, Clone, PartialEq)]
@@ -13,7 +16,7 @@ pub enum Pat {
     Bind(String),
     /// 带引号文本或裸文本。
     Lit(String),
-    Number(f64),
+    Number(BigDecimal),
     Bool(bool),
     Null,
     /// 列表模式，第二项是 `..%剩余%` 的绑定名。
@@ -21,7 +24,7 @@ pub enum Pat {
     /// 对象模式（键值对，第二项是 `..%剩余%` 的绑定名）。
     Obj(Vec<(String, Pat)>, Option<String>),
     /// 闭区间；None 表示该侧无界。
-    Range(Option<f64>, Option<f64>),
+    Range(Option<BigDecimal>, Option<BigDecimal>),
     /// `~= 模式`。
     Regex(String),
     /// `a | b`。
@@ -121,7 +124,7 @@ fn parse_one(t: &str) -> Result<Pat, String> {
         "空" | "null" | "nil" => return Ok(Pat::Null),
         _ => {}
     }
-    if let Ok(n) = t.parse::<f64>() {
+    if let Some(n) = number::parse(t) {
         return Ok(Pat::Number(n));
     }
     if let Some((lo, hi)) = split_range(t) {
@@ -150,7 +153,7 @@ fn unescape(inner: &str, q: char) -> String {
     out
 }
 
-fn split_range(t: &str) -> Option<(Option<f64>, Option<f64>)> {
+fn split_range(t: &str) -> Option<(Option<BigDecimal>, Option<BigDecimal>)> {
     if t.starts_with("~=") {
         return None;
     }
@@ -163,12 +166,12 @@ fn split_range(t: &str) -> Option<(Option<f64>, Option<f64>)> {
     let lo = if left.is_empty() {
         None
     } else {
-        Some(left.parse::<f64>().ok()?)
+        Some(number::parse(left)?)
     };
     let hi = if right.is_empty() {
         None
     } else {
-        Some(right.parse::<f64>().ok()?)
+        Some(number::parse(right)?)
     };
     if lo.is_none() && hi.is_none() {
         return None;
@@ -328,10 +331,10 @@ fn json_text(v: &Json) -> String {
     }
 }
 
-fn as_f64(v: &Json) -> Option<f64> {
+fn as_number(v: &Json) -> Option<BigDecimal> {
     match v {
-        Json::Number(n) => n.as_f64(),
-        Json::String(s) => s.trim().parse::<f64>().ok(),
+        Json::Number(n) => number::parse(&n.to_string()),
+        Json::String(s) => number::parse(s),
         _ => None,
     }
 }
@@ -357,14 +360,15 @@ fn match_json(pat: &Pat, v: &Json, binds: &mut HashMap<String, String>) -> Resul
             Ok(true)
         }
         Pat::Lit(s) => Ok(json_text(v) == *s || v.as_str() == Some(s.as_str())),
-        Pat::Number(n) => Ok(as_f64(v).map(|x| x == *n).unwrap_or(false)),
+        Pat::Number(n) => Ok(as_number(v).map(|x| x == *n).unwrap_or(false)),
         Pat::Bool(b) => Ok(v.as_bool() == Some(*b)),
         Pat::Null => Ok(v.is_null()),
         Pat::Range(lo, hi) => {
-            let Some(x) = as_f64(v) else {
+            let Some(x) = as_number(v) else {
                 return Ok(false);
             };
-            Ok(lo.map(|l| x >= l).unwrap_or(true) && hi.map(|h| x <= h).unwrap_or(true))
+            Ok(lo.as_ref().map(|l| &x >= l).unwrap_or(true)
+                && hi.as_ref().map(|h| &x <= h).unwrap_or(true))
         }
         Pat::Regex(re) => {
             let r = crate::base::regex_util::compile(re).map_err(|e| format!("正则无效：{e}"))?;
@@ -444,7 +448,7 @@ fn match_text(
             Ok(true)
         }
         Pat::Lit(lit) => Ok(s == lit),
-        Pat::Number(n) => Ok(s.parse::<f64>().map(|x| x == *n).unwrap_or(false)),
+        Pat::Number(n) => Ok(number::parse(s).map(|x| x == *n).unwrap_or(false)),
         Pat::Bool(b) => Ok(if *b {
             s == "真" || s == "true"
         } else {
@@ -452,10 +456,11 @@ fn match_text(
         }),
         Pat::Null => Ok(s.is_empty() || s == "空" || s == "null"),
         Pat::Range(lo, hi) => {
-            let Ok(x) = s.parse::<f64>() else {
+            let Some(x) = number::parse(s) else {
                 return Ok(false);
             };
-            Ok(lo.map(|l| x >= l).unwrap_or(true) && hi.map(|h| x <= h).unwrap_or(true))
+            Ok(lo.as_ref().map(|l| &x >= l).unwrap_or(true)
+                && hi.as_ref().map(|h| &x <= h).unwrap_or(true))
         }
         Pat::Regex(re) => {
             let r = crate::base::regex_util::compile(re).map_err(|e| format!("正则无效：{e}"))?;

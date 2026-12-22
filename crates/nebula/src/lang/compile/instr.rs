@@ -91,9 +91,6 @@ pub struct Instr {
     pub suffix: String,
     #[serde(default, skip_serializing_if = "is_false")]
     pub var_safe: bool,
-    /// `AssignConst` 编译期折叠出的 Number 值（Some 时直接写入 Number）。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub const_num: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub body: Vec<Instr>,
     #[serde(skip)]
@@ -317,7 +314,7 @@ impl Instr {
             prefix: String::new(),
             suffix: String::new(),
             var_safe: false,
-            const_num: None,
+
             body: Vec::new(),
             prefix_id: 0,
             loop_var_id: 0,

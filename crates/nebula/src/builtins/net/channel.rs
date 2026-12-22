@@ -58,7 +58,8 @@ fn capacity(d: &DicInputs) -> Result<usize> {
         None => return Ok(0),
     };
     let n = match value {
-        Value::Number(n) => *n as i64,
+        Value::Number(n) => crate::runtime::core::value::number::to_i64_lossy(n)
+            .ok_or_else(|| err("容量需要 0 到 1000000 之间的整数"))?,
         other => {
             let text = match other {
                 Value::Str(text) => text.trim().to_string(),

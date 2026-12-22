@@ -365,7 +365,7 @@ pub(super) fn register() {
         }
         let rest = &a.shape[consumed..];
         if rest.is_empty() {
-            Ok(Value::number(a.data[off]))
+            Ok(super::scalar_value(a.data[off]))
         } else {
             let len: usize = rest.iter().product();
             let data = a.data[off..off + len].to_vec();
