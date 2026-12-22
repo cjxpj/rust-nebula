@@ -359,6 +359,80 @@ fn runtime_unload_reclaims_event_listeners_and_tasks() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// 异步任务里登记的路由 / 事件监听同样归属到库：异步任务帧挂在库模块上（没有 `_词库路径_`），
+/// 回收库时仍要按 owner 清理，否则关闭插件后窗口 / 事件 / 路由残留。
+#[test]
+fn runtime_unload_reclaims_async_owned_registrations() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("hotplug-async-owner");
+    let app = base.join("data");
+    fs::create_dir_all(app.join("private/system/config")).unwrap();
+
+    write_lib(
+        &base,
+        "AsyncOwnerPlug",
+        "名称 = AsyncOwnerPlug\n版本 = 1.0.0\n自启动 = false\n",
+        concat!(
+            "\n[f]初始化\n",
+            "$跑登记$\n",
+            "\n[函数]跑登记\n",
+            "异步=任:$登记任务$\n",
+            "_:$任.执行$\n",
+            "_:$任.等待 5000$\n",
+            "\n[函数]登记任务\n",
+            "事:new $事件$\n",
+            "$事.监听 async_owner_event %函数@处理%$\n",
+            "$注册路由 GET /async-owner-route %函数@处理%$\n",
+            "\n[函数]处理\n",
+            "{\"ok\":true}\n",
+        ),
+    );
+
+    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::broadcast::clear();
+    nebula::runner::clear_lib_init_done();
+    nebula::imports::clear_imported_libs();
+
+    nebula::startup::import_library_runtime("AsyncOwnerPlug").expect("运行期加载应成功");
+    let routes = nebula::httpd::routes();
+    assert!(
+        routes
+            .list()
+            .iter()
+            .any(|(m, p)| m == "GET" && p == "/async-owner-route"),
+        "异步任务里登记的路由应存在，实际 {:?}",
+        routes.list()
+    );
+    assert!(
+        !nebula::runtime_bus::emit("async_owner_event", &serde_json::json!({})).is_empty(),
+        "异步任务里登记的事件监听应存在"
+    );
+
+    nebula::lib_boot::unload_library("AsyncOwnerPlug").expect("运行期卸载应成功");
+    assert!(
+        !routes
+            .list()
+            .iter()
+            .any(|(m, p)| m == "GET" && p == "/async-owner-route"),
+        "卸载后异步任务登记的路由应被清理，实际 {:?}",
+        routes.list()
+    );
+    assert!(
+        nebula::runtime_bus::emit("async_owner_event", &serde_json::json!({})).is_empty(),
+        "卸载后异步任务登记的事件监听应被回收"
+    );
+
+    nebula::broadcast::clear();
+    nebula::runner::clear_lib_init_done();
+    nebula::imports::clear_imported_libs();
+    for s in nebula::httpd::all() {
+        s.close();
+    }
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// 非法库名不能被运行期加载 / 回收；管理面板不能被 `$回收库$` 回收。
 #[test]
 fn runtime_lib_ops_reject_illegal_names_and_panel() {

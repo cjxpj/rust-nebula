@@ -234,10 +234,17 @@ pub(crate) fn err(msg: impl Into<String>) -> EngineError {
 }
 
 /// 当前执行上下文所属的库名：按根帧 `_词库路径_` 的归属推断，非库词条（启动词库 / 测试）为 None。
-/// 路由、事件监听、机器人等注册处记下归属，运行期 `$回收库$` 时按 owner 自动回收。
+/// 异步任务帧直接挂在库模块上，模块根帧没有 `_词库路径_`，再按模块登记的 `库目录` 兜底归属。
+/// 路由、事件监听、窗口、机器人等注册处记下归属，运行期 `$回收库$` 时按 owner 自动回收。
 pub(crate) fn current_lib_owner(d: &crate::runtime::core::inputs::DicInputs) -> Option<String> {
-    match d.v.root().get_raw("_词库路径_") {
-        Some(Value::Str(p)) => crate::runtime::dict::runner::lib_name_of_path(&p),
+    let root = d.v.root();
+    if let Some(Value::Str(p)) = root.get_raw("_词库路径_") {
+        if let Some(lib) = crate::runtime::dict::runner::lib_name_of_path(&p) {
+            return Some(lib);
+        }
+    }
+    match root.get_raw("库目录") {
+        Some(Value::Str(dir)) => crate::runtime::dict::runner::lib_name_of_path(&dir),
         _ => None,
     }
 }
