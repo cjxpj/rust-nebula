@@ -200,8 +200,10 @@ fn collect_sys_status() -> serde_json::Value {
     let start_ts = *START_TS.get_or_init(now_secs);
     let run_time = start.elapsed().as_secs() as i64;
 
-    // 首次调用在 CPU 采样前建立磁盘 IO 基线，等睡眠结束后再取一次得到速率。
-    let io_early = super::disk_io::sample();
+    // 磁盘 IO 只统计星云数据目录所在的那块盘，与前端 app_mount 同一基准。
+    // 首次调用在 CPU 采样前建立该盘的基线，等睡眠结束后再取一次得到速率。
+    let app_dir = crate::base::paths::app_dir_path();
+    let io_early = super::disk_io::sample_for(&app_dir);
     let mut sys = sysinfo::System::new();
     sys.refresh_cpu_usage();
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
@@ -273,7 +275,9 @@ fn collect_sys_status() -> serde_json::Value {
         "uptime": sysinfo::System::uptime(),
     });
 
-    let io = io_early.or_else(super::disk_io::sample).unwrap_or_default();
+    let io = io_early
+        .or_else(|| super::disk_io::sample_for(&app_dir))
+        .unwrap_or_default();
     let disk_io = json!({
         "read_rate": round2(io.read_kbps),
         "write_rate": round2(io.write_kbps),
@@ -288,7 +292,7 @@ fn collect_sys_status() -> serde_json::Value {
         "host": host,
         "overall_load": round1(0.5 * cpu_percent + 0.3 * mem_percent + 0.2 * io.percent),
         "cpu_temp": 0,
-        "app_mount": crate::base::paths::app_dir_path().to_string_lossy(),
+        "app_mount": app_dir.to_string_lossy(),
         "run_time": run_time,
         "start_ts": start_ts,
         "time": now_secs(),

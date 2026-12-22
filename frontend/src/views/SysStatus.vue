@@ -1,10 +1,6 @@
 <template>
   <div class="page">
     <div class="page-header">
-      <div class="header-left">
-        <h2 class="page-title">系统状态</h2>
-        <p v-if="!isMobile" class="page-subtitle">实时负载与资源占用监控</p>
-      </div>
       <div class="refresh-row">
         <span v-if="lastUpdate && !isMobile" class="last-update">更新于 {{ lastUpdate }}</span>
         <ElDropdown @command="onIntervalCommand">
@@ -35,66 +31,78 @@
 
     <div class="stat-grid">
       <div class="stat-card">
-        <div class="stat-head">
-          <span class="stat-title">系统负载</span>
-          <span v-if="!isMobile" class="stat-icon">⚖️</span>
+        <div class="stat-dial">
+          <ElProgress
+            type="dashboard"
+            :percentage="Math.min(100, Math.round(smoothOverall))"
+            :width="dialSize"
+            :stroke-width="dialStroke"
+            color="#a855f7"
+          >
+            <template #default>
+              <span class="dial-value load-color">{{ percentText(smoothOverall) }}</span>
+              <span class="dial-label">系统负载</span>
+            </template>
+          </ElProgress>
         </div>
-        <div class="stat-percent load-color">{{ percentText(smoothOverall) }}</div>
-        <ElProgress
-          :percentage="Math.min(100, Math.round(smoothOverall))"
-          :stroke-width="isMobile ? 6 : 8"
-          :show-text="false"
-          color="#a855f7"
-        />
         <div class="stat-detail">权重：CPU 50% · 内存 30% · IO 20%</div>
       </div>
 
       <div class="stat-card">
-        <div class="stat-head">
-          <span class="stat-title">CPU 使用率</span>
-          <span v-if="!isMobile" class="stat-icon">🖥️</span>
+        <div class="stat-dial">
+          <ElProgress
+            type="dashboard"
+            :percentage="Math.min(100, Math.round(smoothCpu))"
+            :width="dialSize"
+            :stroke-width="dialStroke"
+            color="#409eff"
+          >
+            <template #default>
+              <span class="dial-value cpu-color">{{ percentText(smoothCpu) }}</span>
+              <span class="dial-label">CPU 使用率</span>
+            </template>
+          </ElProgress>
         </div>
-        <div class="stat-percent cpu-color">{{ percentText(smoothCpu) }}</div>
-        <ElProgress
-          :percentage="Math.min(100, Math.round(smoothCpu))"
-          :stroke-width="isMobile ? 6 : 8"
-          :show-text="false"
-          color="#409eff"
-        />
         <div class="stat-detail">
           {{ cpu.cores }} 核心<span v-if="!isMobile"> · {{ cpu.model || '未知型号' }}</span><span v-if="cpuTemp > 0"> · {{ cpuTemp.toFixed(0) }}℃</span>
         </div>
       </div>
 
       <div class="stat-card">
-        <div class="stat-head">
-          <span class="stat-title">内存使用率</span>
-          <span v-if="!isMobile" class="stat-icon">🧠</span>
+        <div class="stat-dial">
+          <ElProgress
+            type="dashboard"
+            :percentage="Math.min(100, Math.round(smoothMem))"
+            :width="dialSize"
+            :stroke-width="dialStroke"
+            color="#67c23a"
+          >
+            <template #default>
+              <span class="dial-value mem-color">{{ percentText(smoothMem) }}</span>
+              <span class="dial-label">内存使用率</span>
+            </template>
+          </ElProgress>
         </div>
-        <div class="stat-percent mem-color">{{ percentText(smoothMem) }}</div>
-        <ElProgress
-          :percentage="Math.min(100, Math.round(smoothMem))"
-          :stroke-width="isMobile ? 6 : 8"
-          :show-text="false"
-          color="#67c23a"
-        />
         <div class="stat-detail">
           {{ formatBytes(mem.used) }} / {{ formatBytes(mem.total) }}
         </div>
       </div>
 
       <div class="stat-card">
-        <div class="stat-head">
-          <span class="stat-title">磁盘 IO</span>
-          <span v-if="!isMobile" class="stat-icon">💾</span>
+        <div class="stat-dial">
+          <ElProgress
+            type="dashboard"
+            :percentage="Math.min(100, Math.round(smoothDiskIo))"
+            :width="dialSize"
+            :stroke-width="dialStroke"
+            color="#e6a23c"
+          >
+            <template #default>
+              <span class="dial-value disk-color">{{ percentText(smoothDiskIo) }}</span>
+              <span class="dial-label">磁盘 IO</span>
+            </template>
+          </ElProgress>
         </div>
-        <div class="stat-percent disk-color">{{ percentText(smoothDiskIo) }}</div>
-        <ElProgress
-          :percentage="Math.min(100, Math.round(smoothDiskIo))"
-          :stroke-width="isMobile ? 6 : 8"
-          :show-text="false"
-          color="#e6a23c"
-        />
         <div class="stat-detail">
           读 {{ formatRate(diskIo.read_rate) }} · 写 {{ formatRate(diskIo.write_rate) }}
         </div>
@@ -295,6 +303,10 @@ const smoothOverall = useTransition(() => status.value.overall_load || 0, { dura
 const smoothCpu = useTransition(() => status.value.cpu.percent, { duration: 600 })
 const smoothMem = useTransition(() => status.value.mem.percent, { duration: 600 })
 const smoothDiskIo = useTransition(() => status.value.disk_io.percent, { duration: 600 })
+
+// 圆盘尺寸：桌面大一些、手机端收紧，保证两列布局不挤
+const dialSize = computed(() => (isMobile.value ? 118 : 168))
+const dialStroke = computed(() => (isMobile.value ? 9 : 12))
 
 // ================= 工具函数 =================
 function formatBytes(bytes) {
@@ -602,28 +614,9 @@ function bindReloadAfterUpdate() {
   margin-bottom: 24px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.header-left {
-  display: flex;
-  flex-direction: column;
-}
-
-.page-title {
-  margin: 0 0 4px;
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--el-text-color-primary);
-  letter-spacing: -0.3px;
-}
-
-.page-subtitle {
-  margin: 0;
-  font-size: 14px;
-  color: var(--el-text-color-secondary);
 }
 
 .refresh-row {
@@ -657,6 +650,7 @@ function bindReloadAfterUpdate() {
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 12px;
   transition: border-color 0.25s, box-shadow 0.25s;
+  text-align: center;
 }
 
 .stat-card:hover {
@@ -664,27 +658,30 @@ function bindReloadAfterUpdate() {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
 }
 
-.stat-head {
+.stat-dial {
   display: flex;
+  justify-content: center;
+}
+
+/* 圆盘中心：数值 + 名称两行，塞进 Element Plus 的 __text 容器里 */
+.stat-dial :deep(.el-progress__text) {
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
+  justify-content: center;
+  gap: 2px;
 }
 
-.stat-title {
-  font-size: 14px;
-  color: var(--el-text-color-secondary);
-}
-
-.stat-icon {
-  font-size: 20px;
-}
-
-.stat-percent {
-  font-size: 32px;
+.dial-value {
+  font-size: 26px;
   font-weight: 700;
-  line-height: 1.2;
-  margin-bottom: 12px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.dial-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .cpu-color { color: #409eff; }
@@ -693,7 +690,7 @@ function bindReloadAfterUpdate() {
 .load-color { color: #a855f7; }
 
 .stat-detail {
-  margin-top: 10px;
+  margin-top: 12px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
   line-height: 1.5;
@@ -755,10 +752,6 @@ function bindReloadAfterUpdate() {
     margin-bottom: 12px;
   }
 
-  .page-title {
-    font-size: 17px;
-  }
-
   .stat-grid {
     grid-template-columns: 1fr 1fr;
     gap: 8px;
@@ -769,17 +762,12 @@ function bindReloadAfterUpdate() {
     border-radius: 10px;
   }
 
-  .stat-head {
-    margin-bottom: 4px;
+  .dial-value {
+    font-size: 21px;
   }
 
-  .stat-title {
-    font-size: 12px;
-  }
-
-  .stat-percent {
-    font-size: 22px;
-    margin-bottom: 6px;
+  .dial-label {
+    font-size: 11px;
   }
 
   .stat-detail {
@@ -813,10 +801,6 @@ function bindReloadAfterUpdate() {
     gap: 6px;
   }
 
-  .page-title {
-    font-size: 16px;
-  }
-
   .page-header {
     gap: 4px;
   }
@@ -825,12 +809,12 @@ function bindReloadAfterUpdate() {
     padding: 10px 8px;
   }
 
-  .stat-percent {
-    font-size: 20px;
+  .dial-value {
+    font-size: 18px;
   }
 
-  .stat-title {
-    font-size: 11px;
+  .dial-label {
+    font-size: 10px;
   }
 
   .stat-detail {
