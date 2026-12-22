@@ -7,6 +7,14 @@ pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
     if name.as_deref() == Some("_") {
         return;
     }
+    // 透明写入：已是指针变量且右值不是指针时，写入目标槽位而不是替换指针本身。
+    if !matches!(val, Value::Ptr(_)) {
+        if let Some(Value::Ptr(ptr)) = ctx.val.get_raw_id(id) {
+            if ptr.is_var_ptr() && ptr.write_target(val.clone()) {
+                return;
+            }
+        }
+    }
     let p = &ctx.val.scope;
     if p.is_call_frame() {
         // 页面脚本块等挂了赋值外层帧的执行帧：仍按「最近定义处」写页面级变量。
@@ -65,6 +73,14 @@ pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
 pub(crate) fn put_var_slot_str(ctx: &ExecCtx, key: &str, val: Value) {
     if key.trim() == "_" {
         return;
+    }
+    // 透明写入：指针变量直接改写目标槽位；右值是指针时按指针本身写入 / 重绑。
+    if !matches!(val, Value::Ptr(_)) {
+        if let Some(Value::Ptr(ptr)) = ctx.val.get_raw(key) {
+            if ptr.is_var_ptr() && ptr.write_target(val.clone()) {
+                return;
+            }
+        }
     }
     let p = &ctx.val.scope;
     if p.is_call_frame() {
@@ -135,8 +151,15 @@ pub(super) fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
         return;
     }
     if key.starts_with('*') {
-        put_ptr_var(ctx, key, val);
+        put_ptr_var(ctx, decl, key, val);
         return;
+    }
+    if decl == Decl::None && !matches!(val, Value::Ptr(_)) {
+        if let Some(Value::Ptr(ptr)) = ctx.val.get_raw(key) {
+            if ptr.is_var_ptr() && ptr.write_target(val.clone()) {
+                return;
+            }
+        }
     }
     match decl {
         Decl::Let => {

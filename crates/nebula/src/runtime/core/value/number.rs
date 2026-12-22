@@ -1,10 +1,207 @@
 //! 统一数值入口：BigDecimal 解析、格式化、f64 互转与整数边界校验。
 
-use bigdecimal::{BigDecimal, RoundingMode, ToPrimitive, Zero};
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+
+use bigdecimal::{BigDecimal, Context, RoundingMode, ToPrimitive, Zero};
+use num_bigint::BigInt;
 use num_traits::Signed;
 
 use super::Value;
 use crate::runtime::core::value::convert::any_to_string;
+
+/// 默认有效数字位数（与历史 BigDecimal 除法精度保持一致）。
+const DEFAULT_PRECISION: u64 = 100;
+/// 允许设置的最大有效数字位数，避免超大精度耗尽内存。
+pub const MAX_PRECISION: u64 = 100_000;
+
+static NUM_PRECISION: AtomicU64 = AtomicU64::new(DEFAULT_PRECISION);
+static NUM_ROUNDING: AtomicU8 = AtomicU8::new(6);
+
+/// 当前数值计算的上下文（有效数字位数 + 舍入模式）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NumericContext {
+    pub precision: u64,
+    pub rounding: RoundingMode,
+}
+
+/// 数值舍入模式名称（可回读）。
+pub fn rounding_name(mode: RoundingMode) -> &'static str {
+    match mode {
+        RoundingMode::Up => "up",
+        RoundingMode::Down => "down",
+        RoundingMode::Ceiling => "ceiling",
+        RoundingMode::Floor => "floor",
+        RoundingMode::HalfUp => "half_up",
+        RoundingMode::HalfDown => "half_down",
+        RoundingMode::HalfEven => "half_even",
+    }
+}
+
+/// 解析舍入模式名称；支持英文别名与中文常用名。
+pub fn parse_rounding_mode(raw: &str) -> Option<RoundingMode> {
+    let s = raw.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "up" | "进一" | "远离零" => Some(RoundingMode::Up),
+        "down" | "trunc" | "toward_zero" | "去尾" | "截断" | "向零" => Some(RoundingMode::Down),
+        "ceiling" | "ceil" | "向上" => Some(RoundingMode::Ceiling),
+        "floor" | "向下" => Some(RoundingMode::Floor),
+        "half_up" | "half-up" | "halfup" | "四舍五入" => Some(RoundingMode::HalfUp),
+        "half_down" | "half-down" | "halfdown" => Some(RoundingMode::HalfDown),
+        "half_even" | "half-even" | "halfeven" | "banker" | "banker's" | "银行家" | "奇进偶舍"
+        | "四舍六入五成双" => Some(RoundingMode::HalfEven),
+        _ => None,
+    }
+}
+
+fn rounding_tag(mode: RoundingMode) -> u8 {
+    match mode {
+        RoundingMode::Up => 0,
+        RoundingMode::Down => 1,
+        RoundingMode::Ceiling => 2,
+        RoundingMode::Floor => 3,
+        RoundingMode::HalfUp => 4,
+        RoundingMode::HalfDown => 5,
+        RoundingMode::HalfEven => 6,
+    }
+}
+
+fn tag_rounding(tag: u8) -> RoundingMode {
+    match tag {
+        0 => RoundingMode::Up,
+        1 => RoundingMode::Down,
+        2 => RoundingMode::Ceiling,
+        3 => RoundingMode::Floor,
+        4 => RoundingMode::HalfUp,
+        5 => RoundingMode::HalfDown,
+        _ => RoundingMode::HalfEven,
+    }
+}
+
+/// 读取当前数值上下文。
+pub fn current_context() -> NumericContext {
+    NumericContext {
+        precision: NUM_PRECISION.load(Ordering::Relaxed).max(1),
+        rounding: tag_rounding(NUM_ROUNDING.load(Ordering::Relaxed)),
+    }
+}
+
+/// 设置当前数值上下文；`rounding` 为 None 时保留当前舍入模式。
+pub fn set_context(precision: u64, rounding: Option<RoundingMode>) -> Result<NumericContext, String> {
+    if precision == 0 || precision > MAX_PRECISION {
+        return Err(format!("精度需要 1..{} 范围内的整数，实际 {}", MAX_PRECISION, precision));
+    }
+    NUM_PRECISION.store(precision, Ordering::Relaxed);
+    if let Some(mode) = rounding {
+        NUM_ROUNDING.store(rounding_tag(mode), Ordering::Relaxed);
+    }
+    Ok(current_context())
+}
+
+/// 由当前上下文构造 bigdecimal Context。
+pub fn bigdecimal_context(ctx: NumericContext) -> Context {
+    let p = NonZeroU64::new(ctx.precision.clamp(1, MAX_PRECISION))
+        .unwrap_or_else(|| NonZeroU64::new(1).unwrap());
+    Context::new(p, ctx.rounding)
+}
+
+pub(crate) fn pow10_dec(n: u64) -> BigInt {
+    BigInt::from(10u32).pow(n as u32)
+}
+
+/// floor(log10(|n| / |d|))，n、d 非零且取绝对值。
+fn floor_log10_ratio(n: &BigInt, d: &BigInt) -> i64 {
+    let dn = n.magnitude().to_str_radix(10).len() as i64;
+    let dd = d.magnitude().to_str_radix(10).len() as i64;
+    let e0 = dn - dd;
+    let ge = if e0 >= 0 {
+        n >= &(d * pow10_dec(e0 as u64))
+    } else {
+        &(n * pow10_dec((-e0) as u64)) >= d
+    };
+    if ge {
+        e0
+    } else {
+        e0 - 1
+    }
+}
+
+fn div_with_context(
+    a: &BigDecimal,
+    b: &BigDecimal,
+    precision: u64,
+    mode: RoundingMode,
+) -> Result<BigDecimal, String> {
+    if b.is_zero() {
+        return Err("除零".to_string());
+    }
+    let (na, sa) = a.as_bigint_and_exponent();
+    let (nb, sb) = b.as_bigint_and_exponent();
+    if na.is_zero() {
+        return Ok(BigDecimal::zero());
+    }
+    let neg = na.is_negative() != nb.is_negative();
+    let n = na.abs();
+    let d = nb.abs();
+    let e_ratio = floor_log10_ratio(&n, &d) as i128;
+    let p = precision.max(1) as i128;
+    let e = e_ratio + (sb as i128 - sa as i128);
+    let target_scale = p - 1 - e;
+    let scale_i64 = i64::try_from(target_scale)
+        .map_err(|_| "除法结果指数超出范围".to_string())?;
+    let shift = p - 1 - e_ratio;
+    let (num, den) = if shift >= 0 {
+        let k = u64::try_from(shift).map_err(|_| "除法精度超出范围".to_string())?;
+        (n * pow10_dec(k), d)
+    } else {
+        let k = u64::try_from(-shift).map_err(|_| "除法精度超出范围".to_string())?;
+        (n, d * pow10_dec(k))
+    };
+    let mut q = &num / &den;
+    let rem = &num % &den;
+    let up = if rem.is_zero() {
+        false
+    } else {
+        match mode {
+            RoundingMode::Up => true,
+            RoundingMode::Down => false,
+            RoundingMode::Ceiling => !neg,
+            RoundingMode::Floor => neg,
+            RoundingMode::HalfUp => &rem * 2u32 >= den,
+            RoundingMode::HalfDown => &rem * 2u32 > den,
+            RoundingMode::HalfEven => match (&rem * 2u32).cmp(&den) {
+                std::cmp::Ordering::Greater => true,
+                std::cmp::Ordering::Less => false,
+                std::cmp::Ordering::Equal => (&q % 2u32).ne(&BigInt::zero()),
+            },
+        }
+    };
+    if up {
+        q += 1u32;
+    }
+    if q.is_zero() {
+        return Ok(BigDecimal::zero());
+    }
+    if neg {
+        q = -q;
+    }
+    Ok(BigDecimal::new(q, scale_i64))
+}
+
+/// 按当前精度上下文除法。
+pub fn div(a: &BigDecimal, b: &BigDecimal) -> Result<BigDecimal, String> {
+    let ctx = current_context();
+    div_with_context(a, b, ctx.precision, ctx.rounding)
+}
+
+/// 按当前精度上下文开平方根。
+pub fn sqrt(v: &BigDecimal) -> Option<BigDecimal> {
+    if v.is_negative() {
+        return None;
+    }
+    let ctx = bigdecimal_context(current_context());
+    v.sqrt_with_context(&ctx)
+}
 
 /// i64 可精确表示的最大整数：2^53 - 1。
 pub const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0;
@@ -159,26 +356,24 @@ pub fn as_number_coerced(v: &Value) -> Option<BigDecimal> {
     }
 }
 
-/// JSON 数字 token：整数尽量输出整数 token，其余有限数按 f64，超出范围写 null。
+/// 数值格式化为合法 JSON 数字文本（保留完整十进制精度，不转 f64）。
+pub fn fmt_json(v: &BigDecimal) -> String {
+    let n = v.normalized();
+    if n.is_zero() {
+        return "0".to_string();
+    }
+    // BigDecimal Display 在阈值外自动使用科学计数法，输出即合法 JSON 数字。
+    n.to_string()
+}
+
+/// serde_json 数字 → BigDecimal（arbitrary_precision 下读取原始十进制文本）。
+pub fn from_json(n: &serde_json::Number) -> Option<BigDecimal> {
+    parse(n.as_str())
+}
+
+/// BigDecimal → serde_json 数字，保留完整十进制精度。
 pub fn to_json(v: &BigDecimal) -> serde_json::Value {
-    if v.is_zero() {
-        return serde_json::Value::Number(0.into());
-    }
-    if v.is_integer() {
-        if let Some(i) = v.to_i64() {
-            return serde_json::Value::Number(i.into());
-        }
-        if let Some(u) = v.to_u64() {
-            return serde_json::Value::Number(u.into());
-        }
-    }
-    let f = to_f64(v);
-    if !f.is_finite() {
-        return serde_json::Value::Null;
-    }
-    serde_json::Number::from_f64(f)
-        .map(serde_json::Value::Number)
-        .unwrap_or(serde_json::Value::Null)
+    serde_json::Value::Number(serde_json::Number::from_string_unchecked(fmt_json(v)))
 }
 
 fn actual_text(v: &Value) -> String {
@@ -236,6 +431,18 @@ mod tests {
 
     fn dec(s: &str) -> BigDecimal {
         BigDecimal::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn context_precision_and_rounding() {
+        let r = div_with_context(&dec("1"), &dec("3"), 5, RoundingMode::HalfUp).unwrap();
+        assert_eq!(fmt(&r), "0.33333");
+        let r = div_with_context(&dec("2"), &dec("3"), 3, RoundingMode::HalfEven).unwrap();
+        assert_eq!(fmt(&r), "0.667");
+        let r = div_with_context(&dec("1"), &dec("8"), 2, RoundingMode::HalfEven).unwrap();
+        assert_eq!(fmt(&r), "0.12");
+        let r = div_with_context(&dec("1"), &dec("8"), 2, RoundingMode::HalfUp).unwrap();
+        assert_eq!(fmt(&r), "0.13");
     }
 
     #[test]

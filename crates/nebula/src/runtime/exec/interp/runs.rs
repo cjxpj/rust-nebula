@@ -63,6 +63,10 @@ pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
     }
     let expanded = expand_brackets(ctx, text);
     let text = expanded.as_str();
+    // 只有整段就是单个 `$函数$` 调用或单个 `%变量%` 模板时才保留原始值；
+    // 与普通文本混排时非文本值按统一规则字符串化后拼接。
+    let whole_call = crate::runtime::exec::interp::whole_call_args(text).is_some();
+    let has_call = text.contains('$');
     let res_a: Rc<RefCell<Option<Value>>> = Rc::new(RefCell::new(None));
     let res_a1 = res_a.clone();
     let res_a2 = res_a.clone();
@@ -71,10 +75,11 @@ pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
         |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
             Ok(Value::Null) => (String::new(), false),
             Ok(Value::Str(s)) => (s, false),
-            Ok(other) => {
+            Ok(other) if whole_call => {
                 *res_a1.borrow_mut() = Some(other);
                 (String::new(), true)
             }
+            Ok(other) => (any_to_string(&other), false),
             Err(e) => (e.message, false),
         },
         |s| match val_text(
@@ -83,10 +88,11 @@ pub fn runs_any(ctx: &ExecCtx, text: &str) -> Value {
             &Value::Str(unescape_brackets(s)),
         ) {
             Value::Str(st) => (st, false),
-            other => {
+            other if !has_call => {
                 *res_a2.borrow_mut() = Some(other);
                 (String::new(), true)
             }
+            other => (any_to_string(&other), false),
         },
     );
     if let Some(a) = res_a.borrow().clone() {

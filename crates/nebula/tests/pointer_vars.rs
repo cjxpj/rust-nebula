@@ -3,10 +3,40 @@ use nebula::runner::{dic_run, NebulaDic};
 #[test]
 fn go_style_var_pointer_read_write() {
     nebula::init();
-    let src = "指针测试\na:你好\np:%&a%\nq:%p%\n读1:%*p%\n*q:世界\n读2:%a%\npp:%&p%\n**pp:最终\n读3:%a%\n%读1%/%读2%/%读3%\n";
+    let src = "指针测试\na:你好\np:%&a%\nq:%&p%\n读1:%*p%\n*q:世界\n读2:%a%\n读3:%p%\n%读1%/%读2%/%读3%\n";
     let dic = NebulaDic::from_text("ptr_vars.n", src);
     let out = dic_run(&dic, "指针测试");
-    assert!(out.contains("你好/世界/最终"), "指针读写输出异常：{out}");
+    assert!(out.contains("你好/世界/世界"), "指针读写输出异常：{out}");
+}
+
+/// `*变量:初值` 创建自带目标槽位的指针变量，`%变量%` 与 `变量:值` 透明读写目标。
+#[test]
+fn star_creates_pointer_with_transparent_read_write() {
+    nebula::init();
+    let src = "\n[f]main\n*变量:内容\n初始:%变量%\n变量:修改\n改后:%变量%\n*变量:再改\n再改后:%变量%\n%初始%|%改后%|%再改后%\n";
+    let dic = NebulaDic::from_text("ptr_create.n", src);
+    let out = dic_run(&dic, "main");
+    assert!(out.contains("内容|修改|再改"), "指针透明读写异常：{out}");
+}
+
+/// 指针创建后作为普通变量传入函数，函数内透明读出目标值。
+#[test]
+fn created_pointer_passes_as_normal_value() {
+    nebula::init();
+    let src = "\n[f]main\n*变量:内容\n$函数 %变量%$\n\n[f]函数 指针\n%指针%\n";
+    let dic = NebulaDic::from_text("ptr_snippet.n", src);
+    let out = dic_run(&dic, "main");
+    assert_eq!(out, "内容");
+}
+
+/// `%变量%` 传内容，`%&变量%` 传指针本身；函数内透明读取 / 通过指针改写调用方目标。
+#[test]
+fn pointer_pass_value_and_handle() {
+    nebula::init();
+    let src = "\n[f]main\n*变量:内容\n读:$取值 %变量%$\n$改值 %&变量%$\n改后:%变量%\n%读%|%改后%\n\n[f]取值 指针\n%指针%\n\n[f]改值 指针\n*指针:函数改\n";
+    let dic = NebulaDic::from_text("ptr_pass.n", src);
+    let out = dic_run(&dic, "main");
+    assert!(out.contains("内容|函数改"), "指针传参异常：{out:?}");
 }
 
 #[test]

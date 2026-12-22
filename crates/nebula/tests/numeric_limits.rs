@@ -1,5 +1,9 @@
 //! 统一 number：BigDecimal 精确运算与除零报错。
+use std::sync::Mutex;
+
 use nebula::{dic_run, init, NebulaDic};
+
+static LOCK: Mutex<()> = Mutex::new(());
 
 fn run(src: &str) -> String {
     init();
@@ -41,8 +45,34 @@ fn normal_large_integer_still_works() {
 fn decimal_arithmetic_is_exact_and_huge_power_is_not_inf() {
     assert_eq!(run("\n[f]main\na:[0.1+0.2]\n%a%\n").trim(), "0.3");
     let out = run("\n[f]main\na:[2^4294967295]\n%a%\n");
-    assert!(out.starts_with("1.5516402719"), "输出={out:?}");
+    assert!(out.contains("幂运算结果超出范围"), "输出={out:?}");
     assert!(!out.contains("Inf"), "输出={out:?}");
+}
+
+#[test]
+fn precision_context_controls_division() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(run("\n[f]main\n$设置数值精度 5 half_up$\n").is_empty());
+    assert_eq!(run("\n[f]main\n$计算 1 除 3$\n").trim(), "0.33333");
+    assert_eq!(
+        run("\n[f]main\n$数值精度$\n").trim(),
+        "{\"精度\":5,\"舍入\":\"half_up\"}"
+    );
+    let _ = run("\n[f]main\n$设置数值精度 100 half_even$\n");
+}
+
+#[test]
+fn json_roundtrip_preserves_decimal_precision() {
+    let src = "\n[f]main\nj:{\"小数\":12345678901234567890.12345678901234567891,\"大整数\":184467440737095516160000000000000000001}\n%j%\n";
+    let out = run(src);
+    assert!(
+        out.contains("12345678901234567890.12345678901234567891"),
+        "输出={out:?}"
+    );
+    assert!(
+        out.contains("184467440737095516160000000000000000001"),
+        "输出={out:?}"
+    );
 }
 
 #[test]

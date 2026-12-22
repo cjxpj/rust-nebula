@@ -61,7 +61,7 @@ fn lowering_golden_suite() {
         "值=3",
     );
     assert_out("\n[f]main\n$未注册 [1+2]$\n", "$未注册 [1+2]$");
-    assert_out("\n[f]main\n$计算 [1 + 2] 加 3$\n", "Error");
+    assert_out("\n[f]main\n$计算 [1 + 2] 加 3$\n", "[t.n]计算(line:3)：Error");
     assert_out("\n[f]main\n[1+2]\n", "3");
     assert_out(
         "\n[函数:演示]回显 参数1\nE=%参数1%\n\n[f]main\n$.演示 回显 [1+2]$\n",

@@ -226,11 +226,8 @@ pub fn dic_val_text(dv: &DicVal, content: &Value) -> Value {
     val_text(&dv.scope, Some(&dv.root()), content)
 }
 
-/// 解析变量名（优先当前帧，再实例根）。*p / p 按变量指针解引用。
-fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
-    if let Some(rest) = key.strip_prefix('*') {
-        return resolve(p, g, rest).and_then(|v| crate::runtime::core::value::value_deref(&v));
-    }
+/// 原始读取（不解引用指针；优先当前帧，再实例根，最后全局变量）。
+fn resolve_raw(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
     if let Some(v) = p
         .get_raw_inner(key)
         .or_else(|| g.and_then(|g| g.get_raw_inner(key)))
@@ -243,21 +240,45 @@ fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
     None
 }
 
-/// 静态槽解析：顺序与 [resolve] 一致（当前帧 → 实例根 → 全局变量兜底）。
-fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
-    if let Some(v) = p.get_raw_id(id) {
-        return Some(v);
+/// 显式 `*变量` 解析：每个 `*` 解引用一层。
+fn resolve_explicit(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
+    if let Some(rest) = key.strip_prefix('*') {
+        let inner = resolve_explicit(p, g, rest)?;
+        return crate::runtime::core::value::value_deref(&inner);
     }
-    if let Some(v) = g.and_then(|g| g.get_raw_id(id)) {
-        return Some(v);
+    resolve_raw(p, g, key)
+}
+
+/// 解析变量名（优先当前帧，再实例根）。普通读取透明解引用变量指针；
+/// `*p` 每星解引用一层；`&p` 取指针本身（已是变量指针时返回该指针）。
+fn resolve(p: &Val, g: Option<&Val>, key: &str) -> Option<Value> {
+    if key.starts_with('*') {
+        return resolve_explicit(p, g, key);
     }
-    let name = crate::runtime::core::value::name_of_id(id);
-    if g.is_some() {
-        if let Some(v) = name.as_deref().and_then(crate::runtime::core::value::get_global_var) {
-            return Some(v);
+    if let Some(name) = key.strip_prefix('&') {
+        if let Some(Value::Ptr(ptr)) = resolve_raw(p, g, name) {
+            return Some(Value::Ptr(ptr));
         }
+        return None;
     }
-    name.as_deref().and_then(getter_value)
+    resolve_raw(p, g, key).map(crate::runtime::core::value::transparent_value)
+}
+
+/// 静态槽解析：顺序与 [resolve] 一致（当前帧 → 实例根 → 全局变量兜底），透明解引用变量指针。
+fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
+    let v = p
+        .get_raw_id(id)
+        .or_else(|| g.and_then(|g| g.get_raw_id(id)))
+        .or_else(|| {
+            let name = crate::runtime::core::value::name_of_id(id);
+            if g.is_some() {
+                if let Some(v) = name.as_deref().and_then(crate::runtime::core::value::get_global_var) {
+                    return Some(v);
+                }
+            }
+            name.as_deref().and_then(getter_value)
+        })?;
+    Some(crate::runtime::core::value::transparent_value(v))
 }
 
 /// `%名%` 未命中真实变量时，执行当前词库 `[变量]名` 的正文，把输出作为值返回。

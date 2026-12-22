@@ -3,7 +3,6 @@ import { reactive, watch } from 'vue'
 // 临时词库：不写入本地文件，源码只存在浏览器 localStorage，刷新后按原编号恢复。
 // 每个词库是一个独立的页面标签，可以多开；普通词库 .n 与网页词库 .wn 都支持。
 const TEMP_DIC_STORAGE_KEY = 'nebula_temp_dic_docs'
-const TEMP_DIC_SAVE_DELAY = 250
 
 const DEFAULT_TEMP_DIC = [
   '// 临时词库：不写入本地文件，源码保存在浏览器里，刷新后自动恢复',
@@ -85,21 +84,10 @@ function persistDocs() {
 
 restoreDocs()
 
-// 编辑源码时防抖落盘；关闭 / 刷新页面前再补一次，避免最后一个字符丢失
-let saveTimer = 0
-watch(
-  tempDicDocs,
-  () => {
-    clearTimeout(saveTimer)
-    saveTimer = setTimeout(persistDocs, TEMP_DIC_SAVE_DELAY)
-  },
-  { deep: true },
-)
+// 输入时立即落盘，关闭 / 刷新页面前再补一次
+watch(tempDicDocs, persistDocs, { deep: true })
 if (typeof window !== 'undefined') {
-  window.addEventListener('beforeunload', () => {
-    clearTimeout(saveTimer)
-    persistDocs()
-  })
+  window.addEventListener('beforeunload', persistDocs)
 }
 
 // 只保留还开着的临时词库：标签关闭后不再留下源码

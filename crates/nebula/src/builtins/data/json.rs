@@ -164,6 +164,11 @@ impl<'de> Visitor<'de> for DupVisitor {
         let mut obj = serde_json::Map::new();
         let mut dup: HashSet<String> = HashSet::new();
         while let Some(key) = map.next_key::<String>()? {
+            // arbitrary_precision 下小数族数字以特殊单键 map 形式传入，还原为原始数字。
+            if key == "$serde_json::private::Number" {
+                let raw: String = map.next_value()?;
+                return serde_json::from_str::<J>(&raw).map_err(serde::de::Error::custom);
+            }
             let val = map.next_value::<DupValue>()?.0;
             if let Some(existing) = obj.get_mut(&key) {
                 if dup.contains(&key) {

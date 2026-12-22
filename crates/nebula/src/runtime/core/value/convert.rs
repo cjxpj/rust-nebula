@@ -158,13 +158,10 @@ pub fn json_to_value(j: &serde_json::Value) -> Value {
     match j {
         J::Null => Value::Null,
         J::Bool(b) => Value::Bool(*b),
-        J::Number(n) => {
-            let text = n.to_string();
-            match crate::runtime::core::value::number::parse(&text) {
-                Some(d) => Value::number(d),
-                None => Value::number(n.as_f64().unwrap_or(0.0)),
-            }
-        }
+        J::Number(n) => match crate::runtime::core::value::number::from_json(n) {
+            Some(d) => Value::number(d),
+            None => Value::Null,
+        },
         J::String(s) => Value::Str(s.clone()),
         J::Array(a) => Value::list(a.iter().map(json_to_value).collect()),
         J::Object(o) => {
@@ -206,20 +203,12 @@ pub fn is_json_result(s: &str) -> Option<Value> {
     }
 }
 
-/// JSON 数值相等：两侧都是整数时按 i128 精确比较，否则按 f64 比较（18 == 18.0 为真）。
+/// JSON 数值相等：按 BigDecimal 十进制语义精确比较（18 == 18.0 为真）。
 fn json_num_eq(a: &serde_json::Number, b: &serde_json::Number) -> bool {
-    let ai = a
-        .as_i64()
-        .map(|v| v as i128)
-        .or_else(|| a.as_u64().map(|v| v as i128));
-    let bi = b
-        .as_i64()
-        .map(|v| v as i128)
-        .or_else(|| b.as_u64().map(|v| v as i128));
-    if let (Some(x), Some(y)) = (ai, bi) {
-        return x == y;
-    }
-    match (a.as_f64(), b.as_f64()) {
+    match (
+        crate::runtime::core::value::number::from_json(a),
+        crate::runtime::core::value::number::from_json(b),
+    ) {
         (Some(x), Some(y)) => x == y,
         _ => false,
     }

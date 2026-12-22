@@ -3,6 +3,7 @@
 use std::num::NonZeroU64;
 
 use bigdecimal::{BigDecimal, Context, RoundingMode};
+use num_bigint::BigInt;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
 use crate::runtime::core::value::number;
@@ -46,7 +47,8 @@ pub fn pow(a: &BigDecimal, b: &BigDecimal) -> Result<BigDecimal, String> {
                 );
                 return Ok(a.powi_with_context(exp, &ctx));
             }
-            return Ok(a.powi(exp));
+            let ctx = number::bigdecimal_context(number::current_context());
+            return Ok(a.powi_with_context(exp, &ctx));
         }
         if a.is_zero() {
             return if b.is_positive() {
@@ -76,12 +78,32 @@ pub fn pow(a: &BigDecimal, b: &BigDecimal) -> Result<BigDecimal, String> {
     number::from_f64(r).ok_or_else(|| "幂运算结果超出范围".to_string())
 }
 
-/// 除法：除数为 0 报「除零」。
+/// 除法：除数为 0 报「除零」，按当前精度上下文舍入。
 pub fn div(a: &BigDecimal, b: &BigDecimal) -> Result<BigDecimal, String> {
-    if b.is_zero() {
-        return Err("除零".to_string());
+    number::div(a, b)
+}
+
+/// a / b 的精确有理数整数表示（保持 scale 对齐）。
+fn scaled_ratio(a: &BigDecimal, b: &BigDecimal) -> (BigInt, BigInt) {
+    let (na, sa) = a.as_bigint_and_exponent();
+    let (nb, sb) = b.as_bigint_and_exponent();
+    let shift = sb as i128 - sa as i128;
+    if shift >= 0 {
+        (na * number::pow10_dec(shift as u64), nb)
+    } else {
+        (na, nb * number::pow10_dec((-shift) as u64))
     }
-    Ok(a / b)
+}
+
+/// BigInt 精确向下取整除法：floor(num / den)。
+fn floor_div_int(num: &BigInt, den: &BigInt) -> BigInt {
+    let q = num / den;
+    let r = num % den;
+    if !r.is_zero() && (r.is_negative() != den.is_negative()) {
+        q - 1u32
+    } else {
+        q
+    }
 }
 
 /// 欧几里得整除：floor(a / b)。
@@ -89,16 +111,14 @@ pub fn euclid_div(a: &BigDecimal, b: &BigDecimal) -> Result<BigDecimal, String> 
     if b.is_zero() {
         return Err("除零".to_string());
     }
-    Ok(number::floor(&(a / b)))
+    let (num, den) = scaled_ratio(a, b);
+    Ok(BigDecimal::from(floor_div_int(&num, &den)))
 }
 
 /// 欧几里得取模：a - b * floor(a / b)，结果与除数同号。
 pub fn euclid_mod(a: &BigDecimal, b: &BigDecimal) -> Result<BigDecimal, String> {
-    if b.is_zero() {
-        return Err("除零".to_string());
-    }
-    let q = number::floor(&(a / b));
-    Ok(a - b * q)
+    let q = euclid_div(a, b)?;
+    Ok(a - b * &q)
 }
 
 fn int_operand(x: &BigDecimal) -> Result<i64, String> {

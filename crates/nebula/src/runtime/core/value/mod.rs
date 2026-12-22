@@ -312,6 +312,10 @@ pub enum PtrRef {
         id: Option<u32>,
         name: String,
     },
+    /// `*变量:初值` 创建的指针变量自带目标槽位，不依赖任何执行帧存活。
+    Cell {
+        value: Arc<Mutex<Value>>,
+    },
     Func {
         file: String,
         trigger: String,
@@ -323,12 +327,18 @@ impl std::fmt::Debug for PtrRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PtrRef::Var { name, .. } => write!(f, "PtrVar({name})"),
+            PtrRef::Cell { .. } => write!(f, "PtrCell"),
             PtrRef::Func { file, trigger, .. } => write!(f, "PtrFunc({file}#{trigger})"),
         }
     }
 }
 
 impl PtrRef {
+    /// 是否为可读写的变量 / 自有槽位指针（函数指针返回 false）。
+    pub fn is_var_ptr(&self) -> bool {
+        matches!(self, PtrRef::Var { .. } | PtrRef::Cell { .. })
+    }
+
     /// 读取指针目标的当前值：直接读目标帧自己的槽位，不再按名字重新解析作用域。
     pub fn read_target(&self) -> Option<Value> {
         match self {
@@ -339,6 +349,7 @@ impl PtrRef {
                     None => frame.get_own(name),
                 }
             }
+            PtrRef::Cell { value } => Some(value.lock().unwrap_or_else(|e| e.into_inner()).clone()),
             PtrRef::Func { .. } => None,
         }
     }
@@ -354,6 +365,10 @@ impl PtrRef {
                     Some(id) => frame.set_base_id(*id, value),
                     None => frame.set_base_local(name, value),
                 }
+                true
+            }
+            PtrRef::Cell { value: cell } => {
+                *cell.lock().unwrap_or_else(|e| e.into_inner()) = value;
                 true
             }
             PtrRef::Func { .. } => false,
@@ -505,6 +520,21 @@ pub fn value_deref(v: &Value) -> Option<Value> {
     }
 }
 
+/// 透明读取：变量指针自动逐层解引用到目标值；函数指针与普通值原样返回。
+pub fn transparent_value(mut v: Value) -> Value {
+    for _ in 0..16 {
+        let next = match &v {
+            Value::Ptr(p) => p.read_target(),
+            _ => None,
+        };
+        match next {
+            Some(next) => v = next,
+            None => break,
+        }
+    }
+    v
+}
+
 thread_local! {
     /// 当前线程的会话级变量（WS 连接注入的 `ws` / `访问数据`）。
     /// 库函数的调用帧父链只到库模块、走不到会话词库根，按名字读不到时回退到这里；
@@ -609,27 +639,51 @@ impl DicVal {
         self.scope.scope_base()
     }
 
-    /// Get：沿作用域链读取；仍未命中回退进程级全局变量。
-    pub fn get(&self, key: &str) -> Option<Value> {
-        if let Some(rest) = key.strip_prefix('*') {
-            return self.get(rest).and_then(|v| value_deref(&v));
-        }
+    /// 读取原始槽值（不解引用指针）。
+    pub fn get_raw(&self, key: &str) -> Option<Value> {
         self.scope
             .get_raw_inner(key)
             .or_else(|| get_global_var(key))
     }
 
-    /// 按静态槽 ID 读取（沿作用域链，全局变量兜底），语义同 [Self::get]。
-    pub fn get_id(&self, id: u32) -> Option<Value> {
+    /// 按静态槽 ID 读取原始槽值（不解引用指针）。
+    pub fn get_raw_id(&self, id: u32) -> Option<Value> {
         self.scope
             .get_raw_id(id)
             .or_else(|| name_of_id(id).and_then(|name| get_global_var(&name)))
     }
 
+    /// 显式 `*变量` 读取：每个 `*` 解引用一层，不做额外透明解引用。
+    fn get_explicit_deref(&self, key: &str) -> Option<Value> {
+        if let Some(rest) = key.strip_prefix('*') {
+            let inner = self.get_explicit_deref(rest)?;
+            return value_deref(&inner);
+        }
+        self.get_raw(key)
+    }
+
+    /// Get：普通读取自动解引用变量指针；`*名` 每星一层显式解引用；仍未命中回退全局变量。
+    pub fn get(&self, key: &str) -> Option<Value> {
+        if key.starts_with('*') {
+            return self.get_explicit_deref(key);
+        }
+        self.get_raw(key).map(transparent_value)
+    }
+
+    /// 按静态槽 ID 读取，语义同 [Self::get]。
+    pub fn get_id(&self, id: u32) -> Option<Value> {
+        self.get_raw_id(id).map(transparent_value)
+    }
+
     /// 整数快读：作用域链命中安全整数 Number 时直接返回；否则 None 交回通用路径。
     pub fn get_int_id(&self, id: u32) -> Option<i64> {
-        match self.scope.get_raw_id(id) {
-            Some(Value::Number(n)) if crate::runtime::core::value::number::is_safe_int(&n) => {
+        let raw = self.scope.get_raw_id(id)?;
+        let v = match raw {
+            Value::Ptr(_) => transparent_value(raw),
+            other => other,
+        };
+        match v {
+            Value::Number(n) if crate::runtime::core::value::number::is_safe_int(&n) => {
                 crate::runtime::core::value::number::to_i64(&n)
             }
             _ => None,

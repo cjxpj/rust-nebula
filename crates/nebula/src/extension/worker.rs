@@ -315,10 +315,8 @@ fn json_scalar_to_value(value: &serde_json::Value) -> Option<Value> {
     match value {
         serde_json::Value::Null => Some(Value::Str(String::new())),
         serde_json::Value::Bool(b) => Some(Value::Bool(*b)),
-        serde_json::Value::Number(n) => n
-            .as_i64()
-            .map(|i| Value::number(i as f64))
-            .or_else(|| n.as_f64().map(Value::number)),
+        serde_json::Value::Number(n) => crate::runtime::core::value::number::from_json(n)
+            .map(Value::number),
         serde_json::Value::String(s) => Some(Value::Str(s.clone())),
         serde_json::Value::Array(_) | serde_json::Value::Object(_) => None,
     }

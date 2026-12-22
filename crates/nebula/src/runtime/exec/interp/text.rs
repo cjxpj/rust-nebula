@@ -231,6 +231,10 @@ pub(super) fn eval_arg_text(ctx: &ExecCtx, text: &str) -> Value {
     if let Some(raw) = raw_arg_text(text) {
         return Value::Str(raw);
     }
+    // `%&变量%`：取变量指针本身（已是变量指针时直接返回该指针）。
+    if let Some(v) = super::cond::addr_of_text(ctx, text) {
+        return v;
+    }
     // 纯 `%变量%` 实参：保留原始值（Number / Bool / 结构化值等），不再先转字符串。
     if text.starts_with('%') && text.ends_with('%') && text.len() > 2 {
         let name = &text[1..text.len() - 1];

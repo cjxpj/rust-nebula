@@ -63,6 +63,7 @@ pub fn is_plain_render_name(name: &str) -> bool {
     if name.starts_with('?')
         || name.starts_with('!')
         || name.starts_with('@')
+        || name.starts_with('&')
         || name.starts_with('_')
         || name.starts_with("时间")
         || name.starts_with("随机数")

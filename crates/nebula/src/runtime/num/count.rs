@@ -1,4 +1,4 @@
-use bigdecimal::BigDecimal;
+use bigdecimal::{BigDecimal, RoundingMode};
 use num_traits::{Signed, Zero};
 
 use crate::runtime::core::value::convert::any_to_string;
@@ -1214,7 +1214,7 @@ pub fn do_count_seq(d: &crate::runtime::core::inputs::DicInputs) -> Result<Value
             if result.is_negative() {
                 return err();
             }
-            result = match result.sqrt() {
+            result = match number::sqrt(&result) {
                 Some(v) => v,
                 None => return err(),
             };
@@ -1231,11 +1231,7 @@ pub fn do_count_seq(d: &crate::runtime::core::inputs::DicInputs) -> Result<Value
             } else {
                 0
             };
-            let factor = BigDecimal::from(10u32).powi(digits);
-            let scaled = result * &factor;
-            let half = number::parse("0.5").unwrap_or_else(BigDecimal::zero);
-            let rounded = number::trunc(&(scaled + half));
-            result = rounded / factor;
+            result = result.with_scale_round(digits, RoundingMode::HalfUp);
             i += 1;
             continue;
         }
@@ -1407,7 +1403,7 @@ mod tests {
         assert_eq!(calc(&["-4", "根号"]), "Error");
         assert_eq!(calc(&["2.6", "四舍五入"]), "3");
         assert_eq!(calc(&["1.234", "四舍五入", "2"]), "1.23");
-        assert_eq!(calc(&["-1.234", "四舍五入", "2"]), "-1.22");
+        assert_eq!(calc(&["-1.234", "四舍五入", "2"]), "-1.23");
     }
 
     #[test]

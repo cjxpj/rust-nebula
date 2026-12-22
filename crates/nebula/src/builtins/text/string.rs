@@ -250,19 +250,130 @@ fn byte_slice(s: &str, start: usize, end: Option<usize>) -> String {
     s.get(start..end).map(|x| x.to_string()).unwrap_or_default()
 }
 
+/// 第 idx 个万进单位（0 为个，1 为万…17 为无量大数）；超出后按「无量大数」乘积形式无限拼接。
+fn big_unit(idx: usize) -> String {
+    const UNITS: [&str; 18] = [
+        "", "万", "亿", "兆", "京", "垓", "秭", "穰", "沟", "涧", "正", "载", "极", "恒河沙",
+        "阿僧祇", "那由他", "不可思议", "无量大数",
+    ];
+    const TOP: usize = 17;
+    if idx <= TOP {
+        return UNITS[idx].to_string();
+    }
+    // 10^(4*idx) = 10^(4*TOP)^q * 10^(4*r)，小单位在前、大单位在后拼接
+    let q = idx / TOP;
+    let r = idx % TOP;
+    let mut out = String::new();
+    if r > 0 {
+        out.push_str(&big_unit(r));
+    }
+    for _ in 0..q {
+        out.push_str(UNITS[TOP]);
+    }
+    out
+}
+
+/// 数字转中文单位（保留阿拉伯数字）：按万进单位保留 3 位有效数字，如 123456 → 12.3万。
+fn number_to_unit(s0: &str) -> String {
+    let t = s0.trim();
+    let (neg, body) = match t.strip_prefix('-') {
+        Some(b) => (true, b),
+        None => (false, t),
+    };
+    let (int_part, frac_part) = match body.split_once('.') {
+        Some((a, b)) => (a, b),
+        None => (body, ""),
+    };
+    if int_part.is_empty()
+        || !int_part.bytes().all(|b| b.is_ascii_digit())
+        || !frac_part.bytes().all(|b| b.is_ascii_digit())
+    {
+        return s0.to_string();
+    }
+    let int_digits = int_part.trim_start_matches('0');
+    if int_digits.len() <= 4 {
+        return t.to_string();
+    }
+    let int_len = int_digits.len() - 4 * ((int_digits.len() - 1) / 4);
+    let mut g = (int_digits.len() - 1) / 4;
+    let mut all: Vec<u8> = int_digits
+        .bytes()
+        .chain(frac_part.bytes())
+        .map(|b| b - b'0')
+        .collect();
+    let mut kept: Vec<u8> = all.drain(..3.min(all.len())).collect();
+    if all.first().is_some_and(|&d| d >= 5) {
+        let mut i = kept.len();
+        let mut carry = true;
+        while i > 0 && carry {
+            i -= 1;
+            if kept[i] == 9 {
+                kept[i] = 0;
+            } else {
+                kept[i] += 1;
+                carry = false;
+            }
+        }
+        if carry {
+            kept.insert(0, 1);
+        }
+    }
+    let k_str: String = kept.iter().map(|d| (b'0' + d) as char).collect();
+    let shift = int_len as isize - 3;
+    let mantissa = if shift >= 0 {
+        format!("{}{}", k_str, "0".repeat(shift as usize))
+    } else {
+        let dec = (-shift) as usize;
+        if k_str.len() <= dec {
+            format!("0.{}{}", "0".repeat(dec - k_str.len()), k_str)
+        } else {
+            format!(
+                "{}.{}",
+                &k_str[..k_str.len() - dec],
+                &k_str[k_str.len() - dec..]
+            )
+        }
+    };
+    let mantissa = match mantissa.split_once('.') {
+        Some((i, f)) => {
+            let f = f.trim_end_matches('0');
+            if f.is_empty() {
+                i.to_string()
+            } else {
+                format!("{}.{}", i, f)
+            }
+        }
+        None => mantissa,
+    };
+    let result = if mantissa.len() > 4 {
+        g += 1;
+        format!("1{}", big_unit(g))
+    } else {
+        format!("{}{}", mantissa, big_unit(g))
+    };
+    if neg {
+        format!("-{}", result)
+    } else {
+        result
+    }
+}
+
+/// 取第 1 个参数并规范成完整十进制文本（支持数值、文本与科学计数法）。
+fn plain_number_arg(d: &DicInputs) -> String {
+    match d.inputs.get(1) {
+        Some(Value::Number(n)) => n.normalized().to_plain_string(),
+        Some(Value::Str(s)) => match crate::runtime::core::value::number::parse(s) {
+            Some(n) => n.normalized().to_plain_string(),
+            None => s.clone(),
+        },
+        Some(v) => crate::runtime::core::value::convert::any_to_string(v),
+        None => String::new(),
+    }
+}
+
 fn num_to_string(s0: &str) -> String {
     let num_map = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
     let unit_small = ["", "十", "百", "千"];
-    let unit_big = [
-        "", "万", "亿", "兆", "京", "垓", "秭", "穰", "沟", "涧", "正", "载",
-    ];
-    let get_big_unit = |idx: usize| -> String {
-        if idx < unit_big.len() {
-            unit_big[idx].to_string()
-        } else {
-            format!("万^{}", idx)
-        }
-    };
 
     let mut str_num = s0.to_string();
     let mut is_negative = false;
@@ -277,11 +388,6 @@ fn num_to_string(s0: &str) -> String {
     };
     if integer_part.is_empty() {
         return String::new();
-    }
-
-    let mut result = String::new();
-    if is_negative {
-        result.push('负');
     }
 
     let bytes = integer_part.as_bytes();
@@ -315,12 +421,34 @@ fn num_to_string(s0: &str) -> String {
             }
         }
         if !group_str.is_empty() {
-            group_str.push_str(&get_big_unit(g));
+            group_str.push_str(&big_unit(g));
         }
         parts[group_count - g - 1] = group_str;
     }
 
-    let mut final_str: String = parts.concat();
+    let mut final_str = String::new();
+    if is_negative {
+        final_str.push('负');
+    }
+    let mut emitted = false;
+    let mut need_zero = false;
+    for part in parts.iter() {
+        if part.is_empty() {
+            if emitted {
+                need_zero = true;
+            }
+            continue;
+        }
+        if need_zero && !part.starts_with('零') {
+            final_str.push('零');
+        }
+        need_zero = false;
+        emitted = true;
+        final_str.push_str(part);
+    }
+    if !emitted {
+        final_str.push('零');
+    }
     if final_str.starts_with("一十") {
         final_str = final_str[3..].to_string();
     }
@@ -577,7 +705,10 @@ pub fn register() {
     });
 
     reg("数字转中文", 1, false, |d| {
-        Ok(Value::Str(num_to_string(&d.inputs.string(1))))
+        Ok(Value::Str(num_to_string(&plain_number_arg(d))))
+    });
+    reg("数字转中文单位", 1, false, |d| {
+        Ok(Value::Str(number_to_unit(&plain_number_arg(d))))
     });
 }
 
@@ -605,6 +736,43 @@ mod tests {
         assert_eq!(rep("ab 007"), "ababababababab");
         assert_eq!(rep("ab 99999999999999999999"), "abab");
         assert_eq!(rep("ab ٣"), "abab");
+    }
+
+    #[test]
+    fn number_to_chinese_unlimited() {
+        let cn = |a: &str| run(&format!("\n[f]main\n$数字转中文 {}$\n", a));
+        assert_eq!(cn("0"), "零");
+        assert_eq!(cn("0.5"), "零点五");
+        assert_eq!(cn("-0.5"), "负零点五");
+        assert_eq!(cn("1024"), "一千零二十四");
+        assert_eq!(cn("10000"), "一万");
+        assert_eq!(cn("123456"), "十二万三千四百五十六");
+        assert_eq!(cn("100001234"), "一亿零一千二百三十四");
+        assert_eq!(cn("-100001234"), "负一亿零一千二百三十四");
+        assert_eq!(cn("1e48"), "一极");
+        assert_eq!(cn("1e68"), "一无量大数");
+        assert_eq!(cn("1e72"), "一万无量大数");
+        assert_eq!(cn("1e136"), "一无量大数无量大数");
+        assert_eq!(
+            cn("1e1000"),
+            format!("一极{}", "无量大数".repeat(14))
+        );
+    }
+
+    #[test]
+    fn number_to_chinese_unit_keeps_digits() {
+        let cn = |a: &str| run(&format!("\n[f]main\n$数字转中文单位 {}$\n", a));
+        assert_eq!(cn("0"), "0");
+        assert_eq!(cn("999"), "999");
+        assert_eq!(cn("12345"), "1.23万");
+        assert_eq!(cn("123456"), "12.3万");
+        assert_eq!(cn("1234567"), "123万");
+        assert_eq!(cn("120000"), "12万");
+        assert_eq!(cn("12345678"), "1230万");
+        assert_eq!(cn("123456789"), "1.23亿");
+        assert_eq!(cn("99999999"), "1亿");
+        assert_eq!(cn("-123456"), "-12.3万");
+        assert_eq!(cn("1e72"), "1万无量大数");
     }
 
     #[test]

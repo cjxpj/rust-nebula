@@ -333,7 +333,7 @@ fn json_text(v: &Json) -> String {
 
 fn as_number(v: &Json) -> Option<BigDecimal> {
     match v {
-        Json::Number(n) => number::parse(&n.to_string()),
+        Json::Number(n) => number::from_json(n),
         Json::String(s) => number::parse(s),
         _ => None,
     }

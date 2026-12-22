@@ -140,16 +140,18 @@ pub(super) fn cond_eval(ctx: &ExecCtx, cond: &str) -> bool {
 /// 解析指针写入目标：*p / p → 变量指针（持有真实槽位地址）。
 pub(super) fn ptr_target(ctx: &ExecCtx, key: &str) -> Option<std::sync::Arc<crate::runtime::core::value::PtrRef>> {
     let rest = key.strip_prefix('*')?;
-    match ctx.val.get(rest)? {
-        Value::Ptr(p) => match &*p {
-            crate::runtime::core::value::PtrRef::Var { .. } => Some(p),
-            crate::runtime::core::value::PtrRef::Func { .. } => None,
-        },
+    let raw = if rest.starts_with('*') {
+        ctx.val.get(rest)?
+    } else {
+        ctx.val.get_raw(rest)?
+    };
+    match raw {
+        Value::Ptr(p) if p.is_var_ptr() => Some(p),
         _ => None,
     }
 }
 
-/// 若整段文本是 %&变量%，返回指向该变量的指针；否则 None。
+/// 若整段文本是 %&变量%，返回指向该变量的指针；变量本身已是指针时返回该指针本身。
 pub(super) fn addr_of_text(ctx: &ExecCtx, text: &str) -> Option<Value> {
     let name = text
         .trim()
@@ -159,6 +161,9 @@ pub(super) fn addr_of_text(ctx: &ExecCtx, text: &str) -> Option<Value> {
         .to_string();
     if name.is_empty() || crate::base::util::scan_key_prefix(&name) != name.len() {
         return None;
+    }
+    if let Some(Value::Ptr(p)) = ctx.val.get_raw(&name) {
+        return Some(Value::Ptr(p));
     }
     Some(var_pointer(ctx, &name))
 }
@@ -205,8 +210,35 @@ pub(super) fn warn_deref_failed(ctx: &ExecCtx, key: &str) {
     ));
 }
 
-/// 执行 *p:值 指针写入：成功则改写目标槽位，失败则告警且不写入 （避免把 *p 当普通变量名创建出字面键）。
-pub(super) fn put_ptr_var(ctx: &ExecCtx, key: &str, val: Value) {
+/// 执行 *p:值 指针写入：指针已存在则改写目标槽位；单级且变量未定义时创建自带目标槽位的指针变量。
+pub(super) fn put_ptr_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
+    let Some(rest) = key.strip_prefix('*') else {
+        return;
+    };
+    if !rest.starts_with('*') {
+        match ctx.val.get_raw(rest) {
+            Some(Value::Ptr(p)) if p.is_var_ptr() => {
+                if p.write_target(val) {
+                    return;
+                }
+                warn_deref_failed(ctx, key);
+                return;
+            }
+            Some(_) => {
+                warn_deref_failed(ctx, key);
+                return;
+            }
+            None => {
+                let ptr = Value::Ptr(std::sync::Arc::new(
+                    crate::runtime::core::value::PtrRef::Cell {
+                        value: std::sync::Arc::new(std::sync::Mutex::new(val)),
+                    },
+                ));
+                put_var(ctx, decl, rest, ptr);
+                return;
+            }
+        }
+    }
     match ptr_target(ctx, key) {
         Some(p) if p.write_target(val) => {}
         _ => warn_deref_failed(ctx, key),

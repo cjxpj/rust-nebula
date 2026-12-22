@@ -1,5 +1,7 @@
 ﻿use super::reg;
 use bigdecimal::{BigDecimal, RoundingMode};
+use num_bigint::BigInt;
+use num_traits::{Signed, Zero};
 
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::number;
@@ -13,63 +15,6 @@ const DECIMAL_REMOVED: &str =
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 const GON_TO_RAD: f64 = std::f64::consts::PI / 200.0;
 const MIL_TO_RAD: f64 = std::f64::consts::PI / 3200.0;
-
-/// 单参数且为 JSON 数组（或原样 JSON 框存下的列表）时解析数组，否则逐参数严格取数值。
-fn parse_float_list(d: &DicInputs) -> Result<Vec<f64>, crate::base::error::EngineError> {
-    if d.inputs.len() == 1 {
-        match d.inputs.get(1) {
-            Some(Value::List(items)) | Some(Value::Tuple(items)) => {
-                return Ok(value_floats(items));
-            }
-            Some(Value::Str(s)) => {
-                let s = s.trim();
-                if s.starts_with('[') {
-                    if let Ok(arr) = serde_json::from_str::<Vec<f64>>(s) {
-                        return Ok(arr);
-                    }
-                    if let Ok(arr) = serde_json::from_str::<Vec<J>>(s) {
-                        let mut out = Vec::with_capacity(arr.len());
-                        for v in arr {
-                            match v {
-                                J::Number(n) => out.push(n.as_f64().unwrap_or(0.0)),
-                                J::String(st) => {
-                                    if let Ok(f) = st.parse::<f64>() {
-                                        out.push(f);
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        return Ok(out);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut out = Vec::with_capacity(d.inputs.len());
-    for i in 1..=d.inputs.len() {
-        out.push(d.inputs.float_checked(i).map_err(super::err)?);
-    }
-    Ok(out)
-}
-
-/// 列表值 → 浮点序列（数字、数字字符串；其余跳过）。
-fn value_floats(items: &[Value]) -> Vec<f64> {
-    let mut out = Vec::with_capacity(items.len());
-    for v in items {
-        match v {
-            Value::Number(f) => out.push(crate::runtime::core::value::number::to_f64(f)),
-            Value::Str(s) => {
-                if let Ok(f) = s.trim().parse::<f64>() {
-                    out.push(f);
-                }
-            }
-            _ => {}
-        }
-    }
-    out
-}
 
 /// f64 结果转数值；非有限值报错，避免静默降级为 0。
 fn finite_value(f: f64) -> Result<Value, crate::base::error::EngineError> {
@@ -105,7 +50,7 @@ fn parse_decimal_list(d: &DicInputs) -> Result<Vec<BigDecimal>, crate::base::err
                         for v in arr {
                             match v {
                                 J::Number(n) => {
-                                    if let Some(d) = number::parse(&n.to_string()) {
+                                    if let Some(d) = number::from_json(&n) {
                                         out.push(d);
                                     }
                                 }
@@ -173,8 +118,153 @@ fn complex_args(
     ))
 }
 
+/// 解析金融现金流列表：支持单个 JSON 数组 / 列表，或从 start 起逐个数值参数。
+fn parse_flow_list(
+    d: &DicInputs,
+    start: usize,
+) -> Result<Vec<BigDecimal>, crate::base::error::EngineError> {
+    if d.inputs.len() == start {
+        if let Some(v) = d.inputs.get(start) {
+            match v {
+                Value::List(items) | Value::Tuple(items) => {
+                    let mut out = Vec::with_capacity(items.len());
+                    for it in items.iter() {
+                        match it {
+                            Value::Number(n) => out.push(n.clone()),
+                            Value::Str(s) => {
+                                if let Some(n) = number::parse(s) {
+                                    out.push(n);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    return Ok(out);
+                }
+                Value::Str(s) if s.trim().starts_with('[') => {
+                    let arr: Vec<J> = serde_json::from_str(s.trim()).map_err(|_| {
+                        super::err("现金流数组不是合法 JSON")
+                    })?;
+                    let mut out = Vec::with_capacity(arr.len());
+                    for item in arr {
+                        match item {
+                            J::Number(n) => {
+                                if let Some(d) = number::from_json(&n) {
+                                    out.push(d);
+                                }
+                            }
+                            J::String(st) => {
+                                if let Some(d) = number::parse(&st) {
+                                    out.push(d);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    return Ok(out);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(d.inputs.len());
+    for i in start..=d.inputs.len() {
+        out.push(d.inputs.decimal_checked(i).map_err(super::err)?);
+    }
+    Ok(out)
+}
+
+/// 按当前精度上下文计算净现值：现金流依次折现 1..N 期。
+fn npv_at(rate: &BigDecimal, flows: &[BigDecimal]) -> Result<BigDecimal, String> {
+    let base = BigDecimal::from(1) + rate;
+    if base.is_zero() {
+        return Err("净现值：折现率不能为 -1".to_string());
+    }
+    let mut denom = BigDecimal::from(1);
+    let mut sum = BigDecimal::zero();
+    for cf in flows {
+        denom = denom * &base;
+        sum += number::div(cf, &denom)?;
+    }
+    Ok(sum)
+}
+
+/// 按当前精度上下文用二分法求解内部收益率；收敛条件由精度上下文决定。
+fn irr_at(flows: &[BigDecimal]) -> Result<BigDecimal, String> {
+    if flows.len() < 2 {
+        return Err("需要有效的数值输入".to_string());
+    }
+    let npv = |r: &BigDecimal| -> Result<BigDecimal, String> {
+        let base = BigDecimal::from(1) + r;
+        if base.is_zero() {
+            return Err("内部收益率：折现率不能为 -1".to_string());
+        }
+        let mut denom = BigDecimal::from(1);
+        let mut sum = BigDecimal::zero();
+        for (t, cf) in flows.iter().enumerate() {
+            if t > 0 {
+                denom = denom * &base;
+            }
+            sum += number::div(cf, &denom)?;
+        }
+        Ok(sum)
+    };
+    let point = |s: &str| number::parse(s).unwrap_or_else(BigDecimal::zero);
+    let mut lo = point("-0.9999");
+    let mut hi = point("10");
+    let mut flo = npv(&lo)?;
+    let mut fhi = npv(&hi)?;
+    if flo.is_zero() {
+        return Ok(lo);
+    }
+    if fhi.is_zero() {
+        return Ok(hi);
+    }
+    if flo.is_positive() == fhi.is_positive() {
+        for rstr in ["100", "1000", "-0.5"] {
+            let r = point(rstr);
+            let f = npv(&r)?;
+            if f.is_zero() {
+                return Ok(r);
+            }
+            if f.is_positive() != flo.is_positive() {
+                hi = r;
+                fhi = f;
+                break;
+            }
+        }
+        if flo.is_positive() == fhi.is_positive() {
+            return Err("需要有效的数值输入".to_string());
+        }
+    }
+    let precision = number::current_context().precision;
+    let tol_scale = precision.saturating_sub(2).min(80) as i64;
+    let tol = number::parse(&format!("1e-{}", tol_scale)).unwrap_or_else(BigDecimal::zero);
+    let max_iter = (precision as usize * 4).clamp(128, 2000);
+    let two = BigDecimal::from(2);
+    for _ in 0..max_iter {
+        let mid = number::div(&(&lo + &hi), &two)?;
+        let fm = npv(&mid)?;
+        if fm.is_zero() {
+            return Ok(mid);
+        }
+        if (&hi - &lo).abs() <= tol {
+            return Ok(mid);
+        }
+        if fm.is_positive() != flo.is_positive() {
+            hi = mid;
+            fhi = fm;
+        } else {
+            lo = mid;
+            flo = fm;
+        }
+    }
+    let _ = fhi;
+    number::div(&(&lo + &hi), &two)
+}
+
 /// 矩阵参数：原样 JSON 框存下的二维数组直接使用，字符串按 JSON 文本解析。
-fn matrix_arg(d: &DicInputs, i: usize) -> Option<Vec<Vec<f64>>> {
+fn matrix_arg(d: &DicInputs, i: usize) -> Option<Vec<Vec<BigDecimal>>> {
     match d.inputs.get(i)? {
         Value::List(rows) | Value::Tuple(rows) => {
             let mut out = Vec::with_capacity(rows.len());
@@ -185,9 +275,7 @@ fn matrix_arg(d: &DicInputs, i: usize) -> Option<Vec<Vec<f64>>> {
                 let mut r = Vec::with_capacity(cells.len());
                 for c in cells.iter() {
                     match c {
-                        Value::Number(f) => {
-                            r.push(crate::runtime::core::value::number::to_f64(f))
-                        }
+                        Value::Number(n) => r.push(n.clone()),
                         _ => return None,
                     }
                 }
@@ -195,16 +283,30 @@ fn matrix_arg(d: &DicInputs, i: usize) -> Option<Vec<Vec<f64>>> {
             }
             Some(out)
         }
-        Value::Str(s) => serde_json::from_str::<Vec<Vec<f64>>>(s).ok(),
+        Value::Str(s) => {
+            let rows: Vec<Vec<J>> = serde_json::from_str(s).ok()?;
+            let mut out = Vec::with_capacity(rows.len());
+            for row in rows {
+                let mut r = Vec::with_capacity(row.len());
+                for c in row {
+                    match c {
+                        J::Number(n) => r.push(number::from_json(&n)?),
+                        _ => return None,
+                    }
+                }
+                out.push(r);
+            }
+            Some(out)
+        }
         _ => None,
     }
 }
 
-fn m_rows(m: &[Vec<f64>]) -> usize {
+fn m_rows(m: &[Vec<BigDecimal>]) -> usize {
     m.len()
 }
 
-fn m_cols(m: &[Vec<f64>]) -> usize {
+fn m_cols(m: &[Vec<BigDecimal>]) -> usize {
     if m.is_empty() {
         0
     } else {
@@ -212,8 +314,12 @@ fn m_cols(m: &[Vec<f64>]) -> usize {
     }
 }
 
-/// 四舍五入到 12 位小数后按浮点风格序列化。
-fn matrix_json(m: &[Vec<f64>]) -> String {
+fn zero_matrix(rows: usize, cols: usize) -> Vec<Vec<BigDecimal>> {
+    vec![vec![BigDecimal::zero(); cols]; rows]
+}
+
+/// 矩阵按十进制精确序列化为 JSON（保留当前精度上下文产生的完整数字）。
+fn matrix_json(m: &[Vec<BigDecimal>]) -> String {
     let mut out = String::from("[");
     for (i, row) in m.iter().enumerate() {
         if i > 0 {
@@ -224,8 +330,7 @@ fn matrix_json(m: &[Vec<f64>]) -> String {
             if j > 0 {
                 out.push(',');
             }
-            let r = (v * 1e12).round() / 1e12;
-            out.push_str(&crate::base::util::fmt_float(r));
+            out.push_str(&number::fmt_json(v));
         }
         out.push(']');
     }
@@ -233,19 +338,113 @@ fn matrix_json(m: &[Vec<f64>]) -> String {
     out
 }
 
+/// 精确行列式：统一缩放到整数矩阵后用 Bareiss 分数消元，全程无舍入。
+fn determinant(a: &[Vec<BigDecimal>]) -> BigDecimal {
+    let n = a.len();
+    let mut max_scale = 0i64;
+    for row in a {
+        for v in row {
+            let (_, s) = v.as_bigint_and_exponent();
+            max_scale = max_scale.max(s);
+        }
+    }
+    let mut m: Vec<Vec<BigInt>> = a
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|v| {
+                    let (bi, s) = v.as_bigint_and_exponent();
+                    bi * number::pow10_dec((max_scale - s) as u64)
+                })
+                .collect()
+        })
+        .collect();
+    let mut sign = 1i32;
+    let mut prev = BigInt::from(1);
+    for k in 0..n.saturating_sub(1) {
+        let mut piv = k;
+        while piv < n && m[piv][k].is_zero() {
+            piv += 1;
+        }
+        if piv == n {
+            return BigDecimal::zero();
+        }
+        if piv != k {
+            m.swap(k, piv);
+            sign = -sign;
+        }
+        for i in (k + 1)..n {
+            for j in (k + 1)..n {
+                let num = &m[i][j] * &m[k][k] - &m[i][k] * &m[k][j];
+                m[i][j] = num / &prev;
+            }
+        }
+        prev = m[k][k].clone();
+    }
+    let mut det = m[n - 1][n - 1].clone();
+    if sign < 0 {
+        det = -det;
+    }
+    BigDecimal::new(det, max_scale * n as i64)
+}
+
 pub fn register() {
     reg("计算", 2, true, |d| {
         crate::runtime::num::count::do_count(d).map_err(super::err)
     });
 
-    reg("四舍五入", 2, false, |d| {
+    reg("四舍五入", 3, false, |d| {
         let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        let digits = if d.inputs.len_ok(&["2"]) {
-            d.inputs.int_checked(2, -15, 15).map_err(super::err)?
+        let digits = if d.inputs.len_ok(&["2", "3"]) {
+            d.inputs.int_checked(2, -1000, 1000).map_err(super::err)?
         } else {
             0
         };
-        Ok(Value::number(n.with_scale_round(digits, RoundingMode::HalfUp)))
+        let mode = if d.inputs.len() >= 3 {
+            let raw = d.inputs.string(3);
+            let t = raw.trim();
+            if t.is_empty() {
+                RoundingMode::HalfUp
+            } else {
+                number::parse_rounding_mode(t)
+                    .ok_or_else(|| super::err(format!("未知舍入模式：{t}")))?
+            }
+        } else {
+            RoundingMode::HalfUp
+        };
+        Ok(Value::number(n.with_scale_round(digits, mode)))
+    });
+
+    reg("设置数值精度", 2, false, |d| {
+        let precision = d
+            .inputs
+            .int_checked(1, 1, number::MAX_PRECISION as i64)
+            .map_err(super::err)? as u64;
+        let mode = if d.inputs.len() >= 2 {
+            let raw = d.inputs.string(2);
+            let t = raw.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(
+                    number::parse_rounding_mode(t)
+                        .ok_or_else(|| super::err(format!("未知舍入模式：{t}")))?,
+                )
+            }
+        } else {
+            None
+        };
+        number::set_context(precision, mode).map_err(super::err)?;
+        Ok(Value::Str(String::new()))
+    });
+
+    reg("数值精度", 0, false, |_d| {
+        let ctx = number::current_context();
+        Ok(Value::Str(format!(
+            "{{\"精度\":{},\"舍入\":\"{}\"}}",
+            ctx.precision,
+            number::rounding_name(ctx.rounding)
+        )))
     });
 
     reg("绝对值", 1, false, |d| {
@@ -259,13 +458,13 @@ pub fn register() {
 
     reg("平方根", 1, false, |d| {
         let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        n.sqrt()
+        number::sqrt(&n)
             .map(Value::number)
             .ok_or_else(|| super::err("负数不能开平方根"))
     });
     reg("sqrt", 1, false, |d| {
         let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        n.sqrt()
+        number::sqrt(&n)
             .map(Value::number)
             .ok_or_else(|| super::err("负数不能开平方根"))
     });
@@ -376,11 +575,13 @@ pub fn register() {
 
     reg("立方根", 1, false, |d| {
         let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        Ok(Value::number(n.cbrt()))
+        let ctx = number::bigdecimal_context(number::current_context());
+        Ok(Value::number(n.cbrt_with_context(&ctx)))
     });
     reg("cbrt", 1, false, |d| {
         let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        Ok(Value::number(n.cbrt()))
+        let ctx = number::bigdecimal_context(number::current_context());
+        Ok(Value::number(n.cbrt_with_context(&ctx)))
     });
 
     reg("角度转弧度", 1, false, |d| {
@@ -502,7 +703,7 @@ pub fn register() {
         }
         let n = BigDecimal::from(list.len() as u64);
         let s = list.into_iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        Ok(Value::number(s / n))
+        number::div(&s, &n).map(Value::number).map_err(super::err)
     });
     reg("mean", 1, true, |d| {
         let list = parse_decimal_list(d)?;
@@ -511,7 +712,7 @@ pub fn register() {
         }
         let n = BigDecimal::from(list.len() as u64);
         let s = list.into_iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        Ok(Value::number(s / n))
+        number::div(&s, &n).map(Value::number).map_err(super::err)
     });
 
     reg("中位数", 1, true, |d| {
@@ -526,7 +727,9 @@ pub fn register() {
             Ok(Value::number(sorted[n / 2].clone()))
         } else {
             let sum = &sorted[n / 2 - 1] + &sorted[n / 2];
-            Ok(Value::number(sum / BigDecimal::from(2)))
+            number::div(&sum, &BigDecimal::from(2))
+                .map(Value::number)
+                .map_err(super::err)
         }
     });
     reg("median", 1, true, |d| {
@@ -541,7 +744,9 @@ pub fn register() {
             Ok(Value::number(sorted[n / 2].clone()))
         } else {
             let sum = &sorted[n / 2 - 1] + &sorted[n / 2];
-            Ok(Value::number(sum / BigDecimal::from(2)))
+            number::div(&sum, &BigDecimal::from(2))
+                .map(Value::number)
+                .map_err(super::err)
         }
     });
 
@@ -553,12 +758,12 @@ pub fn register() {
         }
         let n_dec = BigDecimal::from(n as u64);
         let s = list.iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        let mean = s / &n_dec;
+        let mean = number::div(&s, &n_dec).map_err(super::err)?;
         let ss = list.iter().fold(BigDecimal::from(0), |acc, v| {
             let d = v - &mean;
             acc + &d * &d
         });
-        Ok(Value::number(ss / n_dec))
+        number::div(&ss, &n_dec).map(Value::number).map_err(super::err)
     });
     reg("variance", 1, true, |d| {
         let list = parse_decimal_list(d)?;
@@ -568,12 +773,12 @@ pub fn register() {
         }
         let n_dec = BigDecimal::from(n as u64);
         let s = list.iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        let mean = s / &n_dec;
+        let mean = number::div(&s, &n_dec).map_err(super::err)?;
         let ss = list.iter().fold(BigDecimal::from(0), |acc, v| {
             let d = v - &mean;
             acc + &d * &d
         });
-        Ok(Value::number(ss / n_dec))
+        number::div(&ss, &n_dec).map(Value::number).map_err(super::err)
     });
 
     reg("标准差", 1, true, |d| {
@@ -584,13 +789,13 @@ pub fn register() {
         }
         let n_dec = BigDecimal::from(n as u64);
         let s = list.iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        let mean = s / &n_dec;
+        let mean = number::div(&s, &n_dec).map_err(super::err)?;
         let ss = list.iter().fold(BigDecimal::from(0), |acc, v| {
             let d = v - &mean;
             acc + &d * &d
         });
-        (ss / n_dec)
-            .sqrt()
+        let var = number::div(&ss, &n_dec).map_err(super::err)?;
+        number::sqrt(&var)
             .map(Value::number)
             .ok_or_else(|| super::err("需要有效的数值输入"))
     });
@@ -602,145 +807,39 @@ pub fn register() {
         }
         let n_dec = BigDecimal::from(n as u64);
         let s = list.iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        let mean = s / &n_dec;
+        let mean = number::div(&s, &n_dec).map_err(super::err)?;
         let ss = list.iter().fold(BigDecimal::from(0), |acc, v| {
             let d = v - &mean;
             acc + &d * &d
         });
-        (ss / n_dec)
-            .sqrt()
+        let var = number::div(&ss, &n_dec).map_err(super::err)?;
+        number::sqrt(&var)
             .map(Value::number)
             .ok_or_else(|| super::err("需要有效的数值输入"))
     });
 
     reg("净现值", 2, true, |d| {
-        let rate = d.inputs.float_checked(1).map_err(super::err)?;
-        let mut npv = 0.0;
-        for i in 2..=d.inputs.len() {
-            npv += d.inputs.float_checked(i as usize).map_err(super::err)? / (1.0 + rate).powf((i - 1) as f64);
-        }
-        Ok(Value::number(npv))
+        let rate = d.inputs.decimal_checked(1).map_err(super::err)?;
+        let flows = parse_flow_list(d, 2)?;
+        npv_at(&rate, &flows)
+            .map(Value::number)
+            .map_err(super::err)
     });
     reg("NPV", 2, true, |d| {
-        let rate = d.inputs.float_checked(1).map_err(super::err)?;
-        let mut npv = 0.0;
-        for i in 2..=d.inputs.len() {
-            npv += d.inputs.float_checked(i as usize).map_err(super::err)? / (1.0 + rate).powf((i - 1) as f64);
-        }
-        Ok(Value::number(npv))
+        let rate = d.inputs.decimal_checked(1).map_err(super::err)?;
+        let flows = parse_flow_list(d, 2)?;
+        npv_at(&rate, &flows)
+            .map(Value::number)
+            .map_err(super::err)
     });
 
     reg("内部收益率", 1, true, |d| {
-        let cashflows = parse_float_list(d)?;
-        if cashflows.len() < 2 {
-            return Err(super::err("需要有效的数值输入"));
-        }
-        let npv = |r: f64| -> f64 {
-            let mut s = 0.0;
-            for (t, cf) in cashflows.iter().enumerate() {
-                s += cf / (1.0 + r).powf(t as f64);
-            }
-            s
-        };
-
-        let mut lo = -0.9999;
-        let mut hi = 10.0;
-        let mut flo = npv(lo);
-        let mut fhi = npv(hi);
-        if flo == 0.0 {
-            return Ok(Value::number(lo));
-        }
-        if fhi == 0.0 {
-            return Ok(Value::number(hi));
-        }
-        if flo * fhi > 0.0 {
-            for r in [100.0, 1000.0, -0.5] {
-                let f = npv(r);
-                if f == 0.0 {
-                    return Ok(Value::number(r));
-                } else if f * flo < 0.0 {
-                    hi = r;
-                    fhi = f;
-                    break;
-                }
-            }
-            if flo * fhi > 0.0 {
-                return Err(super::err("需要有效的数值输入"));
-            }
-        }
-
-        for _ in 0..200 {
-            let mid = (lo + hi) / 2.0;
-            let fm = npv(mid);
-            if fm.abs() < 1e-12 {
-                return Ok(Value::number(mid));
-            }
-            if flo * fm < 0.0 {
-                hi = mid;
-                fhi = fm;
-            } else {
-                lo = mid;
-                flo = fm;
-            }
-        }
-        let _ = fhi;
-        Ok(Value::number((lo + hi) / 2.0))
+        let cashflows = parse_decimal_list(d)?;
+        irr_at(&cashflows).map(Value::number).map_err(super::err)
     });
     reg("IRR", 1, true, |d| {
-        let cashflows = parse_float_list(d)?;
-        if cashflows.len() < 2 {
-            return Err(super::err("需要有效的数值输入"));
-        }
-        let npv = |r: f64| -> f64 {
-            let mut s = 0.0;
-            for (t, cf) in cashflows.iter().enumerate() {
-                s += cf / (1.0 + r).powf(t as f64);
-            }
-            s
-        };
-
-        let mut lo = -0.9999;
-        let mut hi = 10.0;
-        let mut flo = npv(lo);
-        let mut fhi = npv(hi);
-        if flo == 0.0 {
-            return Ok(Value::number(lo));
-        }
-        if fhi == 0.0 {
-            return Ok(Value::number(hi));
-        }
-        if flo * fhi > 0.0 {
-            for r in [100.0, 1000.0, -0.5] {
-                let f = npv(r);
-                if f == 0.0 {
-                    return Ok(Value::number(r));
-                } else if f * flo < 0.0 {
-                    hi = r;
-                    fhi = f;
-                    break;
-                }
-            }
-            if flo * fhi > 0.0 {
-                return Err(super::err("需要有效的数值输入"));
-            }
-        }
-
-        for _ in 0..200 {
-            let mid = (lo + hi) / 2.0;
-            let fm = npv(mid);
-            if fm.abs() < 1e-12 {
-                return Ok(Value::number(mid));
-            }
-            if flo * fm < 0.0 {
-                hi = mid;
-                fhi = fm;
-            } else {
-                lo = mid;
-                flo = fm;
-            }
-        }
-        let _ = fhi;
-        Ok(Value::number((lo + hi) / 2.0))
+        let cashflows = parse_decimal_list(d)?;
+        irr_at(&cashflows).map(Value::number).map_err(super::err)
     });
 
     reg("复数加", 4, false, |d| {
@@ -792,10 +891,10 @@ pub fn register() {
         {
             return Err(super::err("矩阵维度不匹配"));
         }
-        let mut out = vec![vec![0.0f64; m_cols(&a)]; m_rows(&a)];
+        let mut out = zero_matrix(m_rows(&a), m_cols(&a));
         for i in 0..m_rows(&a) {
             for j in 0..m_cols(&a) {
-                out[i][j] = a[i][j] + b[i][j];
+                out[i][j] = &a[i][j] + &b[i][j];
             }
         }
         Ok(Value::Str(matrix_json(&out)))
@@ -817,10 +916,10 @@ pub fn register() {
         {
             return Err(super::err("矩阵维度不匹配"));
         }
-        let mut out = vec![vec![0.0f64; m_cols(&a)]; m_rows(&a)];
+        let mut out = zero_matrix(m_rows(&a), m_cols(&a));
         for i in 0..m_rows(&a) {
             for j in 0..m_cols(&a) {
-                out[i][j] = a[i][j] - b[i][j];
+                out[i][j] = &a[i][j] - &b[i][j];
             }
         }
         Ok(Value::Str(matrix_json(&out)))
@@ -839,12 +938,12 @@ pub fn register() {
             return Err(super::err("矩阵维度不匹配"));
         }
         let (m, n, p) = (m_rows(&a), m_cols(&a), m_cols(&b));
-        let mut out = vec![vec![0.0f64; p]; m];
+        let mut out = zero_matrix(m, p);
         for i in 0..m {
             for j in 0..p {
-                let mut s = 0.0;
+                let mut s = BigDecimal::zero();
                 for k in 0..n {
-                    s += a[i][k] * b[k][j];
+                    s += &a[i][k] * &b[k][j];
                 }
                 out[i][j] = s;
             }
@@ -861,10 +960,10 @@ pub fn register() {
             return Err(super::err("矩阵维度不匹配"));
         }
         let (r, c) = (m_rows(&a), m_cols(&a));
-        let mut out = vec![vec![0.0f64; r]; c];
+        let mut out = zero_matrix(c, r);
         for i in 0..c {
             for j in 0..r {
-                out[i][j] = a[j][i];
+                out[i][j] = a[j][i].clone();
             }
         }
         Ok(Value::Str(matrix_json(&out)))
@@ -879,31 +978,7 @@ pub fn register() {
         if n == 0 || m_cols(&a) != n {
             return Err(super::err("需要有效的数值输入"));
         }
-        let mut m = a.clone();
-        let mut det = 1.0;
-        for i in 0..n {
-            let mut piv = i;
-            for j in (i + 1)..n {
-                if m[j][i].abs() > m[piv][i].abs() {
-                    piv = j;
-                }
-            }
-            if m[piv][i] == 0.0 {
-                return Ok(Value::number(0.0));
-            }
-            if piv != i {
-                m.swap(i, piv);
-                det = -det;
-            }
-            det *= m[i][i];
-            for j in (i + 1)..n {
-                let f = m[j][i] / m[i][i];
-                for k in i..n {
-                    m[j][k] -= f * m[i][k];
-                }
-            }
-        }
-        Ok(Value::number(det))
+        Ok(Value::number(determinant(&a)))
     });
 
     reg("矩阵逆", 1, false, |d| {
@@ -915,12 +990,12 @@ pub fn register() {
         if n == 0 || m_cols(&a) != n {
             return Err(super::err("需要有效的数值输入"));
         }
-        let mut aug = vec![vec![0.0f64; 2 * n]; n];
+        let mut aug = zero_matrix(n, 2 * n);
         for i in 0..n {
             for j in 0..n {
-                aug[i][j] = a[i][j];
+                aug[i][j] = a[i][j].clone();
             }
-            aug[i][n + i] = 1.0;
+            aug[i][n + i] = BigDecimal::from(1);
         }
         for i in 0..n {
             let mut piv = i;
@@ -929,30 +1004,35 @@ pub fn register() {
                     piv = j;
                 }
             }
-            if aug[piv][i] == 0.0 {
+            if aug[piv][i].is_zero() {
                 return Err(super::err("需要有效的数值输入"));
             }
             if piv != i {
                 aug.swap(i, piv);
             }
-            let div = aug[i][i];
+            let div = aug[i][i].clone();
             for k in 0..(2 * n) {
-                aug[i][k] /= div;
+                aug[i][k] = number::div(&aug[i][k], &div).map_err(super::err)?;
             }
+            let row_i = aug[i].clone();
             for j in 0..n {
                 if j == i {
                     continue;
                 }
-                let f = aug[j][i];
+                let f = aug[j][i].clone();
+                if f.is_zero() {
+                    continue;
+                }
                 for k in 0..(2 * n) {
-                    aug[j][k] -= f * aug[i][k];
+                    let sub = &f * &row_i[k];
+                    aug[j][k] = &aug[j][k] - sub;
                 }
             }
         }
-        let mut inv = vec![vec![0.0f64; n]; n];
+        let mut inv = zero_matrix(n, n);
         for i in 0..n {
             for j in 0..n {
-                inv[i][j] = aug[i][n + j];
+                inv[i][j] = aug[i][n + j].clone();
             }
         }
         Ok(Value::Str(matrix_json(&inv)))
@@ -1031,6 +1111,38 @@ mod tests {
     }
 
     /// 十进制系列保留迁移桩，调用时抛出明确迁移错误。
+    #[test]
+    fn rounding_modes_and_precision_context() {
+        assert_eq!(run("$四舍五入 2.5 0 银行家$"), "2");
+        assert_eq!(run("$四舍五入 3.5 0 banker$"), "4");
+        assert_eq!(run("$四舍五入 2.5 0 half_up$"), "3");
+        assert!(run("$数值精度$").contains("\"精度\":100"));
+        assert!(run("$数值精度$").contains("\"舍入\":\"half_even\""));
+        assert_eq!(
+            run("$四舍五入 1.23456789012345678901234567890123456789 36 half_even$"),
+            "1.234567890123456789012345678901234568"
+        );
+    }
+
+    #[test]
+    fn financial_and_matrix_use_bigdecimal() {
+        assert_eq!(
+            run("a:$净现值 0.1 100 100 100$\n$四舍五入 %a% 2$"),
+            "248.69"
+        );
+        assert_eq!(
+            run("a:$内部收益率 -1000 300 300 300 300$\n$四舍五入 %a% 4$"),
+            "0.0771"
+        );
+        assert_eq!(run("$矩阵逆 [[4,7],[2,6]]$"), "[[0.6,-0.7],[-0.2,0.4]]");
+        assert_eq!(run("$矩阵行列式 [[1,2],[3,4]]$"), "-2");
+        assert_eq!(run("$矩阵行列式 [[0.1,0.2],[0.3,0.4]]$"), "-0.02");
+        assert_eq!(
+            run("$矩阵乘 [[1,2],[3,4]] [[5,6],[7,8]]$"),
+            "[[19,22],[43,50]]"
+        );
+    }
+
     #[test]
     fn decimal_builtins_are_removal_stubs() {
         for expr in [

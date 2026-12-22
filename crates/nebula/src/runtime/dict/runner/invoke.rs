@@ -263,7 +263,10 @@ pub(super) fn ptr_run_with(
             trigger,
             cache,
         } => (file, trigger, cache),
-        crate::runtime::core::value::PtrRef::Var { .. } => return Err("指针目标不是函数".to_string()),
+        crate::runtime::core::value::PtrRef::Var { .. }
+        | crate::runtime::core::value::PtrRef::Cell { .. } => {
+            return Err("指针目标不是函数".to_string())
+        }
     };
     // 指针分派早于普通函数分发，必须在加载目标词库前单独做路径能力检查。
     if !crate::security::sandbox::check_path(std::path::Path::new(file)) {

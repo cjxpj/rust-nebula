@@ -1045,15 +1045,14 @@ watch(
   },
 )
 
-// 手机端编辑区改动实时写入本地草稿，刷新 / 关闭后重新打开可恢复
-watch(
-  () => [editPath.value, editContent.value, editLoadedContent.value, editLoading.value, editBinary.value, editVisible.value],
-  ([path, content, loaded, loading, binary, visible]) => {
-    if (!path || singleMode.value || !visible || loading || binary || !isDicFile(path)) return
-    if (content === loaded) clearFileDraft(path)
-    else saveFileDraft(path, content)
-  },
-)
+// 手机端输入时立即记录未保存草稿（不等组件更新周期）
+function onMobileEditorInput(content) {
+  editContent.value = content
+  const path = editPath.value
+  if (!path || singleMode.value || editLoading.value || editBinary.value || !isDicFile(path)) return
+  if (content === editLoadedContent.value) clearFileDraft(path)
+  else saveFileDraft(path, content)
+}
 
 // 把标签缓存应用到编辑区；show=false 时只切换当前标签，不重新打开编辑区
 function applyEditTab(tab, show = true) {
@@ -1251,6 +1250,7 @@ async function reloadEditFromPush() {
     if (content === editContent.value) {
       editLoadedContent.value = content
       editExternalChanged.value = false
+      clearFileDraft(path)
       return
     }
     const dirty = isEditDirty()
@@ -1510,6 +1510,7 @@ async function runCurrentFile() {
     if (written !== content && !applyModelText(editPath.value, written)) editContent.value = written
     editLoadedContent.value = written
     editExternalChanged.value = false
+    clearFileDraft(editPath.value)
   }
 }
 
@@ -1527,6 +1528,7 @@ async function runDesktopTab(tab) {
     tab.loadedContent = written
     tab.content = written
     tab.externalChanged = false
+    clearFileDraft(tab.path)
   }
 }
 
@@ -1901,20 +1903,15 @@ watch(
   },
 )
 
-// 桌面端词库文件编辑后把未保存内容写入本地草稿，刷新后按路径恢复
-watch(
-  () => {
-    const tab = activeTab.value
-    return tab
-      ? [tab.path, tab.content, tab.loadedContent, tab.loading, tab.binary, tab.db, tab.image]
-      : []
-  },
-  ([path, content, loaded, loading, binary, db, image]) => {
-    if (!path || !isDicFile(path) || loading || binary || db || image) return
-    if (content === loaded) clearFileDraft(path)
-    else saveFileDraft(path, content)
-  },
-)
+// 桌面端输入时立即记录未保存草稿（不等组件更新周期）
+function onDesktopEditorInput(content) {
+  const tab = activeTab.value
+  if (!tab) return
+  tab.content = content
+  if (!isDicFile(tab.path) || tab.loading || tab.binary || tab.db || tab.image) return
+  if (content === tab.loadedContent) clearFileDraft(tab.path)
+  else saveFileDraft(tab.path, content)
+}
 
 async function saveDesktopTab(tab) {
   if (!tab || tab.loading || tab.binary || tab.saving) return
@@ -2003,6 +2000,7 @@ async function reloadDesktopTabFromPush(tab) {
     if (content === tab.content) {
       tab.loadedContent = content
       tab.externalChanged = false
+      clearFileDraft(tab.path)
       return
     }
     // 共享 model 下「有没有未保存改动」要看 model 内容，不能看本组的 content：
@@ -2873,10 +2871,11 @@ watch(hasMore, async (vals) => {
         <div v-if="!editBinary" class="fm-edit-monaco">
           <MonacoEditor
             ref="mobileMonaco"
-            v-model="editContent"
+            :model-value="editContent"
             :language="editLanguage"
             :save="saveEdit"
             :format="formatMobileEdit"
+            @update:model-value="onMobileEditorInput"
           />
         </div>
       </template>
@@ -2978,11 +2977,12 @@ watch(hasMore, async (vals) => {
                 <div v-if="!activeTab.binary" class="fm-editor-monaco">
                   <MonacoEditor
                     ref="monacoRef"
-                    v-model="activeTab.content"
+                    :model-value="activeTab.content"
                     :language="detectLanguage(activeTab.path)"
                     :model-path="activeTab.path"
                     :save="() => saveDesktopTab(activeTab)"
                     :format="formatActiveTab"
+                    @update:model-value="onDesktopEditorInput"
                     @ready="onEditorReady"
                   />
                 </div>
