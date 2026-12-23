@@ -503,7 +503,7 @@ pub(super) fn trigger_hit(d: &NebulaDic, trigger: &str) -> bool {
     if run_for(&d.data.dic, trigger, 0).is_some() {
         return true;
     }
-    if find_global_func(&d.data, trigger).is_some() {
+    if find_global_func(d, trigger).is_some() {
         return true;
     }
     trigger == MAIN_TRIGGER
@@ -512,16 +512,33 @@ pub(super) fn trigger_hit(d: &NebulaDic, trigger: &str) -> bool {
             .get("函数")
             .map(|v| {
                 v.iter()
-                    .any(|e| e.trigger == MAIN_TRIGGER && e.owner.is_none())
+                    .any(|e| {
+                        e.trigger == MAIN_TRIGGER && e.owner.is_none() && func_belongs_to_dic(d, e)
+                    })
             })
             .unwrap_or(false)
 }
 
+/// 全局函数词条是否属于当前词库自身：执行器会把调用方函数并入子词库供代码调用，
+/// 这些继承来的函数不能被触发词当作入口执行（否则聊天里发“状态”会跑到库的私有函数）。
+fn func_belongs_to_dic(d: &NebulaDic, entry: &crate::runtime::core::model::BuildDic) -> bool {
+    if entry.source_path.as_ref() == d.path.as_str() {
+        return true;
+    }
+    match (entry.source_lib.as_deref(), lib_name_of_path(&d.path)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// 按名查找本词库自身的全局函数词条（[函数]X / [公开函数]X）。
-pub(super) fn find_global_func(data: &BuildValue, name: &str) -> Option<Arc<crate::runtime::core::model::BuildDic>> {
+pub(super) fn find_global_func(d: &NebulaDic, name: &str) -> Option<Arc<crate::runtime::core::model::BuildDic>> {
     for category in ["函数", "公开函数"] {
-        if let Some(list) = data.dic_funcs.get(category) {
-            if let Some(e) = list.iter().find(|e| e.owner.is_none() && e.trigger == name) {
+        if let Some(list) = d.data.dic_funcs.get(category) {
+            if let Some(e) = list
+                .iter()
+                .find(|e| e.owner.is_none() && e.trigger == name && func_belongs_to_dic(d, e))
+            {
                 return Some(e.clone());
             }
         }
@@ -756,15 +773,16 @@ pub(super) fn run_ctx_inner(mut ctx: ExecCtx, d: &NebulaDic, run_body: bool) -> 
             };
         } else if trigger_now == MAIN_TRIGGER {
             if let Some(entry) = data.dic_funcs.get("函数").and_then(|v| {
-                v.iter()
-                    .find(|e| e.trigger == MAIN_TRIGGER && e.owner.is_none())
+                v.iter().find(|e| {
+                    e.trigger == MAIN_TRIGGER && e.owner.is_none() && func_belongs_to_dic(d, e)
+                })
             }) {
                 dv.scope.set("触发", Value::Str(MAIN_TRIGGER.to_string()));
                 ctx.owner = entry.owner.clone();
                 run_dic = dic_run_entry(&ctx, entry);
             }
         } else if !crate::runtime::core::model::is_merge_reserved(&trigger_now) {
-            if let Some(entry) = find_global_func(&data, &trigger_now) {
+            if let Some(entry) = find_global_func(d, &trigger_now) {
                 dv.scope.set("触发", Value::Str(trigger_now.clone()));
                 ctx.owner = entry.owner.clone();
                 run_dic = dic_run_entry(&ctx, &entry);

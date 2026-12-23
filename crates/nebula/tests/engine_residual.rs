@@ -94,6 +94,47 @@ fn exec_dic_file_inherit_func_mode() {
     assert_eq!(dic_run(&d, "main"), "你好呀");
 }
 
+/// 执行器并入子词库的调用方函数只供代码调用：不能被子词库的触发词命中执行
+/// （否则机器人聊天里发“状态”这类文本会跑到库内同名私有函数）。
+#[test]
+fn exec_dic_file_inherited_func_not_triggerable_by_text() {
+    init();
+    let dir = temp_dir("inherit_trigger");
+    let child = write_child(&dir, "child.n", "\n[函数]子函数\n子库自己的\n");
+    let src = format!(
+        "\n[函数]状态\n面板状态JSON\n\n[f]main\n$执行词库文件 {} 状态 继承$\n",
+        child
+    );
+    let d = NebulaDic::from_text("caller.n", &src);
+    assert_eq!(dic_run(&d, "main").trim(), "");
+
+    // 机器人库用的是 `独立` 模式（父函数同样并入），消息文本也不能命中调用方函数。
+    let src_indep = format!(
+        "\n[函数]状态\n面板状态JSON\n\n[f]main\n$执行词库文件 {} 状态 独立$\n",
+        child
+    );
+    let d_indep = NebulaDic::from_text("caller_indep.n", &src_indep);
+    assert_eq!(dic_run(&d_indep, "main").trim(), "");
+
+    // 子词库自身的同名全局函数仍可按触发词执行。
+    let own_child = write_child(&dir, "own_trigger.n", "\n[函数]状态\n子库状态\n");
+    let src_own = format!(
+        "\n[函数]状态\n面板状态JSON\n\n[f]main\n$执行词库文件 {} 状态 继承$\n",
+        own_child
+    );
+    let d_own = NebulaDic::from_text("caller_own.n", &src_own);
+    assert_eq!(dic_run(&d_own, "main").trim(), "子库状态");
+
+    // 子词库代码里仍可调用继承来的调用方函数。
+    let child_call = write_child(&dir, "call.n", "\n[f]main\n$状态$\n");
+    let src_call = format!(
+        "\n[函数]状态\n面板状态JSON\n\n[f]main\n$执行词库文件 {} main 继承$\n",
+        child_call
+    );
+    let d_call = NebulaDic::from_text("caller_call.n", &src_call);
+    assert_eq!(dic_run(&d_call, "main").trim(), "面板状态JSON");
+}
+
 /// 互通：子词库与调用方共享同一局部变量表 P，子词库写回的变量调用方可读。
 #[test]
 fn exec_dic_file_shared_mode() {

@@ -94,6 +94,7 @@ fn detect_cycle(g: &GateInner, stack: &[String], target: &str) -> Option<String>
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     /// 运行期 `$引入`：本线程负责编译并执行目标库初始化。
+    #[cfg(not(target_arch = "wasm32"))]
     Import,
     /// 执行已有初始化词条：本线程负责执行目标库初始化体。
     Run,
@@ -186,6 +187,7 @@ fn acquire(name: &str, mode: Mode) -> Result<Option<LibGuard>> {
             Some(State::Initializing { owner, body_started }) => {
                 if owner == me {
                     match mode {
+                        #[cfg(not(target_arch = "wasm32"))]
                         Mode::Import => {
                             if let Some(pos) = stack.iter().position(|n| n == name) {
                                 if pos + 1 == stack.len() {
@@ -279,6 +281,7 @@ fn acquire(name: &str, mode: Mode) -> Result<Option<LibGuard>> {
 }
 
 /// 运行期 `$引入 <库名>$` 认领初始化权：返回 Some 表示本线程负责编译并初始化。
+#[cfg(not(target_arch = "wasm32"))]
 pub fn acquire_for_import(name: &str) -> Result<Option<LibGuard>> {
     acquire(name, Mode::Import)
 }
@@ -294,6 +297,7 @@ pub fn is_ready(name: &str) -> bool {
 }
 
 /// 读取库初始化失败原因（未失败返回 None）。
+#[cfg(not(target_arch = "wasm32"))]
 pub fn failure_of(name: &str) -> Option<String> {
     match lock_gate().states.get(name) {
         Some(State::Failed(msg)) => Some(msg.clone()),

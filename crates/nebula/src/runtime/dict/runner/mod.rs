@@ -364,8 +364,10 @@ use init::InitSnapshot;
 use init::init_cache;
 #[allow(unused_imports)]
 use init::flat_lib_entry;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use gate::acquire_for_import;
 pub(crate) use gate::enter_task_holding;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use gate::failure_of as lib_init_failure;
 pub(crate) use gate::task_holding_snapshot;
 #[allow(unused_imports)]

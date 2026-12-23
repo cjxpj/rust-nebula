@@ -68,6 +68,8 @@ thread_local! {
     static CURRENT: RefCell<Option<Arc<Run>>> = const { RefCell::new(None) };
     static BASE: Cell<Option<Baseline>> = const { Cell::new(None) };
     static LAST_SYNC: Cell<Option<f64>> = const { Cell::new(None) };
+    /// 本线程正在执行的重入层数：只有最外层执行结束时才收尾运行实例。
+    static DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -239,38 +241,52 @@ pub fn snapshot_json() -> String {
 /// 执行帧守卫：进入词条 / 函数体时创建，离开时自动收尾或恢复外层帧。
 pub struct FrameGuard<'a> {
     run: Option<Arc<Run>>,
-    root: bool,
     ctx: &'a ExecCtx,
     prev_line: i64,
 }
 
 impl Drop for FrameGuard<'_> {
     fn drop(&mut self) {
-        let Some(run) = self.run.take() else {
-            return;
-        };
-        if self.root {
-            finalize_run(&run, self.ctx);
-            CURRENT.with(|c| *c.borrow_mut() = None);
+        let outermost = DEPTH.with(|d| {
+            let next = d.get().saturating_sub(1);
+            d.set(next);
+            next == 0
+        });
+        if let Some(run) = self.run.take() {
+            if outermost {
+                finalize_run(&run, self.ctx);
+                CURRENT.with(|c| *c.borrow_mut() = None);
+            } else {
+                let mut data = lock(&run.data);
+                if data.frames.len() > 1 {
+                    data.frames.pop();
+                }
+                drop(data);
+                run.line.store(self.prev_line, Ordering::Relaxed);
+            }
+        }
+        if outermost {
+            // 外层执行进入时监听还没开启：中途补挂的实例等最外层退出时再收尾。
+            if let Some(run) = CURRENT.with(|c| c.borrow().clone()) {
+                finalize_run(&run, self.ctx);
+                CURRENT.with(|c| *c.borrow_mut() = None);
+            }
             BASE.with(|b| b.set(None));
             LAST_SYNC.with(|c| c.set(None));
-        } else {
-            let mut data = lock(&run.data);
-            if data.frames.len() > 1 {
-                data.frames.pop();
-            }
-            drop(data);
-            run.line.store(self.prev_line, Ordering::Relaxed);
         }
     }
 }
 
 /// 在词库字节码执行前登记当前线程 / 执行帧；监听关闭时为空操作。
 pub fn enter(ctx: &ExecCtx) -> FrameGuard<'_> {
+    let outermost = DEPTH.with(|d| {
+        let before = d.get();
+        d.set(before + 1);
+        before == 0
+    });
     if !active() {
         return FrameGuard {
             run: None,
-            root: false,
             ctx,
             prev_line: 0,
         };
@@ -297,12 +313,21 @@ pub fn enter(ctx: &ExecCtx) -> FrameGuard<'_> {
         }
         return FrameGuard {
             run: Some(run),
-            root: false,
             ctx,
             prev_line,
         };
     }
 
+    let run = start_run(ctx);
+    FrameGuard {
+        run: Some(run),
+        ctx,
+        prev_line: if outermost { 0 } else { ctx.line() },
+    }
+}
+
+/// 创建运行实例并登记到当前线程与全局注册表。
+fn start_run(ctx: &ExecCtx) -> Arc<Run> {
     let path = current_path(ctx);
     let dict = display_path(&path);
     let library = frame_lib(ctx, &path);
@@ -354,12 +379,7 @@ pub fn enter(ctx: &ExecCtx) -> FrameGuard<'_> {
         map.insert(id, run.clone());
     }
     sync_run(&run, ctx);
-    FrameGuard {
-        run: Some(run),
-        root: true,
-        ctx,
-        prev_line: 0,
-    }
+    run
 }
 
 /// 每执行一行前调用：更新当前行号并按间隔刷新变量 / CPU / 内存。
@@ -367,8 +387,15 @@ pub fn on_line(ctx: &ExecCtx, line: i64) {
     if !active() {
         return;
     }
-    let Some(run) = CURRENT.with(|c| c.borrow().clone()) else {
-        return;
+    let run = match CURRENT.with(|c| c.borrow().clone()) {
+        Some(run) => run,
+        None => {
+            // 监听在外层执行开始后才开启：执行到第一行时补挂，等最外层退出再收尾。
+            if DEPTH.with(|d| d.get()) == 0 {
+                return;
+            }
+            start_run(ctx)
+        }
     };
     run.line.store(line, Ordering::Relaxed);
     let now = crate::base::util::monotonic_secs();
@@ -385,6 +412,10 @@ pub fn on_line(ctx: &ExecCtx, line: i64) {
 }
 
 fn sync_run(run: &Arc<Run>, ctx: &ExecCtx) {
+    sync_run_impl(run, ctx, true);
+}
+
+fn sync_run_impl(run: &Arc<Run>, ctx: &ExecCtx, with_vars: bool) {
     let base = BASE.with(|b| b.get());
     let mut data = lock(&run.data);
     data.duration_us = ((crate::base::util::monotonic_secs() - run.started).max(0.0) * 1_000_000.0)
@@ -409,12 +440,16 @@ fn sync_run(run: &Arc<Run>, ctx: &ExecCtx) {
     if let Some(last) = data.frames.last_mut() {
         last.line = line;
     }
-    data.vars = scopes_detailed(ctx);
+    if with_vars {
+        data.vars = scopes_detailed(ctx);
+    }
 }
 
 fn finalize_run(run: &Arc<Run>, ctx: &ExecCtx) {
-    sync_run(run, ctx);
+    // 已结束实例只保留行号 / 耗时 / 资源统计，不再保留整份变量快照，避免历史记录膨胀。
+    sync_run_impl(run, ctx, false);
     let mut data = lock(&run.data);
+    data.vars.clear();
     data.duration_us = ((crate::base::util::monotonic_secs() - run.started).max(0.0) * 1_000_000.0)
         .min(u64::MAX as f64) as u64;
     let line = run.line.load(Ordering::Relaxed);
@@ -766,7 +801,11 @@ fn snap_one(run: &Arc<Run>) -> Snap {
             data.mem_bytes,
             data.mem_peak,
             data.mem_source,
-            data.vars.clone(),
+            if finished {
+                Vec::new()
+            } else {
+                data.vars.clone()
+            },
             data.frames.clone(),
         )
     };

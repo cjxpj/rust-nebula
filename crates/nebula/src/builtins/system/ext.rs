@@ -1,6 +1,7 @@
 //! 系统辅助内置函数：输出捕获 / 延迟 / 重启 / HTML 解析与编码 / Markdown 转 HTML。
 
 use std::collections::HashMap;
+#[cfg(not(target_os = "android"))]
 use std::time::Duration;
 
 #[cfg(feature = "html")]
