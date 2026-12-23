@@ -185,14 +185,10 @@ fn assert_coverage(d: &mut DicInputs) -> Result<Value, EngineError> {
     ))
 }
 
-/// 读取已累计的断言报告。新写入的是结构化列表；旧版本存的是 JSON 文本，一并兼容。
+/// 读取已累计的断言报告。
 fn report_items(d: &DicInputs) -> Vec<Value> {
     match d.v.scope.get("断言报告") {
         Some(Value::List(items)) => items.snapshot(),
-        Some(Value::Str(s)) => match crate::runtime::core::value::convert::is_json_result(&s) {
-            Some(Value::List(items)) => items.snapshot(),
-            _ => Vec::new(),
-        },
         _ => Vec::new(),
     }
 }

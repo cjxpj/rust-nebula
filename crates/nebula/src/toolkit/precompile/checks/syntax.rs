@@ -1181,10 +1181,10 @@ pub(crate) fn check_redundant_alias_assign(
         // 别名在嵌套块里赋值时不一定执行，后面读取不能直接换成参数。
         let body_indent = (start + 1..end)
             .filter(|&k| !lines[k].trim().is_empty() && k != idx)
-            .map(|k| crate::lint::indent_width(&lines[k]))
+            .map(|k| crate::toolkit::precompile::lint::indent_width(&lines[k]))
             .min()
             .unwrap_or(0);
-        if crate::lint::indent_width(&lines[idx]) > body_indent {
+        if crate::toolkit::precompile::lint::indent_width(&lines[idx]) > body_indent {
             continue;
         }
         // 别名是模块状态（`[f]初始化` / 顶层已建立），且不是本词条参数：

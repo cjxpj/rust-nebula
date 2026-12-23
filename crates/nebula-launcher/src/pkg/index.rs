@@ -56,13 +56,13 @@ pub struct PackageIndex {
 }
 
 fn default_schema() -> u32 {
-    nebula::pkg_index::INDEX_SCHEMA
+    nebula::runtime::dict::pkg_index::INDEX_SCHEMA
 }
 
 impl Default for PackageIndex {
     fn default() -> Self {
         Self {
-            version: nebula::pkg_index::INDEX_SCHEMA,
+            version: nebula::runtime::dict::pkg_index::INDEX_SCHEMA,
             updated: 0,
             packages: BTreeMap::new(),
         }
@@ -72,8 +72,8 @@ impl Default for PackageIndex {
 /// 本机索引文件路径：`<数据目录>/<私有目录>/库索引.json`。
 pub fn index_path(data_root: &Path) -> PathBuf {
     data_root
-        .join(nebula::layout::private_dir_name())
-        .join(nebula::pkg_index::INDEX_FILE_NAME)
+        .join(nebula::base::paths::private_dir_name())
+        .join(nebula::runtime::dict::pkg_index::INDEX_FILE_NAME)
 }
 
 fn now_secs() -> u64 {
@@ -88,7 +88,7 @@ pub fn load(path: &Path) -> Option<PackageIndex> {
     let text = fs::read_to_string(path).ok()?;
     let mut idx: PackageIndex = serde_json::from_str(&text).ok()?;
     if idx.version == 0 {
-        idx.version = nebula::pkg_index::INDEX_SCHEMA;
+        idx.version = nebula::runtime::dict::pkg_index::INDEX_SCHEMA;
     }
     Some(idx)
 }
@@ -102,7 +102,7 @@ pub fn load_or_default(path: &Path) -> PackageIndex {
 pub fn save(path: &Path, index: &PackageIndex) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(index)
         .map_err(|e| format!("序列化库索引失败：{e}"))?;
-    nebula::atomic_fs::write_atomic(path, &bytes)
+    nebula::base::fs::atomic_fs::write_atomic(path, &bytes)
         .map_err(|e| format!("写入库索引失败（{}）：{e}", path.display()))
 }
 
@@ -269,7 +269,7 @@ fn fetch_remote_once(url: &str, timeout: Duration) -> Result<PackageIndex, Strin
         return Err(format!("库索引未取到任何仓库清单（{url}）"));
     }
     Ok(PackageIndex {
-        version: remote.version.max(nebula::pkg_index::INDEX_SCHEMA),
+        version: remote.version.max(nebula::runtime::dict::pkg_index::INDEX_SCHEMA),
         updated: 0,
         packages,
     })
@@ -280,7 +280,7 @@ pub fn merge(local: &mut PackageIndex, remote: &PackageIndex) {
     for (name, entry) in &remote.packages {
         local.packages.insert(name.clone(), entry.clone());
     }
-    local.version = remote.version.max(nebula::pkg_index::INDEX_SCHEMA);
+    local.version = remote.version.max(nebula::runtime::dict::pkg_index::INDEX_SCHEMA);
     local.updated = now_secs();
 }
 
@@ -322,7 +322,7 @@ pub fn ensure_local_entry(index: &mut PackageIndex, name: &str, lib_dir: &Path) 
             return false;
         }
     }
-    let Some(value) = nebula::pkg_index::local_entry(name, lib_dir) else {
+    let Some(value) = nebula::runtime::dict::pkg_index::local_entry(name, lib_dir) else {
         return false;
     };
     let Ok(entry) = serde_json::from_value::<IndexEntry>(value) else {

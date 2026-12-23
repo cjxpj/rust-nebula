@@ -10,7 +10,7 @@ fn run_src(src: &str) -> String {
 
 #[test]
 fn constructor_return_is_checked() {
-    let src = "\n[f]main\ntry=错:\n    _:new $用户 张三$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数:用户]new 参数1 => 整数\n坏\n";
+    let src = "\n[f]main\ntry=错:\n    _:new $用户 张三$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数:用户]new 参数1 => 数值\n坏\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "构造器返回不符应为类型错误: {out:?}");
     assert!(out.contains("期望 数值"), "错误应含期望类型: {out:?}");
@@ -34,7 +34,7 @@ u:new $用户 张三$
 
 #[test]
 fn callback_return_is_checked_at_call_site() {
-    let src = "\n[f]main\nf:%函数@坏值%\ntry=错:\n    $运行 %f%$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]运行 回调\n$回调$\n\n[函数]坏值 => 整数\n坏\n";
+    let src = "\n[f]main\nf:%函数@坏值%\ntry=错:\n    $运行 %f%$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]运行 回调\n$回调$\n\n[函数]坏值 => 数值\n坏\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "回调返回不符应为类型错误: {out:?}");
     assert!(out.contains("期望 数值"), "错误应含期望类型: {out:?}");
@@ -51,7 +51,7 @@ f:%函数@好值%
 [函数]运行 回调
 $回调$
 
-[函数]好值 => 整数
+[函数]好值 => 数值
 7
 ";
     let out = run_src(src);

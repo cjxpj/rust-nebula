@@ -51,7 +51,7 @@ fn check_then_write_is_idempotent() {
     let fmt = run(&[&path]);
     assert_eq!(fmt.status.code(), Some(0));
     let formatted = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(formatted, nebula::format::format_dic(src));
+    assert_eq!(formatted, nebula::toolkit::format::format_dic(src));
 
     let check2 = run(&[Path::new("--check"), &path]);
     assert_eq!(check2.status.code(), Some(0));
@@ -69,7 +69,7 @@ fn web_dic_uses_web_formatter() {
     assert_eq!(fmt.status.code(), Some(0));
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
-        nebula::format::format_web_dic(src)
+        nebula::toolkit::format::format_web_dic(src)
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

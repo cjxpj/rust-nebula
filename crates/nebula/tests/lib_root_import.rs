@@ -63,8 +63,8 @@ fn library_at_import_resolves_against_lib_root() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     let root_entry = NebulaDic::from_text("a.n", "*:$引入 演示库$\n\n[f]main\n$入口$\n");
     assert_eq!(
@@ -89,7 +89,7 @@ fn library_at_import_resolves_against_lib_root() {
     );
     assert_eq!(dic_run(&full, "main"), "库根工具", "子包全名写法保持可用");
 
-    let bare = nebula::runner::check_dic("d.n", "*:$引入 子包$\n\n[f]main\nok\n")
+    let bare = nebula::runtime::dict::runner::check_dic("d.n", "*:$引入 子包$\n\n[f]main\nok\n")
         .expect("应能编译");
     assert!(
         bare.iter()

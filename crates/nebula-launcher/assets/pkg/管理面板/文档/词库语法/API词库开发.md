@@ -84,4 +84,4 @@ nebula-cli types --name 登录参数 '{账号:文本, 密码:文本, 记住:布�
 export type 登录参数 = { 账号: string; 密码: string; 记住: boolean | null; 标签: Array<string>; };
 ```
 
-不加 `--name` 只打印类型表达式；映射：`文本` / `字节` → `string`，`整数` / `浮点` / `时间` → `number`，`布尔` → `boolean`，`[T]` → `Array<T>`，`类型?` → `T | null`，`A|B` → `A | B`，`JSON` / `任意` → `any`，多值 → 元组；与 `$JSON模式$`、`=> 类型` 同源。
+不加 `--name` 只打印类型表达式；映射：`文本` / `字节` → `string`，`数值` / `时间` → `number`，`布尔` → `boolean`，`[T]` → `Array<T>`，`类型?` → `T | null`，`A|B` → `A | B`，`JSON` / `任意` → `any`，多值 → 元组；与 `$JSON模式$`、`=> 类型` 同源。

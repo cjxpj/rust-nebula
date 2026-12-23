@@ -6,11 +6,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use nebula::capability::{self, Cap, CapLayer, CapMode, CapPolicy, Layer};
-use nebula::http_types::{HttpHandler, HttpRequest, HttpResponse, RouteRegistry};
-use nebula::inputs::Args;
-use nebula::sandbox::{self, Sandbox};
-use nebula::{httpd, layout};
+use nebula::security::capability::{self, Cap, CapLayer, CapMode, CapPolicy, Layer};
+use nebula::net::http::http_types::{HttpHandler, HttpRequest, HttpResponse, RouteRegistry};
+use nebula::runtime::core::inputs::Args;
+use nebula::security::sandbox::{self, Sandbox};
+use nebula::net::http as httpd;
+use nebula::base::paths as layout;
 
 /// 能力策略与沙箱是进程级状态，测试内部串行，避免互相污染。
 static LOCK: Mutex<()> = Mutex::new(());
@@ -197,22 +198,22 @@ fn scheduled_task_keeps_scope_captured_at_registration() {
     );
 
     // 宽作用域注册的任务应能读到文件。
-    let wide = nebula::runtime_bus::add_task("cap-http-wide", "interval: 3600", &dic_path, "")
+    let wide = nebula::runtime::state::runtime_bus::add_task("cap-http-wide", "interval: 3600", &dic_path, "")
         .expect("任务应登记成功");
-    let out = nebula::runtime_bus::run_task(&wide).expect("任务应执行");
+    let out = nebula::runtime::state::runtime_bus::run_task(&wide).expect("任务应执行");
     assert!(out.contains("TOPSECRET"), "授权任务应读到文件：{out}");
-    nebula::runtime_bus::remove_task(&wide).unwrap();
+    nebula::runtime::state::runtime_bus::remove_task(&wide).unwrap();
 
     // 窄作用域注册的任务在触发线程上必须依旧收窄。
     let narrow = {
         let _narrow = capability::enter_child(CapPolicy::enforce_empty());
-        nebula::runtime_bus::add_task("cap-http-narrow", "interval: 3600", &dic_path, "")
+        nebula::runtime::state::runtime_bus::add_task("cap-http-narrow", "interval: 3600", &dic_path, "")
             .expect("任务应登记成功")
     };
-    let out = nebula::runtime_bus::run_task(&narrow).expect("任务应执行");
+    let out = nebula::runtime::state::runtime_bus::run_task(&narrow).expect("任务应执行");
     assert!(!out.contains("TOPSECRET"), "窄作用域任务不得读到文件：{out}");
     assert!(out.contains("权限不足：文件读"), "应返回能力拒绝：{out}");
-    nebula::runtime_bus::remove_task(&narrow).unwrap();
+    nebula::runtime::state::runtime_bus::remove_task(&narrow).unwrap();
     reset();
 }
 

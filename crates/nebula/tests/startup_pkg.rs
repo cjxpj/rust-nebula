@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use nebula::http_types::HttpRequest;
-use nebula::startup;
+use nebula::net::http::http_types::HttpRequest;
+use nebula::runtime::dict::startup;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -54,12 +54,12 @@ fn start_dic_exposes_server_object_to_library_broadcast() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
     let out = startup::run_start(&start).expect("启动词库执行失败");
     // 广播函数在独立线程执行，等路由登记完成。
     let mut tries = 0;
-    while nebula::httpd::routes().find("GET", "/probe").is_none() {
+    while nebula::net::http::routes().find("GET", "/probe").is_none() {
         assert!(tries < 200, "库广播函数未把路由注入服务器；输出：{out}");
         std::thread::sleep(std::time::Duration::from_millis(10));
         tries += 1;
@@ -74,12 +74,12 @@ fn start_dic_exposes_server_object_to_library_broadcast() {
         body: Vec::new(),
         remote_addr: "127.0.0.1".to_string(),
     };
-    let resp = nebula::httpd::routes()
+    let resp = nebula::net::http::routes()
         .find("GET", "/probe")
         .expect("路由未注册")(&req);
     assert_eq!(String::from_utf8_lossy(&resp.body), "probe-ok");
 
-    for s in nebula::httpd::all() {
+    for s in nebula::net::http::all() {
         s.close();
     }
     let _ = std::fs::remove_dir_all(&base);
@@ -106,7 +106,7 @@ fn start_dir_function_can_be_referenced() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
     let out = startup::run_start_dir(&start_dir).expect("启动文件夹执行失败");
     assert!(out.contains("命中 你好"), "跨文件函数引用失败：{out}");
 
@@ -137,14 +137,14 @@ fn start_library_runs_init_and_registers_broadcast() {
     )
     .unwrap();
 
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-    nebula::startup::import_library_runtime("自启库").expect("引入库失败");
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
+    nebula::runtime::dict::startup::import_library_runtime("自启库").expect("引入库失败");
     assert!(on.join("init.txt").is_file(), "引入库未执行 [f]初始化");
-    nebula::startup::import_library_runtime("自启库").expect("重复引入失败");
-    let n = nebula::broadcast::emit("服务器启动", &nebula::Value::Str("测试".into()));
+    nebula::runtime::dict::startup::import_library_runtime("自启库").expect("重复引入失败");
+    let n = nebula::runtime::state::broadcast::emit("服务器启动", &nebula::Value::Str("测试".into()));
     assert!(n >= 1, "启动库未登记服务器启动广播");
     let mut tries = 0;
     while !on.join("started.txt").is_file() {
@@ -173,29 +173,29 @@ fn lib_loaded_builtin_reflects_init_state() {
     std::fs::write(lib.join("main.n"), "\n[f]初始化\n.就绪:true\n").unwrap();
     std::fs::write(enabled.join("main.n"), "\n[f]初始化\n.就绪:true\n").unwrap();
     std::fs::write(enabled.join("nebula.ini"), "名称 = 已启用库\n自启动 = true\n").unwrap();
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-    nebula::layout::set_app_dir_force(&app.to_string_lossy());
-    nebula::runner::clear_lib_init_done();
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&app.to_string_lossy());
+    nebula::runtime::dict::runner::clear_lib_init_done();
     let d = nebula::NebulaDic::from_text(
         "probe.n",
         "\n[函数]检查 名\n果:$库已加载 \"%名%\"$\n%果%\n\n[函数]启用 名\n果:$库已启用 \"%名%\"$\n%果%\n",
     );
-    let before = nebula::runner::call_func(&d, "检查", &["已加载库".to_string()]);
+    let before = nebula::runtime::dict::runner::call_func(&d, "检查", &["已加载库".to_string()]);
     assert_eq!(before.trim(), "false", "未加载时应为 false：{before}");
-    let missing = nebula::runner::call_func(&d, "检查", &["不存在库".to_string()]);
+    let missing = nebula::runtime::dict::runner::call_func(&d, "检查", &["不存在库".to_string()]);
     assert_eq!(missing.trim(), "false", "不存在的库应为 false：{missing}");
-    let enabled_loaded = nebula::runner::call_func(&d, "检查", &["已启用库".to_string()]);
+    let enabled_loaded = nebula::runtime::dict::runner::call_func(&d, "检查", &["已启用库".to_string()]);
     assert_eq!(
         enabled_loaded.trim(),
         "false",
         "已启用但未加载应为 false：{enabled_loaded}"
     );
-    let on = nebula::runner::call_func(&d, "启用", &["已启用库".to_string()]);
+    let on = nebula::runtime::dict::runner::call_func(&d, "启用", &["已启用库".to_string()]);
     assert_eq!(on.trim(), "true", "自启动为 true 的库应视为已启用：{on}");
-    let off = nebula::runner::call_func(&d, "启用", &["已加载库".to_string()]);
+    let off = nebula::runtime::dict::runner::call_func(&d, "启用", &["已加载库".to_string()]);
     assert_eq!(off.trim(), "false", "没写自启动的库不应视为已启用：{off}");
-    nebula::startup::import_library_runtime("已加载库").expect("引入库失败");
-    let after = nebula::runner::call_func(&d, "检查", &["已加载库".to_string()]);
+    nebula::runtime::dict::startup::import_library_runtime("已加载库").expect("引入库失败");
+    let after = nebula::runtime::dict::runner::call_func(&d, "检查", &["已加载库".to_string()]);
     assert_eq!(after.trim(), "true", "加载后应为 true：{after}");
 
     let _ = std::fs::remove_dir_all(&base);
@@ -218,15 +218,15 @@ fn runtime_import_in_body_runs_library_init() {
         "\n[f]初始化\n$写文件 %库目录%/init.txt 1$\n",
     )
     .unwrap();
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-    nebula::layout::set_app_dir_force(&app.to_string_lossy());
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&app.to_string_lossy());
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
     let d = nebula::NebulaDic::from_text(
         "probe.n",
         "\n[f]main\n异步=t:$引入 热载 库$\n_:$t.执行$\n_:$!t.等待 5000$\nok\n",
     );
-    let out = nebula::runner::dic_run(&d, "main");
+    let out = nebula::runtime::dict::runner::dic_run(&d, "main");
     assert!(
         lib.join("init.txt").is_file(),
         "运行期 $引入 未执行库初始化：{out}"

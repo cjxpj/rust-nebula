@@ -1,18 +1,18 @@
 use std::sync::Mutex;
 
-use nebula::model::BuildWarning;
+use nebula::runtime::core::model::BuildWarning;
 use nebula::{dic_run, NebulaDic};
 
 static APP_LOCK: Mutex<()> = Mutex::new(());
 
 fn check(src: &str) -> Vec<BuildWarning> {
-    nebula::runner::check_dic("enums.n", src).expect("应能编译")
+    nebula::runtime::dict::runner::check_dic("enums.n", src).expect("应能编译")
 }
 
 fn enum_warnings(src: &str) -> Vec<String> {
     check(src)
         .into_iter()
-        .filter(|w| w.code == nebula::diagnostic::code::ENUM_INVALID)
+        .filter(|w| w.code == nebula::lang::diagnostic::code::ENUM_INVALID)
         .map(|w| w.text)
         .collect()
 }
@@ -21,7 +21,7 @@ fn enum_warnings(src: &str) -> Vec<String> {
 fn enum_match_warnings(src: &str) -> Vec<String> {
     check(src)
         .into_iter()
-        .filter(|w| w.code == nebula::diagnostic::code::ENUM_MATCH_INCOMPLETE)
+        .filter(|w| w.code == nebula::lang::diagnostic::code::ENUM_MATCH_INCOMPLETE)
         .map(|w| w.text)
         .collect()
 }
@@ -215,8 +215,8 @@ fn imported_enum_declarations_are_merged() {
     let dir = std::env::temp_dir().join(format!("nebula_enum_import_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("private")).unwrap();
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     std::fs::create_dir_all(dir.join("pkg").join("状态库")).unwrap();
     std::fs::write(
         dir.join("pkg").join("状态库").join("main.n"),

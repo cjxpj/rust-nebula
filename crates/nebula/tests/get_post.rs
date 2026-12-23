@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
-use nebula::http_types::HttpRequest;
-use nebula::{dic_run, httpd, webdic, NebulaDic};
+use nebula::net::http::http_types::HttpRequest;
+use nebula::{dic_run, NebulaDic};
+use nebula::net::http as httpd;
+use nebula::net::webdic;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 

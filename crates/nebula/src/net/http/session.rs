@@ -257,7 +257,7 @@ fn csrf_forbidden(reason: &str) -> HttpResponse {
     resp
 }
 
-/// 非安全方法且请求带 __csrf Cookie 时强制校验；无 Cookie 的旧接口保持兼容。
+/// 非安全方法且请求带 __csrf Cookie 时强制校验；无 Cookie 的接口不涉及会话身份，直接放行。
 /// Authorization: Bearer 请求按设计豁免。运行期 `DISABLE_CSRF` 可全局关闭。
 pub fn csrf_guard(req: &HttpRequest) -> Option<HttpResponse> {
     if crate::host::settings::bool_of("DISABLE_CSRF", crate::host::settings::DISABLE_CSRF) {
@@ -279,8 +279,8 @@ pub fn csrf_guard(req: &HttpRequest) -> Option<HttpResponse> {
         return None;
     }
     let Some(cookie) = crate::net::http::request_cookie(CSRF_COOKIE) else {
-        // 完全没有 CSRF Cookie 的旧接口保持兼容；但已经带会话 Cookie 的请求必须校验，
-        // 否则攻击者可以用跨站表单借用户会话改状态。
+        // 完全没有 CSRF Cookie 也没有会话 Cookie 的请求不携带会话身份，无需双提交校验；
+        // 已经带会话 Cookie 的请求必须校验，否则攻击者可以用跨站表单借用户会话改状态。
         if has_session {
             return Some(csrf_forbidden("缺少 __csrf Cookie，请先访问页面获取令牌"));
         }

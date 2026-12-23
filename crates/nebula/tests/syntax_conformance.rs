@@ -1,9 +1,9 @@
-use nebula::parser::build_dic;
-use nebula::syntax::{
+use nebula::lang::parser::build_dic;
+use nebula::lang::syntax::{
     block_open, first_head_like_line, is_entry_definition_line, is_head_line, lex_assign, lex_line,
     AssignOp, BlockKind, LineForm,
 };
-use nebula::runner::dic_run_event;
+use nebula::runtime::dict::runner::dic_run_event;
 use nebula::{dic_run, NebulaDic};
 
 /// 首行就是词条头时会被并入「头部脚本」（NEB0001 提示）：机器人账号词库
@@ -44,7 +44,7 @@ fn robot_event_heads_are_entry_definitions() {
 /// 第一行是任意 `[类别]名称` 词条头，且文件里存在块外空行时，必须给“首行词条头”警告。
 #[test]
 fn any_entry_head_on_first_line_is_warned() {
-    use nebula::syntax::is_any_entry_head_line;
+    use nebula::lang::syntax::is_any_entry_head_line;
 
     assert!(is_any_entry_head_line("[我的事件]上线"));
     assert!(is_any_entry_head_line("[系统]启动"));
@@ -54,7 +54,7 @@ fn any_entry_head_on_first_line_is_warned() {
     let w = warnings(&["[我的事件]上线", "正文", "", "[f]main"]);
     let d = w
         .iter()
-        .find(|w| w.code == nebula::diagnostic::code::HEADER_ENTRY_DEF)
+        .find(|w| w.code == nebula::lang::diagnostic::code::HEADER_ENTRY_DEF)
         .expect("首行词条头应告警");
     assert_eq!((d.line, d.column), (1, 1), "warnings={:?}", w);
     assert!(
@@ -67,7 +67,7 @@ fn any_entry_head_on_first_line_is_warned() {
     let w = warnings(&["[f]main", "返回 1"]);
     assert!(
         !w.iter()
-            .any(|w| w.code == nebula::diagnostic::code::HEADER_ENTRY_DEF),
+            .any(|w| w.code == nebula::lang::diagnostic::code::HEADER_ENTRY_DEF),
         "单词条文件不应告警：{:?}",
         w
     );
@@ -117,14 +117,14 @@ fn if_condition_spaces_are_warned() {
     let w = warnings(&["[f]main", "如果:%a% == 1", "    命中", "如果尾", ""]);
     let d = w
         .iter()
-        .find(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE)
+        .find(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE)
         .expect("条件里的空格应告警");
     assert_eq!((d.line, d.column), (2, 7), "warnings={:?}", w);
 
     let w = warnings(&["[f]main", "如果:%a%==1", "    甲", "否则如果:%a% > 2", "    乙", "如果尾", ""]);
     assert_eq!(
         w.iter()
-            .filter(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE)
+            .filter(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE)
             .count(),
         1,
         "只有带空格的 否则如果 分支应告警：{:?}",
@@ -134,7 +134,7 @@ fn if_condition_spaces_are_warned() {
     let w = warnings(&["[f]main", "条件循环:%轮% < %上限%", "    轮+:1", "结束", ""]);
     let d = w
         .iter()
-        .find(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE)
+        .find(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE)
         .expect("条件循环 里的空格应告警");
     assert_eq!((d.line, d.column), (2, 9), "warnings={:?}", w);
 
@@ -152,14 +152,14 @@ fn if_condition_spaces_are_warned() {
     let w = match_block("匹配: 5");
     assert!(
         w.iter()
-            .any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+            .any(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE),
         "`匹配: 5` 的块头空格应告警：{:?}",
         w
     );
     let w = match_block("匹配:%值%");
     assert!(
         !w.iter()
-            .any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+            .any(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE),
         "`匹配:%值%` 不应告警：{:?}",
         w
     );
@@ -167,7 +167,7 @@ fn if_condition_spaces_are_warned() {
         let w = warnings(&["[f]main", line, "    甲", "结束", ""]);
         assert!(
             w.iter()
-                .any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+                .any(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE),
             "`{line}` 的块头空格应告警：{:?}",
             w
         );
@@ -179,7 +179,7 @@ fn if_condition_spaces_are_warned() {
         let w = warnings(&["[f]main", line, "    甲", "结束", ""]);
         assert!(
             !w.iter()
-                .any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+                .any(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE),
             "`{line}` 的 `$...$` 内空格不应告警：{:?}",
             w
         );
@@ -192,7 +192,7 @@ fn if_condition_spaces_inside_dollar_are_ignored() {
         let w = warnings(&["[f]main", line, "    命中", "如果尾", ""]);
         assert!(
             !w.iter()
-                .any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+                .any(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE),
             "`{line}` 不应因空格告警：{:?}",
             w
         );
@@ -205,12 +205,12 @@ fn in_operator_spaces_are_not_warned() {
     for line in ["如果:%键% in %体%", "如果:[%键% in %体%]"] {
         let w = warnings(&["[f]main", line, "    命中", "如果尾", ""]);
         assert!(
-            !w.iter().any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+            !w.iter().any(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE),
             "`{line}` 的 in 空格不应告警：{:?}",
             w
         );
         assert!(
-            !w.iter().any(|w| w.code == nebula::diagnostic::code::BRACKET_SPACE),
+            !w.iter().any(|w| w.code == nebula::lang::diagnostic::code::BRACKET_SPACE),
             "`{line}` 的 in 空格不应报方括号空格：{:?}",
             w
         );
@@ -222,7 +222,7 @@ fn if_condition_spaces_skip_text_blocks() {
     let w = warnings(&["[f]main", "a:\"\"\"", "如果:1 2", "\"\"\"", ""]);
     assert!(
         !w.iter()
-            .any(|w| w.code == nebula::diagnostic::code::IF_CONDITION_SPACE),
+            .any(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE),
         "文本框内容不应告警：{:?}",
         w
     );
@@ -233,7 +233,7 @@ fn bracket_expression_spaces_are_warned() {
     let w = warnings(&["[f]main", "a:[1 + 2]", ""]);
     let d = w
         .iter()
-        .find(|w| w.code == nebula::diagnostic::code::BRACKET_SPACE)
+        .find(|w| w.code == nebula::lang::diagnostic::code::BRACKET_SPACE)
         .expect("方括号表达式里的空格应告警");
     assert_eq!((d.line, d.column), (2, 5), "warnings={:?}", w);
 }
@@ -253,7 +253,7 @@ fn bracket_expression_spaces_skip_literals_and_raw_text() {
         let w = warnings(&["[f]main", line, ""]);
         assert!(
             !w.iter()
-                .any(|w| w.code == nebula::diagnostic::code::BRACKET_SPACE),
+                .any(|w| w.code == nebula::lang::diagnostic::code::BRACKET_SPACE),
             "`{line}` 不应告警：{:?}",
             w
         );
@@ -385,7 +385,7 @@ fn block_open_recognizes_canonical_heads() {
     }
 }
 
-fn warnings(lines: &[&str]) -> Vec<nebula::model::BuildWarning> {
+fn warnings(lines: &[&str]) -> Vec<nebula::runtime::core::model::BuildWarning> {
     let owned: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     build_dic("t.n", &owned).warnings
 }
@@ -395,28 +395,28 @@ fn diagnostics_carry_codes_and_columns() {
     let w = warnings(&["[函数]twice 参数1", "x:1", "", "[f]main"]);
     let d = w
         .iter()
-        .find(|w| w.code == nebula::diagnostic::code::HEADER_ENTRY_DEF)
+        .find(|w| w.code == nebula::lang::diagnostic::code::HEADER_ENTRY_DEF)
         .expect("应产生头部词条定义诊断");
     assert_eq!((d.line, d.column), (1, 1));
 
     let w = warnings(&["[f]main", "循环:i", ""]);
     let d = w
         .iter()
-        .find(|w| w.code == nebula::diagnostic::code::LOOP_COUNT_REQUIRED)
+        .find(|w| w.code == nebula::lang::diagnostic::code::LOOP_COUNT_REQUIRED)
         .expect("应产生循环次数诊断");
     assert_eq!((d.line, d.column), (2, 1));
 
     let w = warnings(&["[f]main", "a:$取前字符 1 %x%"]);
     let d = w
         .iter()
-        .find(|w| w.code == nebula::diagnostic::code::UNCLOSED_DOLLAR)
+        .find(|w| w.code == nebula::lang::diagnostic::code::UNCLOSED_DOLLAR)
         .expect("应产生未闭合 $ 诊断");
     assert_eq!((d.line, d.column), (2, 3));
 
     let w = warnings(&["[f]main", "a:\"\"\"", "{\"x\":1}", "\"\"\""]);
     let d = w
         .iter()
-        .find(|w| w.code == nebula::diagnostic::code::TEXTBOX_JSON)
+        .find(|w| w.code == nebula::lang::diagnostic::code::TEXTBOX_JSON)
         .expect("应产生文本框 JSON 诊断");
     assert_eq!((d.line, d.column), (2, 1));
 }
@@ -471,7 +471,7 @@ fn injected_vars_skip_trigger_and_event_entries() {
 
 #[test]
 fn column_counts_unicode_characters() {
-    assert_eq!(nebula::diagnostic::column_at("词库", 0), 1);
-    assert_eq!(nebula::diagnostic::column_at("词库", "词".len()), 2);
-    assert_eq!(nebula::diagnostic::indent_column("    循环:i"), 5);
+    assert_eq!(nebula::lang::diagnostic::column_at("词库", 0), 1);
+    assert_eq!(nebula::lang::diagnostic::column_at("词库", "词".len()), 2);
+    assert_eq!(nebula::lang::diagnostic::indent_column("    循环:i"), 5);
 }

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use nebula::value::{Val, Value};
+use nebula::runtime::core::value::{Val, Value};
 
 /// 父帧存活时，子帧仍能沿链读到变量。
 #[test]

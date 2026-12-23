@@ -512,7 +512,7 @@ fn breakpoint_key(path: &str) -> String {
 
 /// 为 `path` 文件整体替换断点行，返回按输入顺序分配的新断点 id。
 ///
-/// 保留旧接口：等价于每条断点只带行号。非正行号与重复行会被忽略。
+/// 等价于每条断点只带行号；非正行号与重复行会被忽略。
 pub fn set_breakpoints(path: &str, lines: &[i64]) -> Vec<u64> {
     let specs: Vec<BreakpointSpec> = lines
         .iter()

@@ -623,14 +623,12 @@ fn check_raw(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
 }
 
 fn check_escape_hatch(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
-    // 一键隔离既可能是 `$执行器.设置一键隔离 false$`，也可能是兼容名 `设置沙箱`。
+    // 一键隔离既可能是 `$执行器.设置一键隔离 false$`，也可能是路径沙箱开关。
     let hatch = [
         "$设置一键隔离",
         ".设置一键隔离",
         "$设置路径沙箱",
         ".设置路径沙箱",
-        "$设置沙箱",
-        ".设置沙箱",
     ]
     .iter()
     .filter_map(|needle| code.find(needle))

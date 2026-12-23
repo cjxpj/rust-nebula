@@ -196,7 +196,7 @@ impl<'a> Runtime for Interp<'a> {
             return;
         }
         let path = current_dic_path(self.ctx);
-        crate::toolkit::debug::on_line_with(&path, line, Some(&crate::debug_vars::CtxHost(self.ctx)));
+        crate::toolkit::debug::on_line_with(&path, line, Some(&crate::toolkit::debug::vars::CtxHost(self.ctx)));
     }
 
     fn set_line(&mut self, line: i64) {

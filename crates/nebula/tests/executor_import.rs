@@ -22,8 +22,8 @@ fn env_lock() -> MutexGuard<'static, ()> {
 
 fn setup(tag: &str) -> PathBuf {
     let dir = temp_dir(tag);
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     init();
     dir
 }
@@ -33,7 +33,7 @@ fn executor_imports_library() {
     let _guard = env_lock();
     let dir = setup("execimport");
 
-    let lib = nebula::layout::pkg_root().join("工具库");
+    let lib = nebula::base::paths::pkg_root().join("工具库");
     fs::create_dir_all(&lib).unwrap();
     fs::write(
         lib.join("main.n"),
@@ -86,6 +86,6 @@ fn temp_write_file_returns_readable_path() {
     let d = NebulaDic::from_text("private/入口.n", src);
     assert_eq!(dic_run(&d, "main"), "你好");
 
-    nebula::tempdir::cleanup_all();
+    nebula::base::fs::tempdir::cleanup_all();
     let _ = fs::remove_dir_all(&dir);
 }

@@ -1,11 +1,11 @@
-use nebula::ast::parse_body;
-use nebula::compile::{compile, Instr, Op};
+use nebula::lang::ast::parse_body;
+use nebula::lang::compile::{compile, Instr, Op};
 use nebula::{dic_run, NebulaDic};
 
 fn compile_body(lines: &[&str]) -> Vec<Instr> {
     let owned: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
     let nums: Vec<i64> = (1..=owned.len() as i64).collect();
-    let (lines, _, _) = nebula::syntax::normalize_indent_if(&owned, &nums, 1);
+    let (lines, _, _) = nebula::lang::syntax::normalize_indent_if(&owned, &nums, 1);
     compile(&parse_body(&lines, &nums))
 }
 

@@ -23,10 +23,10 @@ use crate::toolkit::precompile::checks::{
     check_func_header_params, check_if_condition_spaces, check_import_outside_header,
     check_interface_impls, check_json_member_shortcut, check_json_read_shortcut,
     check_lib_var_decls, check_loop_count_required, check_match_blocks,
-    check_member_after_struct_block, check_nested_calls, check_nested_if_merge,
+    check_member_after_struct_block, check_nested_if_merge,
     check_output_before_return, check_private_lib_var_reads, check_redundant_alias_assign,
     check_redundant_assign_output, check_redundant_empty_decl, check_regex_char_class,
-    check_removed_func_default, check_same_value_assigns, check_struct_block_field_merge,
+    check_same_value_assigns, check_struct_block_field_merge,
     check_struct_copy_append, check_tail_block_close, check_tail_return, check_too_many_args,
     check_trigger_anchor, check_true_compare, check_unclosed_dollar, check_undefined_funcs,
     check_undefined_vars, check_unknown_struct_ref, check_unused_vars, collect_known_funcs,
@@ -327,8 +327,6 @@ pub(crate) fn build_dic_opts(
 
     let mut neibu = false;
     let mut special = String::new();
-    // 已移除的旧词条（如 `[成员]`）：正文照常吞掉，但不注册任何条目。
-    let mut dropped_entry = false;
     let mut build_category = String::new();
 
     let mut chajian = false;
@@ -445,10 +443,6 @@ pub(crate) fn build_dic_opts(
     check_import_outside_header(&raw_lines, dic_path, &mut warnings);
 
     check_unknown_struct_ref(lines, dic_path, &mut warnings);
-
-    check_nested_calls(lines, dic_path, &mut warnings);
-
-    check_removed_func_default(lines, dic_path, &mut warnings);
 
     let json_structs = collect_json_structs(lines);
     let struct_types = &json_structs.types;
@@ -1097,7 +1091,7 @@ pub(crate) fn build_dic_opts(
 
                 let (category, class, param, rest) = parse_trigger_prefix(tline);
                 match category.as_str() {
-                    "函数" | "公开函数" | "私有函数" | "广播函数" | "装饰器" => {
+                    "函数" | "公开函数" | "广播函数" | "装饰器" => {
                         chajian = true;
                         build_category = category.clone();
                         if build_category == "装饰器" {
@@ -1111,34 +1105,6 @@ pub(crate) fn build_dic_opts(
                             };
                         } else {
                             class_n = class;
-                        }
-                        // 显式私有函数已移除：`[函数]` 本身就是本库私有，类方法统一写 `[函数:类名]`。
-                        // 这里仍按函数解析，保证正文被正常吞掉、只报一条「已移除」错误。
-                        if build_category == "私有函数" {
-                            if class_n.is_empty() {
-                                warnings.push(BuildWarning::new(
-                                    crate::lang::diagnostic::code::GENERIC,
-                                    "error",
-                                    dic_path,
-                                    dic_trigger_line,
-                                    crate::lang::diagnostic::indent_column(source_line(cur_line)),
-                                    "`[私有函数]` 已移除：`[函数]` / `[f]` 本身就是本库私有"
-                                        .to_string(),
-                                ));
-                            } else {
-                                warnings.push(BuildWarning::new(
-                                    crate::lang::diagnostic::code::GENERIC,
-                                    "error",
-                                    dic_path,
-                                    dic_trigger_line,
-                                    crate::lang::diagnostic::indent_column(source_line(cur_line)),
-                                    format!(
-                                        "`[私有函数:{}]` 已移除：类方法统一写 `[函数:{}]`",
-                                        class_n, class_n
-                                    ),
-                                ));
-                            }
-                            build_category = "函数".to_string();
                         }
                         f_param_rule = param;
                         let full_name = if !f_header_name.is_empty() {
@@ -1205,23 +1171,6 @@ pub(crate) fn build_dic_opts(
                         build_category = "内部".to_string();
                         dic_trigger = rest;
                     }
-                    "静态函数" => {
-                        chajian = true;
-                        class_n.clear();
-                        build_category = "函数".to_string();
-                        warnings.push(BuildWarning::new(
-                            crate::lang::diagnostic::code::GENERIC,
-                            "error",
-                            dic_path,
-                            dic_trigger_line,
-                            crate::lang::diagnostic::indent_column(source_line(cur_line)),
-                            "`[静态函数]` 已移除：改用顶层 `[函数]` / `[公开函数]`，并在上方写 `//@注册 类名.方法`".to_string(),
-                        ));
-                        f_param_rule = param;
-                        let (name, type_params) = crate::lang::syntax::split_type_params(&rest);
-                        f_type_params = type_params;
-                        dic_trigger = name;
-                    }
                     "类型函数" | "公开类型函数" => {
                         special = category.clone();
                         let kind = class.trim().to_string();
@@ -1258,25 +1207,6 @@ pub(crate) fn build_dic_opts(
                                 ),
                             ));
                         }
-                    }
-                    "成员" | "私有成员" => {
-                        // 成员声明已移除：字段在实例上动态存在，直接在构造里 `.名:值` 赋值即可。
-                        class_n = class;
-                        special = category.clone();
-                        build_category = category.clone();
-                        dic_trigger = rest;
-                        dropped_entry = true;
-                        warnings.push(BuildWarning::new(
-                            crate::lang::diagnostic::code::GENERIC,
-                            "error",
-                            dic_path,
-                            dic_trigger_line,
-                            crate::lang::diagnostic::indent_column(source_line(cur_line)),
-                            format!(
-                                "`[{}]` 已移除：字段直接在 `[函数:类]new` 里用 `.名:值` 赋值",
-                                category
-                            ),
-                        ));
                     }
                     "" => {}
                     _ => {
@@ -1361,37 +1291,18 @@ pub(crate) fn build_dic_opts(
                             .map(String::as_str)
                             .unwrap_or(""),
                     );
-                    // 原文 {} 正文写法已移除：正文首行是 { / [ 时按错误处理，不再按原样 JSON 框构建。
-                    let first_is_open = dic_texts
-                        .iter()
-                        .position(|l| {
-                            let t = l.trim();
-                            !t.is_empty() && !t.starts_with("//")
-                        })
-                        .map(|i| matches!(dic_texts[i].trim(), "{" | "["))
-                        .unwrap_or(false);
                     let bad = if !class_n.is_empty() {
                         Some("不能带类名：JSON 结构体只能定义在词库顶层".to_string())
                     } else if dic_trigger.contains("->") {
                         Some("名称不能包含 `->`".to_string())
                     } else if dic_texts.iter().all(|l| l.trim().is_empty()) {
                         Some("正文不能为空，需写 `键名=类型` / `键名:默认值`".to_string())
-                    } else if first_is_open {
-                        Some(
-                            "正文原样 JSON 框（`{`/`[`）写法已移除，请改用 `键名=类型:默认值` 行"
-                                .to_string(),
-                        )
-                    } else if !f_param_rule.trim().is_empty() {
-                        Some(
-                            "不再支持参数：请写无参数结构体，用 `变量:@结构体名` 复制后逐字段赋值"
-                                .to_string(),
-                        )
                     } else {
                         None
                     };
                     let struct_name = dic_trigger.trim().to_string();
                     let parsed = json_structs.bodies.get(&struct_name);
-                    // 正文逐行解析出的旧写法 / 类型错误：按各自行号报错。
+                    // 正文逐行解析出的字段错误：按各自行号报错。
                     let mut line_errors: Vec<(i64, i64, String)> = Vec::new();
                     if let Some(p) = parsed {
                         for (local, msg) in p.errors.iter() {
@@ -1522,11 +1433,7 @@ pub(crate) fn build_dic_opts(
                         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                         jit: Arc::new(Default::default()),
                     });
-                    if dropped_entry {
-                        // 旧语法已被移除：正文仍被吞掉，但不注册任何条目。
-                        dropped_entry = false;
-                        special.clear();
-                    } else if neibu {
+                    if neibu {
                         neibu = false;
                         push_func(
                             &mut chajian_text,
@@ -1955,7 +1862,7 @@ pub(crate) fn build_dic_opts(
 
     check_match_blocks(&raw_lines, &enums, dic_path, &mut warnings);
 
-    crate::typecheck::check_build(
+    crate::toolkit::precompile::typecheck::check_build(
         &chajian_text,
         &dic_text,
         &class,

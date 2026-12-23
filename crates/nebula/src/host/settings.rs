@@ -328,8 +328,6 @@ pub const MULTIPART_MAX_FILES: usize = 32;
 pub const MULTIPART_SPOOL_MAX_BYTES: u64 = 512 * 1024 * 1024;
 /// 流式 multipart 单个普通字段允许的最大字节数。
 pub const MULTIPART_MAX_FIELD_BYTES: usize = 64 * 1024;
-/// 是否把 multipart 文件流式落到临时目录；false 时仍整体缓冲（兼容开关）。
-pub const MULTIPART_STREAM: bool = true;
 /// JSON Schema 文档允许的最大字节数；0 表示不限制（默认）。
 pub const JSON_SCHEMA_MAX_BYTES: usize = 0;
 /// JSON Schema 允许的最大嵌套深度；0 表示不限制（默认）。
@@ -412,8 +410,6 @@ pub const SESSION_KEY: Option<&str> = None;
 pub const SESSION_KEY_OLD: Option<&str> = None;
 /// 是否全局关闭 CSRF 双提交校验；只应在测试或已有其他防护时设为 true。
 pub const DISABLE_CSRF: bool = false;
-/// 是否允许 HTTP 客户端在未显式启用时自动跟随 3xx 跳转；默认 false。
-pub const HTTP_FOLLOW_REDIRECTS: bool = false;
 /// HTTP 客户端默认代理，形如 `http://127.0.0.1:7890` / `http://用户:密码@代理:8080`；
 /// None 表示只读同名环境变量。全局变量 `HTTP_PROXY` 优先于本项。
 /// 只支持 HTTP(S) 代理（ureq 未编译 socks 特性）；写 `直连` / `off` 可显式关闭。

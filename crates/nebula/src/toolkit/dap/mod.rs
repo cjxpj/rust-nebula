@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::{coverage, debug, runner};
+use crate::runtime::dict::runner;
+use crate::toolkit::{coverage, debug};
 
 /// 固定的线程 id：MVP 只调试一个执行线程。
 const THREAD_ID: i64 = 1;

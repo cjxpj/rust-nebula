@@ -1,7 +1,7 @@
 //! NEB0093：`$JSON设置` / `$JSON设置文本` 的键是固定名时提示改用点路径赋值。
 //! NEB0103：`$JSON解析` 的结果只读取一次时提示把读取处改成 `%源.键%`。
 
-use nebula::runner::check_dic;
+use nebula::runtime::dict::runner::check_dic;
 
 fn codes(src: &str) -> Vec<String> {
     check_dic("t.n", src)

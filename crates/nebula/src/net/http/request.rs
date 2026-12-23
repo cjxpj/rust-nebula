@@ -512,10 +512,8 @@ pub(super) fn read_http_pending<S: Read>(
             .map(String::as_str)
             .unwrap_or("");
         // 分块 + 流式 multipart：把增量解码器直接交给 multipart 解析器，正文边解码
-        // 边落盘，不先聚合成 Vec。开关关闭时仍走下面的整体缓冲路径。
-        if crate::host::settings::MULTIPART_STREAM
-            && crate::net::http::multipart::is_multipart_form_data(content_type)
-        {
+        // 边落盘，不先聚合成 Vec。
+        if crate::net::http::multipart::is_multipart_form_data(content_type) {
             let Some(boundary) = crate::net::http::multipart::boundary_from_content_type(content_type) else {
                 return Ok(ReadHttp::BadRequest);
             };
@@ -573,9 +571,7 @@ pub(super) fn read_http_pending<S: Read>(
             .unwrap_or("");
         // 流式 multipart：正文不进入内存，直接解析到临时文件；定长正文按
         // Content-Length 截断，避免把流水线里的下一个请求读进正文。
-        if crate::host::settings::MULTIPART_STREAM
-            && crate::net::http::multipart::is_multipart_form_data(content_type)
-        {
+        if crate::net::http::multipart::is_multipart_form_data(content_type) {
             let Some(boundary) = crate::net::http::multipart::boundary_from_content_type(content_type) else {
                 return Ok(ReadHttp::BadRequest);
             };

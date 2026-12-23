@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 use std::ffi::{CStr, CString};
 
-use std::os::raw::{c_char, c_int, c_longlong, c_void};
+use std::os::raw::{c_char, c_int, c_longlong};
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -217,33 +217,6 @@ pub extern "C" fn NebulaSandboxScan(content: *const c_char) -> *mut c_char {
         let content = unsafe { cstr(content) };
         ok_env(serde_json::json!(crate::security::sandbox::scan(&content)))
     })
-}
-
-// ---------------------------------------------------------------------------
-// 编译执行（legacy）
-// ---------------------------------------------------------------------------
-
-/// 执行一次词库匹配（legacy，返回原始结果字符串）。
-#[no_mangle]
-pub extern "C" fn NebulaRunN(
-    text: *const c_char,
-    trigger: *const c_char,
-    path: *const c_char,
-) -> *mut c_char {
-    guard(|| {
-        let (text, trigger, path) = unsafe { (cstr(text), cstr(trigger), cstr(path)) };
-        run_dic_text(&path, &text, &trigger)
-    })
-}
-
-/// 执行已编译的词库产物（legacy）。
-#[no_mangle]
-pub extern "C" fn NebulaRunCompiled(
-    _data: *const c_void,
-    _data_len: c_int,
-    _trigger: *const c_char,
-) -> *mut c_char {
-    guard(|| "编译产物加载失败：暂未实现（Rust 引擎未导出 BuildValue 反序列化）".to_string())
 }
 
 // 回调结果缓冲按线程复用：默认 64 KiB，一次事件分发几百次回调时，

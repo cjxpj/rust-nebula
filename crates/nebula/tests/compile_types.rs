@@ -1,11 +1,11 @@
-use nebula::runner::{check_dic, check_dic_strict};
+use nebula::runtime::dict::runner::{check_dic, check_dic_strict};
 
-fn warnings(src: &str) -> Vec<nebula::model::BuildWarning> {
+fn warnings(src: &str) -> Vec<nebula::runtime::core::model::BuildWarning> {
     nebula::init();
     check_dic("t.n", src).expect("词库应能编译")
 }
 
-fn has(warns: &[nebula::model::BuildWarning], code: &str, text: &str) -> bool {
+fn has(warns: &[nebula::runtime::core::model::BuildWarning], code: &str, text: &str) -> bool {
     warns
         .iter()
         .any(|w| w.code == code && w.text.contains(text))
@@ -13,7 +13,7 @@ fn has(warns: &[nebula::model::BuildWarning], code: &str, text: &str) -> bool {
 
 #[test]
 fn typed_decl_literal_mismatch_is_warned() {
-    let warns = warnings("\n[f]main\nlet 数量=整数:很多\n");
+    let warns = warnings("\n[f]main\nlet 数量=数值:很多\n");
     assert!(
         has(&warns, "NEB0051", "变量「数量」"),
         "warnings: {warns:?}"
@@ -23,13 +23,13 @@ fn typed_decl_literal_mismatch_is_warned() {
 #[test]
 fn call_literal_arg_mismatch_is_warned() {
     let warns =
-        warnings("\n[f]main\n$加 2 你好$\n\n[函数]加 甲:整数 乙:整数 => 整数\n[%甲%+%乙%]\n");
+        warnings("\n[f]main\n$加 2 你好$\n\n[函数]加 甲:数值 乙:数值 => 数值\n[%甲%+%乙%]\n");
     assert!(has(&warns, "NEB0051", "参数「乙」"), "warnings: {warns:?}");
 }
 
 #[test]
 fn missing_typed_arg_is_warned() {
-    let warns = warnings("\n[f]main\n$加 1$\n\n[函数]加 甲:整数 乙:整数 => 整数\n[%甲%+%乙%]\n");
+    let warns = warnings("\n[f]main\n$加 1$\n\n[函数]加 甲:数值 乙:数值 => 数值\n[%甲%+%乙%]\n");
     assert!(
         has(&warns, "NEB0051", "缺少参数「乙」"),
         "warnings: {warns:?}"
@@ -38,7 +38,7 @@ fn missing_typed_arg_is_warned() {
 
 #[test]
 fn return_literal_mismatch_is_warned() {
-    let warns = warnings("\n[函数]坏值 => 整数\n坏\n");
+    let warns = warnings("\n[函数]坏值 => 数值\n坏\n");
     assert!(
         has(&warns, "NEB0051", "返回类型不符"),
         "warnings: {warns:?}"
@@ -59,21 +59,21 @@ fn extra_record_field_is_warned() {
 #[test]
 fn constructor_typed_arg_mismatch_is_warned() {
     let warns = warnings(
-        "\n[f]main\n_:new $用户 很多$\n\n[函数:用户]new 年龄:整数\n用户.名:%年龄%\n",
+        "\n[f]main\n_:new $用户 很多$\n\n[函数:用户]new 年龄:数值\n用户.名:%年龄%\n",
     );
     assert!(has(&warns, "NEB0051", "new 用户"), "warnings: {warns:?}");
 }
 
 #[test]
 fn typed_call_return_incompatible_is_warned() {
-    let warns = warnings("\n[f]main\nlet 列表=[文本]:$取$\n\n[函数]取 => 整数\n7\n");
+    let warns = warnings("\n[f]main\nlet 列表=[文本]:$取$\n\n[函数]取 => 数值\n7\n");
     assert!(has(&warns, "NEB0051", "返回 数值"), "warnings: {warns:?}");
 }
 
 #[test]
 fn valid_typed_code_has_no_type_warnings() {
     let warns = warnings(
-        "\n[f]main\nlet 数量=整数:42\n$加 1 2$\n$显示 {\"名\":\"甲\"}$\n\n[函数]加 甲:整数 乙:整数 => 整数\n[%甲%+%乙%]\n\n[函数]显示 用户:{名:文本}\n%用户.名%\n",
+        "\n[f]main\nlet 数量=数值:42\n$加 1 2$\n$显示 {\"名\":\"甲\"}$\n\n[函数]加 甲:数值 乙:数值 => 数值\n[%甲%+%乙%]\n\n[函数]显示 用户:{名:文本}\n%用户.名%\n",
     );
     assert!(
         !warns
@@ -86,7 +86,7 @@ fn valid_typed_code_has_no_type_warnings() {
 #[test]
 fn strict_check_promotes_type_warnings() {
     nebula::init();
-    let src = "\n[f]main\nlet 数量=整数:很多\n";
+    let src = "\n[f]main\nlet 数量=数值:很多\n";
     let normal = check_dic("t.n", src).expect("compile");
     assert!(
         normal

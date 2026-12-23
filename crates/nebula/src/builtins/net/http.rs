@@ -485,15 +485,10 @@ fn isolation_on(local: &Val) -> bool {
 /// 执行器当前是否启用函数黑白名单（与路径/网络沙箱分开）。
 fn function_sandbox_on(local: &Val) -> bool {
     let raw = local.get_str("函数沙箱");
-    let raw = if raw.trim().is_empty() {
-        local.get_str("沙箱")
-    } else {
-        raw
-    };
     !matches!(raw.trim(), "false" | "0" | "否" | "关闭")
 }
 
-/// 写入函数黑白名单开关，同时镜像旧「沙箱」键以兼容读取它的脚本。
+/// 写入函数黑白名单开关。
 fn set_function_sandbox(local: &Val, raw: &str) -> Value {
     let state = if !matches!(raw.trim(), "false" | "0" | "否" | "关闭") {
         "true"
@@ -501,7 +496,6 @@ fn set_function_sandbox(local: &Val, raw: &str) -> Value {
         "false"
     };
     local.set("函数沙箱", Value::Str(state.to_string()));
-    local.set("沙箱", Value::Str(state.to_string()));
     Value::Str(String::new())
 }
 
@@ -672,8 +666,8 @@ fn run_child_isolated(
         // 复用宿主的墙钟上限；worker 侧还会用同一超时做自保看门狗。
         timeout_ms: crate::host::settings::MAX_WALL_MS,
         allow_paths: isolation_allow_paths(),
-        path_sandbox: Some(path_sandbox),
-        func_sandbox: Some(sandbox.is_some()),
+        path_sandbox,
+        func_sandbox: sandbox.is_some(),
         func_block: sandbox.map(|(block, _)| block.iter().cloned().collect()),
         func_allow: sandbox.map(|(_, allow)| allow.iter().cloned().collect()),
         allow_process_exec: allow_process,
@@ -1019,7 +1013,6 @@ fn create_runner(d: &DicInputs) -> Value {
     local.set("允许函数", Value::Str("[]".to_string()));
     // 沙箱开关全部由词库按需打开，创建时默认关闭。
     local.set("函数沙箱", Value::Str("false".to_string()));
-    local.set("沙箱", Value::Str("false".to_string()));
     local.set("进程执行", Value::Str("false".to_string()));
     local.set("高危能力", Value::Str("false".to_string()));
     local.set("路径沙箱", Value::Str("false".to_string()));
@@ -1060,17 +1053,6 @@ fn create_runner(d: &DicInputs) -> Value {
             "设置一键隔离".to_string(),
             Arc::new(move |d: &mut DicInputs| Ok(set_one_key_sandbox(&local, &d.inputs.string(1))))
                 as NasFunc,
-        );
-    }
-
-    {
-        let local = local.clone();
-        fn_map.insert(
-            "设置沙箱".to_string(),
-            Arc::new(move |d: &mut DicInputs| {
-                // 兼容旧脚本：从「只关函数名单」升级为同时切换路径/网络沙箱。
-                Ok(set_one_key_sandbox(&local, &d.inputs.string(1)))
-            }) as NasFunc,
         );
     }
 

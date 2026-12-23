@@ -3,7 +3,7 @@
 //! 结构块的层级不靠源码缩进表达——展开器只按块头与闭合行配对，
 //! 所以格式化必须自己算出层级：块体比块头深一层，闭合行回到块头层级。
 
-use nebula::format::format_dic;
+use nebula::toolkit::format::format_dic;
 
 /// 未缩进的多层结构块：格式化按块结构补齐层级。
 #[test]
@@ -92,7 +92,7 @@ fn struct_block_formatting_is_idempotent() {
 #[test]
 fn web_dic_script_block_is_indented() {
     let src = "<div>\n<script type=\"nebula\">\n数据:@{\n名字:甲\n}\n</script>\n</div>\n";
-    let out = nebula::format::format_web_dic(src);
+    let out = nebula::toolkit::format::format_web_dic(src);
     assert!(
         out.contains("<script type=\"nebula\">\n        数据:@{\n            名字:甲\n        }\n"),
         "脚本块里的结构块应缩进：{out:?}"

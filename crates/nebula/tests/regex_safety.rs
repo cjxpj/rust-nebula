@@ -21,7 +21,7 @@ fn regex_all_returns_every_match() {
 fn regex_all_rejects_oversized_pattern_and_errors() {
     let out = run(&format!(
         "[f]main\n$正则全部 {} abc$",
-        "a".repeat(nebula::regex_util::MAX_PATTERN_BYTES + 1)
+        "a".repeat(nebula::base::regex_util::MAX_PATTERN_BYTES + 1)
     ));
     assert!(
         out.contains("上限") || out.contains("过长") || out.contains("正则"),
@@ -56,7 +56,7 @@ fn invalid_pattern_keeps_legacy_empty_result() {
 
 #[test]
 fn json_regex_pattern_is_size_bounded() {
-    let pattern = "a".repeat(nebula::regex_util::MAX_PATTERN_BYTES + 1);
+    let pattern = "a".repeat(nebula::base::regex_util::MAX_PATTERN_BYTES + 1);
     let src = format!("[f]main\n$JSON正则查找文本 {{}} {} $", pattern);
     let out = run(&src);
     assert_eq!(out.trim(), "-1", "输出={out:?}");

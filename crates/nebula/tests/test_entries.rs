@@ -7,8 +7,8 @@ fn with_tests_at(path: &str, src: &str) -> NebulaDic {
 
 #[test]
 fn test_entry_head_is_a_definition_line() {
-    assert!(nebula::syntax::parse_entry_head("[测试]冒烟").is_some());
-    assert!(nebula::syntax::is_entry_definition_line("[测试]冒烟"));
+    assert!(nebula::lang::syntax::parse_entry_head("[测试]冒烟").is_some());
+    assert!(nebula::lang::syntax::is_entry_definition_line("[测试]冒烟"));
 }
 
 #[test]

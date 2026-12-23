@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use nebula::startup;
+use nebula::runtime::dict::startup;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -68,7 +68,7 @@ fn get(addr: &str, path: &str) -> (u16, String) {
 /// 搭一个「慢库」：启动广播里先延迟再注册路由，模拟词库编译 / 初始化期间的空档。
 fn setup(tag: &str) -> (PathBuf, String) {
     nebula::init();
-    nebula::runner::clear_lib_init_done();
+    nebula::runtime::dict::runner::clear_lib_init_done();
 
     let base = temp_dir(tag);
     let app = base.join("data");
@@ -94,14 +94,14 @@ fn setup(tag: &str) -> (PathBuf, String) {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
     startup::run_start(&start).expect("启动词库执行失败");
     (base, format!("127.0.0.1:{port}"))
 }
 
 fn teardown(base: PathBuf) {
-    for s in nebula::httpd::all() {
+    for s in nebula::net::http::all() {
         s.close();
     }
     let _ = std::fs::remove_dir_all(&base);
@@ -142,29 +142,29 @@ fn request_waits_for_startup_route_before_dispatch() {
 #[test]
 fn startup_wait_deadline_is_global_and_fixed() {
     let _g = serial();
-    nebula::value::set_global_var(
+    nebula::runtime::core::value::set_global_var(
         "STARTUP_ROUTE_WAIT_MS",
-        nebula::value::Value::Str("50".to_string()),
+        nebula::runtime::core::value::Value::Str("50".to_string()),
     );
-    nebula::broadcast::clear();
-    nebula::broadcast::begin_startup_phase();
-    let deadline = nebula::broadcast::startup_wait_deadline().expect("启动窗口内应存在截止时间");
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::state::broadcast::begin_startup_phase();
+    let deadline = nebula::runtime::state::broadcast::startup_wait_deadline().expect("启动窗口内应存在截止时间");
 
     std::thread::sleep(Duration::from_millis(60));
     assert!(Instant::now() > deadline, "截止时间应已过期");
     assert_eq!(
-        nebula::broadcast::startup_wait_deadline(),
+        nebula::runtime::state::broadcast::startup_wait_deadline(),
         Some(deadline),
         "再次读取不能把截止时间往后推"
     );
 
-    nebula::broadcast::clear();
+    nebula::runtime::state::broadcast::clear();
     assert!(
-        nebula::broadcast::startup_wait_deadline().is_none(),
+        nebula::runtime::state::broadcast::startup_wait_deadline().is_none(),
         "离开启动窗口后不应再等待"
     );
-    nebula::value::set_global_var(
+    nebula::runtime::core::value::set_global_var(
         "STARTUP_ROUTE_WAIT_MS",
-        nebula::value::Value::Str(String::new()),
+        nebula::runtime::core::value::Value::Str(String::new()),
     );
 }

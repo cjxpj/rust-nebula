@@ -17,7 +17,7 @@ mod console_shim;
 /// 可选的内存统计分配器：默认只多一次原子读，开启 MEM_TRACK_ALLOCS 后才记账。
 /// 与 `nebula-cli` 原先的入口保持一致，避免两处入口的内存特征出现差异。
 #[global_allocator]
-static GLOBAL: nebula::memtrack::TrackingAllocator = nebula::memtrack::TrackingAllocator;
+static GLOBAL: nebula::base::memtrack::TrackingAllocator = nebula::base::memtrack::TrackingAllocator;
 
 /// 启动文件夹名（库形式启动入口）。
 const START_DIR_NAME: &str = "start";
@@ -34,7 +34,7 @@ fn main() {
     // 隐藏入口：面板调试桥会 spawn 当前可执行文件并带此参数，
     // 让 DAP 适配器跑在独立进程里（debug::enable 是进程级全局开关）。
     if std::env::args().nth(1).as_deref() == Some("--dap-stdio") {
-        let code = match nebula::dap::run_stdio() {
+        let code = match nebula::toolkit::dap::run_stdio() {
             Ok(()) => 0,
             Err(e) => {
                 eprintln!("DAP 适配器失败：{e}");
@@ -94,10 +94,10 @@ fn main() {
 
 /// 退出前先排空 stdout 捕获管道，再走正常 `exit`。
 ///
-/// 捕获是异步转发（见 [`nebula::console::start_stdout_capture`]），短命进程里
+/// 捕获是异步转发（见 [`nebula::host::console::start_stdout_capture`]），短命进程里
 /// `--help` / `list` 这类一次性输出会在转发线程醒来之前就丢掉；启动失败摘要同理。
 fn exit_flushing(code: i32) -> ! {
-    nebula::console::flush_stdout_capture();
+    nebula::host::console::flush_stdout_capture();
     std::process::exit(code)
 }
 
@@ -116,7 +116,7 @@ fn should_attach_console_shim() -> bool {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(first) = args.first() {
-        if first == "np" || nebula_launcher::pkg::cli::is_command(first) {
+        if nebula_launcher::pkg::cli::is_command(first) {
             return false;
         }
     }
@@ -182,7 +182,7 @@ fn parse_args() -> Result<Cli, String> {
     while i < args.len() {
         match args[i].as_str() {
             "--runpath" => {
-                cli.runpath = Some(PathBuf::from(nebula::util::expand_env_path(
+                cli.runpath = Some(PathBuf::from(nebula::base::util::expand_env_path(
                     args.get(i + 1).ok_or("--runpath 缺少目录参数")?,
                 )));
                 i += 2;
@@ -207,7 +207,7 @@ fn parse_args() -> Result<Cli, String> {
                 if cli.startup.is_some() {
                     return Err(format!("多余的参数：{s}（只接受一个启动词库）"));
                 }
-                cli.startup = Some(PathBuf::from(nebula::util::expand_env_path(s)));
+                cli.startup = Some(PathBuf::from(nebula::base::util::expand_env_path(s)));
                 i += 1;
             }
         }
@@ -261,21 +261,17 @@ fn run() -> Result<i32, String> {
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
     cleanup_old_exe();
 
-    // `nebula.exe install ...`：内置库管理器，子命令可直接写；`np` 前缀保留为兼容写法。
-    let mut argv: Vec<String> = std::env::args().skip(1).collect();
-    let np_prefix = argv.first().map(String::as_str) == Some("np");
+    // `nebula.exe install ...`：内置库管理器，子命令可直接写。
+    let argv: Vec<String> = std::env::args().skip(1).collect();
     let direct = argv
         .first()
         .is_some_and(|a| nebula_launcher::pkg::cli::is_command(a));
-    if np_prefix || direct {
+    if direct {
         // 库管理器的运行目录同样取当前工作目录，内嵌 pkg / start 释放到这里。
         let runpath = std::env::current_dir().unwrap_or_else(|_| exe_dir.clone());
         let native = extract_embedded(&runpath, &exe_dir)?;
         let dll = native.unwrap_or_else(|| exe_dir.join(NATIVE_LIB_NAME));
         register_launcher_path(&dll);
-        if np_prefix {
-            argv.remove(0);
-        }
         return Ok(nebula_launcher::pkg::cli::run(argv));
     }
 
@@ -308,7 +304,7 @@ fn run() -> Result<i32, String> {
     enter_console_mode(&runpath);
     // 面板「在线终端」靠 stdout 管道把进程输出（词库裸文本、`$打印`、扩展库 printf）收进
     // 环形缓冲。必须在任何输出之前建立，否则漏掉的启动横幅就再也进不了缓冲。
-    nebula::console::start_stdout_capture();
+    nebula::host::console::start_stdout_capture();
 
     // 统一从内嵌资源释放 / 同步 pkg/ 与 start/ 到运行目录；原生库仍在启动器同目录。
     let native = extract_embedded(&runpath, &exe_dir)?;
@@ -401,7 +397,7 @@ fn run_compiled(payload: nebula_launcher::compile::CompiledPayload) -> Result<i3
         match args[i].as_str() {
             "--runpath" => {
                 let value = args.get(i + 1).ok_or("--runpath 缺少目录参数")?;
-                runpath = Some(PathBuf::from(nebula::util::expand_env_path(value)));
+                runpath = Some(PathBuf::from(nebula::base::util::expand_env_path(value)));
                 i += 2;
             }
             "--debug" => {
@@ -431,7 +427,7 @@ fn run_compiled(payload: nebula_launcher::compile::CompiledPayload) -> Result<i3
     let runpath = absolutize(&runpath)?;
     std::env::set_current_dir(&runpath).map_err(|e| format!("切换工作目录失败：{e}"))?;
     enter_console_mode(&runpath);
-    nebula::console::start_stdout_capture();
+    nebula::host::console::start_stdout_capture();
     nebula_launcher::compile::boot_compiled(&payload, &runpath, debug)?;
     wait_until_exit(None)?;
     Ok(0)

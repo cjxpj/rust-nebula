@@ -1,4 +1,4 @@
-use nebula::runner::{dic_run, NebulaDic};
+use nebula::runtime::dict::runner::{dic_run, NebulaDic};
 
 #[test]
 fn go_style_var_pointer_read_write() {
@@ -102,16 +102,16 @@ fn pointer_caches_until_file_changes() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("target.n");
     std::fs::write(&file, "\n[函数]处理\n旧\n").unwrap();
-    let ptr = nebula::value::PtrRef::Func {
+    let ptr = nebula::runtime::core::value::PtrRef::Func {
         file: file.to_string_lossy().to_string(),
         trigger: "处理".to_string(),
         cache: std::sync::Arc::new(std::sync::Mutex::new(None)),
     };
-    let out1 = nebula::runner::ptr_run(&ptr, "");
+    let out1 = nebula::runtime::dict::runner::ptr_run(&ptr, "");
     assert!(out1.contains("旧"), "首次指针调用异常：{out1}");
 
     std::fs::write(&file, "\n[函数]处理\n新版本内容\n").unwrap();
-    let out2 = nebula::runner::ptr_run(&ptr, "");
+    let out2 = nebula::runtime::dict::runner::ptr_run(&ptr, "");
     assert!(
         out2.contains("新版本内容"),
         "指针缓存未随文件变化失效：{out2}"

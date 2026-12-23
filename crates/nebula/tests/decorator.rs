@@ -151,7 +151,7 @@ fn missing_decorator_reports_error_and_keeps_entry() {
         d.data
             .warnings
             .iter()
-            .any(|w| w.code == nebula::diagnostic::code::DECORATOR_UNKNOWN && w.level == "error"),
+            .any(|w| w.code == nebula::lang::diagnostic::code::DECORATOR_UNKNOWN && w.level == "error"),
         "应报装饰器未声明：{:?}",
         d.data.warnings
     );
@@ -194,7 +194,7 @@ fn decorator_without_entry_reports_error() {
         d.data
             .warnings
             .iter()
-            .any(|w| w.code == nebula::diagnostic::code::DECORATOR_INVALID && w.level == "error"),
+            .any(|w| w.code == nebula::lang::diagnostic::code::DECORATOR_INVALID && w.level == "error"),
         "应报装饰器位置无效：{:?}",
         d.data.warnings
     );

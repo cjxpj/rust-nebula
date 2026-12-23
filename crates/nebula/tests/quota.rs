@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use nebula::quota::{enter, Quota};
+use nebula::security::quota::{enter, Quota};
 use nebula::{dic_run, init, NebulaDic};
 
 #[test]

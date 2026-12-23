@@ -14,8 +14,8 @@ fn lib_function_writes_module_state_but_not_json_const() {
         "\n[JSON]模板\n名:原\n\n[f]初始化\n计数:0\n\n[公开函数]写状态\n计数:5\n模板:改后\n\n[公开函数]查看状态\n%计数%|%模板%\n",
     )
     .unwrap();
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&app.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&app.to_string_lossy());
     init();
 
     let imp = NebulaDic::from_text(

@@ -45,7 +45,7 @@ fn top_level_box_self_recursion_is_bounded() {
     let out = run_src(src);
     let expect = format!(
         "函数调用层级超过上限 {}",
-        nebula::settings::MAX_CALL_DEPTH
+        nebula::host::settings::MAX_CALL_DEPTH
     );
     assert!(out.contains(&expect), "output was {out:?}");
 }

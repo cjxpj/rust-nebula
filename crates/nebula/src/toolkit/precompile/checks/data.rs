@@ -634,7 +634,7 @@ pub(crate) fn check_struct_copy_append(
             if is_global_var(&var) || is_block_key(&var) || !structs.contains_key(&name) {
                 continue;
             }
-            let indent = crate::lint::indent_width(&lines[idx]);
+            let indent = crate::toolkit::precompile::lint::indent_width(&lines[idx]);
             let Some(&append_idx) = code.get(pos + 1) else {
                 continue;
             };
@@ -645,7 +645,7 @@ pub(crate) fn check_struct_copy_append(
                 || a.key.trim().is_empty()
                 || a.key.trim() == var.as_str()
                 || a.value.trim() != format!("%{var}%")
-                || crate::lint::indent_width(&lines[append_idx]) != indent
+                || crate::toolkit::precompile::lint::indent_width(&lines[append_idx]) != indent
             {
                 continue;
             }
@@ -672,12 +672,12 @@ pub(crate) fn check_struct_copy_append(
         if is_global_var(&var) || is_block_key(&var) || !structs.contains_key(&name) {
             continue;
         }
-        let indent = crate::lint::indent_width(&lines[idx]);
+        let indent = crate::toolkit::precompile::lint::indent_width(&lines[idx]);
         // 紧随其后的同缩进字段写入：换变量 / 换缩进（可能在分支里）就停。
         let mut fields: Vec<String> = Vec::new();
         let mut next_pos = pos + 1;
         while let Some(&next) = code.get(next_pos) {
-            if crate::lint::indent_width(&lines[next]) != indent {
+            if crate::toolkit::precompile::lint::indent_width(&lines[next]) != indent {
                 break;
             }
             let t = lines[next].trim();
@@ -712,7 +712,7 @@ pub(crate) fn check_struct_copy_append(
             || a.key.trim().is_empty()
             || a.key.trim() == var.as_str()
             || a.value.trim() != format!("%{var}%")
-            || crate::lint::indent_width(&lines[append_idx]) != indent
+            || crate::toolkit::precompile::lint::indent_width(&lines[append_idx]) != indent
         {
             continue;
         }
@@ -780,14 +780,14 @@ pub(crate) fn check_struct_block_field_merge(
         if is_global_var(&var) || is_block_key(&var) {
             continue;
         }
-        let indent = crate::lint::indent_width(&lines[idx]);
+        let indent = crate::toolkit::precompile::lint::indent_width(&lines[idx]);
         let mut next = pos + 1;
         let mut first = None;
         let mut direct = 0usize;
         let mut fields: Vec<String> = Vec::new();
         let mut reads_self = false;
         while let Some(&n) = code.get(next) {
-            if crate::lint::indent_width(&lines[n]) != indent {
+            if crate::toolkit::precompile::lint::indent_width(&lines[n]) != indent {
                 break;
             }
             let line = lines[n].trim();
@@ -807,7 +807,7 @@ pub(crate) fn check_struct_block_field_merge(
         // 结构体只在运行期存在（跨库引入没解析到）时 NEB0109 不报，这里按追加块写法补一条。
         let mut append: Option<String> = None;
         if let Some(&n) = code.get(next) {
-            if crate::lint::indent_width(&lines[n]) == indent {
+            if crate::toolkit::precompile::lint::indent_width(&lines[n]) == indent {
                 if let Some(target) = append_of(lines[n].trim(), &var) {
                     if structs.contains_key(&name) {
                         continue;
@@ -821,7 +821,7 @@ pub(crate) fn check_struct_block_field_merge(
         let mut member: Option<(String, String)> = None;
         if append.is_none() {
             if let Some(&n) = code.get(next) {
-                if crate::lint::indent_width(&lines[n]) == indent {
+                if crate::toolkit::precompile::lint::indent_width(&lines[n]) == indent {
                     if let Some(m) = member_alias(lines[n].trim(), &var) {
                         member = Some(m);
                         next += 1;
@@ -832,7 +832,7 @@ pub(crate) fn check_struct_block_field_merge(
         let mut aliased = 0usize;
         if let Some((base, m)) = member.as_ref() {
             while let Some(&n) = code.get(next) {
-                if crate::lint::indent_width(&lines[n]) != indent {
+                if crate::toolkit::precompile::lint::indent_width(&lines[n]) != indent {
                     break;
                 }
                 let Some((key, value)) = member_json_write(lines[n].trim(), base, m) else {

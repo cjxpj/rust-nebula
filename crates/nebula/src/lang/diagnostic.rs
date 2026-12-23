@@ -22,13 +22,11 @@ pub mod code {
     pub const IMPORT_OUTSIDE_HEADER: &str = "NEB0025";
     /// `@名称` 在本库找不到：运行期作右值时按空对象起步，其他位置原样输出成文本。
     pub const UNKNOWN_STRUCT_REF: &str = "NEB0026";
-    pub const NESTED_CALL: &str = "NEB0030";
     pub const UNCLOSED_CALL: &str = "NEB0031";
     pub const UNCLOSED_STRING: &str = "NEB0033";
     pub const INVALID_ESCAPE: &str = "NEB0034";
     pub const STRING_CALL: &str = "NEB0035";
     pub const CALC_SEMANTICS: &str = "NEB0036";
-    pub const ARITH_OVERFLOW: &str = "NEB0037";
     pub const FINALLY_USAGE: &str = "NEB0038";
     pub const MODULE_ALIAS: &str = "NEB0039";
     pub const UNREACHABLE_PATTERN: &str = "NEB0040";
@@ -114,8 +112,6 @@ pub mod code {
     pub const LIB_VAR_PRIVATE: &str = "NEB0115";
     /// 库作用域变量 / 常量声明写法无效或可见性重复声明。
     pub const LIB_VAR_DECL: &str = "NEB0116";
-    /// `$十进制$` 系列已并入 number，保留迁移桩。
-    pub const DECIMAL_REMOVED: &str = "NEB0117";
     /// `$计算` 的运算符是固定写法：可直接写 `[...]` 表达式。
     pub const CALC_TO_BRACKET: &str = "NEB0118";
 
@@ -142,13 +138,11 @@ pub mod code {
         DEP_MISMATCH,
         IMPORT_OUTSIDE_HEADER,
         UNKNOWN_STRUCT_REF,
-        NESTED_CALL,
         UNCLOSED_CALL,
         UNCLOSED_STRING,
         INVALID_ESCAPE,
         STRING_CALL,
         CALC_SEMANTICS,
-        ARITH_OVERFLOW,
         FINALLY_USAGE,
         MODULE_ALIAS,
         UNREACHABLE_PATTERN,
@@ -202,7 +196,6 @@ pub mod code {
         TAIL_BLOCK_CLOSE,
         LIB_VAR_PRIVATE,
         LIB_VAR_DECL,
-        DECIMAL_REMOVED,
         CALC_TO_BRACKET,
     ];
 }
@@ -334,13 +327,11 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::DEP_MISMATCH, severity: Severity::Error, title: "依赖版本不匹配", hint: "调整 nebula.ini 版本约束，或更新 lock 文件。" },
     CodeInfo { code: code::IMPORT_OUTSIDE_HEADER, severity: Severity::Warning, title: "$引入 不在头部", hint: "把 $引入 移到文件最前面（第一个块外空行之前）；如果是删掉某个引入，请连该行一起删除，别留下空行把头部截断。" },
     CodeInfo { code: code::UNKNOWN_STRUCT_REF, severity: Severity::Warning, title: "@ 结构体未找到", hint: "检查 [JSON]名称 是否拼错，或声明它的库是否漏了 $引入；运行期作右值时按空对象起步（结构块照样建 JSON），其他位置原样输出成文本而不报错。" },
-    CodeInfo { code: code::NESTED_CALL, severity: Severity::Error, title: "嵌套 $...$", hint: "把内层调用先赋给变量，再在外层引用 %变量%。" },
     CodeInfo { code: code::UNCLOSED_CALL, severity: Severity::Error, title: "未闭合的调用", hint: "检查 $函数 参数$ 的结尾 $。" },
     CodeInfo { code: code::UNCLOSED_STRING, severity: Severity::Error, title: "字符串未闭合", hint: "补上结尾的双引号，或检查转义是否吃掉了引号。" },
     CodeInfo { code: code::INVALID_ESCAPE, severity: Severity::Error, title: "非法转义", hint: "只支持反斜杠转义：双引号、反斜杠、n、t、r、0。" },
     CodeInfo { code: code::STRING_CALL, severity: Severity::Warning, title: "字符串内嵌调用", hint: "$...$ 不进入字符串；先求值到变量，再用 %变量% 或 + 拼接。" },
     CodeInfo { code: code::CALC_SEMANTICS, severity: Severity::Warning, title: "计算语义变更", hint: "符号表达式有标准优先级（先乘除后加减）；需要按参数顺序求值时拆成多次 $计算$。" },
-    CodeInfo { code: code::ARITH_OVERFLOW, severity: Severity::Error, title: "数值超出范围", hint: "number 仅保证 ±(2^53−1) 内整数精确；位运算与整数参数要求安全整数。" },
     CodeInfo { code: code::FINALLY_USAGE, severity: Severity::Warning, title: "finally 使用错误", hint: "finally: 必须紧跟在 `try=变量:` 块的 `结束` 之后（缩进写法要求同缩进）；finally 内的 返回/break 会覆盖原有结果，应放到 try 之后。" },
     CodeInfo { code: code::MODULE_ALIAS, severity: Severity::Error, title: "模块引入写法无效", hint: "绑定模块名统一写 `变量:$引入 目标$`；注入函数不支持赋予值。" },
     CodeInfo { code: code::UNREACHABLE_PATTERN, severity: Severity::Warning, title: "模式分支不可达", hint: "删除重复模式；通配 _ / 绑定 / 否则 之后不要再写分支。" },
@@ -350,7 +341,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::BRACKET_SPACE, severity: Severity::Warning, title: "方括号表达式包含空格", hint: "`[...]` 作为表达式时不要写空格：写成 `[1000*%秒%]`，不要写 `[1000 * %秒%]`；字符串与原始字面量内的空格不受影响。" },
     CodeInfo { code: code::LOOP_COUNT_ZERO, severity: Severity::Warning, title: "循环次数为 0", hint: "次数默认就是 0，循环体不会执行；请填写实际次数，需要无限循环请改用 `条件循环:`。" },
     CodeInfo { code: code::TYPE_MISMATCH, severity: Severity::Warning, title: "类型不匹配", hint: "实参无法转换成参数声明的类型；检查调用处的值，或用 任意 放宽标注。" },
-    CodeInfo { code: code::UNKNOWN_TYPE, severity: Severity::Error, title: "未知类型", hint: "可用类型：任意/文本/数值/布尔/字节/时间/空（整数/浮点/小数/十进制/定点是 数值 的兼容别名），以及 [T]、{K:V}、{字段:T}、T?、A|B；函数头 <T> 声明的类型变量也可用。" },
+    CodeInfo { code: code::UNKNOWN_TYPE, severity: Severity::Error, title: "未知类型", hint: "可用类型：任意/文本/数值/布尔/字节/时间/空，以及 [T]、{K:V}、{字段:T}、T?、A|B；函数头 <T> 声明的类型变量也可用。" },
     CodeInfo { code: code::MISSING_FIELD, severity: Severity::Warning, title: "缺少字段", hint: "结构类型要求字段存在；在映射或 JSON 中补上该字段，或把字段标成可选 T?。" },
     CodeInfo { code: code::EXTRA_FIELD, severity: Severity::Warning, title: "多余字段", hint: "结构类型默认只校验声明字段；多余字段可用映射类型 {文本:任意} 或 任意 接收。" },
     CodeInfo { code: code::CALL_DEPTH_EXCEEDED, severity: Severity::Error, title: "调用层级过深", hint: "检查递归是否有终止条件；可在 settings.rs 调整 MAX_CALL_DEPTH，或用执行器 设置调用深度 收紧。" },
@@ -394,7 +385,6 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::TAIL_BLOCK_CLOSE, severity: Severity::Warning, title: "词条 / 文件末尾多余的闭合行", hint: "词条末尾（空行后紧跟下一个词条头）和文件末尾仍开着的块按隐式收尾处理：末尾连续的 `如果尾` / `结束`（含 `如果尾xN` / `结束xN` 折叠写法）可以省略，删掉后块体会延伸到空行 / 文件末尾，结果一致。闭合行后还有本词条正文语句时不能省略，不报。" },
     CodeInfo { code: code::LIB_VAR_PRIVATE, severity: Severity::Warning, title: "跨库读取私有库变量", hint: "库作用域变量默认私有：跨库读取需要在目标库用 `pub .变量:值` 声明公开（变量函数则写 `[公开变量]名`）；私有变量在运行期按未定义处理，读取结果为空、不会暴露原值。" },
     CodeInfo { code: code::LIB_VAR_DECL, severity: Severity::Error, title: "库作用域变量声明无效", hint: "公开库作用域变量写 `pub .变量:值`（可复合赋值或带类型标注），公开且锁定的库常量写 `pub const .变量:值`（初始化后不可再改写）；`let .变量` 不支持；`pub` 后必须跟 `.变量` 或 `const .变量`；函数列表只能写 `pub .变量=函数列表`。同一变量不能先以私有方式声明再写公开声明。" },
-    CodeInfo { code: code::DECIMAL_REMOVED, severity: Severity::Error, title: "$十进制$ 已移除", hint: "$十进制$ 系列已并入 number：请改用 `$四舍五入$` 控制位数，金额建议用最小单位整数（如分/微）。" },
     CodeInfo { code: code::CALC_TO_BRACKET, severity: Severity::Warning, title: "`$计算` 可改用方括号", hint: "`$计算` 的运算符是固定写法（不是 `%变量%`）时，表达式可直接写 `[...]`：如 `$计算 %a% + 1$` 写成 `[%a%+1]`；中文运算符可换成对应符号（`加/减/乘/除/除余/幂/按位与/按位或/异或/左移/右移` 对应 `+ - * / % ^ & | 异或 << >>`）。`整除` / `根号` / `四舍五入` 没有等价的方括号写法，不提示；运算符由 `%变量%` 决定时才保留 `$计算$`。" },
 ];
 

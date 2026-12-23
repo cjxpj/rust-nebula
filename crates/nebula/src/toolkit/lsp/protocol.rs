@@ -123,14 +123,14 @@ pub(super) fn keyword_help(name: &str) -> Option<&'static str> {
 pub(super) fn builtin_doc_hint(name: &str) -> Option<String> {
     use std::sync::OnceLock;
 
-    static INDEX: OnceLock<BTreeMap<String, Vec<crate::doccheck::DocRef>>> = OnceLock::new();
+    static INDEX: OnceLock<BTreeMap<String, Vec<crate::toolkit::precompile::doccheck::DocRef>>> = OnceLock::new();
     let index = INDEX.get_or_init(|| {
         let dir = crate::base::paths::app_dir_path()
             .join("pkg")
             .join("管理面板")
             .join("文档")
             .join("函数");
-        crate::doccheck::scan(&[dir])
+        crate::toolkit::precompile::doccheck::scan(&[dir])
             .map(|report| report.index)
             .unwrap_or_default()
     });

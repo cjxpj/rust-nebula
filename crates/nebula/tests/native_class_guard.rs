@@ -1,5 +1,5 @@
 //! 原生类方法/构造函数统一守卫的回归测试。
-use nebula::sandbox::{self, NativeGuard, Sandbox};
+use nebula::security::sandbox::{self, NativeGuard, Sandbox};
 use nebula::{dic_run, init, NebulaDic};
 
 fn run(src: &str) -> String {
@@ -73,7 +73,7 @@ fn native_classes_respect_sandbox_before_method_body() {
     );
     assert!(!leak.exists(), "越界文件被创建：{}", leak.display());
 
-    // 2. ZIP 的 new 走原生守卫；ZIP工具 的旧 new 已移除，必须给出迁移错误。
+    // 2. ZIP 的 new 走原生守卫。
     let out = run(&format!(
         "[f]main\n_:new $ZIP {}$",
         outside.join("ctor.zip").display()
@@ -82,16 +82,7 @@ fn native_classes_respect_sandbox_before_method_body() {
         out.contains("沙箱模式禁止访问路径"),
         "ZIP 构造函数未经过统一守卫，输出={out:?}"
     );
-    let out = run(&format!(
-        "[f]main\n_:new $ZIP工具 {} w$",
-        outside.join("ctor-tool.zip").display()
-    ));
-    assert!(
-        out.contains("new 构造入口已移除"),
-        "ZIP工具 旧 new 未给出迁移错误，输出={out:?}"
-    );
     assert!(!outside.join("ctor.zip").exists());
-    assert!(!outside.join("ctor-tool.zip").exists());
 
     // 3. 以前没有逐方法守卫的原生方法：事件监听 / 机器人注册 / 词库函数列表。
     let outside_dic = outside.join("listener.n");
@@ -162,7 +153,7 @@ fn native_classes_respect_sandbox_before_method_body() {
 #[test]
 fn injected_native_classes_are_fully_guarded() {
     init();
-    let classes = nebula::imports::injected_classes();
+    let classes = nebula::runtime::dict::imports::injected_classes();
     assert!(!classes.is_empty(), "注入原生类未初始化");
 
     // 纯计算类不做文件/网络/进程能力断言；新增纯计算类时在此登记。

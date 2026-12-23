@@ -27,7 +27,7 @@ pub(super) fn cmd_doc(args: &[String]) -> Result<i32, String> {
     // 库版本文档一致性：只在源码仓库里跑（cwd 下有本地 cloud-pkg / assets/pkg）。
     // 与函数文档漂移一起决定 --check 的退出码。
     let libver = super::libver::scan(&std::env::current_dir().unwrap_or_default());
-    let report = nebula::doccheck::scan(&targets)?;
+    let report = nebula::toolkit::precompile::doccheck::scan(&targets)?;
     if index {
         if json {
             let rendered = serde_json::to_string_pretty(&report.index_json())

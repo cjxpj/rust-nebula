@@ -88,7 +88,7 @@ fn match_named_variable_assignment_is_not_match_block() {
 
     let src = "\n[f]main\n循环:i=2\n    匹配:命中\n    如果:%匹配%!=null\n        第%i%次\n    如果尾\n结束\n";
     assert_eq!(run_src(src), "第0次第1次");
-    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
     assert!(
         !warns.iter().any(|w| w.code == "NEB0011"),
         "不应误报块结构错误：{:?}",
@@ -113,7 +113,7 @@ fn explicit_try_finally_without_indent() {
     let out = run_src(src);
     assert!(out.contains("清理"), "out={out:?}");
     assert!(out.contains("尾部"), "out={out:?}");
-    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
     assert!(
         !warns.iter().any(|w| w.code == "NEB0038"),
         "end 风格的 try/finally 不应报 finally 配对：{:?}",
@@ -206,10 +206,10 @@ fn try_then_if_block() {
 fn formatter_keeps_try_block() {
     nebula::init();
     let src = "\n[f]main\ntry=错:\n    语句\n结束\n尾部\n";
-    let formatted = nebula::format::format_dic(src);
+    let formatted = nebula::toolkit::format::format_dic(src);
     assert!(formatted.contains("    语句"), "formatted: {formatted:?}");
     assert_eq!(run_src(&formatted), "语句尾部");
-    assert_eq!(nebula::format::format_dic(&formatted), formatted);
+    assert_eq!(nebula::toolkit::format::format_dic(&formatted), formatted);
 }
 
 #[test]
@@ -227,13 +227,13 @@ fn nested_loop_block() {
 #[test]
 fn formatter_keeps_loop_block() {
     let src = "\n[f]main\n结果:\n循环:i=2\n    结果:%结果%%i%\n结束\n尾部\n%结果%\n";
-    let formatted = nebula::format::format_dic(src);
+    let formatted = nebula::toolkit::format::format_dic(src);
     assert!(
         formatted.contains("    结果:%结果%%i%"),
         "formatted: {formatted:?}"
     );
     assert_eq!(run_src(&formatted), "尾部01");
-    assert_eq!(nebula::format::format_dic(&formatted), formatted);
+    assert_eq!(nebula::toolkit::format::format_dic(&formatted), formatted);
 }
 
 #[test]
@@ -269,11 +269,11 @@ fn async_func_call() {
 #[test]
 fn formatter_keeps_json_and_func_blocks() {
     let src = "[f]main\nobj:{\n    \"x\": 1\n}\n结果:[函数]\n    甲\n结束\n%obj%|$结果$\n";
-    let formatted = nebula::format::format_dic(src);
+    let formatted = nebula::toolkit::format::format_dic(src);
     assert!(formatted.contains("    \"x\": 1"), "formatted: {formatted:?}");
     assert!(formatted.contains("    甲"), "formatted: {formatted:?}");
     assert_eq!(run_src(&formatted), "{\"x\":1}|甲");
-    assert_eq!(nebula::format::format_dic(&formatted), formatted);
+    assert_eq!(nebula::toolkit::format::format_dic(&formatted), formatted);
 }
 
 #[test]
@@ -294,7 +294,7 @@ fn dead_loop_with_counter() {
 /// 缩进诊断（NEB0011）。
 fn indent_issues(lines: &[&str]) -> Vec<String> {
     let owned: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
-    let bv = nebula::parser::build_dic("t.n", &owned);
+    let bv = nebula::lang::parser::build_dic("t.n", &owned);
     bv.warnings
         .iter()
         .filter(|w| w.code == "NEB0011")
@@ -382,7 +382,7 @@ fn folded_end_close() {
 #[test]
 fn folded_close_overflow_reports_error() {
     let src = "[f]main\n如果:1==1\n    甲\n如果尾x2\n";
-    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
     assert!(
         warns
             .iter()
@@ -399,7 +399,7 @@ fn folded_close_overflow_reports_error() {
 #[test]
 fn entry_head_inside_unclosed_block_is_reported() {
     let src = "\n[f]甲\n如果:1==2\n    内\n[函数]乙\n乙内\n";
-    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
     assert!(
         warns
             .iter()
@@ -416,7 +416,7 @@ fn entry_head_inside_unclosed_block_is_reported() {
 #[test]
 fn blank_line_before_entry_head_closes_unclosed_block() {
     let src = "\n[f]甲\n如果:1==2\n    内\n\n[函数]乙\n乙内\n";
-    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
     assert!(
         !warns
             .iter()
@@ -436,7 +436,7 @@ fn blank_line_before_entry_head_closes_unclosed_block() {
 #[test]
 fn closed_block_before_entry_head_is_clean() {
     let src = "\n[f]甲\n如果:1==2\n    内\n如果尾\n\n[函数]乙\n乙内\n";
-    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
     assert!(
         !warns.iter().any(|w| w.code == "NEB0089"),
         "正常闭合不应报 NEB0089，实际：{:?}",
@@ -451,7 +451,7 @@ fn closed_block_before_entry_head_is_clean() {
 #[test]
 fn trailing_block_without_closer_is_implicitly_closed() {
     let src = "\n[f]main\n如果:1==1\n    内\n";
-    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
     assert!(
         !warns.iter().any(|w| w.code == "NEB0011"),
         "文件末尾省略 `如果尾` 不应报块结构错误，实际：{:?}",
@@ -463,7 +463,7 @@ fn trailing_block_without_closer_is_implicitly_closed() {
     assert_eq!(run_src(src), "内");
 
     let src = "\n[f]main\n循环:i=2\n    %i%\n";
-    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
     assert!(
         !warns.iter().any(|w| w.code == "NEB0011"),
         "文件末尾省略 `结束` 不应报块结构错误，实际：{:?}",
@@ -479,7 +479,7 @@ fn trailing_block_without_closer_is_implicitly_closed() {
 #[test]
 fn formatter_indents_calls_under_object_assign() {
     let src = "[f]main\n页面:$创建窗口 主页$\n$页面.设置标题 标题$\n页头:$页面.创建布局 nebula-header$\n$页头.设置动画 淡入$\n$页面.获取$\n尾部\n";
-    let formatted = nebula::format::format_dic(src);
+    let formatted = nebula::toolkit::format::format_dic(src);
     assert!(
         formatted.contains("\n    $页面.设置标题 标题$"),
         "formatted: {formatted:?}"
@@ -493,14 +493,14 @@ fn formatter_indents_calls_under_object_assign() {
         formatted.contains("\n    $页面.获取$\n尾部"),
         "formatted: {formatted:?}"
     );
-    assert_eq!(nebula::format::format_dic(&formatted), formatted);
+    assert_eq!(nebula::toolkit::format::format_dic(&formatted), formatted);
 }
 
 /// 创建对象赋值下的缩进只影响排版，不报块结构错误。
 #[test]
 fn object_assign_indent_is_not_block_error() {
     let src = "[f]main\n卡片:$创建窗口 主页$\n    $卡片.设置标题 标题$\n    $卡片.设置文本 说明 弱化$\n尾部\n";
-    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
     assert!(
         !warns.iter().any(|w| w.code == "NEB0011"),
         "对象缩进不应报块结构错误：{:?}",
@@ -512,7 +512,7 @@ fn object_assign_indent_is_not_block_error() {
 #[test]
 fn stray_indent_is_allowed_and_still_runs() {
     let src = "[f]main\na:1\n    b:2\n%a%%b%\n";
-    let warns = nebula::runner::check_dic("t.n", src).unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
     assert!(
         !warns.iter().any(|w| w.code == "NEB0011"),
         "缩进不应产生诊断：{:?}",

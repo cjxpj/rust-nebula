@@ -1,8 +1,8 @@
-use nebula::model::BuildWarning;
+use nebula::runtime::core::model::BuildWarning;
 use nebula::{dic_run, NebulaDic};
 
 fn check(src: &str) -> Vec<BuildWarning> {
-    nebula::runner::check_dic("t.n", src).expect("应能编译")
+    nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译")
 }
 
 /// 只筛接口三码，避免其它提示干扰断言。
@@ -26,7 +26,7 @@ fn satisfied_interface_passes() {
 [接口:可打印]
 打印
 序列化 用户 => 文本
-存入 => 整数
+存入 => 数值
 
 [函数:玩家]new 参数1
 玩家.名:%参数1%
@@ -37,7 +37,7 @@ fn satisfied_interface_passes() {
 [函数:玩家]序列化 用户 => 文本
 %用户.名%
 
-[函数:玩家]存入 => 整数
+[函数:玩家]存入 => 数值
 1
 
 [实现:玩家]可打印
@@ -101,7 +101,7 @@ fn return_type_mismatch_reports_neb0076() {
 [函数:玩家]new
 .名=无
 
-[函数:玩家]读取 => 整数
+[函数:玩家]读取 => 数值
 1
 ";
     let ws = interface_warnings(src);

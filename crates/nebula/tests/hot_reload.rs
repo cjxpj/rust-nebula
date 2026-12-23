@@ -3,7 +3,8 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use nebula::{dic_run, httpd, NebulaDic};
+use nebula::{dic_run, NebulaDic};
+use nebula::net::http as httpd;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 

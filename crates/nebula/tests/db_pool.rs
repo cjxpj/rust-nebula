@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nebula::db_pool::{idle_conns, live_conns};
+use nebula::data::db_pool::{idle_conns, live_conns};
 use nebula::{dic_run, init, NebulaDic};
 
 fn run(src: &str) -> String {

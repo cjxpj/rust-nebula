@@ -19,7 +19,7 @@ pub fn init_app_dir() -> std::path::PathBuf {
                 .unwrap_or(0)
         ));
         let _ = std::fs::create_dir_all(&dir);
-        nebula::layout::set_app_dir(&dir.to_string_lossy());
+        nebula::base::paths::set_app_dir(&dir.to_string_lossy());
         dir
     })
     .clone()

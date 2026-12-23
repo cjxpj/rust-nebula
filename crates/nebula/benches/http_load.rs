@@ -19,8 +19,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nebula::http_types::{HttpRequest, HttpResponse, RouteRegistry};
-use nebula::httpd;
+use nebula::net::http::http_types::{HttpRequest, HttpResponse, RouteRegistry};
+use nebula::net::http as httpd;
 use serde_json::json;
 use support::load;
 

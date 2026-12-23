@@ -121,7 +121,7 @@ fn self_method_call_with_args_hits_current_instance() {
 /// 类元信息（类名 / 私有成员名单）用引擎内部字段承载，不进入变量表 get_all； 且子类实例显式携带自身类名（继承链查找不靠 dic_funcs 的 Arc 反查）。
 #[test]
 fn instance_get_all_has_no_internal_keys() {
-    let (_, p, g) = nebula::runner::dic_run_snapshot(SRC, "main").expect("snapshot");
+    let (_, p, g) = nebula::runtime::dict::runner::dic_run_snapshot(SRC, "main").expect("snapshot");
     let mut vars = p;
     for (k, v) in g {
         vars.entry(k).or_insert(v);

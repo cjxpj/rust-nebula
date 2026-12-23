@@ -122,10 +122,8 @@ impl Kind {
 
     fn parse(raw: &str) -> Option<Kind> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "integer" | "int" | "整数" => Some(Kind::Integer),
-            "number" | "float" | "double" | "数字" | "数值" | "浮点" | "小数" => {
-                Some(Kind::Number)
-            }
+            "integer" | "整数" => Some(Kind::Integer),
+            "number" | "数值" => Some(Kind::Number),
             "string" | "text" | "字符串" | "文本" => Some(Kind::String),
             "boolean" | "bool" | "布尔" => Some(Kind::Boolean),
             "object" | "map" | "对象" | "映射" => Some(Kind::Object),
@@ -1021,7 +1019,7 @@ mod tests {
     fn type_chinese_aliases() {
         let cases = [
             ("整数", "2"),
-            ("数字", "2.5"),
+            ("数值", "2.5"),
             ("文本", "\"好\""),
             ("布尔", "false"),
             ("对象", "{}"),
@@ -1322,7 +1320,7 @@ mod tests {
     fn from_type_builds_expected_schemas() {
         use crate::lang::types::parse_type;
 
-        let ty = parse_type("整数").unwrap();
+        let ty = parse_type("数值").unwrap();
         assert_eq!(from_type(&ty).unwrap(), json!({"type": "number"}));
 
         let ty = parse_type("[文本]").unwrap();
@@ -1331,7 +1329,7 @@ mod tests {
             json!({"type": "array", "items": {"type": "string"}})
         );
 
-        let ty = parse_type("{名:文本,年龄:整数?}").unwrap();
+        let ty = parse_type("{名:文本,年龄:数值?}").unwrap();
         let schema = from_type(&ty).unwrap();
         assert_eq!(
             schema,
@@ -1350,7 +1348,7 @@ mod tests {
         let ok: J = serde_json::from_str(r#"{"名":"甲","年龄":3}"#).unwrap();
         assert!(validate(&ok, &compiled_schema, 0).valid);
 
-        let ty = parse_type("文本|整数").unwrap();
+        let ty = parse_type("文本|数值").unwrap();
         assert_eq!(
             from_type(&ty).unwrap(),
             json!({"anyOf": [{"type": "string"}, {"type": "number"}]})
@@ -1366,13 +1364,12 @@ mod tests {
         for raw in [
             "任意",
             "文本",
-            "整数",
-            "浮点",
+            "数值",
             "布尔",
             "字节",
             "时间",
             "空",
-            "[整数]",
+            "[数值]",
             "{名:文本}",
             "文本?",
         ] {

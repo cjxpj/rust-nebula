@@ -8,20 +8,20 @@ fn run_src(src: &str) -> String {
 
 #[test]
 fn typed_let_stores_and_checks() {
-    let src = "\n[f]main\nlet a=整数:1\nlet b=文本:你好\n%a%|%b%|[%a%+1]\n";
+    let src = "\n[f]main\nlet a=数值:1\nlet b=文本:你好\n%a%|%b%|[%a%+1]\n";
     assert_eq!(run_src(src), "1|你好|2");
 }
 
 #[test]
 fn typed_var_and_const() {
-    let src = "\n[f]main\nvar a=整数:2\nconst b=整数:3\n%a%|%b%\n";
+    let src = "\n[f]main\nvar a=数值:2\nconst b=数值:3\n%a%|%b%\n";
     assert_eq!(run_src(src), "2|3");
 }
 
 #[test]
 fn typed_mismatch_is_catchable_and_not_written() {
     let src =
-        "\n[f]main\ntry=错:\n    let a=整数:abc\n结束\n信息=%错.信息%\n存在=$存在变量 a$\n";
+        "\n[f]main\ntry=错:\n    let a=数值:abc\n结束\n信息=%错.信息%\n存在=$存在变量 a$\n";
     let out = run_src(src);
     assert!(
         out.contains("信息=变量「a」期望 数值，实际 文本"),
@@ -32,7 +32,7 @@ fn typed_mismatch_is_catchable_and_not_written() {
 
 #[test]
 fn typed_declaration_without_value_is_allowed() {
-    let src = "\n[f]main\nlet a=整数:\n存在=$存在变量 a$\n$是空文本 %a%$\n";
+    let src = "\n[f]main\nlet a=数值:\n存在=$存在变量 a$\n$是空文本 %a%$\n";
     let out = run_src(src);
     assert!(out.contains("存在=true"), "output was {out:?}");
     assert!(out.contains("true"), "output was {out:?}");
@@ -40,7 +40,7 @@ fn typed_declaration_without_value_is_allowed() {
 
 #[test]
 fn typed_compound_value_accepts_json_text() {
-    let src = "\n[f]main\nlet a=[整数]:[1, 2]\n数量=$JSON长度 %a%$\n";
+    let src = "\n[f]main\nlet a=[数值]:[1, 2]\n数量=$JSON长度 %a%$\n";
     let out = run_src(src);
     assert!(out.contains("数量=2"), "output was {out:?}");
 }
@@ -72,14 +72,14 @@ fn single_line_empty_list_supports_append_and_join() {
 /// 类型标注写在变量名之后：`let 名=类型:值`。
 #[test]
 fn typed_decl_puts_type_after_name() {
-    let src = "\n[f]main\nlet a=整数:1\n%a%\n";
+    let src = "\n[f]main\nlet a=数值:1\n%a%\n";
     assert_eq!(run_src(src).trim(), "1");
 }
 
 /// 省略声明关键字：`名=类型:值` 等价 `let 名=类型:值`。
 #[test]
 fn typed_decl_without_keyword_is_let() {
-    let src = "\n[f]main\na=整数:1\n[%a%+1]\n";
+    let src = "\n[f]main\na=数值:1\n[%a%+1]\n";
     assert_eq!(run_src(src), "2");
 }
 

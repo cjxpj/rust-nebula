@@ -5,7 +5,7 @@
 
 use std::fs;
 
-use nebula::parser::build_dic;
+use nebula::lang::parser::build_dic;
 
 fn lines_of(src: &str) -> Vec<String> {
     src.lines().map(|s| s.to_string()).collect()
@@ -15,7 +15,7 @@ fn ref_warnings(dic_path: &str, src: &str) -> Vec<i64> {
     let bv = build_dic(dic_path, &lines_of(src));
     bv.warnings
         .iter()
-        .filter(|w| w.code == nebula::diagnostic::code::UNKNOWN_STRUCT_REF)
+        .filter(|w| w.code == nebula::lang::diagnostic::code::UNKNOWN_STRUCT_REF)
         .map(|w| w.line)
         .collect()
 }
@@ -30,7 +30,7 @@ fn struct_ref_diagnostics() {
     fs::write(lib.join("main.n"), "[f]main\nok\n").unwrap();
     // 同库兄弟子包里声明的结构体：主文件里 `@共用` 必须算已知。
     fs::write(lib.join("数据结构").join("main.n"), "\n[JSON]共用\n值=?\n").unwrap();
-    nebula::layout::set_program_dir(&tmp.to_string_lossy());
+    nebula::base::paths::set_program_dir(&tmp.to_string_lossy());
 
     // 声明在同库 数据结构 里 → 不报；本库没有 → 报。
     let src = "\n[函数]拿到\nlet _有:@共用 \"a\"\n%_有%\n\n[函数]拿不到\nlet _无:@没有这个 \"a\"\n%_无%\n";

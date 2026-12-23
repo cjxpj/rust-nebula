@@ -22,9 +22,9 @@ fn temp_dir(tag: &str) -> PathBuf {
 #[test]
 fn mutual_import_cycle_is_reported_not_stack_overflow() {
     let dir = temp_dir("mutual");
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
     init();
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
 
     let pkg = dir.join("pkg");
     let a = pkg.join("a");

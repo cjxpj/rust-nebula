@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use nebula::http_types::HttpRequest;
-use nebula::{dic_run, webdic, NebulaDic};
+use nebula::net::http::http_types::HttpRequest;
+use nebula::{dic_run, NebulaDic};
+use nebula::net::webdic;
 
 static APP_LOCK: Mutex<()> = Mutex::new(());
 
@@ -61,7 +62,7 @@ fn function_value_self_recursion_is_bounded() {
     let out = run_src(src);
     let expect = format!(
         "函数调用层级超过上限 {}",
-        nebula::settings::MAX_CALL_DEPTH
+        nebula::host::settings::MAX_CALL_DEPTH
     );
     assert!(out.contains(&expect), "output was {out:?}");
 }
@@ -72,7 +73,7 @@ fn function_value_mutual_recursion_is_bounded() {
     let out = run_src(src);
     let expect = format!(
         "函数调用层级超过上限 {}",
-        nebula::settings::MAX_CALL_DEPTH
+        nebula::host::settings::MAX_CALL_DEPTH
     );
     assert!(out.contains(&expect), "output was {out:?}");
 }
@@ -146,7 +147,7 @@ $回 一 二$
 fn function_box_return_type_is_checked() {
     let bad = "
 [f]main
-回:[函数] => 整数
+回:[函数] => 数值
     坏
 结束
 try=错:
@@ -162,7 +163,7 @@ try=错:
     );
     let good = "
 [f]main
-回:[函数]甲:整数 => 整数
+回:[函数]甲:数值 => 数值
     [%甲%+1]
 结束
 $回 1$
@@ -218,7 +219,7 @@ $赋予值 乙=二$
 fn function_box_header_params_are_type_checked() {
     let src = "
 [f]main
-赋予值:[函数]甲:整数
+赋予值:[函数]甲:数值
 %甲%
 结束
 try=错:
@@ -284,8 +285,8 @@ fn module_alias_method_is_callable() {
         "工具:$引入 lib$\n\n[f]main\n$工具.加法 2 3$\n",
     )
     .unwrap();
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();
     assert_eq!(dic_run(&d, "main"), "5");
     let _ = std::fs::remove_dir_all(&dir);

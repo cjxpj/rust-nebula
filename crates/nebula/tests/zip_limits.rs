@@ -1,6 +1,6 @@
 use std::fs;
 
-use nebula::runner::NebulaDic;
+use nebula::runtime::dict::runner::NebulaDic;
 
 /// 执行一段词库源码的 main 触发词，返回输出。
 fn run(src: &str) -> String {

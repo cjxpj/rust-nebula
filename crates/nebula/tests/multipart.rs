@@ -6,8 +6,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nebula::http_types::{HttpRequest, HttpResponse, RouteRegistry};
-use nebula::{httpd, webdic};
+use nebula::net::http::http_types::{HttpRequest, HttpResponse, RouteRegistry};
+use nebula::net::http as httpd;
+use nebula::net::webdic;
 
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
@@ -88,7 +89,7 @@ fn multipart_streams_fields_and_file_to_temp_then_cleans_up() {
                 Ok(out) => {
                     let mut body = out.body.clone();
                     // 请求尚未结束，临时文件还在：从上传路径读回内容并给出摘要。
-                    if let Some(summary) = nebula::multipart::with_current(|u| {
+                    if let Some(summary) = nebula::net::http::multipart::with_current(|u| {
                         u.file("文件", 0).map(|f| {
                             let bytes = std::fs::read(&f.path).unwrap_or_default();
                             let mut hash: u64 = 0xcbf29ce484222325;
@@ -206,7 +207,7 @@ fn multipart_total_limit_returns_413_from_content_length() {
     wait_ready(&addr);
 
     let boundary = "B";
-    let too_large = nebula::settings::MULTIPART_MAX_BYTES + 1;
+    let too_large = nebula::host::settings::MULTIPART_MAX_BYTES + 1;
     let raw = format!(
         "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary={boundary}\r\nContent-Length: {too_large}\r\nConnection: close\r\n\r\n"
     );
@@ -235,7 +236,7 @@ fn multipart_single_file_limit_returns_413() {
         "--{boundary}\r\nContent-Disposition: form-data; name=\"文件\"; filename=\"big.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n"
     );
     let tail = format!("\r\n--{boundary}--\r\n");
-    let data_len = nebula::settings::MULTIPART_MAX_FILE_BYTES + 1;
+    let data_len = nebula::host::settings::MULTIPART_MAX_FILE_BYTES + 1;
     let total = head.len() + data_len + tail.len();
     let mut s = TcpStream::connect(&addr).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();

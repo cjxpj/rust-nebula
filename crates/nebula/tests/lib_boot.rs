@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use nebula::startup;
+use nebula::runtime::dict::startup;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -97,10 +97,10 @@ fn engine_boots_panel_first_then_other_libs_async_each() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
 
     let t0 = Instant::now();
     startup::run_start(&start).expect("启动词库执行失败");
@@ -143,7 +143,7 @@ fn engine_boots_panel_first_then_other_libs_async_each() {
     assert_eq!(v["OtherB"], serde_json::json!(true), "缺失项应按 nebula.ini 补默认值：{table}");
     assert_eq!(v["DisabledD"], serde_json::json!(false), "{table}");
 
-    for s in nebula::httpd::all() {
+    for s in nebula::net::http::all() {
         s.close();
     }
     let _ = fs::remove_dir_all(&base);
@@ -171,45 +171,45 @@ fn runtime_load_and_unload_lib_is_effective_and_idempotent() {
         ),
     );
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
-    nebula::imports::clear_imported_libs();
-    assert!(!nebula::runner::lib_entry_initialized("HotPlug"));
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::runtime::dict::imports::clear_imported_libs();
+    assert!(!nebula::runtime::dict::runner::lib_entry_initialized("HotPlug"));
 
     // 首次运行期加载：初始化体同步执行（写 init 标记），并登记启动广播处理器。
-    nebula::startup::import_library_runtime("HotPlug").expect("运行期加载应成功");
-    assert!(nebula::runner::lib_entry_initialized("HotPlug"), "加载后库应处于已初始化");
+    nebula::runtime::dict::startup::import_library_runtime("HotPlug").expect("运行期加载应成功");
+    assert!(nebula::runtime::dict::runner::lib_entry_initialized("HotPlug"), "加载后库应处于已初始化");
     assert!(lib.join("init").is_file(), "加载应同步执行库 [f]初始化");
-    let handlers_loaded = nebula::broadcast::count();
+    let handlers_loaded = nebula::runtime::state::broadcast::count();
     assert!(handlers_loaded >= 1, "加载应登记广播处理器");
 
     // 幂等：重复加载不报错、不新增广播处理器。
-    nebula::startup::import_library_runtime("HotPlug").expect("重复加载应幂等成功");
+    nebula::runtime::dict::startup::import_library_runtime("HotPlug").expect("重复加载应幂等成功");
     assert_eq!(
-        nebula::broadcast::count(),
+        nebula::runtime::state::broadcast::count(),
         handlers_loaded,
         "重复加载不应重复登记广播处理器"
     );
 
     // 卸载：初始化状态与广播处理器都被清理。
-    nebula::lib_boot::unload_library("HotPlug").expect("运行期卸载应成功");
-    assert!(!nebula::runner::lib_entry_initialized("HotPlug"), "卸载后不应处于已初始化");
-    assert!(nebula::broadcast::count() < handlers_loaded, "卸载应移除广播处理器");
+    nebula::runtime::dict::lib_boot::unload_library("HotPlug").expect("运行期卸载应成功");
+    assert!(!nebula::runtime::dict::runner::lib_entry_initialized("HotPlug"), "卸载后不应处于已初始化");
+    assert!(nebula::runtime::state::broadcast::count() < handlers_loaded, "卸载应移除广播处理器");
 
     // 卸载后可再次加载并重新初始化（init_cache 已清，初始化体会重跑并写回标记）。
     fs::remove_file(lib.join("init")).unwrap();
-    nebula::startup::import_library_runtime("HotPlug").expect("卸载后应可再次加载");
-    assert!(nebula::runner::lib_entry_initialized("HotPlug"));
+    nebula::runtime::dict::startup::import_library_runtime("HotPlug").expect("卸载后应可再次加载");
+    assert!(nebula::runtime::dict::runner::lib_entry_initialized("HotPlug"));
     assert!(lib.join("init").is_file(), "重新加载应再次执行库 [f]初始化");
 
     // 清理，避免影响其它串行测试。
-    nebula::lib_boot::unload_library("HotPlug").ok();
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
-    nebula::imports::clear_imported_libs();
-    for s in nebula::httpd::all() {
+    nebula::runtime::dict::lib_boot::unload_library("HotPlug").ok();
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::runtime::dict::imports::clear_imported_libs();
+    for s in nebula::net::http::all() {
         s.close();
     }
     let _ = fs::remove_dir_all(&base);
@@ -240,18 +240,18 @@ fn runtime_unload_removes_owned_routes() {
         ),
     );
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
-    nebula::imports::clear_imported_libs();
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::runtime::dict::imports::clear_imported_libs();
 
-    let routes = nebula::httpd::routes();
+    let routes = nebula::net::http::routes();
     let engine_handler: nebula::HttpHandler =
         std::sync::Arc::new(|_req: &nebula::HttpRequest| nebula::HttpResponse::text("engine"));
     routes.register("GET", "/engine-route", engine_handler);
 
-    nebula::startup::import_library_runtime("RoutePlug").expect("运行期加载应成功");
+    nebula::runtime::dict::startup::import_library_runtime("RoutePlug").expect("运行期加载应成功");
     assert!(
         routes
             .list()
@@ -262,7 +262,7 @@ fn runtime_unload_removes_owned_routes() {
     );
     assert!(routes.find_ws("/hotplug-ws").is_some(), "加载后应登记 WS 路由");
 
-    nebula::lib_boot::unload_library("RoutePlug").expect("运行期卸载应成功");
+    nebula::runtime::dict::lib_boot::unload_library("RoutePlug").expect("运行期卸载应成功");
     assert!(
         !routes
             .list()
@@ -277,7 +277,7 @@ fn runtime_unload_removes_owned_routes() {
         "无归属路由不应被误清"
     );
 
-    nebula::startup::import_library_runtime("RoutePlug").expect("卸载后应可再次加载");
+    nebula::runtime::dict::startup::import_library_runtime("RoutePlug").expect("卸载后应可再次加载");
     assert!(
         routes
             .list()
@@ -286,12 +286,12 @@ fn runtime_unload_removes_owned_routes() {
         "重新加载应重新登记 HTTP 路由"
     );
 
-    nebula::lib_boot::unload_library("RoutePlug").ok();
+    nebula::runtime::dict::lib_boot::unload_library("RoutePlug").ok();
     routes.unregister("GET", "/engine-route");
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
-    nebula::imports::clear_imported_libs();
-    for s in nebula::httpd::all() {
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::runtime::dict::imports::clear_imported_libs();
+    for s in nebula::net::http::all() {
         s.close();
     }
     let _ = fs::remove_dir_all(&base);
@@ -319,41 +319,41 @@ fn runtime_unload_reclaims_event_listeners_and_tasks() {
         ),
     );
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
-    nebula::imports::clear_imported_libs();
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::runtime::dict::imports::clear_imported_libs();
 
-    nebula::startup::import_library_runtime("EventPlug").expect("运行期加载应成功");
+    nebula::runtime::dict::startup::import_library_runtime("EventPlug").expect("运行期加载应成功");
     assert!(
-        !nebula::runtime_bus::emit("hotplug_event", &serde_json::json!({})).is_empty(),
+        !nebula::runtime::state::runtime_bus::emit("hotplug_event", &serde_json::json!({})).is_empty(),
         "加载后应登记事件监听"
     );
     let dic_path = lib.join("main.n").to_string_lossy().replace('\\', "/");
     let task_id =
-        nebula::runtime_bus::add_task_scheduled(&dic_path, "main", "h", false, false, true)
+        nebula::runtime::state::runtime_bus::add_task_scheduled(&dic_path, "main", "h", false, false, true)
             .expect("应能登记定时任务");
     assert!(
-        nebula::runtime_bus::list_tasks().iter().any(|t| t.id == task_id),
+        nebula::runtime::state::runtime_bus::list_tasks().iter().any(|t| t.id == task_id),
         "定时任务应已登记"
     );
 
-    nebula::lib_boot::unload_library("EventPlug").expect("运行期卸载应成功");
+    nebula::runtime::dict::lib_boot::unload_library("EventPlug").expect("运行期卸载应成功");
     assert!(
-        nebula::runtime_bus::emit("hotplug_event", &serde_json::json!({})).is_empty(),
+        nebula::runtime::state::runtime_bus::emit("hotplug_event", &serde_json::json!({})).is_empty(),
         "卸载后应回收该库的事件监听（闭包持有词库会泄漏内存）"
     );
     assert!(
-        !nebula::runtime_bus::list_tasks().iter().any(|t| t.id == task_id),
+        !nebula::runtime::state::runtime_bus::list_tasks().iter().any(|t| t.id == task_id),
         "卸载后应移除该库的定时任务"
     );
 
-    nebula::lib_boot::unload_library("EventPlug").ok();
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
-    nebula::imports::clear_imported_libs();
-    for s in nebula::httpd::all() {
+    nebula::runtime::dict::lib_boot::unload_library("EventPlug").ok();
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::runtime::dict::imports::clear_imported_libs();
+    for s in nebula::net::http::all() {
         s.close();
     }
     let _ = fs::remove_dir_all(&base);
@@ -389,14 +389,14 @@ fn runtime_unload_reclaims_async_owned_registrations() {
         ),
     );
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
-    nebula::imports::clear_imported_libs();
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::runtime::dict::imports::clear_imported_libs();
 
-    nebula::startup::import_library_runtime("AsyncOwnerPlug").expect("运行期加载应成功");
-    let routes = nebula::httpd::routes();
+    nebula::runtime::dict::startup::import_library_runtime("AsyncOwnerPlug").expect("运行期加载应成功");
+    let routes = nebula::net::http::routes();
     assert!(
         routes
             .list()
@@ -406,11 +406,11 @@ fn runtime_unload_reclaims_async_owned_registrations() {
         routes.list()
     );
     assert!(
-        !nebula::runtime_bus::emit("async_owner_event", &serde_json::json!({})).is_empty(),
+        !nebula::runtime::state::runtime_bus::emit("async_owner_event", &serde_json::json!({})).is_empty(),
         "异步任务里登记的事件监听应存在"
     );
 
-    nebula::lib_boot::unload_library("AsyncOwnerPlug").expect("运行期卸载应成功");
+    nebula::runtime::dict::lib_boot::unload_library("AsyncOwnerPlug").expect("运行期卸载应成功");
     assert!(
         !routes
             .list()
@@ -420,14 +420,14 @@ fn runtime_unload_reclaims_async_owned_registrations() {
         routes.list()
     );
     assert!(
-        nebula::runtime_bus::emit("async_owner_event", &serde_json::json!({})).is_empty(),
+        nebula::runtime::state::runtime_bus::emit("async_owner_event", &serde_json::json!({})).is_empty(),
         "卸载后异步任务登记的事件监听应被回收"
     );
 
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
-    nebula::imports::clear_imported_libs();
-    for s in nebula::httpd::all() {
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::runtime::dict::imports::clear_imported_libs();
+    for s in nebula::net::http::all() {
         s.close();
     }
     let _ = fs::remove_dir_all(&base);
@@ -455,14 +455,14 @@ fn runtime_unload_lib_with_escaped_pointers() {
         ),
     );
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
-    nebula::imports::clear_imported_libs();
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::runtime::dict::imports::clear_imported_libs();
 
-    nebula::startup::import_library_runtime("PtrPlug").expect("运行期加载应成功");
-    let module = nebula::runner::lib_module_get("PtrPlug").expect("库模块应存在");
+    nebula::runtime::dict::startup::import_library_runtime("PtrPlug").expect("运行期加载应成功");
+    let module = nebula::runtime::dict::runner::lib_module_get("PtrPlug").expect("库模块应存在");
     let weak = Arc::downgrade(&module);
     let cell_ptr = module.get_raw("内部").expect("内部指针应存在");
     let var_ptr = module.get_raw("引用").expect("引用指针应存在");
@@ -470,7 +470,7 @@ fn runtime_unload_lib_with_escaped_pointers() {
     assert!(matches!(cell_ptr, Value::Ptr(_)), "内部应是 Cell 指针");
     assert!(matches!(var_ptr, Value::Ptr(_)), "引用应是变量指针");
 
-    nebula::lib_boot::unload_library("PtrPlug").expect("运行期卸载应成功");
+    nebula::runtime::dict::lib_boot::unload_library("PtrPlug").expect("运行期卸载应成功");
     assert!(
         weak.upgrade().is_none(),
         "返回的指针不应持有库模块强引用，否则回收库会泄漏模块"
@@ -492,10 +492,10 @@ fn runtime_unload_lib_with_escaped_pointers() {
         assert!(!p.write_target(Value::Str("写入".to_string())));
     }
 
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
-    nebula::imports::clear_imported_libs();
-    for s in nebula::httpd::all() {
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::runtime::dict::imports::clear_imported_libs();
+    for s in nebula::net::http::all() {
         s.close();
     }
     let _ = fs::remove_dir_all(&base);
@@ -516,12 +516,12 @@ fn runtime_lib_ops_reject_illegal_names_and_panel() {
     let base = temp_dir("hotplug-guard");
     let app = base.join("data");
     fs::create_dir_all(app.join("private/system/config")).unwrap();
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
-    assert!(nebula::startup::import_library_runtime("../evil").is_err(), "路径穿越应被拒绝");
-    assert!(nebula::lib_boot::unload_library("a/b").is_err(), "路径分隔符应被拒绝");
-    assert!(nebula::lib_boot::unload_library("管理面板").is_err(), "不得回收管理面板");
+    assert!(nebula::runtime::dict::startup::import_library_runtime("../evil").is_err(), "路径穿越应被拒绝");
+    assert!(nebula::runtime::dict::lib_boot::unload_library("a/b").is_err(), "路径分隔符应被拒绝");
+    assert!(nebula::runtime::dict::lib_boot::unload_library("管理面板").is_err(), "不得回收管理面板");
 
     let _ = fs::remove_dir_all(&base);
 }

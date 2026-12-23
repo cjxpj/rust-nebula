@@ -20,8 +20,8 @@ fn app_dir() -> PathBuf {
     DIR.get_or_init(|| {
         init();
         let dir = temp_dir("funcvis");
-        nebula::layout::set_app_dir(&dir.to_string_lossy());
-        nebula::layout::set_program_dir(&dir.to_string_lossy());
+        nebula::base::paths::set_app_dir(&dir.to_string_lossy());
+        nebula::base::paths::set_program_dir(&dir.to_string_lossy());
         dir
     })
     .clone()
@@ -30,7 +30,7 @@ fn app_dir() -> PathBuf {
 /// 在全局 pkg/<name>/main.n 写入一个库。
 fn write_lib(name: &str, main: &str) {
     let _ = app_dir();
-    let lib = nebula::layout::pkg_root().join(name);
+    let lib = nebula::base::paths::pkg_root().join(name);
     fs::create_dir_all(&lib).unwrap();
     fs::write(lib.join("main.n"), main).unwrap();
 }
@@ -151,7 +151,7 @@ fn json_struct_is_private_across_libs() {
 fn private_json_fields_stay_in_own_lib() {
     write_lib("VisFieldsA", "\n[JSON]私有数据\n甲=文本:x\n");
     write_lib("VisFieldsB", "*:$引入 VisFieldsA$\n\n[公开函数]调\n甲\n");
-    let path = nebula::layout::pkg_root().join("VisFieldsB").join("main.n");
+    let path = nebula::base::paths::pkg_root().join("VisFieldsB").join("main.n");
     let d = NebulaDic::from_file(&path.to_string_lossy()).expect("加载库失败");
     assert!(
         !d.data.json_fields.contains_key("私有数据"),
@@ -165,7 +165,7 @@ fn private_json_fields_stay_in_own_lib() {
 fn subpackage_json_fields_stay_in_own_lib() {
     write_lib("VisFieldsSub/数据结构", "\n[JSON]内部数据\n甲=文本:x\n");
     write_lib("VisFieldsSub", "$引入 @/数据结构$\n\n[公开函数]调\n甲\n");
-    let path = nebula::layout::pkg_root()
+    let path = nebula::base::paths::pkg_root()
         .join("VisFieldsSub")
         .join("main.n");
     let d = NebulaDic::from_file(&path.to_string_lossy()).expect("加载库失败");
@@ -181,7 +181,7 @@ fn subpackage_json_fields_stay_in_own_lib() {
 fn public_json_fields_merge_across_libs() {
     write_lib("VisFieldsPub", "\n[公开JSON]公开数据\n甲=文本:x\n");
     write_lib("VisFieldsUse", "*:$引入 VisFieldsPub$\n\n[公开函数]调\n甲\n");
-    let path = nebula::layout::pkg_root().join("VisFieldsUse").join("main.n");
+    let path = nebula::base::paths::pkg_root().join("VisFieldsUse").join("main.n");
     let d = NebulaDic::from_file(&path.to_string_lossy()).expect("加载库失败");
     assert!(
         d.data.json_fields.contains_key("公开数据"),

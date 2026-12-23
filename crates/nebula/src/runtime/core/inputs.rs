@@ -413,7 +413,7 @@ fn unquote_default(s: &str) -> String {
 
 /// 解析函数参数规则（数字规则 / 命名规则；命名参数可带 `:类型` 标注）。
 ///
-/// 命名参数用空格分隔，例如 `甲 乙=默认乙 丙:整数`；默认值含空格时用双引号包住，
+/// 命名参数用空格分隔，例如 `甲 乙=默认乙 丙:数值`；默认值含空格时用双引号包住，
 /// 类型里的空格（如 `{名: 文本}`）由花括号保护。末尾 `...名称` 为变长参数，
 /// 接收其余全部实参并绑定为参数组。
 pub fn parse_param_spec(rule: &str) -> ParamSpec {
@@ -654,16 +654,16 @@ mod tests {
     /// 命名参数可带类型与默认值；结构类型里的逗号/空格不能被当成参数分隔符。
     #[test]
     fn typed_params_keep_names_defaults_and_types() {
-        let spec = parse_param_spec("名:文本 年龄:整数=18 资料:{名:文本, 年龄:整数}");
+        let spec = parse_param_spec("名:文本 年龄:数值=18 资料:{名:文本, 年龄:数值}");
         assert_eq!(spec.max, Some(3));
         assert_eq!(spec.names[0].name, "名");
         assert_eq!(spec.names[0].ty.as_deref(), Some("文本"));
         assert_eq!(spec.names[1].default.as_deref(), Some("18"));
-        assert_eq!(spec.names[2].ty.as_deref(), Some("{名:文本, 年龄:整数}"));
+        assert_eq!(spec.names[2].ty.as_deref(), Some("{名:文本, 年龄:数值}"));
         assert_eq!(split_top_level("[文本,整数], 名", ',').len(), 2);
         assert_eq!(
-            split_once_top_level("名:{文本: 整数}", ':'),
-            Some(("名", "{文本: 整数}"))
+            split_once_top_level("名:{文本:数值}", ':'),
+            Some(("名", "{文本:数值}"))
         );
     }
 

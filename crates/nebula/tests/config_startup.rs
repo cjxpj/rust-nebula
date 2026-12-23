@@ -4,7 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nebula::{config, settings};
+use nebula::base::config;
+use nebula::host::settings;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -40,7 +41,7 @@ fn cleanup(dir: &Path) {
 #[test]
 fn missing_config_is_skipped() {
     let dir = temp_dir("missing_config");
-    write_schema(&dir, r#"{"server.port":{"类型":"整数"}}"#);
+    write_schema(&dir, r#"{"server.port":{"类型":"数值"}}"#);
     for strict in [false, true] {
         let check =
             config::validate_startup_with(&dir, None, strict).expect("缺少配置文件时应跳过");
@@ -73,7 +74,7 @@ fn valid_config_has_no_issues() {
     write_config(&dir, "server:\n  port: 8080\n");
     let schema = write_schema(
         &dir,
-        r#"{"server.port":{"类型":"整数","必填":true,"最小":1,"最大":65535}}"#,
+        r#"{"server.port":{"类型":"数值","必填":true,"最小":1,"最大":65535}}"#,
     );
     for strict in [false, true] {
         let check = config::validate_startup_with(&dir, None, strict).expect("合法配置不应报错");
@@ -106,7 +107,7 @@ fn explicit_schema_path_supports_relative_and_absolute() {
     write_config(&dir, "server:\n  port: nope\n");
     let alt = dir.join("rules").join("custom.json");
     fs::create_dir_all(alt.parent().unwrap()).unwrap();
-    fs::write(&alt, r#"{"server.port":{"类型":"整数"}}"#).unwrap();
+    fs::write(&alt, r#"{"server.port":{"类型":"数值"}}"#).unwrap();
 
     // 默认的 <dir>/config.schema.json 不存在，先确认会跳过。
     let default_check =
@@ -142,7 +143,7 @@ fn unknown_rule_or_top_level_is_error() {
     let dir = temp_dir("unknown_rule");
     write_config(&dir, "server:\n  port: 8080\n");
 
-    write_schema(&dir, r#"{"server.port":{"类型":"整数","未知规则":true}}"#);
+    write_schema(&dir, r#"{"server.port":{"类型":"数值","未知规则":true}}"#);
     let err = config::validate_startup_with(&dir, None, false).unwrap_err();
     assert!(err.contains("未知规则"), "错误信息={err}");
 
@@ -169,7 +170,7 @@ fn strict_fails_with_prefix_and_lenient_only_warns() {
         if i > 0 {
             rules.push(',');
         }
-        rules.push_str(&format!(r#""missing.{i}":{{"类型":"整数","必填":true}}"#));
+        rules.push_str(&format!(r#""missing.{i}":{{"类型":"数值","必填":true}}"#));
     }
     rules.push('}');
     write_schema(&dir, &rules);
@@ -191,7 +192,7 @@ fn strict_fails_with_prefix_and_lenient_only_warns() {
 fn production_wrapper_reads_schema_and_strict_from_settings() {
     let dir = temp_dir("wrapper");
     write_config(&dir, "server:\n  port: 8080\n");
-    write_schema(&dir, r#"{"server.port":{"类型":"整数"}}"#);
+    write_schema(&dir, r#"{"server.port":{"类型":"数值"}}"#);
     let expected = config::validate_startup_with(
         &dir,
         settings::CONFIG_SCHEMA.map(|s| Path::new(s)),

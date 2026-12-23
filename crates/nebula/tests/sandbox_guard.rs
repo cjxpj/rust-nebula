@@ -1,7 +1,9 @@
 use std::sync::Mutex;
 
-use nebula::sandbox::Sandbox;
-use nebula::{dic_run, init, layout, sandbox, NebulaDic};
+use nebula::security::sandbox::Sandbox;
+use nebula::base::paths as layout;
+use nebula::security::sandbox;
+use nebula::{dic_run, init, NebulaDic};
 
 /// 沙箱 / 数据目录都是进程级状态，测试内部串行，避免互相污染。
 static LOCK: Mutex<()> = Mutex::new(());

@@ -76,7 +76,7 @@ fn executor_sandbox_still_limits_paths_after_unblock() {
 #[test]
 fn executor_does_not_fall_back_to_parent_main() {
     let out = run(
-        "\n[f]main\n数据:[f]main\\r子结果\n执行器:$创建执行 独立$\n$执行器.设置沙箱 false$\n结:$执行器.执行 %数据% main$\n$结.结果$",
+        "\n[f]main\n数据:[f]main\\r子结果\n执行器:$创建执行 独立$\n$执行器.设置一键隔离 false$\n结:$执行器.执行 %数据% main$\n$结.结果$",
         "main",
     );
     assert!(

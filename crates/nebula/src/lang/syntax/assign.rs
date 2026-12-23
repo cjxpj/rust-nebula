@@ -65,13 +65,6 @@ pub struct Assign {
     pub lib_scope: bool,
 }
 
-impl Assign {
-    /// 兼容旧的 vType 编码。
-    pub fn v_type(&self) -> i8 {
-        self.op.v_type()
-    }
-}
-
 /// 拆分行首的声明关键字：let / var / const （关键字后须跟一个空格）。
 pub(super) fn split_decl(text: &str) -> (Decl, &str) {
     for (kw, decl) in [
@@ -355,7 +348,7 @@ pub(super) fn split_typed_decl(decl: Decl, body: &str) -> Option<Assign> {
     if ty.is_empty() || !crate::lang::types::is_type_expr(ty) {
         return None;
     }
-    // 动态键名（`let AT%n%=整数:值`）不做类型检查。
+    // 动态键名（`let AT%n%=数值:值`）不做类型检查。
     let ty = crate::runtime::core::value::is_static_var_name(key).then(|| ty.to_string());
     Some(Assign {
         key: key.to_string(),

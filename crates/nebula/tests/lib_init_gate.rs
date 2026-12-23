@@ -4,7 +4,8 @@ use std::sync::mpsc;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use nebula::{dic_run, init, startup, NebulaDic};
+use nebula::{dic_run, init, NebulaDic};
+use nebula::runtime::dict::startup;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -24,11 +25,11 @@ fn setup(tag: &str) -> PathBuf {
     ));
     let _ = fs::remove_dir_all(&app);
     fs::create_dir_all(app.join("pkg")).unwrap();
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&app.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&app.to_string_lossy());
     init();
-    nebula::broadcast::clear();
-    nebula::runner::clear_lib_init_done();
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
     app
 }
 

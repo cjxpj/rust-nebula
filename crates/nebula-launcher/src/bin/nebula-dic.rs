@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
-use nebula::imports::unmarshal_build_value;
-use nebula::runner::{dic_run, NebulaDic};
+use nebula::runtime::dict::imports::unmarshal_build_value;
+use nebula::runtime::dict::runner::{dic_run, NebulaDic};
 
 const RUNNER_MARKER: &str = "NEBULADIC-RUNNER-V1";
 

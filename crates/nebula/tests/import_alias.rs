@@ -17,8 +17,8 @@ fn alias_calls_library_function_as_member() {
     let _guard = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = temp_dir("member");
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     let pkg = dir.join("pkg");
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
@@ -36,8 +36,8 @@ fn alias_passes_arguments() {
     let _guard = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = temp_dir("args");
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     let pkg = dir.join("pkg");
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
@@ -60,8 +60,8 @@ fn plain_import_binds_library_name() {
     let _guard = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = temp_dir("auto_member");
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     let pkg = dir.join("pkg");
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
@@ -88,8 +88,8 @@ fn star_import_flattens_public_functions() {
     let _guard = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = temp_dir("star_flat");
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     let pkg = dir.join("pkg");
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
@@ -116,8 +116,8 @@ fn plain_import_binds_subpackage_name() {
     let _guard = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = temp_dir("auto_sub");
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     let pkg = dir.join("pkg");
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
@@ -138,7 +138,7 @@ fn plain_import_binds_subpackage_name() {
 /// `为 别名` 不再识别：目标按整段路径解析并报库不存在。
 #[test]
 fn alias_syntax_is_not_recognized() {
-    let warns = nebula::runner::check_dic("t.n", "$引入 missing 为 工具$\n\n[f]main\nx\n").unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", "$引入 missing 为 工具$\n\n[f]main\nx\n").unwrap();
     assert!(
         warns
             .iter()
@@ -153,7 +153,7 @@ fn single_file_import_without_suffix_is_rejected() {
     let _guard = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = temp_dir("no_suffix_wild");
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
     std::fs::write(
@@ -181,7 +181,7 @@ fn single_file_import_without_suffix_rejects_value_forms() {
     let _guard = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = temp_dir("no_suffix_value");
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
     std::fs::write(private.join("lib.n"), "\n[公开函数]问候\n来自单文件\n").unwrap();
@@ -215,8 +215,8 @@ fn single_file_inits_share_one_block() {
     let _guard = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = temp_dir("init_block");
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     let pkg = dir.join("pkg");
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();
@@ -247,14 +247,14 @@ fn single_file_inits_share_one_block() {
 /// 单文件引入已移除；`为 别名` 不再识别。
 #[test]
 fn single_file_import_is_rejected() {
-    let warns = nebula::runner::check_dic("t.n", "工具:$引入 lib.n$\n\n[f]main\nx\n").unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", "工具:$引入 lib.n$\n\n[f]main\nx\n").unwrap();
     assert!(
         warns.iter().any(|w| {
-            w.level == "error" && w.text.contains("不再支持单文件")
+            w.level == "error" && w.text.contains("库不存在")
         }),
         "warnings were {warns:?}"
     );
-    let warns = nebula::runner::check_dic("t.n", "$引入 lib.n 为 工具$\n\n[f]main\nx\n").unwrap();
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", "$引入 lib.n 为 工具$\n\n[f]main\nx\n").unwrap();
     assert!(
         warns
             .iter()
@@ -269,8 +269,8 @@ fn alias_method_call_works() {
     let _guard = APP_LOCK.lock().unwrap();
     nebula::init();
     let dir = temp_dir("ns_ref");
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     let pkg = dir.join("pkg");
     let private = dir.join("private");
     std::fs::create_dir_all(&private).unwrap();

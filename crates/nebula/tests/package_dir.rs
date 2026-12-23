@@ -25,8 +25,8 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 fn setup(base: &PathBuf) {
     std::fs::create_dir_all(base.join("data")).unwrap();
-    nebula::layout::set_app_dir(&base.join("data").to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&base.join("data").to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
     init();
 }
 

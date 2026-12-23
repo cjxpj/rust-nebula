@@ -43,32 +43,32 @@ fn set_working_dir_freezes_data_dir() {
     let lib = program.join("pkg").join("MyLib");
     fs::create_dir_all(&lib).unwrap();
     fs::write(lib.join("main.n"), "\n[公开函数]问好\n来自 程序目录\n").unwrap();
-    nebula::layout::set_program_dir(&program.to_string_lossy());
+    nebula::base::paths::set_program_dir(&program.to_string_lossy());
     assert!(
         same_path(
-            &nebula::layout::pkg_root().to_string_lossy(),
+            &nebula::base::paths::pkg_root().to_string_lossy(),
             &program.join("pkg").to_string_lossy()
         ),
         "全局 pkg 根应位于程序目录下"
     );
 
-    let before = nebula::layout::app_dir();
+    let before = nebula::base::paths::app_dir();
     assert!(!before.is_empty());
 
     set_working_dir(&data);
     assert!(
-        same_path(&nebula::layout::app_dir(), &data.to_string_lossy()),
+        same_path(&nebula::base::paths::app_dir(), &data.to_string_lossy()),
         "设置工作目录后数据目录应冻结为该绝对路径：{}",
-        nebula::layout::app_dir()
+        nebula::base::paths::app_dir()
     );
 
     let other = base.join("other");
     fs::create_dir_all(&other).unwrap();
     set_working_dir(&other);
     assert!(
-        same_path(&nebula::layout::app_dir(), &other.to_string_lossy()),
+        same_path(&nebula::base::paths::app_dir(), &other.to_string_lossy()),
         "显式 $设置工作目录 应让数据目录跟随新的工作目录：{}",
-        nebula::layout::app_dir()
+        nebula::base::paths::app_dir()
     );
     let private_file = other.join("private").join("迁移探测.txt");
     let src = format!(
@@ -89,11 +89,11 @@ fn set_working_dir_freezes_data_dir() {
         "全局库应始终以程序目录下的 pkg/ 为基准，不随数据目录 / 工作目录漂移"
     );
 
-    nebula::layout::set_app_dir(&data.to_string_lossy());
+    nebula::base::paths::set_app_dir(&data.to_string_lossy());
     assert!(
-        same_path(&nebula::layout::app_dir(), &other.to_string_lossy()),
+        same_path(&nebula::base::paths::app_dir(), &other.to_string_lossy()),
         "set_app_dir 只允许生效一次：{}",
-        nebula::layout::app_dir()
+        nebula::base::paths::app_dir()
     );
 
     let _ = fs::remove_dir_all(&base);

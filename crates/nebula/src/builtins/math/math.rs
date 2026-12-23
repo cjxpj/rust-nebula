@@ -8,10 +8,6 @@ use crate::runtime::core::value::number;
 use crate::runtime::core::value::Value;
 use serde_json::Value as J;
 
-/// 十进制迁移桩统一错误文案。
-const DECIMAL_REMOVED: &str =
-    "十进制已并入 number：请改用 `$四舍五入$` 控制位数，金额建议用最小单位整数";
-
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 const GON_TO_RAD: f64 = std::f64::consts::PI / 200.0;
 const MIL_TO_RAD: f64 = std::f64::consts::PI / 3200.0;
@@ -1069,16 +1065,6 @@ pub fn register() {
         }
         Ok(Value::Str(matrix_json(&inv)))
     });
-
-    // 十进制子系统已并入 number：保留同名迁移桩，调用时给出明确替代方案。
-    reg("十进制", 1, false, |_| Err(super::err(DECIMAL_REMOVED)));
-    reg("decimal", 1, false, |_| Err(super::err(DECIMAL_REMOVED)));
-    reg("十进制加", 2, false, |_| Err(super::err(DECIMAL_REMOVED)));
-    reg("十进制减", 2, false, |_| Err(super::err(DECIMAL_REMOVED)));
-    reg("十进制乘", 2, false, |_| Err(super::err(DECIMAL_REMOVED)));
-    reg("十进制除", 2, false, |_| Err(super::err(DECIMAL_REMOVED)));
-    reg("十进制比较", 2, false, |_| Err(super::err(DECIMAL_REMOVED)));
-    reg("十进制转文本", 1, false, |_| Err(super::err(DECIMAL_REMOVED)));
 }
 
 #[cfg(test)]
@@ -1142,7 +1128,6 @@ mod tests {
         assert_eq!(run("$计算 !0$"), "1");
     }
 
-    /// 十进制系列保留迁移桩，调用时抛出明确迁移错误。
     #[test]
     fn rounding_modes_and_precision_context() {
         assert_eq!(run("$四舍五入 2.5 0 银行家$"), "2");
@@ -1173,21 +1158,5 @@ mod tests {
             run("$矩阵乘 [[1,2],[3,4]] [[5,6],[7,8]]$"),
             "[[19,22],[43,50]]"
         );
-    }
-
-    #[test]
-    fn decimal_builtins_are_removal_stubs() {
-        for expr in [
-            "$十进制 0.1$",
-            "$十进制加 0.1 0.2$",
-            "$十进制减 1 0.9$",
-            "$十进制乘 1.5 2$",
-            "$十进制除 1 0.25$",
-            "$十进制比较 0.1 0.2$",
-            "$十进制转文本 1.2300$",
-        ] {
-            let out = run(expr);
-            assert!(out.contains("十进制已并入 number"), "{expr} => {out}");
-        }
     }
 }

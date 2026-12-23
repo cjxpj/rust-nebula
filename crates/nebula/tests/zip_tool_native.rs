@@ -1,6 +1,6 @@
 use std::fs;
 
-use nebula::runner::NebulaDic;
+use nebula::runtime::dict::runner::NebulaDic;
 
 /// 执行一段词库源码的 main 触发词，返回输出。
 fn run(src: &str) -> String {
@@ -114,7 +114,5 @@ fn open_zip_file_returns_tool_object() {
     ));
     assert_eq!(got.trim(), "B");
 
-    let err = run(&format!("[f]main\n_:new $ZIP工具 {} r$", zip.display()));
-    assert!(err.contains("new 构造入口已移除"), "{err}");
     let _ = fs::remove_dir_all(&base);
 }

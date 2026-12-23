@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use nebula::pool::Pool;
+use nebula::runtime::state::pool::Pool;
 use nebula::{dic_run, NebulaDic};
 
 fn run_src(src: &str) -> String {

@@ -3,7 +3,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use nebula::{dic_run, dic_run_timeout, funcs, jit, model::BuildDic, NebulaDic};
+use nebula::runtime::core::model::BuildDic;
+use nebula::{dic_run, dic_run_timeout, NebulaDic};
+use nebula::builtins as funcs;
+use nebula::runtime::exec::jit;
 
 /// 执行并返回 (输出, 本词库已编译的原生代码块数)。
 fn run_dic(src: &str) -> (String, u32) {
@@ -78,7 +81,7 @@ fn accumulating_call_loop_is_fused() {
 #[test]
 fn fused_call_loop_overflow_falls_back() {
     let src = "\n[函数]翻倍 参数1\nr:[%参数1%*2]\n%r%\n\n[f]main\na:1\n循环:i=300\n    a:$翻倍 %a%$\n结束\n%a%|%r%";
-    let expect = nebula::value::number::fmt(&bigdecimal::BigDecimal::from(2).powi(300));
+    let expect = nebula::runtime::core::value::number::fmt(&bigdecimal::BigDecimal::from(2).powi(300));
     assert_eq!(run_main(src), format!("{expect}|%r%"));
 }
 
@@ -128,7 +131,7 @@ fn expr_loop_is_jitted() {
 #[test]
 fn expr_loop_overflow_falls_back() {
     let exact = num_bigint::BigInt::from(2u32).pow(5000);
-    let expect = nebula::value::number::fmt(
+    let expect = nebula::runtime::core::value::number::fmt(
         &exact.to_string().parse::<bigdecimal::BigDecimal>().unwrap(),
     );
     assert_eq!(
@@ -216,7 +219,7 @@ fn pow_is_jitted_with_constant_exponent() {
     let src = "\n[函数]大幂 参数1\nr:[%参数1%^64]\n%r%\n\n[f]main\na:0\n循环:i=300\n    a:$大幂 1$\n结束\na:$大幂 2$\n%a%";
     assert_eq!(
         run_main(src),
-        nebula::value::number::fmt(&bigdecimal::BigDecimal::from(2).powi(64))
+        nebula::runtime::core::value::number::fmt(&bigdecimal::BigDecimal::from(2).powi(64))
     );
 
     let src = "\n[函数]零次 参数1\nr:[%参数1%^0]\n%r%\n\n[f]main\na:0\n循环:i=300\n    a:$零次 9$\n结束\n%a%";
@@ -317,8 +320,8 @@ fn runtime_builtin_registration_invalidates_jit() {
     assert_eq!(dic_run(&dic, "main"), "300");
     assert!(dic.jit_compiled() > 0, "首次应已编译");
 
-    funcs::register(name, 1, false, |_d: &mut nebula::inputs::DicInputs| {
-        Ok(nebula::value::Value::Str(String::new()))
+    funcs::register(name, 1, false, |_d: &mut nebula::runtime::core::inputs::DicInputs| {
+        Ok(nebula::runtime::core::value::Value::Str(String::new()))
     });
     let out = dic_run(&dic, "main");
     funcs::unregister(name);

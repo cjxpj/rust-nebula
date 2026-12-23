@@ -23,8 +23,8 @@ fn relative_paths_stay_in_data_dir() {
     fs::create_dir_all(dir.join("private/普通")).unwrap();
     fs::write(dir.join("private/数据/甲.txt"), "甲").unwrap();
 
-    nebula::layout::set_app_dir(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     init();
 
     // 库内：相对路径落数据目录，`@/` 落库根。

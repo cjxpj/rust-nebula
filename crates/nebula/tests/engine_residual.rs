@@ -259,7 +259,7 @@ fn exec_dic_shortcuts_report_missing_args() {
 #[test]
 fn builtin_extra_dics_round_trip() {
     init();
-    nebula::runtime_bus::set_extra_dics(
+    nebula::runtime::state::runtime_bus::set_extra_dics(
         "/acct/机器人",
         vec![
             (
@@ -282,7 +282,7 @@ fn builtin_extra_dics_round_trip() {
 
     let d = NebulaDic::from_text("t.n", "\n[f]main\n$外部词库 /acct/别的$\n");
     assert_eq!(dic_run(&d, "main"), "[]");
-    nebula::runtime_bus::set_extra_dics("/acct/机器人", Vec::new());
+    nebula::runtime::state::runtime_bus::set_extra_dics("/acct/机器人", Vec::new());
 }
 
 /// 环境变量 <名称> [默认值]：未设置时取默认值。
@@ -299,7 +299,7 @@ fn builtin_env_var_with_default() {
 /// 默认相对「当前执行词库所在目录」；裸文件名回退私有目录。
 #[test]
 fn import_path_resolution_rules() {
-    use nebula::imports::resolve_import_path;
+    use nebula::runtime::dict::imports::resolve_import_path;
     assert_eq!(
         resolve_import_path("private/a/main.n", "b.n", "private"),
         "private/a/b.n"
@@ -319,10 +319,10 @@ fn import_path_resolution_rules() {
 #[test]
 fn resource_dic_single_file_import_is_rejected() {
     init();
-    use nebula::imports::{register_resource_dic, resource_dic};
+    use nebula::runtime::dict::imports::{register_resource_dic, resource_dic};
 
     let dir = temp_dir("respriority");
-    nebula::layout::set_app_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir(&dir.to_string_lossy());
 
     register_resource_dic("GreetLib.n", "\n[公开函数]问好\n来自资源词库\n");
     assert!(resource_dic("GreetLib").is_some(), "缺省 .n 后缀应可命中");
@@ -334,7 +334,7 @@ fn resource_dic_single_file_import_is_rejected() {
         d.data
             .warnings
             .iter()
-            .any(|w| w.level == "error" && w.text.contains("不再支持单文件")),
+            .any(|w| w.level == "error" && w.text.contains("库不存在")),
         "{:?}",
         d.data
             .warnings
@@ -484,7 +484,7 @@ fn json_box_stores_real_structure_with_both_placeholder_styles() {
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(
         dic_run(&d, "main"),
-        "裸=2引号=2文字=2姓=张三嵌套=2类型=int/string/string/[]interface {}/string",
+        "裸=2引号=2文字=2姓=张三嵌套=2类型=number/string/string/[]interface {}/string",
         "不带引号按类型注入，带引号只注入字符串"
     );
 }

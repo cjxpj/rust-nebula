@@ -41,8 +41,8 @@ fn variable_function_visibility_across_libraries() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     let dic = NebulaDic::from_text(
         "app.n",
@@ -72,8 +72,8 @@ fn legacy_author_directory_is_not_resolved() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     for target in ["cjxpj/演示库", "演示库"] {
         let dic = NebulaDic::from_text(
@@ -123,15 +123,15 @@ fn flat_library_import_and_identity() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     assert_eq!(
-        nebula::imports::lib_owner_from_path(&flat.join("main.n").to_string_lossy()),
+        nebula::runtime::dict::imports::lib_owner_from_path(&flat.join("main.n").to_string_lossy()),
         Some("演示库".to_string())
     );
     assert_eq!(
-        nebula::imports::lib_owner_from_path(&renamed.join("main.n").to_string_lossy()),
+        nebula::runtime::dict::imports::lib_owner_from_path(&renamed.join("main.n").to_string_lossy()),
         Some("演示库副本".to_string())
     );
 
@@ -180,8 +180,8 @@ fn old_adapter_library_warns_without_blocking() {
     .unwrap();
     fs::write(cur.join("main.n"), "\n[公开函数]问候\n新库正常\n").unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     let dic = NebulaDic::from_text("start.n", "*:$引入 旧库$\n\n[f]main\n$问候$\n");
     let hits: Vec<_> = dic
@@ -223,10 +223,10 @@ fn repo_start_n_resolves_all_authors_libraries() {
         return;
     }
     let app = temp_dir("repo_check");
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&assets.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&assets.to_string_lossy());
     let text = fs::read_to_string(&start).unwrap();
-    let warnings = nebula::runner::check_dic(&start.to_string_lossy(), &text).expect("应能编译");
+    let warnings = nebula::runtime::dict::runner::check_dic(&start.to_string_lossy(), &text).expect("应能编译");
     let errors: Vec<_> = warnings
         .iter()
         .filter(|w| w.level == "error")
@@ -261,10 +261,10 @@ fn cloud_pkg_subpackage_imports_library_root() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
     let text = fs::read_to_string(&sub).unwrap();
-    let warnings = nebula::runner::check_dic(&sub.to_string_lossy(), &text).expect("应能编译");
+    let warnings = nebula::runtime::dict::runner::check_dic(&sub.to_string_lossy(), &text).expect("应能编译");
     let errors: Vec<_> = warnings
         .iter()
         .filter(|w| w.level == "error")
@@ -288,12 +288,12 @@ fn lib_scope_vars_default_private_and_public_with_var_dot() {
     fs::create_dir_all(&lib).unwrap();
     fs::write(
         lib.join("main.n"),
-        "\n[f]初始化\n.隐藏:1\npub .公开:2\npub .数字=整数:3\n\n[公开函数]改隐藏\n.隐藏+:1\n%隐藏%\n\n[公开函数]读本库私有\n%变量可见.隐藏%|%隐藏%\n",
+        "\n[f]初始化\n.隐藏:1\npub .公开:2\npub .数字=数值:3\n\n[公开函数]改隐藏\n.隐藏+:1\n%隐藏%\n\n[公开函数]读本库私有\n%变量可见.隐藏%|%隐藏%\n",
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     let dic = NebulaDic::from_text(
         "app.n",
@@ -374,12 +374,12 @@ fn lib_scope_const_var_is_public_and_locked() {
     fs::create_dir_all(&lib).unwrap();
     fs::write(
         lib.join("main.n"),
-        "\n[f]初始化\npub const .常甲:1\npub const .常乙=整数:5\n.隐藏:2\n\n[公开函数]改\n.常甲:9\n常甲:8\n.常甲+:1\n甲=%常甲%|%常乙%|\n\n[公开函数]改数字\npub const .常乙=整数:9\npub .常甲:7\n乙=%常乙%|%常甲%|\n",
+        "\n[f]初始化\npub const .常甲:1\npub const .常乙=数值:5\n.隐藏:2\n\n[公开函数]改\n.常甲:9\n常甲:8\n.常甲+:1\n甲=%常甲%|%常乙%|\n\n[公开函数]改数字\npub const .常乙=数值:9\npub .常甲:7\n乙=%常乙%|%常甲%|\n",
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     let dic = NebulaDic::from_text(
         "app.n",
@@ -419,8 +419,8 @@ fn private_func_list_blocks_cross_lib_injection() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     let dic = NebulaDic::from_text("app.n", "*:$引入 注入方$\n\n[f]main\nok\n");
     assert!(
@@ -457,11 +457,11 @@ fn import_records_local_library_into_index() {
     .unwrap();
     fs::write(lib.join("main.n"), "\n[公开函数]问候\n你好\n").unwrap();
 
-    nebula::layout::set_app_dir_force(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
     let _dic = NebulaDic::from_text("app.n", "$引入 本地库$\n\n[f]main\n");
     // 编译期解析引入即会补录索引；无需真正执行 main。
-    let path = app.join("private").join(nebula::pkg_index::INDEX_FILE_NAME);
+    let path = app.join("private").join(nebula::runtime::dict::pkg_index::INDEX_FILE_NAME);
     assert!(path.is_file(), "引入本地库后应写入索引：{}", path.display());
     let idx: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();

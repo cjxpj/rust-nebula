@@ -2,7 +2,7 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use nebula::sandbox::{self, Sandbox};
+use nebula::security::sandbox::{self, Sandbox};
 use nebula::{dic_run, init, NebulaDic};
 
 /// 沙箱开关是进程级全局状态；同一测试二进制里的用例必须串行，

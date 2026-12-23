@@ -33,9 +33,8 @@ cargo rustc -p nebula --release --lib --crate-type staticlib
 
 - **返回值释放**：除下列返回值外，所有返回的 `char*` 都**由本库分配**，调用方必须调用
   `NebulaFreeString` 释放；不要用宿主自己的 `free()`。
-- **JSON 信封**：除 legacy 的 `NebulaRunN` / `NebulaRunCompiled` 与 **v10 宿主会话符号**
-  （`NebulaHost*`，见下）外，其余函数统一返回 `{"ok":true,"data":...}` 或
-  `{"ok":false,"error":"..."}`。
+- **JSON 信封**：除 **v10 宿主会话符号**（`NebulaHost*`，见下）外，其余函数统一返回
+  `{"ok":true,"data":...}` 或 `{"ok":false,"error":"..."}`。
 - **空指针 / 非法 UTF-8**：所有字符串入参容忍 `NULL`（视为空串），非法 UTF-8 做有损替换。
 - **panic 安全**：每个导出函数都用 `catch_unwind` 包裹，panic 不会跨越 FFI 边界
   （转为 `{"ok":false,"error":"内部异常..."}`）。
@@ -59,8 +58,6 @@ cargo rustc -p nebula --release --lib --crate-type staticlib
 | `NebulaAccountStats` | `char* NebulaAccountStats(void)` |
 | `NebulaPollEvent` | `char* NebulaPollEvent(void)` |
 | `NebulaFreeString` | `void NebulaFreeString(char* s)` |
-| `NebulaRunN`（legacy） | `char* NebulaRunN(const char* text, const char* trigger, const char* path)` |
-| `NebulaRunCompiled`（legacy） | `char* NebulaRunCompiled(const void* data, int dataLen, const char* trigger)` |
 
 ### B. 附加导出（任务要求的类别）
 
@@ -277,17 +274,16 @@ int main(void) {
 
 无法等价实现者保留同名导出并返回 `{"ok":false,"error":"...：暂未实现（原因）"}`：
 
-- **`NebulaRunCompiled`**：Rust 引擎未导出 `BuildValue` 反序列化入口，无法从字节恢复编译产物。
 - **`NebulaAccountStats`**：仅返回账号配置快照（`cores`/`vipExpire`），`active`/`percent` 恒为 0——
   Rust 引擎未导出「按账号路径反推 + 词库执行钩子」，无法做并发令牌与耗时归集。
 - **`NebulaPollEvent`**：本 SDK 未链接机器人能力，事件队列恒空。
 
 已实现（历史里程碑）：
 
-- **`NebulaCloudServe`**（网站词库公开访问）：见 `nebula::webdic::serve_content`
+- **`NebulaCloudServe`**（网站词库公开访问）：见 `nebula::net::webdic::serve_content`
   ——按宿主下发的访问数据与正文执行 `.wn`/`.n`，返回 `{"status","headers","body"}`。
 - **`NebulaDicReadInfo`**：运行 `[函数]词库信息` 后读取名称/描述/价格；
   未定义该函数或价格非法时返回错误。
-- **账号目录布局**：`NebulaInit` 下发的 `accountLayout` + `botsRoot` 经 `nebula::layout` 生效——
+- **账号目录布局**：`NebulaInit` 下发的 `accountLayout` + `botsRoot` 经 `nebula::base::paths` 生效——
   词库编译缓存收敛到 `<账号>/<私有>/.dic_cache`、账号库落到 `<账号>/<数据库目录>`、
   `$引入` 只解析库目录（账号私有目录内的同名库目录 / 全局 `pkg/<库名>/main.n`），不再按任意文件路径读取。

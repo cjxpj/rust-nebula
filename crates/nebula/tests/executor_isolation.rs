@@ -5,8 +5,8 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use nebula::worker::{WorkerRequest, WorkerResponse, POOL_FLAG, WORKER_FLAG};
-use nebula::worker_client::{
+use nebula::extension::worker::{WorkerRequest, WorkerResponse, POOL_FLAG, WORKER_FLAG};
+use nebula::extension::worker_client::{
     configure_pool, pool_enabled, pool_stats, reset_pool_config, run_isolated, run_pooled,
     set_worker_program, shutdown_pool,
 };

@@ -190,7 +190,7 @@ impl Server {
                 "message": w.text
             });
             // 警告文案里已经给出等价写法时附上机器可读的修复，供 codeAction 直接套用。
-            if let Some(fix) = crate::fix::suggestion(&w) {
+            if let Some(fix) = crate::toolkit::precompile::fix::suggestion(&w) {
                 if let Some(idx) = line.find(&fix.old) {
                     let char_idx = line[..idx].chars().count();
                     let fix_start = utf16_offset(line, char_idx);
@@ -207,7 +207,7 @@ impl Server {
         // lint 规则（T3-*）与编译诊断一起发布：单行 try、危险调用等才能边写边提示，
         // 而不是只有手动执行 `nebula lint` 才看得到。行号列号同样按当前文档算。
         let web = path.to_ascii_lowercase().ends_with(".wn");
-        for f in crate::lint::lint_text(text, web) {
+        for f in crate::toolkit::precompile::lint::lint_text(text, web) {
             let line_no = f.line.saturating_sub(1);
             let line = line_at(text, line_no).unwrap_or("");
             let start = utf16_offset(line, f.column.saturating_sub(1));
@@ -215,8 +215,8 @@ impl Server {
             out.push(json!({
                 "range": range(line_no, start, line_no, end),
                 "severity": match f.severity {
-                    crate::lint::Severity::Error => 1,
-                    crate::lint::Severity::Warning => 2,
+                    crate::toolkit::precompile::lint::Severity::Error => 1,
+                    crate::toolkit::precompile::lint::Severity::Warning => 2,
                 },
                 "code": f.code,
                 "source": "nebula",

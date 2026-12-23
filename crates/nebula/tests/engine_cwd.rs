@@ -32,7 +32,7 @@ fn engine_run_uses_current_dir_as_data_dir() {
     let mut engine = Engine::new(EngineConfig::default());
     engine.run().expect("engine.run 应成功");
     assert_eq!(
-        PathBuf::from(nebula::layout::app_dir())
+        PathBuf::from(nebula::base::paths::app_dir())
             .canonicalize()
             .unwrap(),
         base.canonicalize().unwrap(),

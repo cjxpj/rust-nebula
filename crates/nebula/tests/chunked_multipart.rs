@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nebula::http_types::{HttpRequest, HttpResponse, RouteRegistry};
-use nebula::{httpd, webdic};
+use nebula::net::http::http_types::{HttpRequest, HttpResponse, RouteRegistry};
+use nebula::net::http as httpd;
+use nebula::net::webdic;
 
 /// 临时目录断言必须串行：同一测试进程里其他用例也在创建上传目录。
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -134,7 +135,7 @@ fn encode_chunked_sizes(data: &[u8], sizes: &[usize]) -> Vec<u8> {
 
 fn upload_dirs() -> BTreeSet<PathBuf> {
     let mut set = BTreeSet::new();
-    if let Ok(entries) = std::fs::read_dir(nebula::tempdir::root()) {
+    if let Ok(entries) = std::fs::read_dir(nebula::base::fs::tempdir::root()) {
         for entry in entries.flatten() {
             if entry.file_name().to_string_lossy().starts_with("上传-") {
                 set.insert(entry.path());
@@ -160,7 +161,7 @@ fn chunked_multipart_streams_big_file_to_disk_with_correct_hash() {
                 Ok(out) => {
                     // req.body 为空说明 chunked 正文没有先聚合成 Vec。
                     let mut body = format!("正文：{}|{}", req.body.len(), out.body);
-                    let summary = nebula::multipart::with_current(|u| {
+                    let summary = nebula::net::http::multipart::with_current(|u| {
                         u.file("文件", 0).map(|f| {
                             let bytes = std::fs::read(&f.path).unwrap_or_default();
                             format!("摘要：{}:{:016x}\n", bytes.len(), fnv(&bytes))
@@ -247,7 +248,7 @@ fn chunked_multipart_splits_boundary_and_fields_across_chunks() {
         "/upload",
         Arc::new(|req: &HttpRequest| {
             let mut out = format!("正文：{}|", req.body.len());
-            let detail = nebula::multipart::with_current(|u| {
+            let detail = nebula::net::http::multipart::with_current(|u| {
                 let title = u.field("标题").unwrap_or("<缺失>").to_string();
                 let note = u.field("说明").unwrap_or("<缺失>").to_string();
                 let (size, hash) = match u.file("文件", 0) {
@@ -327,7 +328,7 @@ fn chunked_multipart_over_file_count_limit_returns_413_and_cleans_temp() {
     let boundary = "----nebula-limit-b";
     let mut form = Vec::new();
     // 一个文件刚超过文件数上限；chunked 没有 Content-Length，只能边读边判。
-    for index in 0..=nebula::settings::MULTIPART_MAX_FILES {
+    for index in 0..=nebula::host::settings::MULTIPART_MAX_FILES {
         form.extend(part(
             boundary,
             &format!("form-data; name=\"文件\"; filename=\"f{index}.bin\""),
@@ -414,7 +415,7 @@ fn chunked_upload_leaves_following_request_on_same_connection_untouched() {
         "/upload",
         Arc::new(|req: &HttpRequest| {
             let mut out = format!("正文：{}|", req.body.len());
-            if let Some(text) = nebula::multipart::with_current(|u| {
+            if let Some(text) = nebula::net::http::multipart::with_current(|u| {
                 u.file("文件", 0).map(|f| {
                     let bytes = std::fs::read(&f.path).unwrap_or_default();
                     format!("大小：{}|摘要：{:016x}|", bytes.len(), fnv(&bytes))

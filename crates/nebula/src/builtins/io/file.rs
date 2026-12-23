@@ -106,7 +106,7 @@ fn collect_search(
 fn read_bytes(path: &str) -> std::io::Result<Vec<u8>> {
     match crate::security::limits::read_file(&path_of(path)) {
         Ok(data) => Ok(data),
-        // 超限错误必须原样返回；其它读取失败仍按旧行为回退插件内嵌内容。
+        // 超限错误必须原样返回；其它读取失败回退插件内嵌内容。
         Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(e),
         Err(e) => {
             let Some(data) = crate::runtime::dict::imports::read_app_bytes(path) else {

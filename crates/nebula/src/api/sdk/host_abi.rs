@@ -1,4 +1,5 @@
 use super::*;
+use std::os::raw::c_void;
 
 // ---------------------------------------------------------------------------
 // v10: host session (opaque handle + object-method injection + dictionary run)

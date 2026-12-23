@@ -1,4 +1,4 @@
-use nebula::runner::dic_run;
+use nebula::runtime::dict::runner::dic_run;
 use nebula::NebulaDic;
 
 fn build(src: &str) -> NebulaDic {

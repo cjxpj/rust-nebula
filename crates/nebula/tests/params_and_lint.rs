@@ -59,21 +59,6 @@ fn quoted_and_escaped_args() {
         out
     );
 }
-
-/// `[...]` 里嵌 `$...$` 已移除：编译期报 NEB0030，先取中间变量。
-#[test]
-fn nested_call_in_args_is_rejected() {
-    let src = "\n[函数]加括号 参数1\n[%参数1%]\n\n[f]main\n$加括号 [$加括号 内层$]$\n$加括号 [$加括号 \"a b\"$]$\n[$加括号 整行$]\n";
-    let d = build(src);
-    let hits: Vec<_> = d
-        .data
-        .warnings
-        .iter()
-        .filter(|w| w.code == "NEB0030")
-        .collect();
-    assert_eq!(hits.len(), 3, "应逐行报嵌套调用：{:?}", hits);
-}
-
 /// 输出行：纯算术 [...] 按正常计算逻辑求值；逗号 / 字母内容原样。
 #[test]
 fn output_bracket_arithmetic() {
@@ -83,18 +68,11 @@ fn output_bracket_arithmetic() {
     assert_eq!(out, "3-9[1,2][1+2]3", "got {:?}", out);
 }
 
-/// 赋值右值整段是 `[...]` 时，内部调用先展开再做方括号算术（`a:[$fn$+1]`）属于支持写法。
+/// 赋值右值整段是 `[...]` 时，内部调用先展开再做方括号算术（`a:[$fn$+1]`）。
 #[test]
 fn bracket_call_arith_assignment_is_allowed() {
     let src = "\n[f]main\na:[$计算 1+1$+1]\n%a%\n";
     let d = build(src);
-    let hits: Vec<_> = d
-        .data
-        .warnings
-        .iter()
-        .filter(|w| w.code == "NEB0030")
-        .collect();
-    assert!(hits.is_empty(), "不应报嵌套调用：{:?}", hits);
     assert_eq!(dic_run(&d, "main"), "3");
 }
 
@@ -104,43 +82,6 @@ fn bare_brackets_are_not_called() {
     let src = "\n[f]main\n[加括号 [加括号 内层]]\n";
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "[加括号 [加括号 内层]]", "got {:?}", out);
-}
-
-/// 方括号里再嵌 `$...$` 已移除：报 NEB0030，不再执行内层调用。
-#[test]
-fn bracket_expression_with_dollar_calls_is_rejected() {
-    let src = "\n[f]main\n[$计算 1 + 1$+$计算 1 + 1$]\n";
-    let d = build(src);
-    assert!(
-        d.data.warnings.iter().any(|w| w.code == "NEB0030"),
-        "应报嵌套调用：{:?}",
-        d.data
-            .warnings
-            .iter()
-            .map(|w| (&w.code, &w.text))
-            .collect::<Vec<_>>()
-    );
-}
-
-/// 嵌套段可以出现在文本中间，也可以继续嵌套。
-#[test]
-fn nested_call_inline_and_deep_is_rejected() {
-    let src = "\n[函数]加括号 参数1\n[%参数1%]\n\n[f]main\n结果:前[$加括号 中$]后\n%结果%\n$加括号 [$加括号 [$加括号 深$]$]$\n";
-    let d = build(src);
-    assert!(
-        d.data
-            .warnings
-            .iter()
-            .filter(|w| w.code == "NEB0030")
-            .count()
-            >= 2,
-        "应逐处报嵌套调用：{:?}",
-        d.data
-            .warnings
-            .iter()
-            .map(|w| (&w.code, &w.text))
-            .collect::<Vec<_>>()
-    );
 }
 
 /// 函数头参数语法诊断：括号内数字规则报 NEB0018。
@@ -226,7 +167,7 @@ fn func_box_header_diagnostics() {
         .iter()
         .any(|w| w.text.contains("不要加空格")));
     // 无参数、只写 `=>` 返回类型允许留空格。
-    let only_ret = build("\n[f]main\n框:[函数] => 整数\n    1\n结束\n$框$\n");
+    let only_ret = build("\n[f]main\n框:[函数] => 数值\n    1\n结束\n$框$\n");
     assert!(!only_ret
         .data
         .warnings
@@ -317,7 +258,7 @@ fn arithmetic_brackets_are_not_regex_warnings() {
     assert!(!d.data.warnings.iter().any(|w| w.code == "NEB0020"));
 }
 
-/// 实参里的嵌套调用已移除：一行只调用一个函数，内层结果先用中间变量取好。
+/// 实参不套同一行调用：内层结果先用中间变量取好。
 #[test]
 fn nested_call_requires_intermediate_variable() {
     let src = "\n[函数]内 参数1\n内%参数1%\n\n[函数]外 参数1\n<%参数1%>\n\n[f]main\n内层:$内 7$\n$外 %内层%$\n";
@@ -1598,54 +1539,6 @@ fn block_before_return_skips() {
             .collect();
         assert!(hits.is_empty(), "误报 NEB0097：{src:?} => {hits:?}");
     }
-}
-
-/// 显式私有函数已移除：顶层 `[私有函数]` 与类私有方法 `[私有函数:类]` 都报「已移除」错误。
-#[test]
-fn explicit_private_function_is_removed() {
-    let top = build("\n[私有函数]旧\n值\n");
-    let hit = top
-        .data
-        .warnings
-        .iter()
-        .find(|w| w.level == "error" && w.text.contains("已移除"))
-        .expect("顶层 [私有函数] 应报已移除");
-    assert!(hit.text.contains("[函数]"), "{}", hit.text);
-
-    let class = build("\n[私有函数:人]旧\n值\n");
-    let hit = class
-        .data
-        .warnings
-        .iter()
-        .find(|w| w.level == "error" && w.text.contains("已移除"))
-        .expect("类私有方法应报已移除");
-    assert!(hit.text.contains("[函数:人]"), "{}", hit.text);
-}
-
-/// `[静态函数]` 已移除：提示改用顶层函数 + `//@注册`。
-#[test]
-fn static_function_syntax_is_removed() {
-    let d = build("\n[静态函数:人]旧\n值\n");
-    let hit = d
-        .data
-        .warnings
-        .iter()
-        .find(|w| w.level == "error" && w.text.contains("静态函数") && w.text.contains("已移除"))
-        .expect("[静态函数:人] 应报已移除");
-    assert!(hit.text.contains("//@注册"), "{}", hit.text);
-}
-
-/// 函数框默认参数写法 `变量:[函数=默认参数]` 已移除：提示改写成 `变量:[函数]`。
-#[test]
-fn function_box_default_param_is_removed() {
-    let d = build("\n[f]main\n框:[函数=触发]\n    正文\n结束\n");
-    let hit = d
-        .data
-        .warnings
-        .iter()
-        .find(|w| w.level == "error" && w.text.contains("[函数=") && w.text.contains("已移除"))
-        .expect("[函数=触发] 应报已移除");
-    assert!(hit.text.contains("变量:[函数]"), "{}", hit.text);
 }
 
 /// 触发词手写 `^` 开头 / `$` 结尾：匹配以整条消息为准，锚点冗余，告警 NEB0100。

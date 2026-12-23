@@ -22,7 +22,7 @@ fn state() -> &'static Mutex<Option<HostState>> {
 fn pkg_source(program_dir: Option<&Path>) -> Option<PathBuf> {
     // pkg 由启动器直接从内嵌资源释放到运行目录（programDir）；运行时 pkg 根与它相同。
     // 这里只接受外部宿主显式提供的、不同于运行时 pkg 根的来源，避免旧目录反向往回覆盖。
-    let target = nebula::layout::pkg_root();
+    let target = nebula::base::paths::pkg_root();
     let src = program_dir?.join("pkg");
     (src.exists() && src != target).then_some(src)
 }
@@ -49,10 +49,10 @@ pub fn create(cfg_json: &str) -> HostResult {
         .trim()
         .to_string();
     if let Some(addr) = cfg.get("listen").and_then(|v| v.as_str()) {
-        nebula::httpd::set_default_listen(addr);
+        nebula::net::http::set_default_listen(addr);
     }
     if let Some(cache) = cfg.get("dicCache").and_then(|v| v.as_bool()) {
-        nebula::runner::set_disk_cache(Some(cache));
+        nebula::runtime::dict::runner::set_disk_cache(Some(cache));
     }
 
     {
@@ -63,7 +63,7 @@ pub fn create(cfg_json: &str) -> HostResult {
     }
 
     if !program_dir.is_empty() {
-        nebula::layout::set_program_dir(&program_dir);
+        nebula::base::paths::set_program_dir(&program_dir);
     }
     let program_path = if program_dir.is_empty() {
         None
@@ -73,7 +73,7 @@ pub fn create(cfg_json: &str) -> HostResult {
     let pkg_src = pkg_source(program_path.as_deref());
     let mut synced = Vec::new();
     if let Some(src) = pkg_src.as_deref() {
-        synced = crate::pkg::sync_packages(src, &nebula::layout::pkg_root());
+        synced = crate::pkg::sync_packages(src, &nebula::base::paths::pkg_root());
     }
 
     let engine = Engine::new(EngineConfig {
@@ -83,7 +83,7 @@ pub fn create(cfg_json: &str) -> HostResult {
     *state().lock().unwrap() = Some(HostState { engine });
     Ok(serde_json::json!({
         "syncedPackages": synced,
-        "pkgRoot": nebula::layout::pkg_root().to_string_lossy(),
+        "pkgRoot": nebula::base::paths::pkg_root().to_string_lossy(),
     }))
 }
 
@@ -149,7 +149,7 @@ pub fn run_start_dir(path: &str) -> HostResult {
 /// 执行内嵌字节码启动产物（字节码编译模式）：不读源码，直接执行已编译的启动词库。
 pub fn run_start_shared(
     path: &str,
-    data: std::sync::Arc<nebula::model::BuildValue>,
+    data: std::sync::Arc<nebula::runtime::core::model::BuildValue>,
 ) -> HostResult {
     let path = path.trim();
     if path.is_empty() {
@@ -196,7 +196,7 @@ pub fn shutdown() -> HostResult {
     let Some(s) = guard.as_mut() else {
         return Ok(serde_json::json!({ "stopped": false }));
     };
-    let timeout = Duration::from_millis(nebula::settings::SHUTDOWN_DRAIN_MS);
+    let timeout = Duration::from_millis(nebula::host::settings::SHUTDOWN_DRAIN_MS);
     s.engine
         .shutdown(timeout)
         .map(|report| {
@@ -210,7 +210,7 @@ pub fn shutdown() -> HostResult {
 
 /// 是否有 HTTP 服务在监听（启动器据此判断是否退出）。
 pub fn serving() -> bool {
-    std::panic::catch_unwind(|| nebula::httpd::all().iter().any(|s| s.is_running()))
+    std::panic::catch_unwind(|| nebula::net::http::all().iter().any(|s| s.is_running()))
         .unwrap_or(false)
 }
 

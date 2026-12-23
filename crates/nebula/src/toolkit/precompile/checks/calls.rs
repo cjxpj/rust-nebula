@@ -7,34 +7,6 @@ use std::sync::Arc;
 
 use crate::lang::parser::shared::{for_each_code_line, parse_return_type, text_box_open};
 use super::vars::static_check_lines;
-/// 报错：函数框默认参数写法 `变量:[函数=默认参数]` 已移除，统一写 `变量:[函数]`。
-pub(crate) fn check_removed_func_default(
-    lines: &[String],
-    dic_path: &str,
-    warnings: &mut Vec<BuildWarning>,
-) {
-    for_each_code_line(lines, |idx, raw| {
-        let t = raw.trim();
-        if !t.contains("[函数=") {
-            return;
-        }
-        let Some(a) = crate::lang::syntax::lex_assign(t) else {
-            return;
-        };
-        if a.op != crate::lang::syntax::AssignOp::Value || !a.value.trim().starts_with("[函数=") {
-            return;
-        }
-        warnings.push(BuildWarning::new(
-            crate::lang::diagnostic::code::GENERIC,
-            "error",
-            dic_path,
-            (idx + 1) as i64,
-            crate::lang::diagnostic::indent_column(raw),
-            "`[函数=默认参数]` 已移除：函数框统一写 `变量:[函数]`".to_string(),
-        ));
-    });
-}
-
 /// 报错：函数框头 `变量:[函数]` 后加了空格（参数必须紧跟 `[函数]`）。
 pub(crate) fn check_func_box_header_space(
     lines: &[String],
@@ -67,131 +39,6 @@ pub(crate) fn check_func_box_header_space(
             "`[函数]` 后不要加空格：参数紧跟标记（写 `变量:[函数]甲 乙`）".to_string(),
         ));
     });
-}
-
-/// 报错：`[...]` 里再写 `$...$`（嵌套调用已移除）。
-pub(crate) fn check_nested_calls(
-    lines: &[String],
-    dic_path: &str,
-    warnings: &mut Vec<BuildWarning>,
-) {
-    let mut i = 0usize;
-    let mut in_comment = false;
-    while i < lines.len() {
-        let t = lines[i].trim();
-        if in_comment {
-            if t.contains("*/") {
-                in_comment = false;
-            }
-            i += 1;
-            continue;
-        }
-        if t.starts_with("/*") {
-            if !t.contains("*/") {
-                in_comment = true;
-            }
-            i += 1;
-            continue;
-        }
-        if t.starts_with("//") {
-            i += 1;
-            continue;
-        }
-        // 装饰器使用行是元数据：`@$名称 参数$` 内层不是调用，跳过 $ 配对检查。
-        if t.starts_with("@$") {
-            i += 1;
-            continue;
-        }
-        if let Some((delim, _)) = text_box_open(t) {
-            let mut j = i + 1;
-            while j < lines.len() && lines[j].trim() != delim {
-                j += 1;
-            }
-            i = j + 1;
-            continue;
-        }
-        if let Some(pos) = nested_dollar_in_bracket(t) {
-            // 赋值右值整段是 `[...]` 且去掉内部调用后仍是算式：运行期先展开调用再按方括号
-            // 算术求值（如 `a:[$读 a b 0$+1]`），属于支持的写法，不报嵌套调用。
-            if bracket_call_arith_assignment(t) {
-                i += 1;
-                continue;
-            }
-            warnings.push(BuildWarning::new(
-                crate::lang::diagnostic::code::NESTED_CALL,
-                "error",
-                dic_path,
-                (i + 1) as i64,
-                crate::lang::diagnostic::indent_column(&lines[i]) + t[..pos].chars().count() as i64,
-                "`$...$` 不能嵌套在 `[...]` 中：先写 `变量:$函数 参数$` 取结果，再在 `[...]` 里用 `%变量%` 参与运算",
-            ));
-        }
-        i += 1;
-    }
-}
-
-/// 赋值右值整段是 `[...]`，且去掉其中 `$...$` 调用后仍是算术 / 字符串表达式。
-pub(crate) fn bracket_call_arith_assignment(line: &str) -> bool {
-    let Some(a) = crate::lang::syntax::lex_assign(line) else {
-        return false;
-    };
-    if a.op != crate::lang::syntax::AssignOp::Value {
-        return false;
-    }
-    let v = a.value.trim();
-    if !v.starts_with('[') || !v.ends_with(']') || v.len() < 2 {
-        return false;
-    }
-    let inner = &v[1..v.len() - 1];
-    let mut kept = String::new();
-    crate::runtime::exec::interp::build_func_str(
-        inner,
-        |_| (String::new(), false),
-        |s| {
-            kept.push_str(s);
-            (String::new(), false)
-        },
-    );
-    !kept.trim().is_empty() && crate::runtime::num::count::is_string_or_arith_expr(&kept)
-}
-
-/// 返回行内第一个「内部含未转义 `$`」的 `[` 的字节下标。
-pub(crate) fn nested_dollar_in_bracket(line: &str) -> Option<usize> {
-    let bytes = line.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' {
-            i += 2;
-            continue;
-        }
-        if bytes[i] != b'[' {
-            i += 1;
-            continue;
-        }
-        let open = i;
-        let mut depth = 0usize;
-        let mut j = i;
-        while j < bytes.len() {
-            if bytes[j] == b'\\' {
-                j += 2;
-                continue;
-            }
-            match bytes[j] {
-                b'[' => depth += 1,
-                b']' => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        break;
-                    }
-                }
-                b'$' => return Some(open),
-                _ => {}
-            }
-            j += 1;
-        }
-        i = if j < bytes.len() { j + 1 } else { open + 1 };
-    }
-    None
 }
 
 /// 报错：函数头参数语法。
@@ -236,7 +83,7 @@ pub(crate) fn check_func_header_params(
             i = j + 1;
             continue;
         }
-        // 函数框头：`变量:[函数]甲:整数 => 整数` 的参数 / 返回类型同样做编译期检查。
+        // 函数框头：`变量:[函数]甲:数值 => 数值` 的参数 / 返回类型同样做编译期检查。
         if let Some(a) = crate::lang::syntax::lex_assign(t) {
             if a.op == crate::lang::syntax::AssignOp::Value && !a.key.is_empty() {
                 let rest = a

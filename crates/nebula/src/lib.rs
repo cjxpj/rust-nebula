@@ -26,92 +26,6 @@ pub mod runtime;
 pub mod security;
 pub mod toolkit;
 
-// ============================================================================
-// 兼容导出：保持既有 `nebula::<模块>` 路径不变
-// ============================================================================
-
-pub use base::{cancel, config, error, memtrack, regex_util, util};
-pub use base::fs::atomic_fs;
-#[cfg(not(target_arch = "wasm32"))]
-pub use base::fs::{filelock, tempdir};
-pub use base::paths as layout;
-
-pub use lang::{
-    ast, compile, cond, diagnostic, expr, grammar, ir, lower, parser, pattern, strict, syntax, types,
-};
-#[allow(unused_imports)]
-pub(crate) use lang::decorator;
-
-pub use runtime::core::{inputs, model, value};
-pub use runtime::dict::{compile_cache, compiled, imports, pkg_index, runner};
-pub use runtime::exec::{defer, interp, vm};
-pub use runtime::num::count;
-pub use runtime::render::{output_segments, template};
-pub use runtime::state::{channel, pool, shared_state, task};
-#[cfg(not(target_arch = "wasm32"))]
-pub use runtime::dict::startup;
-#[cfg(not(target_arch = "wasm32"))]
-pub use runtime::dict::lib_boot;
-#[cfg(not(target_arch = "wasm32"))]
-pub use runtime::state::{broadcast, runtime_bus};
-#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-pub use runtime::exec::jit;
-
-#[cfg(not(target_arch = "wasm32"))]
-pub use net::http::http_types;
-#[cfg(not(target_arch = "wasm32"))]
-pub use net::http as httpd;
-#[cfg(not(target_arch = "wasm32"))]
-pub use net::http::{multipart, session, tls};
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(unused_imports)]
-pub(crate) use net::http::chunked;
-#[cfg(not(target_arch = "wasm32"))]
-pub use net::{webdic, ws};
-
-pub use host::{console, logger, settings};
-#[cfg(not(target_arch = "wasm32"))]
-pub use host::{engine, process, shutdown};
-
-pub use security::{capability, limits, quota, sandbox, tenant};
-#[cfg(not(target_arch = "wasm32"))]
-pub use security::extsign;
-
-pub use data::jsonschema;
-#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
-pub use data::db_pool;
-#[cfg(all(feature = "mysql", not(target_arch = "wasm32")))]
-pub use data::mysql_pool;
-
-pub use toolkit::{coverage, debug, format, monitor, precompile};
-#[cfg(not(target_arch = "wasm32"))]
-pub use toolkit::{dap, lsp};
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(unused_imports)]
-pub(crate) use toolkit::lsp::index as lsp_index;
-pub use toolkit::debug::vars as debug_vars;
-#[cfg(not(target_arch = "wasm32"))]
-pub use toolkit::debug::dic as dic_debug;
-pub use toolkit::precompile::{fix, lint};
-#[cfg(not(target_arch = "wasm32"))]
-pub use toolkit::precompile::doccheck;
-pub(crate) use toolkit::precompile::typecheck;
-
-#[cfg(not(target_arch = "wasm32"))]
-pub use extension::{ext_host, extloader, worker, worker_client};
-
-#[cfg(not(target_arch = "wasm32"))]
-pub use api::{ffi, sdk};
-#[cfg(feature = "fuzz-support")]
-#[doc(hidden)]
-pub use api::fuzz_support;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[allow(unused_imports)]
-pub(crate) use api::test_support;
-
-/// 内置函数兼容入口：旧路径 `nebula::funcs` 继续可用。
-pub use builtins as funcs;
-
 /// macOS 原生窗口主线程泵（宿主主线程循环里调用；其他平台为空操作）。
 pub use builtins::ui_pump;
 
@@ -195,11 +109,11 @@ pub fn init() {
                 let name = f.path().to_string_lossy().replace('\\', "/");
                 if name.ends_with(".n") {
                     if let Some(s) = f.contents_utf8() {
-                        imports::register_resource_dic(&format!("lib/{}", name), s);
+                        crate::runtime::dict::imports::register_resource_dic(&format!("lib/{}", name), s);
                     }
                 }
             }
-            let _ = imports::add_auto_import_resource_dir("lib");
+            let _ = crate::runtime::dict::imports::add_auto_import_resource_dir("lib");
         }
     });
 }

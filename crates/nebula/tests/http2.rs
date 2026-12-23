@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use http::{Request, StatusCode};
-use nebula::http_types::{HttpResponse, RouteRegistry};
-use nebula::{dic_run, httpd, NebulaDic};
+use nebula::net::http::http_types::{HttpResponse, RouteRegistry};
+use nebula::net::http as httpd;
+use nebula::{dic_run, NebulaDic};
 use rcgen::{generate_simple_self_signed, CertifiedKey};
 use tokio_rustls::rustls::pki_types::pem::PemObject;
 
@@ -105,12 +106,12 @@ fn routes() -> Arc<RouteRegistry> {
     routes.register(
         "GET",
         "/hello",
-        Arc::new(|_req: &nebula::http_types::HttpRequest| HttpResponse::text("h2-hello")),
+        Arc::new(|_req: &nebula::net::http::http_types::HttpRequest| HttpResponse::text("h2-hello")),
     );
     routes.register(
         "POST",
         "/echo",
-        Arc::new(|req: &nebula::http_types::HttpRequest| {
+        Arc::new(|req: &nebula::net::http::http_types::HttpRequest| {
             HttpResponse::text(String::from_utf8_lossy(&req.body).to_string())
         }),
     );

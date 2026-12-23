@@ -4,11 +4,14 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nebula::http_types::{RouteRegistry, WsHandler};
-use nebula::inputs::{Args, DicInputs};
-use nebula::model::{BuildValue, SingleValue};
-use nebula::value::DicVal;
-use nebula::{dic_run, funcs, httpd, ws, NebulaDic, Value};
+use nebula::net::http::http_types::{RouteRegistry, WsHandler};
+use nebula::runtime::core::inputs::{Args, DicInputs};
+use nebula::runtime::core::model::{BuildValue, SingleValue};
+use nebula::runtime::core::value::DicVal;
+use nebula::{dic_run, NebulaDic, Value};
+use nebula::builtins as funcs;
+use nebula::net::http as httpd;
+use nebula::net::ws;
 
 fn s(x: &str) -> Value {
     Value::Str(x.to_string())
@@ -915,7 +918,7 @@ fn ws_client_auto_reconnect_when_server_appears() {
 fn ws_message_dispatches_to_message_function() {
     nebula::init();
     let d = nebula::NebulaDic::from_text("s.n", "\n[函数]消息\n收到：%参数1%|%括号0%\n");
-    let out = nebula::runner::call_func(&d, "消息", &["你好 世界".to_string()]);
+    let out = nebula::runtime::dict::runner::call_func(&d, "消息", &["你好 世界".to_string()]);
     assert_eq!(out, "收到：你好 世界|你好 世界");
 }
 
@@ -925,7 +928,7 @@ fn ws_message_no_fallback_without_message_function() {
     nebula::init();
     let d = nebula::NebulaDic::from_text("s.n", "\n.*\n不该出现:%括号0%\n");
     assert_eq!(
-        nebula::runner::call_func(&d, "消息", &["你好".to_string()]),
+        nebula::runtime::dict::runner::call_func(&d, "消息", &["你好".to_string()]),
         "",
         "只有 `.*` 时不应命中 `消息` 函数（无回退）"
     );

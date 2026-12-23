@@ -4,7 +4,8 @@ use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
-use nebula::{debug, dic_run, NebulaDic};
+use nebula::{dic_run, NebulaDic};
+use nebula::toolkit::debug;
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 

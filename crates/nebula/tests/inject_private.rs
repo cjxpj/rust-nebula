@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use nebula::dic_run;
-use nebula::inputs::DicInputs;
-use nebula::model::NasFunc;
-use nebula::runner::{dic_run_private, inject_func, NebulaDic};
-use nebula::value::Value;
+use nebula::runtime::core::inputs::DicInputs;
+use nebula::runtime::core::model::NasFunc;
+use nebula::runtime::dict::runner::{dic_run_private, inject_func, NebulaDic};
+use nebula::runtime::core::value::Value;
 
 fn echo_func(prefix: &'static str) -> NasFunc {
     Arc::new(move |d: &mut DicInputs| Ok(Value::Str(format!("{}{}！", prefix, d.string(1)))))

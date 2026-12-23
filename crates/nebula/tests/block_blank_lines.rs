@@ -1,6 +1,6 @@
-use nebula::diagnostic::code;
-use nebula::ir::{ir_to_nebula, nebula_to_ir};
-use nebula::parser::build_dic;
+use nebula::lang::diagnostic::code;
+use nebula::lang::ir::{ir_to_nebula, nebula_to_ir};
+use nebula::lang::parser::build_dic;
 use nebula::{dic_run, NebulaDic};
 
 fn run(src: &str, trigger: &str) -> String {
@@ -48,7 +48,7 @@ fn header_block_allows_blank_line() {
 #[test]
 fn formatter_preserves_blank_lines_inside_blocks() {
     let src = "\n[f]main\n如果:\n    甲\n\n    乙\n结束\n";
-    let out = nebula::format::format_dic(src);
+    let out = nebula::toolkit::format::format_dic(src);
     let lines: Vec<&str> = out.lines().collect();
     let ai = lines
         .iter()
@@ -72,7 +72,7 @@ fn formatter_preserves_blank_lines_inside_blocks() {
 #[test]
 fn ir_keeps_block_with_blank_lines_in_one_entry() {
     let src = "\n[f]main\n如果:\n    甲\n\n    乙\n结束\n";
-    let ir = nebula::ir::nebula_to_ir(src);
+    let ir = nebula::lang::ir::nebula_to_ir(src);
     assert_eq!(ir.entries.len(), 1, "entries: {:?}", ir.entries);
 }
 
@@ -201,8 +201,8 @@ fn loop_diagnostic_survives_block_internal_blank() {
 #[test]
 fn formatter_is_idempotent_with_nested_blank_lines() {
     let src = "\n[f]main\n如果:\n    循环:i=2\n\n        第%i%次\n    结束\n结束\n";
-    let once = nebula::format::format_dic(src);
-    let twice = nebula::format::format_dic(&once);
+    let once = nebula::toolkit::format::format_dic(src);
+    let twice = nebula::toolkit::format::format_dic(&once);
     assert_eq!(once, twice, "格式化应幂等：\n{:?}\nvs\n{:?}", once, twice);
     assert_eq!(run(&once, "main"), "第0次第1次");
 }
@@ -255,10 +255,10 @@ fn indent_header_block_allows_blank_line() {
 #[test]
 fn formatter_preserves_blank_lines_inside_indent_block() {
     let src = "\n[f]main\n如果:\n    甲\n\n    乙\n结束\n尾部\n";
-    let out = nebula::format::format_dic(src);
+    let out = nebula::toolkit::format::format_dic(src);
     assert!(out.contains("    甲\n\n    乙"), "formatted: {out:?}");
     assert_eq!(run(&out, "main"), "甲乙尾部");
-    assert_eq!(nebula::format::format_dic(&out), out);
+    assert_eq!(nebula::toolkit::format::format_dic(&out), out);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nebula::runner::{dic_run, NebulaDic};
+use nebula::runtime::dict::runner::{dic_run, NebulaDic};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -39,8 +39,8 @@ fn underscore_assignment_executes_but_does_not_store() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
     let d = NebulaDic::from_file(&start.to_string_lossy()).expect("词库编译失败");
     let out = dic_run(&d, "");
     assert_eq!(

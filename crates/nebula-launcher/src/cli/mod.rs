@@ -29,7 +29,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         "test" => test::cmd_test(&args[1..]),
         "lsp" => {
             nebula::init();
-            nebula::lsp::run_stdio().map(|_| 0)
+            nebula::toolkit::lsp::run_stdio().map(|_| 0)
         }
         "dap" => dap::cmd_dap(&args[1..]),
         "ext-sign" => sign::cmd_ext_sign(&args[1..]),

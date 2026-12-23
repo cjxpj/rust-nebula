@@ -42,7 +42,7 @@ fn inject_collected_pointers_into_isolated_executor() {
     let _guard = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     nebula::init();
     let dir = temp_dir("inject");
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
 
     let user = dir.join("账号.n");
     std::fs::write(&user, "\n测试\n$打招呼 小明$\n$谁$\n昵称=%昵称%\n").unwrap();
@@ -80,8 +80,8 @@ fn library_module_var_receives_collected_pointers() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     let d = NebulaDic::from_text(
         "入口.n",
@@ -115,8 +115,8 @@ fn subpackage_decorator_pointer_var_targets_library_module() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     let d = NebulaDic::from_text("入口.n", "*:$引入 演示库$\n\n[f]main\n$库函数$\n");
     let out = dic_run(&d, "main");
@@ -147,8 +147,8 @@ fn library_module_pointer_vars_are_isolated_per_library() {
         .unwrap();
     }
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     let d = NebulaDic::from_text(
         "入口.n",
@@ -176,8 +176,8 @@ fn collected_pointers_merge_through_import() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     let d = NebulaDic::from_text(
         "入口.n",
@@ -196,7 +196,7 @@ fn injected_handler_overrides_parent_func_and_gets_executor_vars() {
     let _guard = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     nebula::init();
     let dir = temp_dir("shadow");
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
 
     let user = dir.join("账号.n");
     std::fs::write(&user, "\n测试\n$群单发 你好$\n").unwrap();
@@ -234,8 +234,8 @@ fn injected_function_restores_caller_source_path() {
         "\n[f]初始化\nf:[]\n\n[装饰器:f]机器人函数\n.f+:%f%\n\n@$机器人函数$\n[函数]打招呼\n你好\n",
     )
     .unwrap();
-    nebula::layout::set_app_dir_force(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
 
     // 用一个普通文件顶替目录，让用户词库里的 `$写文件` 触发写入失败。
     std::fs::write(app.join("占位文件"), "x").unwrap();

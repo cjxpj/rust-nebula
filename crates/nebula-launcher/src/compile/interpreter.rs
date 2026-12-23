@@ -90,7 +90,7 @@ pub(crate) fn encode_bundle(
     Ok((packed, raw_total))
 }
 
-/// 旧版 `nebula-pack` 入口：把目录 / 原生库打包追加到未打包启动器尾部。
+/// `nebula-pack` 入口：把目录 / 原生库打包追加到未打包启动器尾部。
 pub fn pack_bundle_file(
     launcher: &Path,
     out: &Path,

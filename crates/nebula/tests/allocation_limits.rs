@@ -7,7 +7,7 @@ fn run(src: &str) -> String {
 }
 
 fn with_limit<T>(bytes: usize, f: impl FnOnce() -> T) -> T {
-    nebula::limits::with_max_allocation_bytes(bytes, f)
+    nebula::security::limits::with_max_allocation_bytes(bytes, f)
 }
 
 #[test]

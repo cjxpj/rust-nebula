@@ -18,8 +18,8 @@ fn lib_init_runs_once_across_importers() {
         "\n[函数]词库信息\n名称:Direct\n\n[f]初始化\n直计数:0\n\n[公开函数]取值\n%直计数%\n\n加\n直计数:$计算 %直计数% + 1$\n%直计数%\n\n[内部]事件\n直计数:$计算 %直计数% + 1$\n\n调\n忽:$回调 事件$\n$取值$\n\n一\n直计数:$计算 %直计数% + 1$\n$继续执行$\n\n一\n直计数:$计算 %直计数% + 1$\n$取值$\n",
     )
     .unwrap();
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&app.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&app.to_string_lossy());
     init();
 
     let a = NebulaDic::from_text("a.n", "*:$引入 ProbeLib$\n\n[f]main\n$自增$\n");
@@ -49,7 +49,7 @@ fn lib_init_runs_once_across_importers() {
     let header_file = app.join("pkg/ProbeLib/header_count");
     let _ = fs::remove_file(&init_file);
     let _ = fs::remove_file(&header_file);
-    nebula::runner::clear_lib_init_done();
+    nebula::runtime::dict::runner::clear_lib_init_done();
     let c = NebulaDic::from_text("c.n", "*:$引入 ProbeLib$\n\n[f]main\nC\n");
     let _ = dic_run(&c, "main");
     assert!(init_file.is_file(), "清空记录后应可再次初始化");

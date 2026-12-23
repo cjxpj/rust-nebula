@@ -81,9 +81,9 @@ fn fmt_one(path: &Path, opts: &FmtOptions) -> Result<bool, String> {
     let raw = std::fs::read(path).map_err(|e| format!("读取失败：{e}"))?;
     let text = String::from_utf8_lossy(&raw);
     let formatted = if is_web {
-        nebula::format::format_web_dic(&text)
+        nebula::toolkit::format::format_web_dic(&text)
     } else {
-        nebula::format::format_dic(&text)
+        nebula::toolkit::format::format_dic(&text)
     };
     let changed = formatted.as_bytes() != raw.as_slice();
     if !changed {

@@ -66,13 +66,13 @@ fn prepare(tag: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("private")).unwrap();
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
-    nebula::layout::set_program_dir(&assets.to_string_lossy());
-    nebula::layout::set_app_dir_force(&root.to_string_lossy());
+    nebula::base::paths::set_program_dir(&assets.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&root.to_string_lossy());
     root
 }
 
 fn call_method(
-    cls: &nebula::model::ClassInstance,
+    cls: &nebula::runtime::core::model::ClassInstance,
     name: &str,
     list: Vec<nebula::Value>,
 ) -> nebula::Value {
@@ -81,11 +81,11 @@ fn call_method(
         .get(name)
         .unwrap_or_else(|| panic!("缺少 {name} 方法"))
         .clone();
-    let mut inputs = nebula::inputs::DicInputs::new(
-        std::sync::Arc::new(nebula::model::BuildValue::new()),
-        nebula::value::DicVal::new(),
-        nebula::inputs::Args { list },
-        std::sync::Arc::new(nebula::model::SingleValue::new()),
+    let mut inputs = nebula::runtime::core::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula::runtime::core::model::BuildValue::new()),
+        nebula::runtime::core::value::DicVal::new(),
+        nebula::runtime::core::inputs::Args { list },
+        std::sync::Arc::new(nebula::runtime::core::model::SingleValue::new()),
     );
     (f)(&mut inputs).unwrap_or_else(|e| panic!("{name} 失败：{e}"))
 }
@@ -97,21 +97,21 @@ fn image_route_returns_binary() {
     let root = prepare("png");
 
     // 路由词库：正文就是图片信封 `±img=<base64>±`（等价于 `$输出图 png$` 的文本化结果）。
-    let marker = format!("±img={}±", nebula::util::base64_encode(PNG));
+    let marker = format!("±img={}±", nebula::base::util::base64_encode(PNG));
     std::fs::write(root.join("route.n"), format!("\n[函数]图\n{marker}\n")).unwrap();
 
     let port = free_port();
-    let create = nebula::funcs::get_func("创建服务器").expect("缺少 创建服务器");
-    let mut inputs = nebula::inputs::DicInputs::new(
-        std::sync::Arc::new(nebula::model::BuildValue::new()),
-        nebula::value::DicVal::new(),
-        nebula::inputs::Args {
+    let create = nebula::builtins::get_func("创建服务器").expect("缺少 创建服务器");
+    let mut inputs = nebula::runtime::core::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula::runtime::core::model::BuildValue::new()),
+        nebula::runtime::core::value::DicVal::new(),
+        nebula::runtime::core::inputs::Args {
             list: vec![
                 nebula::Value::Str("创建服务器".into()),
                 nebula::Value::Str(format!("127.0.0.1:{port}")),
             ],
         },
-        std::sync::Arc::new(nebula::model::SingleValue::new()),
+        std::sync::Arc::new(nebula::runtime::core::model::SingleValue::new()),
     );
     let srv = (create.func)(&mut inputs).expect("创建服务器失败");
     let nebula::Value::Class(cls) = &srv else {

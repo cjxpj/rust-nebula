@@ -7,8 +7,8 @@ use std::thread;
 use std::time::Duration;
 
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
-use nebula::http_types::{HttpRequest, WsHandler};
-use nebula::ws::{self, WsConn, WsMessage};
+use nebula::net::http::http_types::{HttpRequest, WsHandler};
+use nebula::net::ws::{self, WsConn, WsMessage};
 
 const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
 
@@ -433,11 +433,11 @@ fn settings_switch_keeps_extension_disabled_by_default() {
         .local_addr()
         .unwrap()
         .port();
-    let routes = nebula::httpd::routes();
+    let routes = nebula::net::http::routes();
     let handler: WsHandler = Arc::new(|_conn: WsConn, _req: &HttpRequest| {});
     // 即使路由显式允许，settings::WS_DEFLATE=false（默认）也不得协商。
     routes.register_ws_full("/ws", handler, Vec::new(), true);
-    let srv = nebula::httpd::create(&format!("127.0.0.1:{port}"), routes);
+    let srv = nebula::net::http::create(&format!("127.0.0.1:{port}"), routes);
     srv.start().unwrap();
     thread::sleep(Duration::from_millis(200));
 

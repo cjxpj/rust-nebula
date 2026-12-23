@@ -29,11 +29,11 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn library_import_falls_back_to_package_dir() {
     let _g = serial();
     let dir = temp_dir("importdir");
-    nebula::layout::set_app_dir(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     init();
     let private = dir.join("private");
-    let pkg = nebula::layout::pkg_root();
+    let pkg = nebula::base::paths::pkg_root();
     fs::create_dir_all(&pkg).unwrap();
 
     let mylib = pkg.join("MyLib");
@@ -69,7 +69,7 @@ fn library_import_falls_back_to_package_dir() {
         "\n[公开函数]问好\n来自 同目录同名文件\n",
     )
     .unwrap();
-    let ws = nebula::runner::check_dic("private/system/x.n", "*:$引入 MyLib$\n\n[f]main\n$问好$\n")
+    let ws = nebula::runtime::dict::runner::check_dic("private/system/x.n", "*:$引入 MyLib$\n\n[f]main\n$问好$\n")
         .expect("应能编译");
     assert!(
         ws.iter().all(|w| w.level != "error"),
@@ -86,7 +86,7 @@ fn library_import_falls_back_to_package_dir() {
         "\n[公开函数]问好\n来自 同目录单文件\n",
     )
     .unwrap();
-    let ws = nebula::runner::check_dic("private/system/x.n", "*:$引入 优先库$\n\n[f]main\n$问好$\n")
+    let ws = nebula::runtime::dict::runner::check_dic("private/system/x.n", "*:$引入 优先库$\n\n[f]main\n$问好$\n")
         .expect("应能编译");
     assert!(
         ws.iter()
@@ -97,7 +97,7 @@ fn library_import_falls_back_to_package_dir() {
     let only = pkg.join("OnlyIndex");
     fs::create_dir_all(&only).unwrap();
     fs::write(only.join("index.n"), "\n[公开函数]索引\n来自 index\n").unwrap();
-    let ws = nebula::runner::check_dic("t.n", "*:$引入 OnlyIndex$\n\n[f]main\n$索引$\n")
+    let ws = nebula::runtime::dict::runner::check_dic("t.n", "*:$引入 OnlyIndex$\n\n[f]main\n$索引$\n")
         .expect("应能编译");
     assert!(
         ws.iter()
@@ -113,7 +113,7 @@ fn library_import_falls_back_to_package_dir() {
     )
     .unwrap();
     let ws =
-        nebula::runner::check_dic("t.n", "*:$引入 工具模块$\n\n[f]main\n$问好$\n").expect("应能编译");
+        nebula::runtime::dict::runner::check_dic("t.n", "*:$引入 工具模块$\n\n[f]main\n$问好$\n").expect("应能编译");
     assert!(
         ws.iter()
             .any(|w| w.level == "error" && w.text.contains("库不存在")),
@@ -126,7 +126,7 @@ fn library_import_falls_back_to_package_dir() {
         "\n[公开函数]问好\n来自 package 单文件\n",
     )
     .unwrap();
-    let ws = nebula::runner::check_dic("t.n", "*:$引入 单文件库$\n\n[f]main\n$问好$\n")
+    let ws = nebula::runtime::dict::runner::check_dic("t.n", "*:$引入 单文件库$\n\n[f]main\n$问好$\n")
         .expect("应能编译");
     assert!(
         ws.iter()
@@ -144,7 +144,7 @@ fn library_import_falls_back_to_package_dir() {
     let d = NebulaDic::from_text("t.n", "*:$引入 同名$\n\n[f]main\n$问好$\n");
     assert_eq!(dic_run(&d, "main"), "来自 目录", "目录库应优先，散落 .n 被忽略");
 
-    let ws = nebula::runner::check_dic("t.n", "*:$引入 NoSuchLib$\n\n[f]main\n$问好$\n")
+    let ws = nebula::runtime::dict::runner::check_dic("t.n", "*:$引入 NoSuchLib$\n\n[f]main\n$问好$\n")
         .expect("应能编译");
     assert!(
         ws.iter()
@@ -157,7 +157,7 @@ fn library_import_falls_back_to_package_dir() {
     let bare = pkg.join("Bare");
     fs::create_dir_all(&bare).unwrap();
     fs::write(bare.join("x.n"), "\n[公开函数]x\nx\n").unwrap();
-    let ws = nebula::runner::check_dic("t.n", "*:$引入 Bare$\n\n[f]main\nok\n").expect("应能编译");
+    let ws = nebula::runtime::dict::runner::check_dic("t.n", "*:$引入 Bare$\n\n[f]main\nok\n").expect("应能编译");
     assert!(
         ws.iter()
             .any(|w| w.level == "error" && w.text.contains("缺少入口词库")),
@@ -192,11 +192,11 @@ fn library_import_falls_back_to_package_dir() {
         "库初始化应注入绝对的 `库目录`"
     );
     assert!(
-        nebula::imports::imported_libs()
+        nebula::runtime::dict::imports::imported_libs()
             .iter()
             .any(|(n, e)| n == "BotX" && e.replace('\\', "/").ends_with("/pkg/BotX/main.n")),
         "应记录已引入的库：{:?}",
-        nebula::imports::imported_libs()
+        nebula::runtime::dict::imports::imported_libs()
     );
 
     let _ = fs::remove_dir_all(&dir);
@@ -207,16 +207,16 @@ fn library_import_falls_back_to_package_dir() {
 fn library_sub_dictionary_reads_lib_dir() {
     let _g = serial();
     let dir = temp_dir("libdirvar");
-    nebula::layout::set_app_dir(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     init();
-    let lib = nebula::layout::pkg_root().join("事件库");
+    let lib = nebula::base::paths::pkg_root().join("事件库");
     fs::create_dir_all(&lib).unwrap();
     fs::write(lib.join("main.n"), "\n[公开函数]入口\n入口\n").unwrap();
     fs::write(lib.join("事件.n"), "\n[事件]钩子\n%库目录%\n").unwrap();
 
     let d = NebulaDic::from_file(lib.join("事件.n").to_string_lossy().as_ref()).unwrap();
-    let out = nebula::runner::dic_run_event(&d, "事件", "钩子");
+    let out = nebula::runtime::dict::runner::dic_run_event(&d, "事件", "钩子");
     assert_eq!(
         out.trim(),
         lib.to_string_lossy(),

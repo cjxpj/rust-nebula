@@ -16,7 +16,7 @@ c:$真值$
 d:$数字表$
 %a%/%b%/%c%/%d%
 
-[函数]加一 甲:整数 => 整数
+[函数]加一 甲:数值 => 数值
 [%甲%+1]
 
 [函数]问候 => 文本
@@ -25,7 +25,7 @@ d:$数字表$
 [函数]真值 => 布尔
 true
 
-[函数]数字表 => [整数]
+[函数]数字表 => [数值]
 [1,2,3]
 ";
     let out = run_src(src);
@@ -34,7 +34,7 @@ true
 
 #[test]
 fn invalid_return_is_type_error_catchable_by_try() {
-    let src = "\n[f]main\ntry=错:\n    $坏值$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]坏值 => 整数\n坏\n";
+    let src = "\n[f]main\ntry=错:\n    $坏值$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]坏值 => 数值\n坏\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "应抛类型错误: {out:?}");
     assert!(out.contains("函数「坏值」"), "错误应含函数名: {out:?}");
@@ -45,10 +45,10 @@ fn invalid_return_is_type_error_catchable_by_try() {
 #[test]
 fn inline_record_return_is_rejected() {
     let src = "
-[公开函数]取用户 编号:整数 => {名: 文本, 年龄: 整数}
+[公开函数]取用户 编号:数值 => {名: 文本, 年龄:数值}
 {\"名\":\"张三\",\"年龄\":18}
 ";
-    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
     assert!(
         warns
             .iter()
@@ -63,7 +63,7 @@ fn inline_record_return_is_rejected() {
 
 #[test]
 fn function_value_call_is_checked() {
-    let src = "\n[f]main\nf:%函数@坏值%\ntry=错:\n    $f$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]坏值 => 整数\n坏\n";
+    let src = "\n[f]main\nf:%函数@坏值%\ntry=错:\n    $f$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]坏值 => 数值\n坏\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "函数值调用应校验返回类型: {out:?}");
     assert!(out.contains("函数「f」"), "错误应含被调值名: {out:?}");
@@ -71,7 +71,7 @@ fn function_value_call_is_checked() {
 
 #[test]
 fn class_method_return_is_checked() {
-    let src = "\n[f]main\nu:new $用户 张三$\n好=$u.读$\ntry=错:\n    $u.坏方法$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数:用户]new 参数1\n用户.名:%参数1%\n\n[函数:用户]读 => 文本\n%用户.名%\n\n[函数:用户]坏方法 => 整数\n坏\n";
+    let src = "\n[f]main\nu:new $用户 张三$\n好=$u.读$\ntry=错:\n    $u.坏方法$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数:用户]new 参数1\n用户.名:%参数1%\n\n[函数:用户]读 => 文本\n%用户.名%\n\n[函数:用户]坏方法 => 数值\n坏\n";
     let out = run_src(src);
     assert!(out.contains("好=张三"), "合法方法返回应通过: {out:?}");
     assert!(out.contains("类型=类型"), "方法返回不符应为类型错误: {out:?}");
@@ -86,7 +86,7 @@ fn multi_value_return_destructures() {
 首,数值:$拆分 abc$
 首=%首% 数值=%数值%
 
-[函数]拆分 文本:文本 => [整数]
+[函数]拆分 文本:文本 => [数值]
 [7,2]
 ";
     let out = run_src(src);
@@ -96,7 +96,7 @@ fn multi_value_return_destructures() {
 /// 返回类型不符时不写入任何解构变量。
 #[test]
 fn invalid_return_does_not_write_multi_values() {
-    let src = "\n[f]main\n首:初始\n值:初始\ntry=错:\n    首,值:$拆分坏 abc$\n结束\n类型=%错.类型%\n首=[%首%] 值=[%值%]\n\n[函数]拆分坏 文本:文本 => [整数]\n[\"坏\"]\n";
+    let src = "\n[f]main\n首:初始\n值:初始\ntry=错:\n    首,值:$拆分坏 abc$\n结束\n类型=%错.类型%\n首=[%首%] 值=[%值%]\n\n[函数]拆分坏 文本:文本 => [数值]\n[\"坏\"]\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "应抛类型错误: {out:?}");
     assert!(
@@ -120,10 +120,10 @@ x,y:$a$
     assert_eq!(out, "1|2", "不写 => 也应支持多值解构: {out:?}");
 }
 
-/// `=> 文本, 整数`：返回类型用逗号声明多值，按 JSON 数组逐项校验。
+/// `=> 文本, 数值`：返回类型用逗号声明多值，按 JSON 数组逐项校验。
 #[test]
 fn multi_return_type_annotation_is_checked() {
-    let src = "\n[f]main\n首,数值:$拆分 abc$\n首=%首% 数值=%数值%\ntry=错:\n    $拆分坏 abc$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]拆分 文本:文本 => 文本, 整数\n[\"首\",2]\n\n[函数]拆分坏 文本:文本 => 文本, 整数\n[\"首\",\"坏\"]\n";
+    let src = "\n[f]main\n首,数值:$拆分 abc$\n首=%首% 数值=%数值%\ntry=错:\n    $拆分坏 abc$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]拆分 文本:文本 => 文本, 数值\n[\"首\",2]\n\n[函数]拆分坏 文本:文本 => 文本, 数值\n[\"首\",\"坏\"]\n";
     let out = run_src(src);
     assert!(out.contains("首=首 数值=2"), "多值返回应通过类型校验: {out:?}");
     assert!(out.contains("类型=类型"), "第 2 项类型不符应报类型错误: {out:?}");
@@ -134,14 +134,14 @@ fn multi_return_type_annotation_is_checked() {
 #[test]
 fn multi_return_struct_type_requires_prior_declaration() {
     let src = "
-[函数]取用户 => 用户, 整数
+[函数]取用户 => 用户, 数值
 [{\"名\":\"李四\",\"年龄\":20},2]
 
 [JSON]用户
 名=文本:张三
 年龄:18
 ";
-    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
     assert!(
         warns
             .iter()
@@ -176,7 +176,7 @@ a,b,c:$两值$
 
 #[test]
 fn empty_text_passes_text_but_fails_int() {
-    let src = "\n[f]main\na:$空文本$\n空=[%a%]\ntry=错:\n    $空整数$\n结束\n类型=%错.类型%\n\n[函数]空文本 名:文本? => 文本\n%名%\n\n[函数]空整数 名:文本? => 整数\n%名%\n";
+    let src = "\n[f]main\na:$空文本$\n空=[%a%]\ntry=错:\n    $空整数$\n结束\n类型=%错.类型%\n\n[函数]空文本 名:文本? => 文本\n%名%\n\n[函数]空整数 名:文本? => 数值\n%名%\n";
     let out = run_src(src);
     assert!(out.contains("空=[]"), "空文本应通过文本类型: {out:?}");
     assert!(out.contains("类型=类型"), "空文本不应通过整数类型: {out:?}");
@@ -184,7 +184,7 @@ fn empty_text_passes_text_but_fails_int() {
 
 #[test]
 fn short_public_function_annotation_is_checked() {
-    let src = "\n[f]main\n$小写$\ntry=错:\n    $坏小写$\n结束\n信息=%错.信息%\n\n[g]小写 => 整数\n5\n\n[g]坏小写 => 整数\n坏\n";
+    let src = "\n[f]main\n$小写$\ntry=错:\n    $坏小写$\n结束\n信息=%错.信息%\n\n[g]小写 => 数值\n5\n\n[g]坏小写 => 数值\n坏\n";
     let out = run_src(src);
     assert!(out.contains("5"), "短写 [g] 公开函数应可用: {out:?}");
     assert!(out.contains("返回值不符"), "短写函数也应校验返回: {out:?}");
@@ -193,10 +193,10 @@ fn short_public_function_annotation_is_checked() {
 #[test]
 fn unknown_return_type_reports_neb0052() {
     let src = "
-[函数]加 甲:整数 => 未知
+[函数]加 甲:数值 => 未知
 %甲%
 ";
-    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
     assert!(
         warns
             .iter()
@@ -211,7 +211,7 @@ fn missing_return_type_reports_neb0056() {
 [函数]加 =>
 %甲%
 ";
-    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
     assert!(
         warns.iter().any(|w| w.code == "NEB0056"),
         "warnings were {warns:?}"
@@ -251,7 +251,7 @@ fn json_struct_definition_is_readable() {
         out.contains("{\"名\":\"张三\",\"年龄\":18}"),
         "整行输出应为 JSON 文本: {out:?}"
     );
-    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
     assert!(
         !warns.iter().any(|w| w.code == "NEB0015"),
         "结构体名不应被当成未声明变量: {warns:?}"
@@ -267,7 +267,7 @@ fn json_struct_definition_rejects_empty_body() {
 [f]main
 x
 ";
-    let warns = nebula::runner::check_dic("t.n", empty).expect("应能编译");
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", empty).expect("应能编译");
     assert!(
         warns
             .iter()
@@ -276,24 +276,8 @@ x
     );
 }
 
-/// `[JSON]` 不再支持参数：带参数的声明报错，改用 `@结构体` 复制后逐字段赋值。
-#[test]
-fn json_struct_with_params_is_rejected() {
-    let src = "
-[JSON]用户 名=默认 年龄=0
-姓名=文本:%名%
-年龄:%年龄%
-";
-    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
-    assert!(
-        warns
-            .iter()
-            .any(|w| w.text.contains("不再支持参数")),
-        "带参数的 JSON 结构体应报错: {warns:?}"
-    );
-}
 
-/// 结构体正文写成原样 JSON 框（`{` … `}`）已移除，报 NEB0000。
+/// 结构体正文写成原样 JSON 框（`{` … `}`）无法解析，报 NEB0000。
 #[test]
 fn json_struct_raw_object_body_is_rejected() {
     let src = "
@@ -303,11 +287,11 @@ fn json_struct_raw_object_body_is_rejected() {
     \"年龄\": %年龄%
 }
 ";
-    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
     assert!(
         warns
             .iter()
-            .any(|w| w.code == "NEB0000" && w.text.contains("已移除")),
+            .any(|w| w.code == "NEB0000" && w.text.contains("无法解析的字段行")),
         "原样 JSON 框正文应被拒绝: {warns:?}"
     );
 }
@@ -338,7 +322,7 @@ c:%常量%
     assert!(out.contains("{\"值\":1}"), "{out:?}");
 }
 
-/// 无参数结构体正文写成原样 JSON 数组（`[` … `]`）也已移除，报 NEB0000。
+/// 无参数结构体正文写成原样 JSON 数组（`[` … `]`）无法解析，报 NEB0000。
 #[test]
 fn json_struct_const_raw_array_body_is_rejected() {
     let src = "
@@ -348,11 +332,11 @@ fn json_struct_const_raw_array_body_is_rejected() {
     {\"a\": 2}
 ]
 ";
-    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
     assert!(
         warns
             .iter()
-            .any(|w| w.code == "NEB0000" && w.text.contains("已移除")),
+            .any(|w| w.code == "NEB0000" && w.text.contains("无法解析的字段行")),
         "原样 JSON 数组正文应被拒绝: {warns:?}"
     );
 }
@@ -433,7 +417,7 @@ fn struct_return_type_requires_prior_declaration() {
 名=文本:张三
 年龄:18
 ";
-    let warns = nebula::runner::check_dic("t.n", src).expect("应能编译");
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
     assert!(
         warns
             .iter()

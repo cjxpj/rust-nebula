@@ -1,4 +1,4 @@
-use nebula::grammar;
+use nebula::lang::grammar;
 
 /// 每个块头字面量都必须出现在形式语法里（开启行 + 关闭行）。
 #[test]
@@ -32,7 +32,7 @@ fn every_block_head_is_recognized_by_parser() {
         if h.open.starts_with('[') {
             // 词条头必须被 parse_entry_head 识别（而不是被当成普通块）。
             assert!(
-                nebula::syntax::parse_entry_head(h.sample).is_some(),
+                nebula::lang::syntax::parse_entry_head(h.sample).is_some(),
                 "词条头 `{}` 的样例 `{}` 未被词条解析识别",
                 h.open,
                 h.sample
@@ -40,13 +40,13 @@ fn every_block_head_is_recognized_by_parser() {
         } else {
             // 块头必须被语法层识别，且不能误判成词条头。
             assert!(
-                nebula::syntax::recognizes_head(h.sample),
+                nebula::lang::syntax::recognizes_head(h.sample),
                 "块头 `{}` 的样例 `{}` 未被语法层识别",
                 h.open,
                 h.sample
             );
             assert!(
-                !nebula::syntax::is_entry_definition_line(h.sample),
+                !nebula::lang::syntax::is_entry_definition_line(h.sample),
                 "块头 `{}` 的样例 `{}` 被误判成词条头",
                 h.open,
                 h.sample
@@ -62,7 +62,7 @@ fn diagnostics_are_documented() {
     let spec = grammar::spec();
     assert_eq!(
         spec.diagnostics.len(),
-        nebula::diagnostic::CODES.len(),
+        nebula::lang::diagnostic::CODES.len(),
         "语法清单诊断项必须覆盖全部注册诊断码"
     );
     for d in spec.diagnostics {
@@ -72,7 +72,7 @@ fn diagnostics_are_documented() {
             d.code,
             d.desc
         );
-        let registered = nebula::diagnostic::info(d.code)
+        let registered = nebula::lang::diagnostic::info(d.code)
             .unwrap_or_else(|| panic!("诊断码 `{}` 未登记到 CODES", d.code));
         assert_eq!(
             d.level,

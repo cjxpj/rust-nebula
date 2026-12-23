@@ -1,11 +1,13 @@
 //! 可选内存跟踪的集成测试：默认关闭时按累计分配计费，开启后释放能归还额度。
 
 #[global_allocator]
-static GLOBAL: nebula::memtrack::TrackingAllocator = nebula::memtrack::TrackingAllocator;
+static GLOBAL: nebula::base::memtrack::TrackingAllocator = nebula::base::memtrack::TrackingAllocator;
 
 use std::sync::Arc;
 
-use nebula::{limits, memtrack, quota};
+use nebula::security::limits;
+use nebula::base::memtrack;
+use nebula::security::quota;
 
 /// 2 MiB 内存预算；其它配额给足，避免 fuel/时间干扰。
 fn budget(bytes: usize) -> Arc<quota::Quota> {

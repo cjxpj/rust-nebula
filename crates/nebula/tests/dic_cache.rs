@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use nebula::compile_cache::{self, DicCacheConfig};
-use nebula::runner::{disk_cache_enabled, set_disk_cache};
-use nebula::{dic_run, imports, init, NebulaDic};
+use nebula::runtime::dict::compile_cache::{self, DicCacheConfig};
+use nebula::runtime::dict::runner::{disk_cache_enabled, set_disk_cache};
+use nebula::{dic_run, init, NebulaDic};
+use nebula::runtime::dict::imports;
 
 /// 两个用例都会切换进程工作目录并共享全局缓存，串行执行避免互相干扰。
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -39,7 +40,7 @@ fn fast_config() -> DicCacheConfig {
 /// 开关内存编译缓存（默认关闭）；空串回退到默认值。
 fn set_memory_cache(on: bool) {
     let v = if on { "开启" } else { "" };
-    nebula::value::set_global_var("DIC_CACHE_MEM", nebula::value::Value::Str(v.to_string()));
+    nebula::runtime::core::value::set_global_var("DIC_CACHE_MEM", nebula::runtime::core::value::Value::Str(v.to_string()));
 }
 
 #[test]
@@ -127,8 +128,8 @@ fn import_error_build_is_not_cached() {
     let prev_cwd = std::env::current_dir().unwrap();
     std::env::set_current_dir(&dir).unwrap();
     fs::create_dir_all(dir.join("private")).unwrap();
-    nebula::layout::set_app_dir_force(&dir.to_string_lossy());
-    nebula::layout::set_program_dir(&dir.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&dir.to_string_lossy());
 
     let liba = dir.join("pkg").join("liba");
     fs::create_dir_all(&liba).unwrap();

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nebula::sandbox::{self, Sandbox};
+use nebula::security::sandbox::{self, Sandbox};
 use nebula::{dic_run, init, NebulaDic};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -96,7 +96,7 @@ fn schema_reports_issues_and_redacts_secrets() {
     let dir = temp_dir("schema");
     let file = dir.join("app.yaml");
     fs::write(&file, "server:\n  port: nope\n  password: hunter2\n").unwrap();
-    let rules = r#"{"server.port":{"类型":"整数","必填":true},"server.password":{"类型":"整数"},"missing.key":{"类型":"字符串","必填":true}}"#;
+    let rules = r#"{"server.port":{"类型":"数值","必填":true},"server.password":{"类型":"数值"},"missing.key":{"类型":"字符串","必填":true}}"#;
     let src = format!(
         "[f]main\nr:$校验配置 {} {}$\n%r.有效%|%r.错误%",
         file.display(),

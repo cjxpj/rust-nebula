@@ -30,20 +30,20 @@ pub(super) fn cmd_types(args: &[String]) -> Result<i32, String> {
         if exprs.len() != 1 {
             return Err("--name 只能配合一个类型表达式".to_string());
         }
-        let ty = nebula::types::parse_type(exprs[0])?;
+        let ty = nebula::lang::types::parse_type(exprs[0])?;
         println!("export type {n} = {};", ts_type(&ty));
         return Ok(0);
     }
     for raw in exprs {
-        let ty = nebula::types::parse_type(raw)?;
+        let ty = nebula::lang::types::parse_type(raw)?;
         println!("{}", ts_type(&ty));
     }
     Ok(0)
 }
 
 /// Nebula 类型 → TypeScript 类型表达式。
-fn ts_type(ty: &nebula::types::Type) -> String {
-    use nebula::types::Type;
+fn ts_type(ty: &nebula::lang::types::Type) -> String {
+    use nebula::lang::types::Type;
     match ty {
         Type::Any | Type::Json => "any".to_string(),
         Type::Text | Type::Bytes => "string".to_string(),

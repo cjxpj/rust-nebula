@@ -6,7 +6,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use nebula::{dic_run, init, logger, NebulaDic};
+use nebula::{dic_run, init, NebulaDic};
+use nebula::host::logger;
 
 /// 日志状态是进程级全局的，测试之间必须串行。
 static GATE: Mutex<()> = Mutex::new(());

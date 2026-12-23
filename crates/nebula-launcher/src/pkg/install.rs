@@ -1865,7 +1865,7 @@ mod tests {
             }
         });
         fs::write(
-            base.join("private").join(nebula::pkg_index::INDEX_FILE_NAME),
+            base.join("private").join(nebula::runtime::dict::pkg_index::INDEX_FILE_NAME),
             serde_json::to_vec(&idx).unwrap(),
         )
         .unwrap();

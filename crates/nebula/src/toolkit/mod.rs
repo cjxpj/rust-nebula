@@ -9,6 +9,3 @@ pub mod format;
 pub mod lsp;
 pub mod monitor;
 pub mod precompile;
-
-// 兼容旧分类入口 `nebula::toolkit::<模块>`。
-pub use crate::{data::jsonschema, host::settings};

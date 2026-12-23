@@ -12,7 +12,7 @@ struct Item {
     line: i64,
     column: i64,
     code: String,
-    severity: nebula::lint::Severity,
+    severity: nebula::toolkit::precompile::lint::Severity,
     message: String,
     snippet: String,
     help: String,
@@ -34,7 +34,7 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
     // 否则短名库会落到启动器 exe 旁的旧 pkg/，和预检查到的源码树对不上。
     if let Ok(cwd) = std::env::current_dir() {
         if cwd.join("pkg").is_dir() {
-            nebula::layout::set_program_dir(&cwd.to_string_lossy());
+            nebula::base::paths::set_program_dir(&cwd.to_string_lossy());
         }
     }
     // 编译期诊断要认识内置函数；不 init 会把所有内置调用误报成 NEB0016。
@@ -138,15 +138,15 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
         };
         let path_text = path.display().to_string();
         let findings = if opts.strict {
-            nebula::lint::lint_text_strict(&text, opts.web)
+            nebula::toolkit::precompile::lint::lint_text_strict(&text, opts.web)
         } else {
-            nebula::lint::lint_text(&text, opts.web)
+            nebula::toolkit::precompile::lint::lint_text(&text, opts.web)
         };
         let mut items: Vec<Item> = findings
             .into_iter()
             .map(|mut finding| {
                 if opts.deny.contains(finding.code) {
-                    finding.severity = nebula::lint::Severity::Error;
+                    finding.severity = nebula::toolkit::precompile::lint::Severity::Error;
                 }
                 Item {
                     file: path_text.clone(),
@@ -156,7 +156,7 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
                     severity: finding.severity,
                     message: finding.message,
                     snippet: finding.snippet,
-                    help: nebula::lint::rule(finding.code)
+                    help: nebula::toolkit::precompile::lint::rule(finding.code)
                         .map(|r| r.help.to_string())
                         .unwrap_or_default(),
                 }
@@ -182,8 +182,8 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
                 continue;
             }
             match item.severity {
-                nebula::lint::Severity::Error => errors += 1,
-                nebula::lint::Severity::Warning => warnings += 1,
+                nebula::toolkit::precompile::lint::Severity::Error => errors += 1,
+                nebula::toolkit::precompile::lint::Severity::Warning => warnings += 1,
             }
             total += 1;
             if opts.json {
@@ -266,10 +266,10 @@ fn dedup_path(file: &str) -> String {
 /// 与「库 / 扩展 / 资源是否装好」相关的诊断：lint 可能在任意目录、脱离库根运行，
 /// 这类失败不代表源码有错（例如单独 lint 一个库内文件时 `$引入 导航$` 解析不到）。
 const ENV_CODES: &[&str] = &[
-    nebula::diagnostic::code::IMPORT_FAILED,
-    nebula::diagnostic::code::IMPORT_ERROR,
-    nebula::diagnostic::code::RESOURCE_LOAD_FAILED,
-    nebula::diagnostic::code::EXT_LOAD_FAILED,
+    nebula::lang::diagnostic::code::IMPORT_FAILED,
+    nebula::lang::diagnostic::code::IMPORT_ERROR,
+    nebula::lang::diagnostic::code::RESOURCE_LOAD_FAILED,
+    nebula::lang::diagnostic::code::EXT_LOAD_FAILED,
 ];
 
 /// 编译期诊断（错误 + 警告）。
@@ -288,10 +288,10 @@ fn compile_items(path: &Path, text: &str, web: bool) -> Vec<Item> {
     let path_text = path.to_string_lossy().to_string();
     // 库根按被检查文件定位：单独 lint 库内文件（pkg / cloud-pkg）时，
     // 程序目录要跟到它的父目录，否则 `$引入 兄弟库` 会误报「库不存在」。
-    if let Some(dir) = nebula::layout::program_dir_for_path(path) {
-        nebula::layout::set_program_dir(&dir.to_string_lossy());
+    if let Some(dir) = nebula::base::paths::program_dir_for_path(path) {
+        nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     }
-    let Ok(warnings) = nebula::runner::check_dic(&path_text, text) else {
+    let Ok(warnings) = nebula::runtime::dict::runner::check_dic(&path_text, text) else {
         return Vec::new();
     };
     let lines: Vec<&str> = text.lines().collect();
@@ -314,7 +314,7 @@ fn compile_items(path: &Path, text: &str, web: bool) -> Vec<Item> {
             } else {
                 String::new()
             };
-            let help = nebula::diagnostic::CODES
+            let help = nebula::lang::diagnostic::CODES
                 .iter()
                 .find(|c| c.code == w.code.as_str())
                 .map(|c| c.hint.to_string())
@@ -329,9 +329,9 @@ fn compile_items(path: &Path, text: &str, web: bool) -> Vec<Item> {
                 column: w.column,
                 code: w.code,
                 severity: if w.level == "error" {
-                    nebula::lint::Severity::Error
+                    nebula::toolkit::precompile::lint::Severity::Error
                 } else {
-                    nebula::lint::Severity::Warning
+                    nebula::toolkit::precompile::lint::Severity::Warning
                 },
                 message: w.text,
                 snippet,
@@ -348,10 +348,10 @@ fn add_deny(raw: &str, set: &mut HashSet<String>) -> Result<(), String> {
     for part in raw.split(',') {
         let code = part.trim().to_ascii_uppercase();
         if code == "ALL" {
-            for rule in nebula::lint::RULES {
+            for rule in nebula::toolkit::precompile::lint::RULES {
                 set.insert(rule.code.to_string());
             }
-        } else if nebula::lint::rule(&code).is_some() {
+        } else if nebula::toolkit::precompile::lint::rule(&code).is_some() {
             set.insert(code);
         } else {
             return Err(format!("未知 lint 规则：{code}"));

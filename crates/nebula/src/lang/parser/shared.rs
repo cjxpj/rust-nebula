@@ -724,27 +724,8 @@ fn parse_json_struct_body(
         };
         let key = key.trim();
         let value_trim = value.trim();
-        if value.starts_with(':') {
-            out.errors.push((
-                local,
-                "旧写法 `键::值` 已移除：文本默认值写 `键=文本:值`".to_string(),
-            ));
-            i += 1;
-            continue;
-        }
-        if value.starts_with('=') {
-            out.errors.push((
-                local,
-                "旧写法 `键:=值` 已移除：无类型默认值写 `键:值`，带类型写 `键=类型:值`".to_string(),
-            ));
-            i += 1;
-            continue;
-        }
-        if value_trim.starts_with("?@") {
-            out.errors.push((
-                local,
-                "旧写法 `键:?@结构体` 已移除：可缺省类型写 `键=?@结构体`".to_string(),
-            ));
+        if value.starts_with(':') || value.starts_with('=') || value_trim.starts_with("?@") {
+            out.errors.push((local, format!("无法解析的字段行：{}", t)));
             i += 1;
             continue;
         }
@@ -939,7 +920,7 @@ pub(crate) fn for_each_code_line<F: FnMut(usize, &str)>(lines: &[String], mut f:
 /// 是否为全局库目录（<程序目录>/pkg/<库名>/...）内的词库：库依赖宿主 / 引擎注入的变量较多， 未定义变量检查只在普通词库启用，避免大量误报。
 pub(crate) fn is_library_path(path: &str) -> bool {
     // 库根目录名统一由 layout 维护（内置 pkg + 可选库 cloud-pkg），
-    // 另外兼容按程序目录解析出的库属主。
+    // 也按程序目录解析出的库属主判定。
     crate::base::paths::is_library_path(path)
         || crate::runtime::dict::imports::lib_owner_from_path(path).is_some()
         || crate::base::paths::is_extra_library_path(path)

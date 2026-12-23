@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use nebula::startup;
+use nebula::runtime::dict::startup;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -58,8 +58,8 @@ fn startup_dir_merges_all_n_files() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
     let out = startup::run_start_dir(&start_dir).expect("启动文件夹执行失败");
 
     // 跨文件函数调用成功。
@@ -89,8 +89,8 @@ fn startup_dir_requires_main() {
     std::fs::create_dir_all(&start_dir).unwrap();
     std::fs::write(start_dir.join("工具.n"), "\n[函数]打招呼 参数1\n你好 %参数1%\n").unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
     let err = startup::run_start_dir(&start_dir).expect_err("缺少 main.n 应报错");
     assert!(err.to_string().contains("main.n"), "错误应点名 main.n：{err}");
 
@@ -113,8 +113,8 @@ fn startup_fails_on_missing_import() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
     let err = startup::run_start_dir(&start_dir).expect_err("缺少库应报错");
     let msg = err.to_string();
     assert!(msg.contains("引入失败"), "错误应说明引入失败：{msg}");

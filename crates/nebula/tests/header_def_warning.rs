@@ -1,5 +1,5 @@
-use nebula::diagnostic::code;
-use nebula::parser::build_dic;
+use nebula::lang::diagnostic::code;
+use nebula::lang::parser::build_dic;
 
 /// 收集指定诊断码出现的行号；只关心「有没有报」，不绑定具体文案。
 fn warn_lines(lines: &[&str], want: &str) -> Vec<i64> {

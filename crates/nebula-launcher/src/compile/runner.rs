@@ -43,15 +43,15 @@ pub fn extract_resources(payload: &CompiledPayload, root: &Path) -> Result<usize
 /// 启动字节码编译应用：登记编译产物与库、装配宿主、执行入口 `main`、按需校验默认文件。
 pub fn boot(payload: &CompiledPayload, program_dir: &Path, debug: bool) -> Result<(), String> {
     nebula::init();
-    nebula::layout::set_program_dir(&program_dir.to_string_lossy());
+    nebula::base::paths::set_program_dir(&program_dir.to_string_lossy());
     extract_resources(payload, program_dir)?;
 
-    let data = nebula::imports::unmarshal_build_value(&payload.dic)
+    let data = nebula::runtime::dict::imports::unmarshal_build_value(&payload.dic)
         .map_err(|e| format!("字节码载荷解码失败：{}", e.message))?;
     let data = Arc::new(data);
-    nebula::compiled::register_compiled_app(&payload.entry, data.clone());
+    nebula::runtime::dict::compiled::register_compiled_app(&payload.entry, data.clone());
     for lib in &payload.libs {
-        nebula::compiled::register_compiled_library(lib);
+        nebula::runtime::dict::compiled::register_compiled_library(lib);
     }
 
     let cfg = serde_json::json!({

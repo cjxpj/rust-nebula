@@ -14,6 +14,7 @@ const DEFAULT_SOURCE = path.resolve(
   'crates',
   'nebula',
   'src',
+  'lang',
   'diagnostic.rs'
 );
 const TARGET = path.resolve(__dirname, '..', 'diagnostic-codes.json');

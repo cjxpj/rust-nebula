@@ -5,7 +5,7 @@ mod support;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use nebula::parser::build_dic;
+use nebula::lang::parser::build_dic;
 use nebula::{dic_run, NebulaDic};
 
 const SMALL_FUNCS: usize = 4;

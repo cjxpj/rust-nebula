@@ -113,8 +113,7 @@ impl Engine {
     /// （含内置钩子：数据库、定时任务线程、扩展库、临时目录、
     /// 日志）。可重复调用：第一次之后钩子已执行完，返回空报告。
     ///
-    /// 与 [Engine::stop] 的区别：stop 只关闭库扩展，保留给旧调用方；
-    /// 新代码应在退出前调用 shutdown。
+    /// 与 [Engine::stop] 的区别：stop 只关闭库扩展；退出前应调用 shutdown。
     pub fn shutdown(&mut self, timeout: Duration) -> Result<crate::host::shutdown::Report> {
         if let Err(e) = crate::host::shutdown::register_builtins() {
             log_tag_err("停机", &format!("内置停机钩子注册失败：{}", e));

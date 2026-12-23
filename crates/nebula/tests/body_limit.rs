@@ -3,8 +3,9 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nebula::http_types::{HttpRequest, HttpResponse, RouteRegistry};
-use nebula::{dic_run, httpd, NebulaDic};
+use nebula::net::http::http_types::{HttpRequest, HttpResponse, RouteRegistry};
+use nebula::{dic_run, NebulaDic};
+use nebula::net::http as httpd;
 
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
@@ -150,7 +151,7 @@ fn multipart_upload_is_not_limited_by_the_ordinary_body_limit() {
     );
 
     // 超过流式总上限：仅凭 Content-Length 就应 413，不读正文。
-    let cap = nebula::multipart::Limits::from_settings(1 << 20).max_total;
+    let cap = nebula::net::http::multipart::Limits::from_settings(1 << 20).max_total;
     let oversized = format!(
         "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary={}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         boundary,

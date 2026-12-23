@@ -95,7 +95,7 @@ pub(crate) fn python_elif_header(line: &str) -> Option<String> {
     Some(format!("否则如果:{cond}"))
 }
 
-/// 默认分支头：只认 `否则`（`否则:` 已移除）。
+/// 默认分支头：只认 `否则`。
 pub(crate) fn python_else_header(line: &str) -> Option<&'static str> {
     (line == "否则").then_some("否则")
 }
@@ -121,7 +121,7 @@ pub(super) fn split_loop_decl(line: &str) -> (bool, &str) {
 /// 循环类框头的归一化形式：`循环:头` / `遍历:头` / `条件循环:条件`；
 /// `var ` 前缀写成 `LOOP_OPEN + var 头`（变量回写外层作用域），`let ` 与默认一致。
 /// 头后不再写结尾冒号（`循环:3:` 返回 None）。
-/// `条件循环:` 只留裸头（无限循环）与条件（while）；`条件循环:标识符` 的计数写法已移除。
+/// `条件循环:` 写条件（while）或留空头（无限循环）。
 pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
     let (var_mode, line) = split_loop_decl(line);
     let mark = if var_mode { "var " } else { "" };

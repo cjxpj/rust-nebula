@@ -1,4 +1,4 @@
-use nebula::runner::{check_dic, check_dic_strict, dic_run};
+use nebula::runtime::dict::runner::{check_dic, check_dic_strict, dic_run};
 use nebula::{init, NebulaDic};
 
 fn build(src: &str) -> NebulaDic {
@@ -44,13 +44,13 @@ fn strict_implicit_assignment_stays_in_block() {
     assert_eq!(dic_run(&build(let_src), "main"), "%x%", "let 应受块级作用域限制");
     let src = "\n[f]main\n如果:1\n    x:1\n结束\n%x%\n";
     assert_eq!(dic_run(&build(src), "main"), "1");
-    let out = nebula::strict::with_thread_enabled(true, || dic_run(&build(src), "main"));
+    let out = nebula::lang::strict::with_thread_enabled(true, || dic_run(&build(src), "main"));
     assert_eq!(out, "%x%", "严格模式下块内隐式变量不应泄漏到块外");
 
     // 循环体同理：严格模式下不能因为循环快路径而丢掉块作用域。
     let loop_src = "\n[f]main\n循环:i=3\n    x:1\n结束\n%x%\n";
     assert_eq!(dic_run(&build(loop_src), "main"), "1");
-    let out = nebula::strict::with_thread_enabled(true, || dic_run(&build(loop_src), "main"));
+    let out = nebula::lang::strict::with_thread_enabled(true, || dic_run(&build(loop_src), "main"));
     assert_eq!(out, "%x%", "严格模式下循环体内的隐式变量不应泄漏到循环外");
 }
 
@@ -59,7 +59,7 @@ fn strict_implicit_assignment_stays_in_block() {
 fn strict_error_includes_call_stack() {
     init();
     let src = "\n[函数]内层\n$报错 出错$\n\n[函数]外层\n$内层$\n\n[f]main\n$外层$\n";
-    let out = nebula::strict::with_thread_enabled(true, || dic_run(&build(src), "main"));
+    let out = nebula::lang::strict::with_thread_enabled(true, || dic_run(&build(src), "main"));
     assert!(out.contains("调用栈："), "应输出调用栈：{:?}", out);
     assert!(out.contains("内层"), "调用栈应包含内层函数：{:?}", out);
 }

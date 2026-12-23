@@ -312,16 +312,6 @@ pub(super) fn funcs_impl(
         }
     }
 
-    // `$%名% 参数$` 值调用已移除：函数值直接按变量名调用（`$名 参数$`）。
-    if name.starts_with('%') {
-        return Ok(Value::Str(handle_func_error(
-            ctx,
-            name,
-            "`$%变量%` 值调用已移除：直接写 `$变量 参数$`",
-            capture_err,
-        )));
-    }
-
     let class_name = name;
     if args.len_ok(&["1.."]) && class_name.len() > 1 && class_name.starts_with('.') {
         let cname = &class_name[1..];

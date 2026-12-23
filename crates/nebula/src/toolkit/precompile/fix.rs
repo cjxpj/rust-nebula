@@ -119,7 +119,7 @@ struct BlockFix {
 /// 恰好一次 `$…$` 调用、变量在本词条内没有别的读写、折叠后的 `%报错%` 不会覆盖已有错误、
 /// 后面没有 `finally:`。任何一项不确定就不改。
 fn collect_try_blocks(text: &str) -> Vec<BlockFix> {
-    let flagged: HashSet<usize> = crate::lint::lint_text(text, false)
+    let flagged: HashSet<usize> = crate::toolkit::precompile::lint::lint_text(text, false)
         .into_iter()
         .filter(|f| f.code == "T3-010")
         .map(|f| f.line)
@@ -134,14 +134,14 @@ fn collect_try_blocks(text: &str) -> Vec<BlockFix> {
         if !flagged.contains(&(i + 1)) {
             continue;
         }
-        let Some(var) = crate::lint::try_var(lines[i].trim_end_matches('\r')) else {
+        let Some(var) = crate::toolkit::precompile::lint::try_var(lines[i].trim_end_matches('\r')) else {
             continue;
         };
         let var = var.to_string();
         if !is_ident(&var) {
             continue;
         }
-        let base = crate::lint::indent_width(lines[i]);
+        let base = crate::toolkit::precompile::lint::indent_width(lines[i]);
         let Some(close) = try_block_close(&lines, i, base) else {
             continue;
         };
@@ -177,7 +177,7 @@ fn collect_try_blocks(text: &str) -> Vec<BlockFix> {
             if !assigns_var(lines[k], &var) {
                 continue;
             }
-            rename_end = if crate::lint::indent_width(lines[k]) > base {
+            rename_end = if crate::toolkit::precompile::lint::indent_width(lines[k]) > base {
                 0
             } else {
                 k
@@ -196,7 +196,7 @@ fn collect_try_blocks(text: &str) -> Vec<BlockFix> {
             if raw.trim().is_empty() {
                 continue;
             }
-            let (code, _) = crate::lint::split_comment(raw);
+            let (code, _) = crate::toolkit::precompile::lint::split_comment(raw);
             if code.trim().is_empty() {
                 comments.push(k);
                 continue;
@@ -214,8 +214,8 @@ fn collect_try_blocks(text: &str) -> Vec<BlockFix> {
             continue;
         };
         let raw = lines[stmt];
-        let code = crate::lint::split_comment(raw).0;
-        if !crate::lint::is_single_call_statement(code)
+        let code = crate::toolkit::precompile::lint::split_comment(raw).0;
+        if !crate::toolkit::precompile::lint::is_single_call_statement(code)
             || code.matches('$').count() != 2
             || assigns_var(code, &var)
             || has_var_read(code, &var)
@@ -299,7 +299,7 @@ fn try_block_close(lines: &[&str], start: usize, base: usize) -> Option<usize> {
         if raw.trim().is_empty() {
             continue;
         }
-        let indent = crate::lint::indent_width(raw);
+        let indent = crate::toolkit::precompile::lint::indent_width(raw);
         if indent < base {
             return None;
         }
@@ -326,7 +326,7 @@ fn entry_scope(lines: &[&str], at: usize) -> (usize, usize) {
     let is_head = |k: usize| {
         let t = lines[k].trim();
         !t.is_empty()
-            && crate::lint::indent_width(lines[k]) == 0
+            && crate::toolkit::precompile::lint::indent_width(lines[k]) == 0
             && crate::lang::syntax::is_any_entry_head_line(t)
     };
     let start = (0..at).rev().find(|&k| is_head(k)).unwrap_or(0);
@@ -356,7 +356,7 @@ fn has_var_read(text: &str, var: &str) -> bool {
 
 /// 这一行是否给变量赋值（`X:` / `X+:` / `X.键:` / `X=` / `let X:` / `try=X:` / `遍历:X,…`）。
 fn assigns_var(raw: &str, var: &str) -> bool {
-    let (code, _) = crate::lint::split_comment(raw);
+    let (code, _) = crate::toolkit::precompile::lint::split_comment(raw);
     let t = code.trim_start();
     let t = t
         .strip_prefix("let ")
@@ -384,7 +384,7 @@ fn insert_bang(body: &str) -> Option<String> {
 
 /// 改一行的变量引用；行尾注释保持原样。
 fn rename_line(raw: &str, var: &str) -> String {
-    let (code, _) = crate::lint::split_comment(raw);
+    let (code, _) = crate::toolkit::precompile::lint::split_comment(raw);
     let code_len = code.len();
     let renamed = rename_var(&raw[..code_len], var);
     format!("{renamed}{}", &raw[code_len..])

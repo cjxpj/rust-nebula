@@ -64,7 +64,7 @@ $CSRF令牌$
 ### 3. 自动拦截
 
 - `GET` / `HEAD` / `OPTIONS` / `TRACE` 不校验；带 `Authorization: Bearer ...` 的请求豁免。
-- 有 `__csrf` Cookie 必须提供匹配的 `X-CSRF-Token` 或表单字段，只有会话 Cookie 也 403；两者都没有的旧接口不拦截。`DISABLE_CSRF = true` 可全局关闭。
+- 有 `__csrf` Cookie 必须提供匹配的 `X-CSRF-Token` 或表单字段，只有会话 Cookie 也 403；没有 CSRF Cookie 且没有会话 Cookie 的请求不携带会话身份，不拦截。`DISABLE_CSRF = true` 可全局关闭。
 
 ### 4. 表单示例
 

@@ -23,8 +23,8 @@ fn setup(tag: &str) -> PathBuf {
     ));
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(base.join("data")).unwrap();
-    nebula::layout::set_app_dir_force(&base.join("data").to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&base.join("data").to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
     base
 }
 
@@ -174,8 +174,8 @@ fn injection_metadata_survives_serialization() {
     );
     let d = NebulaDic::from_text("t.n", "*:$引入 InjSer$\n\n[f]main\nok\n");
     assert_eq!(d.data.injections.len(), 1);
-    let bytes = nebula::imports::marshal_build_value(&d.data).expect("序列化失败");
-    let back = nebula::imports::unmarshal_build_value(&bytes).expect("反序列化失败");
+    let bytes = nebula::runtime::dict::imports::marshal_build_value(&d.data).expect("序列化失败");
+    let back = nebula::runtime::dict::imports::unmarshal_build_value(&bytes).expect("反序列化失败");
     assert_eq!(back.injections.len(), 1);
     assert!(matches!(
         &back.injections[0].target,

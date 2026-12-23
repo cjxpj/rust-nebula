@@ -98,8 +98,8 @@ fn schema_reports_type_and_required_errors_without_leaking_secrets() {
         root: parse_yaml("server:\n  port: nope\n  password: hunter2\n"),
     };
     let rules = serde_json::json!({
-        "server.port": {"类型": "整数", "必填": true},
-        "server.password": {"类型": "整数", "必填": true},
+        "server.port": {"类型": "数值", "必填": true},
+        "server.password": {"类型": "数值", "必填": true},
         "missing.key": {"类型": "字符串", "必填": true}
     });
     let issues = validate(&doc, &rules);

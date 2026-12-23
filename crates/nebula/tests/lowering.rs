@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 
-use nebula::ast::parse_body;
-use nebula::compile::{compile, compile_with, Op};
-use nebula::runner::{dic_run, NebulaDic};
+use nebula::lang::ast::parse_body;
+use nebula::lang::compile::{compile, compile_with, Op};
+use nebula::runtime::dict::runner::{dic_run, NebulaDic};
 
 static LOCK: Mutex<()> = Mutex::new(());
 

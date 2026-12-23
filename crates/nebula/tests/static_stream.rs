@@ -8,9 +8,9 @@ use std::time::Duration;
 
 mod common;
 
-use nebula::http_types::RouteRegistry;
-use nebula::httpd;
-use nebula::layout;
+use nebula::net::http::http_types::RouteRegistry;
+use nebula::net::http as httpd;
+use nebula::base::paths as layout;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 

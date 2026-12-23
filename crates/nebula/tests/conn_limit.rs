@@ -3,8 +3,8 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nebula::http_types::RouteRegistry;
-use nebula::httpd;
+use nebula::net::http::http_types::RouteRegistry;
+use nebula::net::http;
 use nebula::{dic_run, NebulaDic};
 
 #[test]
@@ -70,7 +70,7 @@ fn wait_ready(addr: &str) {
 fn listener_drops_connections_over_the_per_ip_limit() {
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
-    let srv = httpd::create(&addr, Arc::new(RouteRegistry::default()));
+    let srv = http::create(&addr, Arc::new(RouteRegistry::default()));
     srv.set_max_conns_per_ip(1).unwrap();
     srv.start().unwrap();
     wait_ready(&addr);
@@ -97,7 +97,7 @@ fn listener_drops_connections_over_the_per_ip_limit() {
 fn forwarded_headers_cannot_bypass_per_ip_limit_by_default() {
     nebula::init();
     let addr = format!("127.0.0.1:{}", free_port());
-    let srv = httpd::create(&addr, Arc::new(RouteRegistry::default()));
+    let srv = http::create(&addr, Arc::new(RouteRegistry::default()));
     srv.set_max_conns_per_ip(1).unwrap();
     srv.start().unwrap();
     wait_ready(&addr);

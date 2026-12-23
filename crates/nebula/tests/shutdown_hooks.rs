@@ -5,8 +5,8 @@ use std::sync::mpsc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use nebula::engine::{Engine, EngineConfig};
-use nebula::shutdown;
+use nebula::host::engine::{Engine, EngineConfig};
+use nebula::host::shutdown;
 
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -209,33 +209,33 @@ fn engine_shutdown_is_repeatable() {
 #[test]
 fn scheduler_stop_joins_thread_and_supports_restart() {
     let _g = lock();
-    nebula::runtime_bus::start_scheduler();
+    nebula::runtime::state::runtime_bus::start_scheduler();
     assert!(
-        nebula::runtime_bus::scheduler_running(),
+        nebula::runtime::state::runtime_bus::scheduler_running(),
         "首次 start_scheduler 应启动线程"
     );
-    nebula::runtime_bus::start_scheduler();
+    nebula::runtime::state::runtime_bus::start_scheduler();
     assert!(
-        nebula::runtime_bus::scheduler_running(),
+        nebula::runtime::state::runtime_bus::scheduler_running(),
         "重复启动应为空操作"
     );
 
-    nebula::runtime_bus::stop_scheduler();
+    nebula::runtime::state::runtime_bus::stop_scheduler();
     assert!(
-        !nebula::runtime_bus::scheduler_running(),
+        !nebula::runtime::state::runtime_bus::scheduler_running(),
         "stop_scheduler 返回时线程应已 join"
     );
-    nebula::runtime_bus::stop_scheduler();
+    nebula::runtime::state::runtime_bus::stop_scheduler();
     assert!(
-        !nebula::runtime_bus::scheduler_running(),
+        !nebula::runtime::state::runtime_bus::scheduler_running(),
         "重复停止应为空操作"
     );
 
-    nebula::runtime_bus::start_scheduler();
+    nebula::runtime::state::runtime_bus::start_scheduler();
     assert!(
-        nebula::runtime_bus::scheduler_running(),
+        nebula::runtime::state::runtime_bus::scheduler_running(),
         "停止后应能重新启动"
     );
-    nebula::runtime_bus::stop_scheduler();
-    assert!(!nebula::runtime_bus::scheduler_running());
+    nebula::runtime::state::runtime_bus::stop_scheduler();
+    assert!(!nebula::runtime::state::runtime_bus::scheduler_running());
 }

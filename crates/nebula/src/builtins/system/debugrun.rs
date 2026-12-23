@@ -215,7 +215,7 @@ pub fn register() {
         }
         let segments = crate::runtime::render::output_segments::parse(&output);
         // 与暂停现场同名的三组作用域（函数名 / 文件作用域 / 库作用域），供面板左侧变量列表展示。
-        let var_scopes = crate::debug_vars::scopes_from_maps(
+        let var_scopes = crate::toolkit::debug::vars::scopes_from_maps(
             &outcome.func,
             &outcome.p,
             &outcome.globals,
@@ -237,7 +237,7 @@ pub fn register() {
                 arr.push(json!({
                     "line": 0,
                     "file": "",
-                    "text": crate::dic_debug::trigger_miss_warning(&trigger),
+                    "text": crate::toolkit::debug::dic::trigger_miss_warning(&trigger),
                     "level": "warning",
                 }));
             }
@@ -359,9 +359,9 @@ pub fn register() {
             (body, path)
         };
         let findings = if strict {
-            crate::lint::lint_text_strict(&text, false)
+            crate::toolkit::precompile::lint::lint_text_strict(&text, false)
         } else {
-            crate::lint::lint_text(&text, false)
+            crate::toolkit::precompile::lint::lint_text(&text, false)
         };
         let rows: Vec<Json> = findings
             .iter()
@@ -641,9 +641,9 @@ fn var_json(var: &crate::toolkit::debug::VarSnapshot) -> Json {
 }
 
 fn web_debug(path: &str, full: &str, timeout_ms: u64) -> Result<Json, String> {
-    let warnings = web_warnings(path, crate::dic_debug::web_check(full));
+    let warnings = web_warnings(path, crate::toolkit::debug::dic::web_check(full));
     let run = if timeout_ms == 0 {
-        crate::dic_debug::web_local_render(full)
+        crate::toolkit::debug::dic::web_local_render(full)
     } else {
         web_render_timeout(full.to_string(), timeout_ms)
     };
@@ -651,9 +651,9 @@ fn web_debug(path: &str, full: &str, timeout_ms: u64) -> Result<Json, String> {
 }
 
 fn web_debug_text(path: &str, text: &str, timeout_ms: u64) -> Result<Json, String> {
-    let warnings = web_warnings(path, crate::dic_debug::web_check_text(path, text));
+    let warnings = web_warnings(path, crate::toolkit::debug::dic::web_check_text(path, text));
     let run = if timeout_ms == 0 {
-        crate::dic_debug::web_local_render_text(path, text)
+        crate::toolkit::debug::dic::web_local_render_text(path, text)
     } else {
         web_render_text_timeout(path.to_string(), text.to_string(), timeout_ms)
     };
@@ -721,7 +721,7 @@ fn web_result(
 fn web_render_timeout(path: String, timeout_ms: u64) -> Result<(u16, String, Vec<u8>), String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(crate::dic_debug::web_local_render(&path));
+        let _ = tx.send(crate::toolkit::debug::dic::web_local_render(&path));
     });
     match rx.recv_timeout(std::time::Duration::from_millis(timeout_ms)) {
         Ok(r) => r,
@@ -736,7 +736,7 @@ fn web_render_text_timeout(
 ) -> Result<(u16, String, Vec<u8>), String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(crate::dic_debug::web_local_render_text(&path, &text));
+        let _ = tx.send(crate::toolkit::debug::dic::web_local_render_text(&path, &text));
     });
     match rx.recv_timeout(std::time::Duration::from_millis(timeout_ms)) {
         Ok(r) => r,
@@ -832,7 +832,7 @@ mod tests {
         let mut lib_vars: HashMap<String, Value> = HashMap::new();
         lib_vars.insert("库变量".to_string(), Value::number(3.0));
 
-        let scopes = crate::debug_vars::scopes_from_maps("main", &locals, &file_vars, &lib_vars);
+        let scopes = crate::toolkit::debug::vars::scopes_from_maps("main", &locals, &file_vars, &lib_vars);
         assert_eq!(scopes.len(), 3, "应有函数/文件/库作用域：{scopes:?}");
         assert_eq!(scopes[0].name, "main");
         assert_eq!(scopes[0].key, "func");

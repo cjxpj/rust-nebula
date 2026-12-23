@@ -1,10 +1,10 @@
 #![cfg_attr(feature = "libfuzzer", no_main)]
 
-// zip 模糊测试目标：真实逻辑在 nebula::fuzz_support，这里只做入口适配。
+// zip 模糊测试目标：真实逻辑在 nebula::api::fuzz_support，这里只做入口适配。
 
 #[cfg(feature = "libfuzzer")]
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
-    nebula::fuzz_support::unzip_bytes(data);
+    nebula::api::fuzz_support::unzip_bytes(data);
 });
 
 // 离线冒烟模式（--no-default-features）：不链接 libFuzzer，
@@ -18,7 +18,7 @@ fn main() {
     }
     for p in paths {
         match std::fs::read(&p) {
-            Ok(data) => nebula::fuzz_support::unzip_bytes(&data),
+            Ok(data) => nebula::api::fuzz_support::unzip_bytes(&data),
             Err(e) => eprintln!("跳过 {}: {e}", p.to_string_lossy()),
         }
     }

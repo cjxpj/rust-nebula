@@ -35,9 +35,9 @@ fn broadcast_passes_class_instance() {
         "_:$引入 探针库$\n\n[f]main\n服:new $演示$\n广播 $服务器启动 %服%$\n",
     )
     .unwrap();
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
-    nebula::startup::run_start(&start).expect("启动失败");
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
+    nebula::runtime::dict::startup::run_start(&start).expect("启动失败");
 
     let got = lib.join("got.txt");
     let deadline = Instant::now() + Duration::from_secs(5);

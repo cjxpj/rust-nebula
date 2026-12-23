@@ -12,7 +12,6 @@ use crate::base::error::{EngineError, Result};
 
 pub const BLOCKED: &[&str] = &[
     "创建执行",
-    "设置沙箱",
     "设置一键隔离",
     "执行网页词库",
     "执行网页词库文件",

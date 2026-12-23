@@ -4,10 +4,12 @@ use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
-use nebula::inputs::{Args, DicInputs};
-use nebula::model::{BuildValue, SingleValue};
-use nebula::value::DicVal;
-use nebula::{funcs, httpd, Value};
+use nebula::runtime::core::inputs::{Args, DicInputs};
+use nebula::runtime::core::model::{BuildValue, SingleValue};
+use nebula::runtime::core::value::DicVal;
+use nebula::{Value};
+use nebula::builtins as funcs;
+use nebula::net::http as httpd;
 
 fn s(x: &str) -> Value {
     Value::Str(x.to_string())

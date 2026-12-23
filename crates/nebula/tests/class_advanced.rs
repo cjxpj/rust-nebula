@@ -1,8 +1,8 @@
-use nebula::model::BuildWarning;
+use nebula::runtime::core::model::BuildWarning;
 use nebula::{dic_run, NebulaDic};
 
 fn check(src: &str) -> Vec<BuildWarning> {
-    nebula::runner::check_dic("t.n", src).expect("应能编译")
+    nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译")
 }
 
 fn run_src(src: &str) -> String {
@@ -35,7 +35,7 @@ fn registration_requires_class_method_form() {
     let src = "\n//@注册 优惠\n[函数]折扣 参数1\n折后%参数1%\n";
     let w = check(src);
     assert!(
-        w.iter().any(|x| x.code == nebula::diagnostic::code::REGISTER_INVALID
+        w.iter().any(|x| x.code == nebula::lang::diagnostic::code::REGISTER_INVALID
             && x.text.contains("类名.方法")),
         "单段注册应报错: {w:?}"
     );
@@ -48,7 +48,7 @@ fn multi_names_validate_shape() {
     let w = check(class_method);
     assert!(
         w.iter()
-            .any(|x| x.code == nebula::diagnostic::code::GENERIC && x.text.contains("多名称")),
+            .any(|x| x.code == nebula::lang::diagnostic::code::GENERIC && x.text.contains("多名称")),
         "类方法多名称应报错: {w:?}"
     );
 
@@ -56,7 +56,7 @@ fn multi_names_validate_shape() {
     let w = check(empty);
     assert!(
         w.iter().any(|x| {
-            x.code == nebula::diagnostic::code::GENERIC && x.text.contains("不能为空")
+            x.code == nebula::lang::diagnostic::code::GENERIC && x.text.contains("不能为空")
         }),
         "空名字应报错: {w:?}"
     );
@@ -121,20 +121,6 @@ fn construction_order_parent_ctor_then_child_ctor() {
     let e = out.find("子构造").expect("子构造应执行");
     assert!(a < b && b < c && c < e, "构造顺序错误: {out}");
 }
-
-/// `[成员]` / `[私有成员]` 已移除：旧词条只报一条「已移除」错误，正文照常吞掉。
-#[test]
-fn legacy_member_declaration_is_rejected() {
-    let src = "\n[私有成员:玩家]密码\n秘密\n\n[f]main\n%玩家.密码%\n";
-    let ws = check(src);
-    assert!(
-        ws.iter()
-            .any(|w| w.level == "error" && w.text.contains("已移除")),
-        "应报已移除: {:?}",
-        ws.iter().map(|w| (&w.code, &w.text)).collect::<Vec<_>>()
-    );
-}
-
 /// 继承 + 接口校验兼容静态/属性成员。
 #[test]
 fn interface_checks_stay_compatible() {
@@ -154,5 +140,5 @@ fn interface_checks_stay_compatible() {
 /// 缓存格式版本已递增；缓存字段结构变化后随缓存重建。
 #[test]
 fn cache_version_is_bumped() {
-    assert_eq!(nebula::imports::DIC_CACHE_VERSION, 34);
+    assert_eq!(nebula::runtime::dict::imports::DIC_CACHE_VERSION, 34);
 }

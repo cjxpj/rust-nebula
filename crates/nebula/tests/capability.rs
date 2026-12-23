@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use nebula::capability::{self, Cap, CapLayer, CapMode, CapPolicy, Layer};
-use nebula::inputs::Args;
-use nebula::sandbox::{self, Sandbox};
+use nebula::security::capability::{self, Cap, CapLayer, CapMode, CapPolicy, Layer};
+use nebula::runtime::core::inputs::Args;
+use nebula::security::sandbox::{self, Sandbox};
 
 /// 策略与沙箱都是进程级状态，测试内部串行，避免互相污染。
 static LOCK: Mutex<()> = Mutex::new(());

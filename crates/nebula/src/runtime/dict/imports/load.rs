@@ -312,23 +312,6 @@ impl ImportStack {
         }
 
         let trimmed = target.trim();
-        if trimmed.ends_with(".n") || trimmed.ends_with("/*") {
-            self.add_error(
-                crate::lang::diagnostic::code::IMPORT_ERROR,
-                0,
-                &format!(
-                    "不再支持单文件 / 目录通配引入：{}；库必须是含 main.n 的目录，lib/ 下的 .n 会自动并入",
-                    target
-                ),
-            );
-            return Ok(LoadedImport {
-                is_dir: false,
-                is_file: false,
-                root: String::new(),
-                value: pkg,
-                instance_name: String::new(),
-            });
-        }
 
         let mut files_to_load: Vec<String> = Vec::new();
         let mut lib_name: Option<String> = None;

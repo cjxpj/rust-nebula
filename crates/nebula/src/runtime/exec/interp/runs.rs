@@ -186,7 +186,7 @@ pub(super) fn report_exception(ctx: &ExecCtx, ev: &Arc<ErrorValue>, text: &str, 
         &path,
         ctx.line(),
         &ev.stack,
-        Some(&crate::debug_vars::CtxHost(ctx)),
+        Some(&crate::toolkit::debug::vars::CtxHost(ctx)),
     );
 }
 

@@ -6,10 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-use nebula::inputs::{Args, DicInputs};
-use nebula::model::{BuildValue, SingleValue};
-use nebula::value::DicVal;
-use nebula::{funcs, Value};
+use nebula::runtime::core::inputs::{Args, DicInputs};
+use nebula::runtime::core::model::{BuildValue, SingleValue};
+use nebula::runtime::core::value::DicVal;
+use nebula::builtins as funcs;
+use nebula::Value;
 
 fn s(x: &str) -> Value {
     Value::Str(x.to_string())
@@ -84,7 +85,7 @@ fn handshake(sock: &mut TcpStream) {
         buf.extend_from_slice(&tmp[..n]);
     }
     let head = String::from_utf8_lossy(&buf).to_string();
-    let accept = nebula::ws::accept_key(&ws_key(&head));
+    let accept = nebula::net::ws::accept_key(&ws_key(&head));
     let resp = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
         accept
@@ -193,7 +194,7 @@ fn wait_returns_cancel_error_within_one_second() {
     let token2 = token.clone();
     let obj2 = obj.clone();
     let waiter = std::thread::spawn(move || {
-        let _guard = nebula::cancel::enter(token2);
+        let _guard = nebula::base::cancel::enter(token2);
         started_tx.send(()).unwrap();
         call_method_res(&obj2, "等待", &["30000"])
     });
@@ -230,7 +231,7 @@ fn receive_thread_cancel_wakes_waiter() {
     let obj = make_client(&srv.url("/reader_cancel"));
     let token = Arc::new(AtomicBool::new(false));
     {
-        let _guard = nebula::cancel::enter(token.clone());
+        let _guard = nebula::base::cancel::enter(token.clone());
         call_method_res(&obj, "启动", &[]).expect("启动失败");
     }
 
@@ -366,7 +367,7 @@ fn request_returns_cancel_error_within_one_second() {
     let token2 = token.clone();
     let obj2 = obj.clone();
     let waiter = std::thread::spawn(move || {
-        let _guard = nebula::cancel::enter(token2);
+        let _guard = nebula::base::cancel::enter(token2);
         started_tx.send(()).unwrap();
         call_method_res(&obj2, "请求", &["ping", "30000"])
     });

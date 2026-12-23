@@ -28,7 +28,7 @@ fn is_empty_arg(d: &DicInputs, i: usize) -> bool {
     }
 }
 
-/// 参数值 → 真实 JSON 结构：原样 JSON 框存下的 Map / List / 标量直接返回， 字符串按 JSON 文本解析，其余类型取文本视图再解析（与旧行为一致）。
+/// 参数值 → 真实 JSON 结构：原样 JSON 框存下的 Map / List / 标量直接返回，字符串按 JSON 文本解析，其余类型取文本视图再解析。
 fn json_input(d: &DicInputs, i: usize) -> Option<Value> {
     match d.inputs.get(i)? {
         v @ (Value::Map(_)

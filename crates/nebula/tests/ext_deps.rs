@@ -5,7 +5,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nebula::extsign::{
+use nebula::security::extsign::{
     file_sha256, seal_extension, sign_file, sign_files, verify_file, ExtensionSignature, KeyPair,
     TrustStore, VerifiedExtension, SIG_FORMAT, SIG_FORMAT_V2,
 };
@@ -31,11 +31,11 @@ fn trust_of(keys: &[&KeyPair]) -> TrustStore {
 }
 
 fn write_sig(ext: &Path, sig: &ExtensionSignature) -> PathBuf {
-    nebula::extsign::write_signature(ext, sig, true).unwrap()
+    nebula::security::extsign::write_signature(ext, sig, true).unwrap()
 }
 
 fn sig_json(ext: &Path) -> serde_json::Value {
-    let text = fs::read_to_string(nebula::extsign::signature_path(ext)).unwrap();
+    let text = fs::read_to_string(nebula::security::extsign::signature_path(ext)).unwrap();
     serde_json::from_str(&text).unwrap()
 }
 

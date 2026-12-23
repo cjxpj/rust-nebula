@@ -78,10 +78,7 @@ fn base_type(name: &str) -> Option<Type> {
     Some(match name {
         "任意" | "any" | "Any" => Type::Any,
         "文本" | "字符串" | "text" | "string" | "Text" | "String" => Type::Text,
-        "数值" | "数字" | "number" | "Number" | "浮点" | "小数" | "float" | "Float"
-        | "整数" | "int" | "integer" | "Int" | "十进制" | "定点" | "decimal" | "Decimal" => {
-            Type::Number
-        }
+        "数值" | "数字" | "number" | "Number" => Type::Number,
         "布尔" | "bool" | "boolean" | "Bool" => Type::Bool,
         "字节" | "byte" | "bytes" | "Bytes" => Type::Bytes,
         "时间" | "time" | "Time" => Type::Time,
@@ -140,7 +137,7 @@ pub fn parse_type_in(raw: &str, vars: &[String]) -> Result<Type, String> {
     if s.is_empty() {
         return Err("类型为空".to_string());
     }
-    // 顶层逗号表示多值返回：`=> 文本, 整数`（`{...}` / `[...]` 内的逗号不算）。
+    // 顶层逗号表示多值返回：`=> 文本, 数值`（`{...}` / `[...]` 内的逗号不算）。
     let groups = split_top_level(s, ',');
     if groups.len() > 1 {
         let mut ts = Vec::with_capacity(groups.len());
@@ -683,7 +680,7 @@ fn truncate_for_error(s: &str, max: usize) -> String {
 /// 校验函数返回文本是否符合返回类型标注。
 ///
 /// 返回文本一律按 `Value::Str` 交给 [check_value]：合法的数字文本可以匹配
-/// `整数`，JSON 文本可以匹配列表/结构；空文本匹配 `文本` 通过，匹配 `整数` 失败。
+/// `数值`，JSON 文本可以匹配列表/结构；空文本匹配 `文本` 通过，匹配 `数值` 失败。
 /// 错误信息带函数名、期望/实际类型和截断后的实际值。
 pub fn check_return_text(func_name: &str, res: &str, ty: &Type) -> Result<(), String> {
     let value = Value::Str(res.to_string());
@@ -897,7 +894,7 @@ mod tests {
             Type::Optional(Box::new(Type::Text))
         );
         assert_eq!(
-            parse_type("整数|空").unwrap(),
+            parse_type("数值|空").unwrap(),
             Type::Union(vec![Type::Number, Type::Null])
         );
         assert_eq!(
@@ -905,14 +902,18 @@ mod tests {
             Type::List(Box::new(Type::Text))
         );
         assert_eq!(
-            parse_type("{文本: 整数}").unwrap(),
+            parse_type("{文本:数值}").unwrap(),
             Type::Map(Box::new(Type::Text), Box::new(Type::Number))
         );
         assert!(matches!(
-            parse_type("{名:文本, 年龄:整数}").unwrap(),
+            parse_type("{名:文本, 年龄:数值}").unwrap(),
             Type::Record(_)
         ));
         assert!(parse_type("未知").is_err());
+        // 旧数值类型关键字已移除，不再作为别名接受。
+        for old in ["整数", "浮点", "小数", "十进制", "定点", "int", "float", "decimal"] {
+            assert!(parse_type(old).is_err(), "{old} 不应再被接受");
+        }
     }
 
     #[test]
@@ -927,7 +928,7 @@ mod tests {
             &Type::List(Box::new(Type::Text))
         )
         .is_ok());
-        let rec = parse_type("{名:文本, 年龄:整数}").unwrap();
+        let rec = parse_type("{名:文本, 年龄:数值}").unwrap();
         let map = indexmap::IndexMap::from([
             ("名".to_string(), Value::Str("甲".into())),
             ("年龄".to_string(), Value::number(18.0)),
@@ -937,25 +938,25 @@ mod tests {
 
     #[test]
     fn parses_and_checks_multi_return_tuple() {
-        let ty = parse_type("文本, 整数").unwrap();
+        let ty = parse_type("文本, 数值").unwrap();
         assert_eq!(ty, Type::Tuple(vec![Type::Text, Type::Number]));
         assert_eq!(ty.display(), "文本, 数值");
         assert!(check_value(&Value::Str("[\"甲\",2]".into()), &ty).is_ok());
         let err = check_value(&Value::Str("[\"甲\",\"坏\"]".into()), &ty).unwrap_err();
         assert!(err.contains("[1]"), "{}", err);
         assert!(check_value(&Value::Str("[\"甲\"]".into()), &ty).is_err());
-        let opt = parse_type("文本, 整数?").unwrap();
+        let opt = parse_type("文本, 数值?").unwrap();
         assert!(check_value(&Value::Str("[\"甲\"]".into()), &opt).is_ok());
         // 结构体字段里的逗号不是多值分隔符。
         assert!(matches!(
-            parse_type("{名:文本, 年龄:整数}").unwrap(),
+            parse_type("{名:文本, 年龄:数值}").unwrap(),
             Type::Record(_)
         ));
     }
 
     #[test]
     fn reports_nested_field_path() {
-        let rec = parse_type("{名:文本, 年龄:整数}").unwrap();
+        let rec = parse_type("{名:文本, 年龄:数值}").unwrap();
         let map = indexmap::IndexMap::from([
             ("名".to_string(), Value::Str("甲".into())),
             ("年龄".to_string(), Value::Str("x".into())),

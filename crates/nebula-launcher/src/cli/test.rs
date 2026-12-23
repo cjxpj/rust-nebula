@@ -20,11 +20,11 @@ const CHILD_RESULT_PREFIX: &str = "NEBULA_TEST_RESULT ";
 /// 库内测试文件的程序目录要指回其所属库根（`pkg/` 或 `cloud-pkg/` 的父目录），
 /// 否则词库里的 `@/` 与短名库引入会按可执行文件旁的 pkg/ 解析而找不到源码。
 fn set_program_dir_for(path: &std::path::Path) {
-    if let Some(dir) = nebula::layout::program_dir_for_path(path) {
-        nebula::layout::set_program_dir(&dir.to_string_lossy());
+    if let Some(dir) = nebula::base::paths::program_dir_for_path(path) {
+        nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     } else if let Ok(cwd) = std::env::current_dir() {
         if cwd.join("pkg").is_dir() {
-            nebula::layout::set_program_dir(&cwd.to_string_lossy());
+            nebula::base::paths::set_program_dir(&cwd.to_string_lossy());
         }
     }
 }
@@ -380,12 +380,12 @@ fn cmd_test_run_one(args: &[String]) -> Result<i32, String> {
     let mut lines = BTreeSet::new();
     if coverage {
         let source = std::fs::read_to_string(file).unwrap_or_default();
-        lines = nebula::coverage::executable_lines(&dic.data, &source);
-        nebula::coverage::begin();
+        lines = nebula::toolkit::coverage::executable_lines(&dic.data, &source);
+        nebula::toolkit::coverage::begin();
     }
     let result = dic_run_test(&dic, name);
     let hits = if coverage {
-        nebula::coverage::finish()
+        nebula::toolkit::coverage::finish()
     } else {
         BTreeMap::new()
     };

@@ -4,8 +4,8 @@ mod support;
 
 use std::sync::Arc;
 
-use nebula::runner::dic_run_with_p;
-use nebula::value::{Val, Value};
+use nebula::runtime::dict::runner::dic_run_with_p;
+use nebula::runtime::core::value::{Val, Value};
 use nebula::NebulaDic;
 use serde_json::{json, Value as J};
 

@@ -1,8 +1,10 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use nebula::http_types::HttpRequest;
-use nebula::{dic_run, httpd, webdic, NebulaDic};
+use nebula::net::http::http_types::HttpRequest;
+use nebula::{dic_run, NebulaDic};
+use nebula::net::http as httpd;
+use nebula::net::webdic;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -43,7 +45,7 @@ fn router_dic_path_can_be_set_before_file_exists() {
     nebula::init();
     let base = temp_dir("router");
     let old = std::env::current_dir().unwrap();
-    nebula::layout::set_app_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&base.to_string_lossy());
     std::env::set_current_dir(&base).unwrap();
 
     let d = NebulaDic::from_text(
@@ -91,7 +93,7 @@ fn router_dic_accepts_compiled_data() {
     nebula::init();
     let base = temp_dir("router_compiled");
     let old = std::env::current_dir().unwrap();
-    nebula::layout::set_app_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&base.to_string_lossy());
     std::env::set_current_dir(&base).unwrap();
 
     let src_path = base.join("router_src.n");
@@ -133,7 +135,7 @@ fn route_func_handles_request() {
     nebula::init();
     let base = temp_dir("route_func");
     let old = std::env::current_dir().unwrap();
-    nebula::layout::set_app_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&base.to_string_lossy());
     std::env::set_current_dir(&base).unwrap();
 
     let d = NebulaDic::from_text(
@@ -170,7 +172,7 @@ fn register_route_accepts_function_value() {
     nebula::init();
     let base = temp_dir("register_route_func");
     let old = std::env::current_dir().unwrap();
-    nebula::layout::set_app_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&base.to_string_lossy());
     std::env::set_current_dir(&base).unwrap();
 
     let d = NebulaDic::from_text(
@@ -206,7 +208,7 @@ fn create_ws_does_not_release_default_dic() {
     nebula::init();
     let base = temp_dir("ws");
     let old = std::env::current_dir().unwrap();
-    nebula::layout::set_app_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&base.to_string_lossy());
     std::env::set_current_dir(&base).unwrap();
 
     let d = NebulaDic::from_text(

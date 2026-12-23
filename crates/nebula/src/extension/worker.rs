@@ -46,12 +46,10 @@ pub struct WorkerRequest {
     /// 允许访问的文件路径前缀；空表示不额外限制。
     #[serde(default)]
     pub allow_paths: Vec<String>,
-    /// 是否启用路径/网络沙箱；缺省（旧协议）视为 true。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path_sandbox: Option<bool>,
-    /// 是否启用函数黑白名单；缺省（旧协议）视为 true。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub func_sandbox: Option<bool>,
+    /// 是否启用路径/网络沙箱。
+    pub path_sandbox: bool,
+    /// 是否启用函数黑白名单。
+    pub func_sandbox: bool,
     /// 函数黑名单；None 表示不覆盖 worker 侧默认值。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub func_block: Option<Vec<String>>,
@@ -209,7 +207,7 @@ fn request_too_large() -> String {
     format!("请求超过上限（{} MiB）", MAX_REQUEST_BYTES / (1024 * 1024))
 }
 
-/// 0 不写进 JSON：单次模式保持旧协议的字节形态，池模式才带 id。
+/// 0 不写进 JSON：单次模式恒为 0，池模式才带 id。
 fn is_zero(value: &u64) -> bool {
     *value == 0
 }
@@ -223,7 +221,7 @@ fn execute(req: &WorkerRequest) -> WorkerResponse {
     }
     // 每轮都重置 worker 的全局沙箱：常驻进程会连续处理多个请求，上一个请求的
     // 允许路径绝不能泄漏给下一个请求。空列表表示父进程没有可下发的策略，不额外收紧。
-    let path_sandbox = req.path_sandbox.unwrap_or(true);
+    let path_sandbox = req.path_sandbox;
     let mut sb = crate::security::sandbox::Sandbox::default();
     if path_sandbox && !req.allow_paths.is_empty() {
         sb.enabled = true;
@@ -243,7 +241,7 @@ fn execute(req: &WorkerRequest) -> WorkerResponse {
         // 沙箱开关落在本次加载的独立编译产物上；命中共享缓存时先浅拷贝再改写。
         let bv = dic.build_mut();
         bv.sandbox = path_sandbox;
-        bv.func_sandbox = req.func_sandbox.unwrap_or(true) && path_sandbox;
+        bv.func_sandbox = req.func_sandbox && path_sandbox;
         if bv.func_sandbox {
             if let Some(block) = &req.func_block {
                 bv.sandbox_funcs = block.iter().cloned().collect();

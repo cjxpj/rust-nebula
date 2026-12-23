@@ -1,5 +1,5 @@
 //! L8：用户可控的调用层级上限与可捕获的递归错误。
-use nebula::quota::{enter, Quota};
+use nebula::security::quota::{enter, Quota};
 use nebula::{dic_run, init, NebulaDic};
 use std::sync::Arc;
 
@@ -21,7 +21,7 @@ fn default_limit_applies() {
     let out = run_src(SELF_RECURSION);
     let expect = format!(
         "函数调用层级超过上限 {}",
-        nebula::settings::MAX_CALL_DEPTH
+        nebula::host::settings::MAX_CALL_DEPTH
     );
     assert!(out.contains(&expect), "默认上限未生效，输出={out:?}");
 }
@@ -59,6 +59,6 @@ fn executor_can_tighten_but_not_widen() {
     let out = run_src(&src);
     let _ = std::fs::remove_file(&child);
     assert!(out.contains("超过上限 8"), "执行器未收紧到 8：{out:?}");
-    let widened = format!("超过上限 {}", nebula::settings::MAX_CALL_DEPTH);
+    let widened = format!("超过上限 {}", nebula::host::settings::MAX_CALL_DEPTH);
     assert!(out.contains(&widened), "执行器不应放宽宿主上限：{out:?}");
 }

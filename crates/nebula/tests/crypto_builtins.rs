@@ -1,4 +1,4 @@
-use nebula::runner::NebulaDic;
+use nebula::runtime::dict::runner::NebulaDic;
 
 /// 执行词库的一个触发词，返回输出。
 fn run(src: &str, trigger: &str) -> String {

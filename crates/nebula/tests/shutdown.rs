@@ -4,9 +4,9 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nebula::http_types::{HttpRequest, HttpResponse, RouteRegistry};
-use nebula::ws::{WsConn, WsMessage};
-use nebula::httpd;
+use nebula::net::http::http_types::{HttpRequest, HttpResponse, RouteRegistry};
+use nebula::net::ws::{WsConn, WsMessage};
+use nebula::net::http as httpd;
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 

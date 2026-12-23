@@ -5,14 +5,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use nebula::ext_host;
-use nebula::extloader;
-use nebula::extsign::{file_sha256, sign_files, write_signature, KeyPair};
-use nebula::funcs;
-use nebula::inputs::{Args, DicInputs};
-use nebula::model::SingleValue;
-use nebula::runner::NebulaDic;
-use nebula::value::{DicVal, Value};
+use nebula::extension::ext_host;
+use nebula::extension::extloader;
+use nebula::security::extsign::{file_sha256, sign_files, write_signature, KeyPair};
+use nebula::builtins;
+use nebula::runtime::core::inputs::{Args, DicInputs};
+use nebula::runtime::core::model::SingleValue;
+use nebula::runtime::dict::runner::NebulaDic;
+use nebula::runtime::core::value::{DicVal, Value};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -99,7 +99,7 @@ fn write_revocations(f: &Fixture, key_ids: &[&str], hashes: &[&str]) {
 }
 
 fn call_registered(owner: &str, func: &str) -> Result<String, String> {
-    let def = funcs::get_func_owned(func, Some(owner))
+    let def = builtins::get_func_owned(func, Some(owner))
         .ok_or_else(|| format!("函数 {func} 未在库 {owner} 注册"))?;
     let dic = NebulaDic::from_text("", "").data.clone();
     let args = Args::from_strings(vec![func.to_string()]);
@@ -221,7 +221,7 @@ fn fake_dll() -> &'static Path {
         let src = dir.join("fake_ext.rs");
         fs::write(&src, FAKE_EXT_SOURCE).unwrap();
         let dll = dir.join("fake_ext.dll");
-        let rustc = nebula::config::env_var("RUSTC", "rustc");
+        let rustc = nebula::base::config::env_var("RUSTC", "rustc");
         let output = Command::new(rustc)
             .arg("--crate-type=cdylib")
             .arg("-O")
@@ -274,7 +274,7 @@ fn host_rejects_unsigned_without_fallback() {
     assert!(err.contains("扩展宿主"), "错误应标明宿主路径：{err}");
     assert!(err.contains("扩展未签名"), "{err}");
     // 主进程不得回退到进程内加载：函数不应被注册。
-    assert!(funcs::get_func_owned("测试正常", Some("宿主未签名")).is_none());
+    assert!(builtins::get_func_owned("测试正常", Some("宿主未签名")).is_none());
     reset_env();
 }
 
@@ -332,7 +332,7 @@ fn host_loads_seals_and_calls_extension() {
     );
 
     extloader::close_lib("宿主正常");
-    assert!(funcs::get_func_owned("测试正常", Some("宿主正常")).is_none());
+    assert!(builtins::get_func_owned("测试正常", Some("宿主正常")).is_none());
     reset_env();
 }
 
@@ -405,10 +405,10 @@ fn host_reports_missing_program() {
 fn settings_defaults_are_safe() {
     let _g = serial();
     reset_env();
-    assert!(!nebula::settings::EXT_HOST);
-    assert!(!nebula::settings::ALLOW_EXTENSIONS);
-    assert!(!nebula::settings::EXT_ALLOW_UNSIGNED);
-    assert!(nebula::settings::EXT_HOST_MAX_RESTARTS <= 1);
-    assert!(nebula::settings::EXT_HOST_TIMEOUT_MS >= 1_000);
+    assert!(!nebula::host::settings::EXT_HOST);
+    assert!(!nebula::host::settings::ALLOW_EXTENSIONS);
+    assert!(!nebula::host::settings::EXT_ALLOW_UNSIGNED);
+    assert!(nebula::host::settings::EXT_HOST_MAX_RESTARTS <= 1);
+    assert!(nebula::host::settings::EXT_HOST_TIMEOUT_MS >= 1_000);
     reset_env();
 }

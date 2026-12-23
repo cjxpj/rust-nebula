@@ -2,11 +2,11 @@ use serde_json::{json, Value};
 
 const URI: &str = "file:///tmp/nebula_lsp_test.n";
 
-fn open(server: &mut nebula::lsp::Server, text: &str) -> Value {
+fn open(server: &mut nebula::toolkit::lsp::Server, text: &str) -> Value {
     open_at(server, URI, text)
 }
 
-fn open_at(server: &mut nebula::lsp::Server, uri: &str, text: &str) -> Value {
+fn open_at(server: &mut nebula::toolkit::lsp::Server, uri: &str, text: &str) -> Value {
     let out = server.handle_json(json!({
         "jsonrpc": "2.0",
         "method": "textDocument/didOpen",
@@ -23,7 +23,7 @@ fn open_at(server: &mut nebula::lsp::Server, uri: &str, text: &str) -> Value {
     out[0].clone()
 }
 
-fn initialize(server: &mut nebula::lsp::Server, root: &std::path::Path) -> Value {
+fn initialize(server: &mut nebula::toolkit::lsp::Server, root: &std::path::Path) -> Value {
     let out = server.handle_json(json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -75,7 +75,7 @@ fn path_of_uri(uri: &str) -> std::path::PathBuf {
     }
 }
 
-fn request(server: &mut nebula::lsp::Server, method: &str, params: Value) -> Value {
+fn request(server: &mut nebula::toolkit::lsp::Server, method: &str, params: Value) -> Value {
     let out = server.handle_json(json!({
         "jsonrpc": "2.0",
         "id": 7,
@@ -92,7 +92,7 @@ fn position(line: u64, character: u64) -> Value {
 
 #[test]
 fn initialize_reports_capabilities_and_exit() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let res = request(&mut server, "initialize", json!({}));
     let caps = &res["result"]["capabilities"];
     assert_eq!(caps["textDocumentSync"]["change"], 1);
@@ -107,7 +107,7 @@ fn initialize_reports_capabilities_and_exit() {
 
 #[test]
 fn did_open_publishes_diagnostics_for_bad_loop() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let note = open(&mut server, "\n[f]main\n循环:abc\n    X\n结束\n");
     assert_eq!(note["method"], "textDocument/publishDiagnostics");
     let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
@@ -128,7 +128,7 @@ fn did_open_publishes_diagnostics_for_bad_loop() {
 
 #[test]
 fn did_change_clears_previous_diagnostics() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     open(&mut server, "\n[f]main\n循环:abc\n    X\n结束\n");
     let out = server.handle_json(json!({
         "jsonrpc": "2.0",
@@ -145,7 +145,7 @@ fn did_change_clears_previous_diagnostics() {
 
 #[test]
 fn did_open_publishes_lint_rule_warnings() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let note = open(&mut server, "\n[f]main\ntry=错:\n    $计算 1 + 1$\n结束\n");
     let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
     let item = diagnostics
@@ -158,7 +158,7 @@ fn did_open_publishes_lint_rule_warnings() {
 
 #[test]
 fn completion_offers_builtin_and_local_functions() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let text = "\n[函数]辅助 甲\n%甲%\n\n[f]main\n$计\n$辅\n";
     open(&mut server, text);
 
@@ -183,7 +183,7 @@ fn completion_offers_builtin_and_local_functions() {
 
 #[test]
 fn hover_has_builtin_and_local_docs() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let text = "\n// 计算并返回结果\n[函数]辅助 甲\n%甲%\n\n[f]main\n$计算 1 + 1$\n$辅助 1$\n";
     open(&mut server, text);
 
@@ -205,8 +205,8 @@ fn hover_has_builtin_and_local_docs() {
 
 #[test]
 fn hover_predicts_variable_types() {
-    let mut server = nebula::lsp::Server::new();
-    let text = "\n[f]main\na:abc\nb:%a%\nlet 声明=整数:1\nc:$a.长度$\nd:%未知%\n循环:i=3\ne:%i%\n[函数]辅助 甲:文本\nf:%甲%\n";
+    let mut server = nebula::toolkit::lsp::Server::new();
+    let text = "\n[f]main\na:abc\nb:%a%\nlet 声明=数值:1\nc:$a.长度$\nd:%未知%\n循环:i=3\ne:%i%\n[函数]辅助 甲:文本\nf:%甲%\n";
     open(&mut server, text);
 
     let cases = [
@@ -230,7 +230,7 @@ fn hover_predicts_variable_types() {
 
 #[test]
 fn hover_predicts_container_and_self_types() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let text = "\n[f]main\n选:{}\n列表:[]\n助手:new $类 1$\n保留:[]\n保留:%未知%\n块:{\n\"a\": 1\n}\n块列:[\n1\n]\n\n[函数:类]方法\n自:%类%\n";
     open(&mut server, text);
 
@@ -256,7 +256,7 @@ fn hover_predicts_container_and_self_types() {
 
 #[test]
 fn definition_and_references_resolve_local_function() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let text = "\n[f]main\n$辅助 1$\n$辅助 2$\n\n[函数]辅助 甲\n%甲%\n";
     open(&mut server, text);
 
@@ -281,7 +281,7 @@ fn definition_jumps_to_function_in_same_library() {
     std::fs::write(&main, main_text).unwrap();
     std::fs::write(&helper, "\n[函数]问候 名字\n你好 %名字%\n").unwrap();
 
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     initialize(&mut server, &root);
     let main_uri = file_url(&main);
     open_at(&mut server, &main_uri, main_text);
@@ -325,7 +325,7 @@ fn multi_root_workspace_resolves_cross_library_imports() {
     std::fs::write(&main_a, text_a).unwrap();
     std::fs::write(&main_b, text_b).unwrap();
 
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let out = server.handle_json(json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -362,7 +362,7 @@ fn multi_root_workspace_resolves_cross_library_imports() {
         "应跳到另一个工作目录里的库定义：{res:?}"
     );
 
-    nebula::layout::set_extra_library_roots(&[]);
+    nebula::base::paths::set_extra_library_roots(&[]);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -379,7 +379,7 @@ fn definition_and_hover_resolve_multi_name_function() {
     std::fs::write(&main, main_text).unwrap();
     std::fs::write(&helper, "\n[函数]连接取|上下文取|统计取 参数1\n%参数1%\n").unwrap();
 
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     initialize(&mut server, &root);
     let main_uri = file_url(&main);
     open_at(&mut server, &main_uri, main_text);
@@ -429,7 +429,7 @@ fn definition_jumps_to_imported_library() {
     std::fs::write(&main, main_text).unwrap();
     std::fs::write(&target, "\n[函数]问候 名字\n你好 %名字%\n").unwrap();
 
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     initialize(&mut server, &root);
     let main_uri = file_url(&main);
     open_at(&mut server, &main_uri, main_text);
@@ -464,7 +464,7 @@ fn definition_from_non_library_dir_finds_pkg_library() {
     let main_text = "\n*:$引入 库B$\n\n[f]main\n$问候 甲$\n";
     std::fs::write(&main, main_text).unwrap();
 
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     initialize(&mut server, &root);
     let main_uri = file_url(&main);
     open_at(&mut server, &main_uri, main_text);
@@ -502,7 +502,7 @@ fn diagnostics_ignore_warnings_from_imported_libraries() {
     let main_text = "$引入 库C$\n\n[f]main\n$坏$\n";
     std::fs::write(&main, main_text).unwrap();
 
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     initialize(&mut server, &root);
     let main_uri = file_url(&main);
     let note = open_at(&mut server, &main_uri, main_text);
@@ -532,7 +532,7 @@ fn diagnostics_keep_package_main_warnings() {
     std::fs::write(&main, main_text).unwrap();
     std::fs::write(root.join("同包.n"), "\n[函数]辅助\n%乙%\n").unwrap();
 
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     initialize(&mut server, &root);
     let note = open_at(&mut server, &file_url(&main), main_text);
     let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
@@ -560,7 +560,7 @@ fn index_builds_from_start_and_writes_cache() {
     let start_text = "\n*:$引入 库B$\n\n[f]main\n$问候 甲$\n";
     std::fs::write(&start, start_text).unwrap();
 
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     initialize(&mut server, &root);
     let uri = file_url(&start);
     open_at(&mut server, &uri, start_text);
@@ -617,7 +617,7 @@ fn index_builds_from_start_and_writes_cache() {
     assert!(leftovers.is_empty(), "缓存目录不应残留临时文件：{leftovers:?}");
 
     // 缓存仍在：新会话直接读缓存，不再从启动词库全量构建。
-    let mut second = nebula::lsp::Server::new();
+    let mut second = nebula::toolkit::lsp::Server::new();
     initialize(&mut second, &root);
     open_at(&mut second, &uri, start_text);
     let cached = request(
@@ -629,7 +629,7 @@ fn index_builds_from_start_and_writes_cache() {
 
     // 缓存删除后才全量重建，并重新写回缓存。
     std::fs::remove_file(&cache).unwrap();
-    let mut third = nebula::lsp::Server::new();
+    let mut third = nebula::toolkit::lsp::Server::new();
     initialize(&mut third, &root);
     open_at(&mut third, &uri, start_text);
     let rebuilt = request(
@@ -655,7 +655,7 @@ fn non_nebula_workspace_skips_index_cache() {
     let main_text = "\n[f]main\n$辅助 1$\n";
     std::fs::write(&main, main_text).unwrap();
 
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     initialize(&mut server, &root);
     let uri = file_url(&main);
     open_at(&mut server, &uri, main_text);
@@ -680,7 +680,7 @@ fn non_nebula_workspace_skips_index_cache() {
 
 #[test]
 fn document_symbols_list_entries() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let text = "\n[f]main\nX\n\n[函数]辅助 甲\n%甲%\n";
     open(&mut server, text);
     let res = request(&mut server, "textDocument/documentSymbol", position(1, 1));
@@ -696,7 +696,7 @@ fn document_symbols_list_entries() {
 
 #[test]
 fn rename_prepares_and_edits_word_boundaries() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let text = "\n[函数]辅助 甲\n%甲%\n\n[f]main\n$辅助 1$\n$辅助 2$\n";
     open(&mut server, text);
 
@@ -733,7 +733,7 @@ fn rename_prepares_and_edits_word_boundaries() {
 
 #[test]
 fn workspace_symbols_scan_opened_documents() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     open(&mut server, "\n[函数]辅助 甲\n%甲%\n");
     let other = "file:///tmp/nebula_lsp_other.n";
     let out = server.handle_json(json!({
@@ -774,7 +774,7 @@ fn workspace_symbols_scan_opened_documents() {
 
 #[test]
 fn signature_help_shows_builtin_and_local_rules() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let text = "\n[函数]辅助 甲\n%甲%\n\n[f]main\n$计算 1 + 1$\n$辅助 1$\n";
     open(&mut server, text);
 
@@ -793,7 +793,7 @@ fn signature_help_shows_builtin_and_local_rules() {
 
 #[test]
 fn formatting_returns_a_full_document_edit() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let text = "\n[函数]辅助 甲\n  输出\n";
     open(&mut server, text);
     let res = request(&mut server, "textDocument/formatting", position(0, 0));
@@ -807,7 +807,7 @@ fn formatting_returns_a_full_document_edit() {
 /// 诊断文案里的改写建议要带机器可读的修复数据，供编辑器做快捷修复。
 #[test]
 fn diagnostics_carry_quick_fix_for_json_shortcut() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let note = open(&mut server, "\n[f]m\n体:{}\n体:$JSON设置文本 %体% cmd \"发送\"$\n");
     let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
     let diag = diagnostics
@@ -825,7 +825,7 @@ fn diagnostics_carry_quick_fix_for_json_shortcut() {
 /// 循环起点 0 这类文案里带等价写法的警告也应带修复数据。
 #[test]
 fn diagnostics_carry_quick_fix_for_loop_zero_start() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     let note = open(&mut server, "\n[f]m\n循环:i=0~3\n结束\n");
     let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
     let diag = diagnostics
@@ -839,7 +839,7 @@ fn diagnostics_carry_quick_fix_for_loop_zero_start() {
 /// `textDocument/codeAction` 把带修复数据的诊断变成可直接套用的快捷修复。
 #[test]
 fn code_action_offers_quick_fix_for_json_shortcut() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     open(&mut server, "\n[f]m\n体:{}\n体:$JSON设置文本 %体% cmd \"发送\"$\n");
     let res = request(
         &mut server,
@@ -865,7 +865,7 @@ fn code_action_offers_quick_fix_for_json_shortcut() {
 /// 只改目标行：请求范围外的诊断不给快捷修复。
 #[test]
 fn code_action_is_limited_to_requested_line() {
-    let mut server = nebula::lsp::Server::new();
+    let mut server = nebula::toolkit::lsp::Server::new();
     open(&mut server, "\n[f]m\n体:{}\n体:$JSON设置文本 %体% cmd \"发送\"$\n");
     let res = request(
         &mut server,

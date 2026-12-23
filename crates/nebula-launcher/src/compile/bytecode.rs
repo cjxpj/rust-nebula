@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use nebula::model::BuildValue;
+use nebula::runtime::core::model::BuildValue;
 
 /// 字节码载荷尾部魔数（16 字节）。
 pub const COMPILED_MAGIC: &[u8; 16] = b"NEBULACOMPILED1\0";
@@ -257,7 +257,7 @@ pub(crate) fn build_payload(source: &Path) -> Result<BuiltPayload, String> {
         ));
     }
     let old_cwd = std::env::current_dir().ok();
-    nebula::layout::set_program_dir(&source.to_string_lossy());
+    nebula::base::paths::set_program_dir(&source.to_string_lossy());
     std::env::set_current_dir(&source)
         .map_err(|e| format!("切换编译工作目录失败（{}）：{e}", source.display()))?;
     let result = build_payload_in_source(&source);
@@ -272,9 +272,9 @@ fn build_payload_in_source(source: &Path) -> Result<BuiltPayload, String> {
     // 用户自带 lib/ 时按本地文件登记自动引入；内置 lib 由 init 的资源词库提供。
     let user_lib = source.join("lib");
     if user_lib.is_dir() {
-        let _ = nebula::imports::add_auto_import_dir(&user_lib, nebula::layout::LIB_DIR_NAME);
+        let _ = nebula::runtime::dict::imports::add_auto_import_dir(&user_lib, nebula::base::paths::LIB_DIR_NAME);
     }
-    let bv = nebula::imports::build_dic_from_dir(Path::new("start"))
+    let bv = nebula::runtime::dict::imports::build_dic_from_dir(Path::new("start"))
         .map_err(|e| format!("启动词库编译失败：{}", e.message))?;
     let errors: Vec<String> = bv
         .warnings
@@ -292,11 +292,11 @@ fn build_payload_in_source(source: &Path) -> Result<BuiltPayload, String> {
             errors.join("\n")
         ));
     }
-    let dic = nebula::imports::marshal_build_value(&bv)
+    let dic = nebula::runtime::dict::imports::marshal_build_value(&bv)
         .map_err(|e| format!("序列化编译产物失败：{}", e.message))?;
 
     let mut libs: BTreeSet<String> = BTreeSet::new();
-    for (name, _) in nebula::imports::imported_libs() {
+    for (name, _) in nebula::runtime::dict::imports::imported_libs() {
         if !name.trim().is_empty() {
             libs.insert(name);
         }
@@ -329,7 +329,7 @@ fn build_payload_in_source(source: &Path) -> Result<BuiltPayload, String> {
 }
 
 fn collect_build_libs(bv: &BuildValue, libs: &mut BTreeSet<String>) {
-    let mut add = |d: &nebula::model::BuildDic| {
+    let mut add = |d: &nebula::runtime::core::model::BuildDic| {
         if let Some(owner) = d.owner.as_deref() {
             if !owner.trim().is_empty() {
                 libs.insert(owner.to_string());

@@ -61,31 +61,31 @@ pub(super) fn cmd_repl(args: &[String]) -> Result<i32, String> {
 
 /// 与 Engine 一致的默认沙箱：默认拒绝内网/回环地址，白名单来自 settings.rs。
 fn enable_repl_sandbox() {
-    let mut sb = nebula::sandbox::Sandbox::default();
+    let mut sb = nebula::security::sandbox::Sandbox::default();
     sb.enable();
-    for p in nebula::settings::ALLOW_PATHS.iter().map(|p| p.trim()) {
+    for p in nebula::host::settings::ALLOW_PATHS.iter().map(|p| p.trim()) {
         if !p.is_empty() {
             sb.allow_paths.push(p.to_string());
         }
     }
-    for h in nebula::settings::ALLOW_NET.iter().map(|h| h.trim()) {
+    for h in nebula::host::settings::ALLOW_NET.iter().map(|h| h.trim()) {
         if !h.is_empty() {
             sb.allow_net.push(h.to_string());
         }
     }
-    nebula::sandbox::set_sandbox(sb);
+    nebula::security::sandbox::set_sandbox(sb);
 }
 
 /// 默认历史文件：应用数据目录下的私有目录（settings::REPL_HISTORY 可覆盖）。
 fn default_repl_history() -> PathBuf {
-    if let Some(p) = nebula::settings::REPL_HISTORY {
+    if let Some(p) = nebula::host::settings::REPL_HISTORY {
         let p = p.trim();
         if !p.is_empty() {
             return PathBuf::from(p);
         }
     }
-    nebula::layout::app_dir_path()
-        .join(nebula::layout::private_dir_name())
+    nebula::base::paths::app_dir_path()
+        .join(nebula::base::paths::private_dir_name())
         .join(REPL_HISTORY_FILE)
 }
 
@@ -116,7 +116,7 @@ struct ReplSession {
     /// 累积的词条定义片段：每次执行都拼到正文前面重新编译。
     defs: Vec<String>,
     /// 跨执行持久化的变量表：同一个 P 交给每次执行，赋值与函数变量都留在会话里。
-    vars: Arc<nebula::value::Val>,
+    vars: Arc<nebula::runtime::core::value::Val>,
     /// 词库代数：定义变化时 +1，拼进虚拟路径以绕开初始化快照缓存。
     build: u64,
     /// 执行序号：每次执行生成新的合成触发词。
@@ -140,7 +140,7 @@ impl ReplSession {
             None => Vec::new(),
         };
         // 会话变量表按模块作用域处理，赋值与定义都落在同一张可变表里跨执行保留。
-        let vars = nebula::value::Val::arc();
+        let vars = nebula::runtime::core::value::Val::arc();
         vars.set_module(true);
         ReplSession {
             defs: Vec::new(),
@@ -217,7 +217,7 @@ impl ReplSession {
         let (text, _) = self.build_source(&trigger, "");
         let d = NebulaDic::from_text(&self.dic_path(), &text);
         self.report(&d, before + 1, true);
-        let warm = nebula::runner::dic_run_with_p(&d, &trigger, self.vars.clone());
+        let warm = nebula::runtime::dict::runner::dic_run_with_p(&d, &trigger, self.vars.clone());
         self.init_prefix = warm;
     }
 
@@ -228,7 +228,7 @@ impl ReplSession {
         let d = NebulaDic::from_text(path, &source);
         self.report(&d, first_line, false);
         let start = Instant::now();
-        let raw = nebula::runner::dic_run_with_p(&d, &trigger, self.vars.clone());
+        let raw = nebula::runtime::dict::runner::dic_run_with_p(&d, &trigger, self.vars.clone());
         self.last_ms = Some(start.elapsed().as_secs_f64() * 1000.0);
         if self.init_prefix.is_empty() {
             return raw;
@@ -279,7 +279,7 @@ impl ReplSession {
             ":quit" | ":q" | ":exit" => return ReplStep::Exit,
             ":clear" => {
                 self.defs.clear();
-                self.vars = nebula::value::Val::arc();
+                self.vars = nebula::runtime::core::value::Val::arc();
                 self.build += 1;
                 self.init_prefix.clear();
                 self.last_ms = None;
@@ -346,7 +346,7 @@ impl ReplSession {
             text.push_str(line);
             text.push('\n');
         }
-        if let Err(e) = nebula::atomic_fs::write_atomic(path, text.as_bytes()) {
+        if let Err(e) = nebula::base::fs::atomic_fs::write_atomic(path, text.as_bytes()) {
             eprintln!("历史写入失败：{}：{e}", path.display());
         }
     }
@@ -442,7 +442,7 @@ fn first_code_line(text: &str) -> Option<&str> {
 
 /// 以词条定义开头（列 0）的整段输入按定义载入会话。
 fn is_definition_source(text: &str) -> bool {
-    first_code_line(text).is_some_and(nebula::syntax::is_entry_definition_line)
+    first_code_line(text).is_some_and(nebula::lang::syntax::is_entry_definition_line)
 }
 
 /// 单行纯算术自动按内联表达式求值：2+2 → [2+2]。

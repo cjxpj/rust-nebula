@@ -3,7 +3,7 @@
 ## 通用约定
 
 - **释放**：返回的 `char*` 由本库分配，统一用 `NebulaFreeString` 释放；`NebulaHost*` 返回 `NULL` 表示失败 / 不存在。
-- **JSON 信封**：除 `NebulaRunN`、`NebulaRunCompiled` 与 `NebulaHost*` 外，返回 `{"ok":true,"data":…}` 或 `{"ok":false,"error":"…"}`；`data` 的类型见各函数。
+- **JSON 信封**：除 `NebulaHost*` 外，返回 `{"ok":true,"data":…}` 或 `{"ok":false,"error":"…"}`；`data` 的类型见各函数。
 - **入参宽容**：字符串参数可传 `NULL`（按空串处理），非法 UTF-8 做有损替换。
 - **panic 隔离**：每个导出函数都在 `catch_unwind` 内，panic 转成 `{"ok":false,"error":"内部异常…"}`，不会跨 FFI 边界。
 - **并发**：全局表没有内部锁；同一 `NebulaHost*` 句柄要串行调用，`NebulaHostCompile` 与 `NebulaHostRun` 必须在同一线程。
@@ -42,8 +42,6 @@
 | `NebulaDicReadInfo` | `char* NebulaDicReadInfo(const char* path, const char* content)` | 运行 `[函数]词库信息`，`data` 为 `{"name","desc","price"}`；价格非法时返回错误 |
 | `NebulaSandboxScan` | `char* NebulaSandboxScan(const char* content)` | `data` 为命中的高危函数名数组 |
 | `NebulaCloudServe` | `char* NebulaCloudServe(const char* req_json)` | 网站词库页面请求，`data` 为 `{"status","headers","body"}` |
-| `NebulaRunN`（legacy） | `char* NebulaRunN(const char* text, const char* trigger, const char* path)` | 直接返回执行结果字符串，**不带信封** |
-| `NebulaRunCompiled`（legacy） | `char* NebulaRunCompiled(const void* data, int len, const char* trigger)` | 未实现，返回原始错误字符串 |
 
 - `NebulaDicRunTimeout` 的 `timedOut` 表示超时后已取消执行，`output` 为空；`fellBack` 表示触发词未命中、走了回退执行。
 - `NebulaCloudServe` 的请求字段：`filePath` / `ext` / `content` / `webRoot` / `trigger` / `body` / `access`（`来源`、`路径`、`IP`、`Host`、`GET`、`请求头`）；响应 `headers` 的值为字符串数组。

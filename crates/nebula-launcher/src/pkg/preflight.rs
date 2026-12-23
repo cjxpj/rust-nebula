@@ -43,7 +43,7 @@ fn scan_file_imports(file: &Path, out: &mut Vec<String>) {
     };
     let text = text.trim_start_matches('\u{feff}');
     for line in text.lines() {
-        if let Some((_alias, target)) = nebula::syntax::parse_import_line(line.trim()) {
+        if let Some((_alias, target)) = nebula::lang::syntax::parse_import_line(line.trim()) {
             if let Some(name) = target_lib_name(&target) {
                 out.push(name);
             }

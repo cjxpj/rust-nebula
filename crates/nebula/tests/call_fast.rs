@@ -2,7 +2,7 @@ use nebula::{dic_run, NebulaDic};
 
 fn run_main(src: &str) -> String {
     static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(nebula::funcs::register_all);
+    INIT.call_once(nebula::builtins::register_all);
     dic_run(&NebulaDic::from_text("call_fast.n", src), "main")
 }
 
@@ -106,7 +106,7 @@ fn function_and_call_args_fill_bracket_params() {
         "call_args.n",
         "\n[函数]消息 参数1\n%参数0%|%参数1%|%括号0%|%括号1%|%触发词%\n",
     );
-    let out = nebula::runner::call_func(&d, "消息", &["原文".to_string()]);
+    let out = nebula::runtime::dict::runner::call_func(&d, "消息", &["原文".to_string()]);
     assert_eq!(out, "消息|原文|原文|原文|消息 原文");
 }
 
@@ -117,7 +117,7 @@ fn event_trigger_fills_trigger_params() {
         "event_args.n",
         "\n[群事件]成员禁言 \\d+\n%参数1%|%括号0%|%触发词%\n",
     );
-    let out = nebula::runner::dic_run_event(&d, "群事件", "成员禁言 60");
+    let out = nebula::runtime::dict::runner::dic_run_event(&d, "群事件", "成员禁言 60");
     assert_eq!(out, "60|成员禁言 60|成员禁言 60");
 }
 

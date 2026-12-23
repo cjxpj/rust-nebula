@@ -510,7 +510,7 @@ pub(crate) fn check_lib_var_decls(
     warnings: &mut Vec<BuildWarning>,
 ) {
     let is_head = |k: usize| {
-        crate::lint::indent_width(&lines[k]) == 0
+        crate::toolkit::precompile::lint::indent_width(&lines[k]) == 0
             && crate::lang::syntax::is_any_entry_head_line(&lines[k])
     };
     let warn = |warnings: &mut Vec<BuildWarning>, idx: usize, raw: &str, msg: String| {
@@ -1104,7 +1104,7 @@ pub(crate) fn check_same_value_assigns(
 /// 模块级变量名：第一个词条前的顶层赋值，以及 `[f]初始化` 词条里的赋值（含 `.变量` 显式库作用域赋值）。
 pub(crate) fn module_scope_keys(lines: &[String]) -> HashSet<String> {
     let is_head = |k: usize| {
-        crate::lint::indent_width(&lines[k]) == 0
+        crate::toolkit::precompile::lint::indent_width(&lines[k]) == 0
             && crate::lang::syntax::is_any_entry_head_line(&lines[k])
     };
     let mut keys = HashSet::new();
@@ -1144,7 +1144,7 @@ pub(crate) fn module_scope_keys(lines: &[String]) -> HashSet<String> {
 /// 词条范围 `[start, end)`：由缩进 0 的 `[类别]名称` 词条头划分，找不到时取整段。
 pub(crate) fn entry_bounds(lines: &[String], idx: usize) -> (usize, usize) {
     let is_head = |k: usize| {
-        crate::lint::indent_width(&lines[k]) == 0
+        crate::toolkit::precompile::lint::indent_width(&lines[k]) == 0
             && crate::lang::syntax::is_any_entry_head_line(&lines[k])
     };
     let start = (0..idx).rev().find(|&k| is_head(k)).unwrap_or(0);

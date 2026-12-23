@@ -8,14 +8,14 @@ static SERIAL: Mutex<()> = Mutex::new(());
 fn run_builtin(name: &str) -> String {
     let src = format!("\n[f]main\n结果:${name}$\n%结果%\n");
     let d = nebula::NebulaDic::from_text(&format!("monitor_{name}.n"), &src);
-    nebula::runner::dic_run(&d, "main")
+    nebula::runtime::dict::runner::dic_run(&d, "main")
 }
 
 #[test]
 fn monitor_records_running_dict_line_vars_and_resources() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     nebula::init();
-    nebula::monitor::set_enabled(false);
+    nebula::toolkit::monitor::set_enabled(false);
 
     let dir = std::env::temp_dir().join(format!("nebula-monitor-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -26,10 +26,10 @@ fn monitor_records_running_dict_line_vars_and_resources() {
 
     let on: serde_json::Value = serde_json::from_str(&run_builtin("开启运行监听")).expect("状态 JSON");
     assert_eq!(on["enabled"], true, "{on}");
-    assert!(nebula::monitor::active());
+    assert!(nebula::toolkit::monitor::active());
 
     let dic = nebula::NebulaDic::from_file(&path.to_string_lossy()).expect("加载词库");
-    let handle = std::thread::spawn(move || nebula::runner::dic_run(&dic, "main"));
+    let handle = std::thread::spawn(move || nebula::runtime::dict::runner::dic_run(&dic, "main"));
 
     let mut found = None;
     let deadline = Instant::now() + Duration::from_secs(6);
@@ -91,7 +91,7 @@ fn monitor_records_running_dict_line_vars_and_resources() {
     let off: serde_json::Value =
         serde_json::from_str(&run_builtin("关闭运行监听")).expect("关闭状态 JSON");
     assert_eq!(off["enabled"], false, "{off}");
-    assert!(!nebula::monitor::active());
+    assert!(!nebula::toolkit::monitor::active());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -100,7 +100,7 @@ fn monitor_records_running_dict_line_vars_and_resources() {
 fn monitor_enabled_mid_run_keeps_single_run_without_helper_explosion() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     nebula::init();
-    nebula::monitor::set_enabled(false);
+    nebula::toolkit::monitor::set_enabled(false);
 
     let dir = std::env::temp_dir().join(format!("nebula-monitor-mid-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -110,7 +110,7 @@ fn monitor_enabled_mid_run_keeps_single_run_without_helper_explosion() {
     std::fs::write(&path, source).unwrap();
 
     let dic = nebula::NebulaDic::from_file(&path.to_string_lossy()).expect("加载词库");
-    let handle = std::thread::spawn(move || nebula::runner::dic_run(&dic, "main"));
+    let handle = std::thread::spawn(move || nebula::runtime::dict::runner::dic_run(&dic, "main"));
     std::thread::sleep(Duration::from_millis(80));
 
     let on: serde_json::Value = serde_json::from_str(&run_builtin("开启运行监听")).expect("状态 JSON");
@@ -158,6 +158,6 @@ fn monitor_enabled_mid_run_keeps_single_run_without_helper_explosion() {
             );
         }
     }
-    nebula::monitor::set_enabled(false);
+    nebula::toolkit::monitor::set_enabled(false);
     let _ = std::fs::remove_dir_all(&dir);
 }

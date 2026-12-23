@@ -56,23 +56,23 @@ pub(super) fn cmd_ext_sign(args: &[String]) -> Result<i32, String> {
     let target = target.ok_or_else(|| "ext-sign 需要扩展文件路径".to_string())?;
     let key = key.ok_or_else(|| "ext-sign 需要 --key <私钥文件>".to_string())?;
     let path = Path::new(&target);
-    let key = nebula::extsign::KeyPair::load(Path::new(&key), true)?;
+    let key = nebula::security::extsign::KeyPair::load(Path::new(&key), true)?;
     // 只给主文件时保持 v1（兼容旧旁签）；给了 --include 才生成覆盖依赖列表的 v2。
     let sig = if includes.is_empty() {
-        nebula::extsign::sign_file(path, &key)?
+        nebula::security::extsign::sign_file(path, &key)?
     } else {
-        nebula::extsign::sign_files(path, &includes, &key)?
+        nebula::security::extsign::sign_files(path, &includes, &key)?
     };
-    let sig_path = nebula::extsign::write_signature(path, &sig, force)?;
+    let sig_path = nebula::security::extsign::write_signature(path, &sig, force)?;
     println!("已签名：{}", sig_path.display());
     if sig.version() == 2 {
         println!(
             "格式：{}（含 {} 个文件）",
-            nebula::extsign::SIG_FORMAT_V2,
+            nebula::security::extsign::SIG_FORMAT_V2,
             sig.files.len()
         );
     } else {
-        println!("格式：{}", nebula::extsign::SIG_FORMAT);
+        println!("格式：{}", nebula::security::extsign::SIG_FORMAT);
     }
     println!("发布者：{}", sig.publisher);
     println!("key_id：{}", sig.key_id);
@@ -118,7 +118,7 @@ pub(super) fn cmd_ext_verify(args: &[String]) -> Result<i32, String> {
     let target = target.ok_or_else(|| "ext-verify 需要扩展文件路径".to_string())?;
     let path = Path::new(&target);
     let trust = if let Some(root) = root {
-        nebula::extsign::TrustStore::load(Path::new(&root))?
+        nebula::security::extsign::TrustStore::load(Path::new(&root))?
     } else {
         let parent = path
             .parent()
@@ -127,16 +127,16 @@ pub(super) fn cmd_ext_verify(args: &[String]) -> Result<i32, String> {
         // 不能把安装包自带的 trusted-keys.json 当作信任根。
         let lib_root = if parent
             .file_name()
-            .is_some_and(|n| n == nebula::layout::EXT_DIR_NAME)
+            .is_some_and(|n| n == nebula::base::paths::EXT_DIR_NAME)
         {
             parent.parent().unwrap_or(parent)
         } else {
             parent
         };
-        let file = nebula::extsign::trust_file_for(lib_root);
-        nebula::extsign::TrustStore::load_file(&file)?
+        let file = nebula::security::extsign::trust_file_for(lib_root);
+        nebula::security::extsign::TrustStore::load_file(&file)?
     };
-    let verified = nebula::extsign::verify_file(path, &trust, None)?;
+    let verified = nebula::security::extsign::verify_file(path, &trust, None)?;
     if verified.unsigned {
         println!("未签名（已显式允许）");
     } else {
@@ -147,14 +147,14 @@ pub(super) fn cmd_ext_verify(args: &[String]) -> Result<i32, String> {
         if !verified.files.is_empty() {
             println!(
                 "格式：{}（含 {} 个文件）",
-                nebula::extsign::SIG_FORMAT_V2,
+                nebula::security::extsign::SIG_FORMAT_V2,
                 verified.files.len()
             );
             for f in &verified.files {
                 println!("文件：{} {}", f.path, f.sha256);
             }
         } else {
-            println!("格式：{}", nebula::extsign::SIG_FORMAT);
+            println!("格式：{}", nebula::security::extsign::SIG_FORMAT);
         }
     }
     Ok(0)

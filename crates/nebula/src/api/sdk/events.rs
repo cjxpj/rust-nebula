@@ -1,4 +1,5 @@
 use super::*;
+use std::os::raw::c_void;
 
 /// Compile a word-library text into the session (no plugin registry in this slice).
 #[no_mangle]

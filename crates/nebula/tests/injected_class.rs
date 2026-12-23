@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use nebula::imports;
-use nebula::inputs::DicInputs;
-use nebula::model::NasFunc;
+use nebula::runtime::dict::imports;
+use nebula::runtime::core::inputs::DicInputs;
+use nebula::runtime::core::model::NasFunc;
 use nebula::{dic_run, EngineError, NebulaDic, Value};
 
 static TEST_SERIAL: Mutex<()> = Mutex::new(());

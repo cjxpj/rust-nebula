@@ -1,4 +1,4 @@
-use nebula::parser::build_dic;
+use nebula::lang::parser::build_dic;
 
 fn warn_texts(lines: &[&str]) -> Vec<String> {
     let owned: Vec<String> = lines.iter().map(|s| s.to_string()).collect();

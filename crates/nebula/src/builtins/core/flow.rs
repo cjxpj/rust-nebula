@@ -57,7 +57,7 @@ pub fn register() {
         Ok(Value::Bool(!is_null_like(&d.inputs.string(1))))
     });
 
-    // L4：严格区分 Null 与空文本；旧 判断空值 保留启发式集合。
+    // 严格区分 Null 与空文本；判断空值 使用启发式集合。
     reg("是空", 1, false, |d| {
         Ok(Value::Bool(matches!(d.inputs.get(1), Some(Value::Null))))
     });

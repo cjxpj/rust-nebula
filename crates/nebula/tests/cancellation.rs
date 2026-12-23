@@ -2,9 +2,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nebula::quota::{enter, Quota};
-use nebula::runner::{dic_run_with_p_cancel, RunCancel};
-use nebula::value::Val;
+use nebula::security::quota::{enter, Quota};
+use nebula::runtime::dict::runner::{dic_run_with_p_cancel, RunCancel};
+use nebula::runtime::core::value::Val;
 use nebula::{dic_run, init, NebulaDic};
 
 #[test]

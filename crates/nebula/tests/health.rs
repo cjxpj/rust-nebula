@@ -6,8 +6,8 @@ use std::time::Duration;
 
 mod common;
 
-use nebula::http_types::RouteRegistry;
-use nebula::httpd;
+use nebula::net::http::http_types::RouteRegistry;
+use nebula::net::http as httpd;
 
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")

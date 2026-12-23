@@ -29,9 +29,9 @@ impl DefaultsReport {
 
 /// 首次初始化时生成默认文件，已初始化时校验文件齐全（缺失即报错）。
 pub fn load_defaults() -> Result<DefaultsReport, String> {
-    let program = nebula::layout::program_dir_path();
+    let program = nebula::base::paths::program_dir_path();
     let source = default_template_dir(&program);
-    let dest = nebula::layout::app_dir_path();
+    let dest = nebula::base::paths::app_dir_path();
     load_defaults_from(&source, &dest)
 }
 

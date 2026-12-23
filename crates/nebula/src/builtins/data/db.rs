@@ -171,12 +171,9 @@ fn cancel_check() -> Result<()> {
 }
 
 
-/// 从参数值解析数据库句柄 id：整数句柄（旧式）或 打开sqlite/创建mysql 返回的对象。
+/// 从参数值解析数据库句柄 id：只接受 打开sqlite/创建mysql 返回的对象。
 fn db_handle_id(v: &Value) -> Option<i64> {
     match v {
-        Value::Number(n) if crate::runtime::core::value::number::is_safe_int(n) => {
-            crate::runtime::core::value::number::to_i64(n).filter(|id| *id > 0)
-        }
         Value::Class(c) => {
             let id = c.local_value.get_int(DB_HANDLE_KEY);
             if id > 0 {

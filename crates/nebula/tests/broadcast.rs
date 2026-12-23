@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use nebula::startup;
+use nebula::runtime::dict::startup;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -54,8 +54,8 @@ fn broadcast_calls_all_registered_functions_async() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
     startup::run_start(&start).expect("启动词库执行失败");
 
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -94,8 +94,8 @@ fn startup_broadcast_reaches_runtime_imported_library() {
     )
     .unwrap();
 
-    nebula::layout::set_app_dir(&app.to_string_lossy());
-    nebula::layout::set_program_dir(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
     startup::run_start(&start).expect("启动词库执行失败");
 
     let deadline = Instant::now() + Duration::from_secs(3);

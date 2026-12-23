@@ -155,11 +155,11 @@ fn task_inherits_session_scope() {
     let mut vars = std::collections::HashMap::new();
     vars.insert(
         "会话值".to_string(),
-        nebula::value::Value::Str("来自连接".to_string()),
+        nebula::runtime::core::value::Value::Str("来自连接".to_string()),
     );
-    nebula::value::set_session_scope(vars);
+    nebula::runtime::core::value::set_session_scope(vars);
     let src = "[f]main\n异步=t:$延迟 100$>>>%会话值%\n_:$t.执行$\n结果=$t.等待 2000$\n";
     let out = run_src(src);
-    nebula::value::clear_session_scope();
+    nebula::runtime::core::value::clear_session_scope();
     assert!(out.contains("结果=来自连接"), "output was {out:?}");
 }

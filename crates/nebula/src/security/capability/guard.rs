@@ -57,7 +57,7 @@ pub(super) fn builtin_path_cap(name: &str) -> Cap {
 pub(super) fn high_risk_cap(name: &str) -> Option<Cap> {
     Some(match name {
         "创建执行" => Cap::StateShared,
-        "设置沙箱" | "设置一键隔离" | "全局变量" | "设置自启动" | "设置后台" => Cap::SysConfig,
+        "设置一键隔离" | "全局变量" | "设置自启动" | "设置后台" => Cap::SysConfig,
         "执行网页词库" => Cap::CodeLoad,
         "STOP" | "重启" => Cap::StateShared,
         "添加定时任务" | "删除定时任务" | "定时任务列表" => Cap::TaskSpawn,

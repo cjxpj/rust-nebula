@@ -392,19 +392,19 @@ fn trigger_not_matched_falls_back() {
 #[test]
 fn compile_dic_returns_runnable_data() {
     nebula::init();
-    let def = nebula::funcs::get_func("编译词库").expect("compile_dic 未注册");
+    let def = nebula::builtins::get_func("编译词库").expect("compile_dic 未注册");
     let src = "[f]main\n你好\n";
-    let inputs = nebula::inputs::Args {
+    let inputs = nebula::runtime::core::inputs::Args {
         list: vec![
             nebula::Value::Str("编译词库".to_string()),
             nebula::Value::Str(src.to_string()),
         ],
     };
-    let mut d = nebula::inputs::DicInputs::new(
-        std::sync::Arc::new(nebula::model::BuildValue::new()),
-        nebula::value::DicVal::new(),
+    let mut d = nebula::runtime::core::inputs::DicInputs::new(
+        std::sync::Arc::new(nebula::runtime::core::model::BuildValue::new()),
+        nebula::runtime::core::value::DicVal::new(),
         inputs,
-        std::sync::Arc::new(nebula::model::SingleValue::new()),
+        std::sync::Arc::new(nebula::runtime::core::model::SingleValue::new()),
     );
     let out = (def.func)(&mut d).expect("调用 compile_dic 失败");
 
@@ -415,7 +415,7 @@ fn compile_dic_returns_runnable_data() {
         },
         _ => panic!("compile_dic 应返回 map"),
     };
-    let bv = nebula::imports::unmarshal_build_value(compiled.as_slice()).expect("反序列化失败");
+    let bv = nebula::runtime::dict::imports::unmarshal_build_value(compiled.as_slice()).expect("反序列化失败");
     let dic = NebulaDic::from_build_value("服务器", bv);
     assert_eq!(dic_run(&dic, "main"), "你好");
 }
@@ -532,21 +532,21 @@ fn loop_with_zero_or_negative_count_skips_body() {
 /// 非整数又不带 = 的写法（如 `循环:abc`）仍报错；整数写法不报。
 #[test]
 fn loop_count_must_be_integer_without_eq() {
-    let bad = nebula::runner::check_dic("t.n", "\n[f]main\n循环:abc\n    X\n结束\n").unwrap();
+    let bad = nebula::runtime::dict::runner::check_dic("t.n", "\n[f]main\n循环:abc\n    X\n结束\n").unwrap();
     assert!(
         bad.iter()
             .any(|w| w.level == "error" && w.text.contains("循环框缺少")),
         "非整数写法应报错，实际 {:?}",
         bad.iter().map(|w| &w.text).collect::<Vec<_>>()
     );
-    let bad = nebula::runner::check_dic("t.n", "\n[f]main\n循环:i\n    X\n结束\n").unwrap();
+    let bad = nebula::runtime::dict::runner::check_dic("t.n", "\n[f]main\n循环:i\n    X\n结束\n").unwrap();
     assert!(
         bad.iter()
             .any(|w| w.level == "error" && w.text.contains("循环框缺少")),
         "冒号写法缺少次数也应报错，实际 {:?}",
         bad.iter().map(|w| &w.text).collect::<Vec<_>>()
     );
-    let ok = nebula::runner::check_dic("t.n", "\n[f]main\n循环:10\n    X\n结束\n").unwrap();
+    let ok = nebula::runtime::dict::runner::check_dic("t.n", "\n[f]main\n循环:10\n    X\n结束\n").unwrap();
     assert!(
         !ok.iter().any(|w| w.level == "error"),
         "整数次数不应报错，实际 {:?}",
@@ -606,7 +606,7 @@ fn exec_dic_func_calls_target_function_with_args() {
 /// 源码 ⇄ IR 往返保留「整数次数」写法（不补 =、不补变量）。
 #[test]
 fn integer_count_loop_ir_round_trip() {
-    let text = nebula::ir::ir_to_nebula(&nebula::ir::nebula_to_ir("循环:4\n    X\n"));
+    let text = nebula::lang::ir::ir_to_nebula(&nebula::lang::ir::nebula_to_ir("循环:4\n    X\n"));
     assert!(text.contains("循环:4"), "got {text:?}");
     assert!(!text.contains("循环:4="), "不应补 `=`，got {text:?}");
 }
@@ -614,14 +614,14 @@ fn integer_count_loop_ir_round_trip() {
 /// 源码 ⇄ IR 往返保留「公开函数」类别（[G] 缩写归一为 [公开函数]、参数规则保留）。
 #[test]
 fn public_func_ir_round_trip() {
-    let out = nebula::ir::ir_to_nebula(&nebula::ir::nebula_to_ir(
+    let out = nebula::lang::ir::ir_to_nebula(&nebula::lang::ir::nebula_to_ir(
         "\n[公开函数]甲\nX\n\n[G]乙\nY\n\n[公开函数]丙 参数1 参数2\nZ\n",
     ));
     assert!(out.contains("[公开函数]甲"), "got {out:?}");
     assert!(out.contains("[公开函数]乙"), "got {out:?}");
     assert!(out.contains("[公开函数]丙 参数1 参数2"), "got {out:?}");
 
-    let priv_ = nebula::ir::ir_to_nebula(&nebula::ir::nebula_to_ir("\n[函数]丁\nX\n"));
+    let priv_ = nebula::lang::ir::ir_to_nebula(&nebula::lang::ir::nebula_to_ir("\n[函数]丁\nX\n"));
     assert!(priv_.contains("[函数]丁"), "got {priv_:?}");
 }
 

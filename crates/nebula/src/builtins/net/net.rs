@@ -34,12 +34,6 @@ const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 /// 手动跟随跳转时的最大跳数（设计 S2）。
 const MAX_REDIRECTS: usize = 5;
 
-/// 旧项目兼容开关：settings::HTTP_FOLLOW_REDIRECTS 为 true 时恢复自动跟随跳转。
-/// 沙箱启用时该开关无效，始终不自动跟随。
-fn follow_redirects_compat() -> bool {
-    crate::host::settings::HTTP_FOLLOW_REDIRECTS
-}
-
 use super::proxy::{proxy_mode_from_raw, proxy_raw_for, ProxyMode};
 
 /// 解析本次请求实际生效的代理：共享层校验并返回原始地址文本，这里转换成 ureq 代理对象。
@@ -52,7 +46,7 @@ fn proxy_for(mode: &ProxyMode, target: &str) -> Result<Option<(ureq::Proxy, Stri
     Ok(Some((proxy, raw)))
 }
 
-fn build_agent(url: &str, timeout_secs: Option<u64>, no_redirect: bool) -> Result<ureq::Agent> {
+fn build_agent(url: &str, timeout_secs: Option<u64>) -> Result<ureq::Agent> {
     let mut total = Duration::from_secs(timeout_secs.unwrap_or(30).max(1));
     // 不越过本线程剩余的墙钟预算，避免执行已超时后还继续等满 30s。
     if let Some(remaining) = crate::security::quota::remaining_wall() {
@@ -63,18 +57,16 @@ fn build_agent(url: &str, timeout_secs: Option<u64>, no_redirect: bool) -> Resul
         .timeout_connect(total.min(Duration::from_secs(5)))
         .timeout_read(total.min(Duration::from_secs(15)))
         .timeout(total);
-    // 默认不跟随跳转，避免守卫只检查首个 URL 时被 302 到内网绕过。
-    // 旧项目在 settings.rs 打开 HTTP_FOLLOW_REDIRECTS 才恢复自动跟随；
-    // 派生执行（执行器）继承的沙箱不在全局 current() 里，必须用 active()。
-    let follow = !no_redirect && !crate::security::sandbox::active() && follow_redirects_compat();
-    b = b.redirects(if follow { MAX_REDIRECTS as u32 } else { 0 });
+    // 不自动跟随跳转，避免守卫只检查首个 URL 时被 302 到内网绕过；
+    // 需要跳转时由访问对象逐跳重发并在每一跳重新校验。
+    b = b.redirects(0);
     if let Some((p, _)) = proxy_for(&ProxyMode::Inherit, url)? {
         b = b.proxy(p);
     }
     Ok(b.build())
 }
 
-/// `$下载文件$` / 网络图片复用的下载代理：跟随全局代理，保留最多 5 跳跳转（沿用旧行为）。
+/// `$下载文件$` / 网络图片复用的下载代理：跟随全局代理，保留最多 5 跳跳转。
 pub(crate) fn download_agent(url: &str, timeout_secs: u64) -> Result<ureq::Agent> {
     let total = Duration::from_secs(timeout_secs.max(1));
     let mut b = ureq::AgentBuilder::new()
@@ -256,7 +248,7 @@ fn json_headers(v: Option<&Value>) -> Option<HashMap<String, String>> {
 /// $访问 <url> [header]$：GET；响应体是合法 UTF-8 时返回文本，否则返回原始字节。
 fn access_get(d: &mut DicInputs) -> Result<Value> {
     let url = ensure_scheme(&d.inputs.string(1));
-    let agent = build_agent(&url, Some(30), false)?;
+    let agent = build_agent(&url, Some(30))?;
     let mut req = agent.get(&url).set("User-Agent", "Nebula-Client/1.0");
     if d.inputs.len() == 2 {
         if let Some(hs) = json_headers(d.inputs.get(2)) {
@@ -280,7 +272,7 @@ fn access_post(d: &mut DicInputs) -> Result<Value> {
     } else {
         "application/x-www-form-urlencoded"
     };
-    let agent = build_agent(&url, Some(30), false)?;
+    let agent = build_agent(&url, Some(30))?;
     let mut req = agent
         .post(&url)
         .set("User-Agent", "Nebula-Client/1.0")
@@ -307,7 +299,7 @@ fn access_method(d: &mut DicInputs) -> Result<Value> {
     }
     let url = ensure_scheme(&d.inputs.string(2));
     let body = d.inputs.string(3);
-    let agent = build_agent(&url, Some(30), false)?;
+    let agent = build_agent(&url, Some(30))?;
     let mut req = agent
         .request(&method, &url)
         .set("User-Agent", "Nebula-Client/1.0");
@@ -353,7 +345,7 @@ fn resolve_bytes(v: Option<&Value>, text: &str) -> std::result::Result<Vec<u8>, 
             .ok_or_else(|| "data URL 不是合法 Base64".to_string());
     }
     if t.starts_with("http://") || t.starts_with("https://") {
-        let agent = build_agent(t, Some(30), false).map_err(|e| e.message)?;
+        let agent = build_agent(t, Some(30)).map_err(|e| e.message)?;
         let resp = agent
             .get(t)
             .set("User-Agent", "Nebula-Client/1.0")
@@ -381,7 +373,7 @@ fn access_upload(d: &mut DicInputs) -> Result<Value> {
     let mut files: HashMap<String, HashMap<String, Vec<u8>>> = HashMap::new();
     files.entry(field).or_default().insert(name, data);
     let (body, ctype) = build_multipart(&files, "", d.inputs.get(6));
-    let agent = build_agent(&url, Some(30), false)?;
+    let agent = build_agent(&url, Some(30))?;
     let mut req = agent
         .post(&url)
         .set("User-Agent", "Nebula-Client/1.0")
@@ -418,7 +410,7 @@ fn request_forward(d: &mut DicInputs) -> Result<Value> {
         .map(|v| crate::runtime::core::value::convert::any_to_string(&v))
         .unwrap_or_default();
 
-    let agent = build_agent(&target, Some(30), false)?;
+    let agent = build_agent(&target, Some(30))?;
     let mut req = agent.request(&method, &target);
     if let Some(Value::Map(hs)) = map.get("headers") {
         for (k, v) in hs.iter() {
@@ -457,7 +449,7 @@ struct AccessRequest {
     body_bytes: Option<Vec<u8>>,
     res: Option<AccessResponse>,
     stop_redirect: bool,
-    /// 是否显式允许跟随跳转（默认 false；兼容开关见 follow_redirects_compat）。
+    /// 是否显式允许跟随跳转（默认 false）。
     follow_redirects: bool,
     /// 代理策略：默认跟随全局，可改为本对象专用或强制直连。
     proxy: ProxyMode,
@@ -475,7 +467,7 @@ fn new_request(d: &mut DicInputs) -> Result<Value> {
         body_bytes: None,
         res: None,
         stop_redirect: true,
-        follow_redirects: follow_redirects_compat() && !crate::security::sandbox::active(),
+        follow_redirects: false,
         proxy: ProxyMode::Inherit,
     }));
     Ok(Value::Class(build_access_class(state, set_url)))
@@ -1138,7 +1130,7 @@ fn tencent_request(api: &TencentApi, payload: serde_json::Value) -> Result<Strin
     // 类方法不经过 guard_call：自己按 host 复核沙箱（含 allow_net 白名单）。
     crate::security::sandbox::guard_net_arg(&api.host)?;
     let url = format!("https://{}", api.host);
-    let agent = build_agent(&url, Some(30), false)?;
+    let agent = build_agent(&url, Some(30))?;
     let mut req = agent
         .post(&url)
         .set("Authorization", &authorization)

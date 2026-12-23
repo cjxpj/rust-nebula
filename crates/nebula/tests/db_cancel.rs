@@ -49,7 +49,7 @@ $连接.执行 "insert into t(v) values('甲')"$
 fn pre_cancelled_query_fails_before_sqlite_runs() {
     let token = Arc::new(AtomicBool::new(true));
     let out = {
-        let _guard = nebula::cancel::enter(token.clone());
+        let _guard = nebula::base::cancel::enter(token.clone());
         run(
             r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
@@ -71,7 +71,7 @@ try=错:
 fn pre_cancelled_exec_fails_before_sqlite_runs() {
     let token = Arc::new(AtomicBool::new(true));
     let out = {
-        let _guard = nebula::cancel::enter(token.clone());
+        let _guard = nebula::base::cancel::enter(token.clone());
         run(
             r#"[f]main
 连接:$打开数据库 "sqlite" :内存:$
@@ -91,7 +91,7 @@ fn pre_cancelled_mysql_connect_fails_without_network() {
     let token = Arc::new(AtomicBool::new(true));
     let started = Instant::now();
     let out = {
-        let _guard = nebula::cancel::enter(token.clone());
+        let _guard = nebula::base::cancel::enter(token.clone());
         run(
             r#"[f]main
 try=错:
@@ -111,7 +111,7 @@ try=错:
 #[test]
 fn long_sqlite_query_is_interrupted_promptly() {
     let token = Arc::new(AtomicBool::new(false));
-    let _guard = nebula::cancel::enter(token.clone());
+    let _guard = nebula::base::cancel::enter(token.clone());
     let helper = cancel_later(token.clone(), Duration::from_millis(250), Duration::from_millis(200));
     let started = Instant::now();
     let src = format!(
@@ -133,7 +133,7 @@ try=错:
 #[test]
 fn same_connection_is_usable_after_cancellation() {
     let token = Arc::new(AtomicBool::new(false));
-    let _guard = nebula::cancel::enter(token.clone());
+    let _guard = nebula::base::cancel::enter(token.clone());
     let helper = cancel_later(token.clone(), Duration::from_millis(250), Duration::from_millis(200));
     let src = format!(
         r#"[f]main
@@ -166,7 +166,7 @@ try=错:
 #[test]
 fn cancelled_inside_transaction_keeps_transaction_open() {
     let token = Arc::new(AtomicBool::new(false));
-    let _guard = nebula::cancel::enter(token.clone());
+    let _guard = nebula::base::cancel::enter(token.clone());
     let helper = cancel_later(token.clone(), Duration::from_millis(250), Duration::from_millis(200));
     let src = format!(
         r#"[f]main
@@ -194,7 +194,7 @@ $连接.回滚事务$
 #[test]
 fn object_method_exec_does_not_swallow_cancellation() {
     let token = Arc::new(AtomicBool::new(false));
-    let _guard = nebula::cancel::enter(token.clone());
+    let _guard = nebula::base::cancel::enter(token.clone());
     let helper = cancel_later(token.clone(), Duration::from_millis(250), Duration::from_millis(200));
     let src = format!(
         r#"[f]main

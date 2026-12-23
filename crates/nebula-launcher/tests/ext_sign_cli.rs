@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use nebula::extsign::KeyPair;
+use nebula::security::extsign::KeyPair;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("nebula-ext-cli-{}-{}", std::process::id(), tag));

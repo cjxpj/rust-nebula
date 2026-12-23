@@ -4,8 +4,10 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use nebula::http_types::HttpRequest;
-use nebula::{httpd, session, webdic};
+use nebula::net::http::http_types::HttpRequest;
+use nebula::net::http as httpd;
+use nebula::net::http::session;
+use nebula::net::webdic;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -236,7 +238,7 @@ fn csrf_guard_is_enforced_over_http() {
     let base = temp_dir("http");
     let old = std::env::current_dir().unwrap();
     std::env::set_current_dir(&base).unwrap();
-    nebula::layout::set_app_dir_force(&base.to_string_lossy());
+    nebula::base::paths::set_app_dir_force(&base.to_string_lossy());
     std::fs::write(
         "router.n",
         "\n.*\n$设置头部 Content-Type text/plain$\n$CSRF令牌$\n",

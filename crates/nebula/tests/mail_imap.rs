@@ -26,11 +26,11 @@ fn slash(path: &std::path::Path) -> String {
 fn mail(subject: &str, body: &str) -> Vec<u8> {
     let subject = format!(
         "=?UTF-8?B?{}?=",
-        nebula::util::base64_encode(subject.as_bytes())
+        nebula::base::util::base64_encode(subject.as_bytes())
     );
     format!(
         "From: =?UTF-8?B?{}?= <a@example.com>\r\nTo: b@example.com\r\nSubject: {}\r\nDate: Sat, 6 Dec 2026 10:00:00 +0800\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{}\r\n",
-        nebula::util::base64_encode("张三".as_bytes()),
+        nebula::base::util::base64_encode("张三".as_bytes()),
         subject,
         body
     )

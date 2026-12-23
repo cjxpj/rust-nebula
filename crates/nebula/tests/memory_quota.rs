@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use nebula::quota::{enter, Quota};
+use nebula::security::quota::{enter, Quota};
 use nebula::{dic_run, init, NebulaDic};
 
 /// 单次 600 KiB；连续两次累计 1200 KiB，超过 1 MiB 上限。

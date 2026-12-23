@@ -83,16 +83,6 @@ fn tool_methods() -> Arc<HashMap<String, NasFunc>> {
 fn build_tool_methods() -> HashMap<String, NasFunc> {
     let mut methods: HashMap<String, NasFunc> = HashMap::new();
 
-    // 旧构造入口的墓碑：明确报错，避免 `new $ZIP工具` 静默构造空对象。
-    methods.insert(
-        "new".to_string(),
-        Arc::new(|_d: &mut DicInputs| -> Result<Value> {
-            Err(err(
-                "ZIP工具：new 构造入口已移除，请改用 $打开压缩文件 路径 [模式]$",
-            ))
-        }) as NasFunc,
-    );
-
     methods.insert(
         "写".to_string(),
         Arc::new(|d: &mut DicInputs| -> Result<Value> {

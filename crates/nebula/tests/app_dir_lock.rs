@@ -39,12 +39,12 @@ fn locked_app_dir_ignores_set_working_dir() {
     fs::create_dir_all(&locked).unwrap();
     fs::create_dir_all(&other).unwrap();
 
-    nebula::layout::lock_app_dir(&locked.to_string_lossy());
-    assert!(nebula::layout::app_dir_is_locked());
+    nebula::base::paths::lock_app_dir(&locked.to_string_lossy());
+    assert!(nebula::base::paths::app_dir_is_locked());
     assert!(
-        same_path(&nebula::layout::app_dir(), &locked.to_string_lossy()),
+        same_path(&nebula::base::paths::app_dir(), &locked.to_string_lossy()),
         "锁定后数据目录应为平台下发值：{}",
-        nebula::layout::app_dir()
+        nebula::base::paths::app_dir()
     );
 
     let src = format!(
@@ -54,9 +54,9 @@ fn locked_app_dir_ignores_set_working_dir() {
     let d = NebulaDic::from_text("t.n", &src);
     dic_run(&d, "main");
     assert!(
-        same_path(&nebula::layout::app_dir(), &locked.to_string_lossy()),
+        same_path(&nebula::base::paths::app_dir(), &locked.to_string_lossy()),
         "锁定后 $设置工作目录 不应改变数据目录：{}",
-        nebula::layout::app_dir()
+        nebula::base::paths::app_dir()
     );
 
     let _ = std::env::set_current_dir(&base);

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 mod common;
 
-use nebula::http_types::{HttpRequest, HttpResponse, RouteRegistry};
-use nebula::httpd;
+use nebula::net::http::http_types::{HttpRequest, HttpResponse, RouteRegistry};
+use nebula::net::http;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -58,7 +58,7 @@ fn send(addr: &str, raw: &str) -> (u16, HashMap<String, String>, String) {
 fn routes_support_params_wildcards_405_and_options() {
     let _g = serial();
     let addr = format!("127.0.0.1:{}", free_port());
-    let srv = httpd::create(&addr, Arc::new(RouteRegistry::default()));
+    let srv = http::create(&addr, Arc::new(RouteRegistry::default()));
     let routes = srv.routes();
     routes.register(
         "GET",

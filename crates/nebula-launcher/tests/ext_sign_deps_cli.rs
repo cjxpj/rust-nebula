@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nebula::extsign::{KeyPair, SIG_FORMAT, SIG_FORMAT_V2};
+use nebula::security::extsign::{KeyPair, SIG_FORMAT, SIG_FORMAT_V2};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("nebula-ext-deps-cli-{}-{}", std::process::id(), tag));
@@ -14,7 +14,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn sig_json(ext: &Path) -> serde_json::Value {
-    let text = fs::read_to_string(nebula::extsign::signature_path(ext)).unwrap();
+    let text = fs::read_to_string(nebula::security::extsign::signature_path(ext)).unwrap();
     serde_json::from_str(&text).unwrap()
 }
 
