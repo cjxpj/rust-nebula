@@ -162,6 +162,18 @@ impl<'a> Lexer<'a> {
                     self.advance();
                     Ok(Tok::In)
                 }
+                b'n'
+                    if self.cur() == b'u'
+                        && self.text[self.pos..].starts_with(b"ull")
+                        && !self
+                            .text
+                            .get(self.pos + 3)
+                            .map(|b| b.is_ascii_alphabetic() || *b == b'_')
+                            .unwrap_or(false) =>
+                {
+                    self.pos += 3;
+                    Ok(Tok::NullLit)
+                }
                 b'<' => {
                     if self.cur() == b'=' {
                         self.advance();
@@ -888,6 +900,15 @@ pub(crate) fn is_string_or_arith_expr(raw: &str) -> bool {
             if !after.is_ascii_alphabetic() && after != b'_' {
                 has_op = true;
                 i += 2;
+                continue;
+            }
+        }
+        // `null` 字面量：前后必须是词边界。
+        if rest.starts_with("null") {
+            let after = bytes.get(i + 4).copied().unwrap_or(0);
+            if !after.is_ascii_alphabetic() && after != b'_' {
+                has_op = true;
+                i += 4;
                 continue;
             }
         }

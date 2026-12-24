@@ -278,6 +278,11 @@ impl SharedList {
         }
     }
 
+    /// 截断到指定长度（保留前 `len` 个元素）。
+    pub fn truncate(&self, len: usize) {
+        lock(&self.inner).truncate(len);
+    }
+
     /// 清空。
     pub fn clear(&self) {
         lock(&self.inner).clear();

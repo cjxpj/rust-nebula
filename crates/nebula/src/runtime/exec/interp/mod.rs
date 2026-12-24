@@ -338,7 +338,8 @@ impl<'a> Runtime for Interp<'a> {
     }
 
     fn assign_int_fast(&mut self, id: u32, v_type: i8, arg: i64) -> bool {
-        if v_type == 2 {
+        // `-:` 对列表是删索引、`+:` 对列表是追加，都不能按整数快路径处理，交回慢路径。
+        if v_type == 1 || v_type == 2 {
             match self.ctx.val.get_id(id) {
                 Some(Value::Str(s)) if crate::runtime::core::value::convert::is_json_result(&s).is_some() => return false,
                 Some(Value::List(_)) | Some(Value::Tuple(_)) | Some(Value::Map(_)) => return false,
@@ -401,11 +402,15 @@ impl<'a> Runtime for Interp<'a> {
     }
 
     fn assign_const_fast(&mut self, id: u32, value: &str) -> bool {
-        let v = match crate::runtime::core::value::number::parse_canonical_literal(value)
-            .or_else(|| crate::runtime::core::value::number::parse(value))
-        {
-            Some(n) => Value::number(n),
-            None => Value::Str(value.to_string()),
+        let v = if value.trim() == "null" {
+            Value::Null
+        } else {
+            match crate::runtime::core::value::number::parse_canonical_literal(value)
+                .or_else(|| crate::runtime::core::value::number::parse(value))
+            {
+                Some(n) => Value::number(n),
+                None => Value::Str(value.to_string()),
+            }
         };
         put_var_slot(self.ctx, id, v);
         true

@@ -329,6 +329,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                 } else {
                     match struct_ref_value(ctx, raw) {
                         Some(v) => v,
+                        None if is_null_literal_expr(raw) => Value::Null,
                         None => json_literal_or_text(&any_to_string(&runs_any(ctx, raw))),
                     }
                 };

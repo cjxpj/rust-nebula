@@ -27,6 +27,27 @@ fn null_and_empty_text_are_distinct() {
 }
 
 #[test]
+fn bare_null_literal_assigns_null() {
+    let src = "\n[f]main\na:null\nb:[null]\nlet c:null\np,q:null\n甲=$是空 %a%$\n乙=$是空 %b%$\n丙=$是空 %c%$\n丁=$是空 %p%$\n戊=$是空 %q%$\nx=a=%a%\ny=b=%b%\nz=[null==null]\n";
+    let out = run_src(src);
+    for key in ["甲=true", "乙=true", "丙=true", "丁=true", "戊=true"] {
+        assert!(out.contains(key), "null 赋值应为 Null：{key} 缺失，输出 {out:?}");
+    }
+    assert!(out.contains("x=a="), "Null 应输出为空文本：{out:?}");
+    assert!(out.contains("y=b="), "Null 应输出为空文本：{out:?}");
+    assert!(out.contains("z=1"), "[null==null] 应为真：{out:?}");
+}
+
+#[test]
+fn null_literal_append_keeps_null() {
+    let src = "\n[f]main\n列:[]\n列+:null\n对象:{\"列\":[]}\n对象.列+:null\n长=$JSON长度 %列%$\n列值:$JSON解析 %列% 0$\n对象值:$JSON解析 %对象.列% 0$\n甲=$是空 %列值%$\n乙=$是空 %对象值%$\n";
+    let out = run_src(src);
+    assert!(out.contains("长=1"), "null 追加应生成一个元素：{out:?}");
+    assert!(out.contains("甲=true"), "列表追加 null 应保持 Null：{out:?}");
+    assert!(out.contains("乙=true"), "对象字段追加 null 应保持 Null：{out:?}");
+}
+
+#[test]
 fn coalesce_falls_back_only_for_null() {
     let src = "\n[f]main\nu:{\"昵称\":null}\nv:{\"昵称\":\"小明\"}\ne:\na=[ %u?.昵称% ?? \"匿名\" ]\nb=[ %v?.昵称% ?? \"匿名\" ]\nc=[ %e% ?? \"匿名\" ]\nd=[ %u.昵称% ?? \"匿名\" ]\n";
     let out = run_src(src);

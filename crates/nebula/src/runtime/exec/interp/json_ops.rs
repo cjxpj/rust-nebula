@@ -37,12 +37,15 @@ pub(super) fn is_json_array_literal(text: &str) -> bool {
     false
 }
 
-/// 是否为 Null 字面量表达式：`[空]` 或带空白的 `[ 空 ]`。
+/// 是否为 Null 字面量表达式：`null`、`[空]` / `[ 空 ]`、`[null]`。
 pub(super) fn is_null_literal_expr(s: &str) -> bool {
-    s.trim()
-        .strip_prefix('[')
+    let t = s.trim();
+    if t == "null" {
+        return true;
+    }
+    t.strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
-        .map_or(false, |inner| inner.trim() == "空")
+        .map_or(false, |inner| matches!(inner.trim(), "空" | "null"))
 }
 
 pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
@@ -67,7 +70,7 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
         return;
     }
     let value = unescape_text(value);
-    // 兼容：a: 仍是空文本；要存 Null 必须显式写 a:[空]。
+    // 兼容：a: 仍是空文本；要存 Null 写 a:null 或 a:[空]。
     if is_null_literal_expr(&value) {
         put_var_typed(ctx, decl, prefix, Value::Null, ty);
         return;
@@ -404,6 +407,52 @@ pub(super) fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix:
         1 => {
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
             let right = run_num_operand(ctx, suffix);
+            // 数组 `-:`：从末尾删除指定数量元素（数量可插值，超过长度删光）；
+            // 对象 `-:`：删除指定键（右值求值后的文本作键名）。
+            let container = match &left {
+                Value::List(_) | Value::Map(_) => Some(left.clone()),
+                Value::Str(s) => is_json_result(s),
+                _ => None,
+            };
+            if let Some(target) = container {
+                match &target {
+                    Value::List(l) => {
+                        let text = any_to_string(&right);
+                        let raw: i64 = match text.trim().parse::<i64>() {
+                            Ok(i) => i,
+                            Err(_) => {
+                                handle_func_error(
+                                    ctx,
+                                    "数组删除",
+                                    &format!("数量不是整数：{text}"),
+                                    false,
+                                );
+                                return true;
+                            }
+                        };
+                        if raw < 0 {
+                            handle_func_error(
+                                ctx,
+                                "数组删除",
+                                &format!("数量不能为负：{raw}"),
+                                false,
+                            );
+                            return true;
+                        }
+                        let keep = l.len().saturating_sub(raw as usize);
+                        l.truncate(keep);
+                        put_var(ctx, decl, prefix, target);
+                        return true;
+                    }
+                    Value::Map(m) => {
+                        let key = any_to_string(&right);
+                        m.remove(&key);
+                        put_var(ctx, decl, prefix, target);
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
             match num_sub(&left, &right) {
                 Ok(Some(res)) => put_var(ctx, decl, prefix, res),
                 Ok(None) => {}
@@ -420,7 +469,14 @@ pub(super) fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix:
                 bare_struct_output(ctx, suffix.trim())
             };
             let is_struct = struct_inst.is_some();
-            let right = struct_inst.unwrap_or_else(|| run_num_operand(ctx, suffix));
+            let null_literal = !force_string && is_null_literal_expr(suffix);
+            let right = struct_inst.unwrap_or_else(|| {
+                if null_literal {
+                    Value::Null
+                } else {
+                    run_num_operand(ctx, suffix)
+                }
+            });
             let left = load_var(ctx, prefix).unwrap_or(Value::Null);
             if left.is_tuple() {
                 return fail_arith(ctx, "参数组（元组）不可追加".to_string());
@@ -439,10 +495,10 @@ pub(super) fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix:
             };
             if let Some(j) = container {
                 let add = any_to_string(&right);
-                // JSON 对象 / 数组按结构追加，其余仍按文本；`+::` 强制按文本。
+                // JSON 对象 / 数组与 Null 按原值追加，其余仍按文本；`+::` 强制按文本。
                 let add_value = if force_string {
                     Value::Str(add)
-                } else if is_struct {
+                } else if is_struct || matches!(right, Value::Null) {
                     right.clone()
                 } else {
                     json_literal_or_text(&add)

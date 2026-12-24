@@ -267,3 +267,37 @@ t:$数组文本 %v% 2$
 "#;
     assert_eq!(run(src), "[2,3]|[2,2]|[3]|[1.23,2]");
 }
+
+#[test]
+fn compound_dec_truncates_array_and_deletes_map_key() {
+    let src = r#"
+a:[0,1,2,3]
+a-:2
+b:@%a%
+a-:5
+n:10
+n-:2
+m:{"x":1,"y":2,"z":3}
+m-:y
+k:z
+m-:%k%
+t::[5,6,7,8]
+t-:1
+%a%|%b%|%n%|%m%|%t%
+"#;
+    assert_eq!(run(src), "[]|[0,1]|8|{\"x\":1}|[5,6,7]");
+}
+
+#[test]
+fn compound_dec_negative_count_reports_error() {
+    let src = r#"
+a:[1,2]
+try=错:
+    a-:-1
+结束
+%a%|%错%
+"#;
+    let out = run(src);
+    assert!(out.starts_with("[1,2]|"), "输出为 {out:?}");
+    assert!(out.contains("数量不能为负：-1"), "输出为 {out:?}");
+}
