@@ -3,7 +3,11 @@ use super::*;
 /// 显式 `返回 <字节值>` 暂存的字节；取走时顺带清掉自然结束用的末行字节记录。
 pub(super) fn take_explicit_bytes(sys: &SysState) -> Option<Arc<Vec<u8>>> {
     let _ = sys.take_last_out_bytes();
-    sys.take_ret_bytes()
+    let bytes = sys.take_ret_bytes();
+    if bytes.is_some() {
+        let _ = sys.take_last_out_value();
+    }
+    bytes
 }
 
 /// 函数自然结束时取回原始字节：仅当整个输出恰好是最后一行字节表达式的渲染结果。
@@ -14,6 +18,56 @@ pub(super) fn take_out_bytes(sys: &SysState, res: &str) -> Option<Arc<Vec<u8>>> 
     } else {
         None
     }
+}
+
+/// 是否按结构化值跨函数传递：对象（函数列表除外）、数组、类实例。
+/// 函数返回值默认是文本；这三类直接输出会退化成 JSON 文本，导致对象方法 / 类方法不可用。
+pub(super) fn is_structured_out(v: &Value) -> bool {
+    match v {
+        Value::Map(_) => !crate::runtime::core::value::is_func_list(v),
+        Value::List(_) | Value::Class(_) => true,
+        _ => false,
+    }
+}
+
+/// 登记一行输出的结构化值（附带它的文本渲染），供函数边界按原值返回。
+pub(super) fn record_out_value(sys: &SysState, rendered: &str, value: &Value) {
+    if rendered.is_empty() || !is_structured_out(value) {
+        return;
+    }
+    sys.set_last_out_value(rendered.to_string(), value.clone());
+}
+
+/// 函数自然结束时取回结构化值：仅当整个输出恰好是最后一行该值的渲染结果。
+pub(super) fn take_out_struct(sys: &SysState, res: &str) -> Option<Value> {
+    let (rendered, value) = sys.take_last_out_value()?;
+    if res == rendered {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+/// 返回类型显式标注为 `文本` 时保持旧行为，不把结构化值原样返回。
+pub(super) fn force_text_return(ret: Option<&crate::lang::types::Type>) -> bool {
+    matches!(ret, Some(crate::lang::types::Type::Text))
+}
+
+/// 函数 / 类方法 / 自定义类型方法统一收尾：显式字节 → 末行字节 → 末行结构化值 → 文本。
+pub(super) fn take_call_result(sys: &SysState, res: String, halted: bool, force_text: bool) -> Value {
+    if halted {
+        if let Some(bytes) = take_explicit_bytes(sys) {
+            return Value::Bytes(bytes);
+        }
+    } else if let Some(bytes) = take_out_bytes(sys, &res) {
+        return Value::Bytes(bytes);
+    }
+    if !force_text {
+        if let Some(v) = take_out_struct(sys, &res) {
+            return v;
+        }
+    }
+    Value::Str(res)
 }
 
 pub fn runs(ctx: &ExecCtx, text: &str) -> Value {

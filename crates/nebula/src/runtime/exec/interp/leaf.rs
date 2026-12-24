@@ -427,6 +427,8 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         if !s.is_empty() {
             if let Value::Bytes(b) = &v {
                 ctx.sys.set_last_out_bytes(s.clone(), b.clone());
+            } else {
+                record_out_value(ctx.sys.as_ref(), &s, &v);
             }
         }
         return s;
@@ -440,6 +442,8 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
     if !res.is_empty() {
         if let Value::Bytes(b) = &v {
             ctx.sys.set_last_out_bytes(res.clone(), b.clone());
+        } else {
+            record_out_value(ctx.sys.as_ref(), &res, &v);
         }
     }
     if ctx.stop() {
@@ -552,6 +556,7 @@ pub(super) fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) -> A
         no_func: AtomicBool::new(false),
         ret_bytes: Mutex::new(None),
         last_out_bytes: Mutex::new(None),
+        last_out_value: Mutex::new(None),
         cancel: token.clone(),
     });
     let module_name = ctx

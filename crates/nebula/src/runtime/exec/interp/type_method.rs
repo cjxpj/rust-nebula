@@ -208,12 +208,10 @@ pub(super) fn run_type_method(
             ));
         }
     }
-    if child.halted() {
-        if let Some(bytes) = take_explicit_bytes(&child.sys) {
-            return Value::Bytes(bytes);
-        }
-    } else if let Some(bytes) = take_out_bytes(&child.sys, &res) {
-        return Value::Bytes(bytes);
-    }
-    Value::Str(res)
+    take_call_result(
+        &child.sys,
+        res,
+        child.halted(),
+        force_text_return(entry.ret_type.as_ref()),
+    )
 }

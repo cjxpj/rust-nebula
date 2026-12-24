@@ -641,10 +641,12 @@ pub(super) fn funcs_impl(
                     dic_run_instrs_meta_boundary(&child, &cached.instrs, cached.skip_line)
                 };
                 if child.halted() {
-                    if let Some(bytes) = take_explicit_bytes(&child.sys) {
-                        return Ok(Value::Bytes(bytes));
-                    }
-                    return Ok(Value::Str(res));
+                    return Ok(take_call_result(
+                        &child.sys,
+                        res,
+                        true,
+                        force_text_return(entry.ret_type.as_ref()),
+                    ));
                 }
                 if child.stop() {
                     let child_err = child.val.scope.get("报错");
@@ -673,10 +675,12 @@ pub(super) fn funcs_impl(
                 {
                     return Ok(Value::Str(handle_func_error(ctx, name, &enc, capture_err)));
                 }
-                if let Some(bytes) = take_out_bytes(&child.sys, &res) {
-                    return Ok(Value::Bytes(bytes));
-                }
-                return Ok(Value::Str(res));
+                return Ok(take_call_result(
+                    &child.sys,
+                    res,
+                    false,
+                    force_text_return(entry.ret_type.as_ref()),
+                ));
             }
             OwnedLookup::ParamErr(rule) => {
                 return Ok(Value::Str(handle_func_error(

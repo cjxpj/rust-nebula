@@ -291,14 +291,12 @@ pub(super) fn invoke_class_entry(
             )));
         }
     }
-    if child.halted() {
-        if let Some(bytes) = take_explicit_bytes(&child.sys) {
-            return Some(Value::Bytes(bytes));
-        }
-    } else if let Some(bytes) = take_out_bytes(&child.sys, &res) {
-        return Some(Value::Bytes(bytes));
-    }
-    Some(Value::Str(res))
+    Some(take_call_result(
+        &child.sys,
+        res,
+        child.halted(),
+        force_text_return(entry.ret_type.as_ref()),
+    ))
 }
 
 /// 运行一层脚本构造器；Some 为已按 capture_err 规则处理的错误文本。

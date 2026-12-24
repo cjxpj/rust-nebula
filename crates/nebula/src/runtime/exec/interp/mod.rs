@@ -141,7 +141,11 @@ impl<'a> Runtime for Interp<'a> {
         }
         // 裸行 `@结构体名 参数...`：等价 `let 临时:@结构体名 参数...` + `%临时%`，直接输出实例。
         if let Some(v) = bare_struct_output(self.ctx, text) {
-            return any_to_string(&v);
+            let s = any_to_string(&v);
+            if !s.is_empty() {
+                record_out_value(self.ctx.sys.as_ref(), &s, &v);
+            }
+            return s;
         }
         run_leaf(self.ctx, line, text, lower)
     }
@@ -153,20 +157,32 @@ impl<'a> Runtime for Interp<'a> {
         }
         // `@结构体名 参数...` 直接输出 / 返回实例（与裸行输出同一套解析）。
         if let Some(v) = bare_struct_output(self.ctx, text) {
-            return any_to_string(&v);
+            let s = any_to_string(&v);
+            if !s.is_empty() {
+                record_out_value(self.ctx.sys.as_ref(), &s, &v);
+            }
+            return s;
         }
         // `返回 @名{}`：空结构块的单行写法，等价 `返回 @名{` 换行 `}`。
         if let Some(name) = empty_struct_literal_name(text) {
             if let Some(v) = struct_copy(self.ctx, name) {
-                return any_to_string(&v);
+                let s = any_to_string(&v);
+                if !s.is_empty() {
+                    record_out_value(self.ctx.sys.as_ref(), &s, &v);
+                }
+                return s;
             }
         }
-        // 字节值（画布快照、读文件等）原样登记，调用方按字节返回；其余照旧转文本。
+        // 字节值（画布快照、读文件等）原样登记，调用方按字节返回；
+        // 对象 / 数组 / 类实例登记原值，函数输出只有这一行时按原值返回。
         let v = runs_any(self.ctx, text);
+        let s = any_to_string(&v);
         if let Value::Bytes(b) = &v {
             self.ctx.sys.set_ret_bytes(b.clone());
+        } else if !s.is_empty() {
+            record_out_value(self.ctx.sys.as_ref(), &s, &v);
         }
-        any_to_string(&v)
+        s
     }
 
     fn append(&mut self, s: &str) {
@@ -437,6 +453,8 @@ impl<'a> Runtime for Interp<'a> {
         if !s.is_empty() {
             if let Value::Bytes(b) = &v {
                 self.ctx.sys.set_last_out_bytes(s.clone(), b.clone());
+            } else {
+                record_out_value(self.ctx.sys.as_ref(), &s, &v);
             }
         }
         s
@@ -452,9 +470,11 @@ impl<'a> Runtime for Interp<'a> {
             Value::Null => String::new(),
             other => any_to_string(other),
         };
-        if let Value::Bytes(b) = &v {
-            if !s.is_empty() {
+        if !s.is_empty() {
+            if let Value::Bytes(b) = &v {
                 self.ctx.sys.set_last_out_bytes(s.clone(), b.clone());
+            } else {
+                record_out_value(self.ctx.sys.as_ref(), &s, &v);
             }
         }
         if self.ctx.stop() {
@@ -766,6 +786,14 @@ use text::is_plain_text;
 use runs::take_explicit_bytes;
 #[allow(unused_imports)]
 use runs::take_out_bytes;
+#[allow(unused_imports)]
+use runs::record_out_value;
+#[allow(unused_imports)]
+use runs::is_structured_out;
+#[allow(unused_imports)]
+use runs::take_call_result;
+#[allow(unused_imports)]
+use runs::force_text_return;
 pub use runs::runs;
 pub use runs::runs_any;
 pub use runs::runs_val;

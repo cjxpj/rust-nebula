@@ -145,14 +145,12 @@ pub(super) fn run_func_box(
     {
         return Value::Str(handle_func_error(ctx, fname, &enc, capture_err));
     }
-    if child.halted() {
-        if let Some(bytes) = take_explicit_bytes(&child.sys) {
-            return Value::Bytes(bytes);
-        }
-    } else if let Some(bytes) = take_out_bytes(&child.sys, &res) {
-        return Value::Bytes(bytes);
-    }
-    Value::Str(res)
+    take_call_result(
+        &child.sys,
+        res,
+        child.halted(),
+        force_text_return(f.ret_type.as_ref()),
+    )
 }
 
 /// 内置高阶函数调用函数值：以闭包捕获环境为种子，注入实参后执行。
@@ -188,6 +186,9 @@ pub fn call_func_value(
             msg = any_to_string(&out);
         }
         return Err(msg);
+    }
+    if is_structured_out(&out) {
+        return Ok(out);
     }
     Ok(callback_result_value(&any_to_string(&out)))
 }

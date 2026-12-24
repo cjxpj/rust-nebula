@@ -626,6 +626,9 @@ pub struct SysState {
     pub ret_bytes: Mutex<Option<Arc<Vec<u8>>>>,
     /// 最近一行表达式输出的原始字节及其文本渲染；函数自然结束且输出只有这一行时按字节返回。
     pub last_out_bytes: Mutex<Option<(String, Arc<Vec<u8>>)>>,
+    /// 最近一行表达式输出的结构化值（对象 / 列表 / 类实例）及其文本渲染；
+    /// 函数输出只有这一行时按原值返回，避免跨函数退化成 JSON 文本。
+    pub last_out_value: Mutex<Option<(String, Value)>>,
     /// 取消令牌；多个执行上下文可共享同一个令牌（异步 #: 会克隆）。
     pub cancel: Arc<AtomicBool>,
 }
@@ -639,6 +642,7 @@ impl SysState {
             no_func: AtomicBool::new(false),
             ret_bytes: Mutex::new(None),
             last_out_bytes: Mutex::new(None),
+            last_out_value: Mutex::new(None),
             cancel: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -663,6 +667,16 @@ impl SysState {
         self.last_out_bytes.lock().unwrap().take()
     }
 
+    /// 登记一行表达式输出的结构化值与其文本渲染。
+    pub fn set_last_out_value(&self, rendered: String, value: Value) {
+        *self.last_out_value.lock().unwrap() = Some((rendered, value));
+    }
+
+    /// 取走最近一行表达式输出的结构化值与其文本渲染。
+    pub fn take_last_out_value(&self) -> Option<(String, Value)> {
+        self.last_out_value.lock().unwrap().take()
+    }
+
     /// 复位以便复用（仅由函数帧池在确认无外部引用时调用）。
     pub fn reset_for_reuse(&self) {
         self.stop.store(false, Ordering::Relaxed);
@@ -671,6 +685,7 @@ impl SysState {
         self.no_func.store(false, Ordering::Relaxed);
         *self.ret_bytes.lock().unwrap() = None;
         *self.last_out_bytes.lock().unwrap() = None;
+        *self.last_out_value.lock().unwrap() = None;
         self.cancel.store(false, Ordering::Relaxed);
     }
 }
