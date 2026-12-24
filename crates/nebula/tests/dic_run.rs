@@ -669,3 +669,35 @@ fn multi_key_assignment_evaluates_value_once() {
         "右值只求值一次"
     );
 }
+
+/// 函数整体输出只有对象 / 数组 / 类实例时保留原值，不再退化成 JSON 文本。
+#[test]
+fn function_return_preserves_structured_value() {
+    nebula::init();
+    let src = "\n[函数]取表\n表:{\"a\":1}\n%表%\n\n[函数]显式表\n表:{\"a\":1}\n返回 %表%\n\n[f]main\nx:$取表$\n忽:$x.写 b 2$\n读:$x.读 b$\ny:$显式表$\n忽:$y.写 c 3$\n读2:$y.读 c$\n%TYPE@x%|%读%|%TYPE@y%|%读2%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(
+        dic_run(&d, "main"),
+        "map[string]interface {}|2|map[string]interface {}|3"
+    );
+
+    let src_list = "\n[函数]取列\n列:[]\n列+::甲\n%列%\n\n[f]main\nx:$取列$\n值:$x.取 0$\n%TYPE@x%|%值%\n";
+    let d_list = NebulaDic::from_text("t.n", src_list);
+    assert_eq!(dic_run(&d_list, "main"), "[]interface {}|甲");
+
+    let src_cls = "\n[函数:盒]new\n盒.值:0\n\n[函数:盒]设置 数\n盒.值:%数%\n\n[函数:盒]取值\n%盒.值%\n\n[函数]取盒\n盒:new $盒$\n$盒.设置 7$\n%盒%\n\n[f]main\nx:$取盒$\n忽:$x.设置 9$\nv:$x.取值$\n%v%\n";
+    let d_cls = NebulaDic::from_text("t.n", src_cls);
+    assert_eq!(dic_run(&d_cls, "main"), "9");
+}
+
+/// 混排文本、多行输出或显式 `=> 文本` 时函数返回值仍按文本处理。
+#[test]
+fn function_return_degrades_to_text_when_mixed() {
+    nebula::init();
+    let src = "\n[函数]取表\n表:{\"a\":1}\n%表%\n\n[函数]多行\n表:{\"a\":1}\n首\n%表%\n\n[函数]文本表 => 文本\n表:{\"a\":1}\n%表%\n\n[f]main\nx:前$取表$后\nm:$多行$\nt:$文本表$\n%TYPE@x%|%x%|%TYPE@m%|%m%|%TYPE@t%|%t%\n";
+    let d = NebulaDic::from_text("t.n", src);
+    assert_eq!(
+        dic_run(&d, "main"),
+        "string|前{\"a\":1}后|string|首{\"a\":1}|string|{\"a\":1}"
+    );
+}

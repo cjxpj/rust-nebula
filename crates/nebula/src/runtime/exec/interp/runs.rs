@@ -54,7 +54,12 @@ pub(super) fn force_text_return(ret: Option<&crate::lang::types::Type>) -> bool 
 }
 
 /// 函数 / 类方法 / 自定义类型方法统一收尾：显式字节 → 末行字节 → 末行结构化值 → 文本。
-pub(super) fn take_call_result(sys: &SysState, res: String, halted: bool, force_text: bool) -> Value {
+pub(super) fn take_call_result(
+    sys: &SysState,
+    res: String,
+    halted: bool,
+    force_text: bool,
+) -> Value {
     if halted {
         if let Some(bytes) = take_explicit_bytes(sys) {
             return Value::Bytes(bytes);
@@ -176,6 +181,10 @@ pub(super) fn runs_val_typed(
     }
     let expanded = expand_brackets(ctx, text);
     let text = expanded.as_str();
+    // 只有整段就是单个 `$函数$` 调用时才保留结构化返回值；
+    // 与字面量或其他段混排（`前缀$函数$`）时按文本拼接，不能把整个变量赋成对象。
+    let whole_call = crate::runtime::exec::interp::whole_call_args(text).is_some();
+    let has_call = text.contains('$');
     let str_no = Rc::new(Cell::new(false));
     let str_no1 = str_no.clone();
     let str_no2 = str_no.clone();
@@ -183,11 +192,12 @@ pub(super) fn runs_val_typed(
         text,
         |val_str| match funcs(ctx, &Args::from_strings(val_str.to_vec())) {
             Ok(Value::Str(s)) => (s, false),
-            Ok(other) => {
+            Ok(other) if whole_call || !has_call => {
                 put_var_typed(ctx, decl, set_val, other, ty);
                 str_no1.set(true);
                 (String::new(), false)
             }
+            Ok(other) => (any_to_string(&other), false),
             Err(e) => (e.message, false),
         },
         |s| match val_text(

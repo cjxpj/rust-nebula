@@ -648,7 +648,12 @@ pub(super) fn run_class_method(
             ctx.val.scope.set("报错", ev);
             return Some(Value::Str(String::new()));
         }
-        return Some(Value::Str(res));
+        return Some(take_call_result(
+            &child.sys,
+            res,
+            child.halted(),
+            force_text_return(cb_entry.and_then(|e| e.ret_type.as_ref())),
+        ));
     }
     if class_data.fn_map.contains_key(&method_args[0]) {
         return Some(call_native_class_method(
