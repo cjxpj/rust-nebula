@@ -213,7 +213,7 @@ fn bracket_ternary_and_logic_evaluate() {
     assert_eq!(dic_run(&d, "main"), "是|1|1?是:否");
 }
 
-/// JSON解析 / JSON设置 按参数分层（键里的 . 不拆分）；删 / 追加 / 存在 仍按 . 拆分。
+/// JSON解析 / JSON设置 / JSON删 按参数分层（键里的 . 不拆分）；追加 / 存在 仍按 . 拆分。
 #[test]
 fn json_paths_follow_syntax_separator() {
     nebula::init();
@@ -228,25 +228,27 @@ c::{}
 c:$JSON设置文本 %c% x.y 1$
 d:$JSON解析 %c% x.y$
 e::{"k":{"v":1}}
-e2:$JSON删 %e% k.v$
+e2:$JSON删 %e% k v$
 f:$JSON存在 %e2% k.v$
 g::{"k":{"v":1}}
 g2:$JSON追加 %g% k.v 2$
 h:$JSON解析 %g2% k v$
 i::{"k":{"v":1}}
 j1:$JSON存在 %i% k.v$
-i2:$JSON删 %i% k.v$
+i2:$JSON删 %i% k v$
 j3:$JSON存在 %i2% k.v$
+l::{"k.v":1,"k":{"v":2}}
+l2:$JSON删 %l% k.v$
 m::{"a":1}
 m.b::%d%
 m.c:9
 m.d::true
-%a%|%b%|%n%|%c%|%d%|%f%|%g2%|%h%|%j1%|%j3%|%m%
+%a%|%b%|%n%|%c%|%d%|%f%|%g2%|%h%|%j1%|%j3%|%l2%|%m%
 "#;
     let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
     assert_eq!(
         out,
-        r#"{"x.y":1,"x":{"z":9}}|1|9|{"x.y":"1"}|1|false|{"k":{"v":2}}|2|true|false|{"a":1,"b":"1","c":9,"d":"true"}"#,
+        r#"{"x.y":1,"x":{"z":9}}|1|9|{"x.y":"1"}|1|false|{"k":{"v":2}}|2|true|false|{"k":{"v":2}}|{"a":1,"b":"1","c":9,"d":"true"}"#,
         "got {:?}",
         out
     );

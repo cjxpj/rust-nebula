@@ -354,8 +354,12 @@ fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::base::error::Resu
     Err(err("JSON追加仅支持对象或数组"))
 }
 
-/// JSON删
+/// JSON删：参数 2.. 每个是一层键（不按 . 拆分），共享容器就地删除。
 fn json_delete(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+    let len = d.inputs.len();
+    if len < 2 {
+        return Err(err("参数错误"));
+    }
     let input = d.inputs.get_cloned(1);
     if matches!(input, Value::Tuple(_)) {
         return Err(err("参数组（元组）不可修改"));
@@ -369,24 +373,18 @@ fn json_delete(d: &mut DicInputs) -> crate::base::error::Result<Value> {
         },
         other => other.clone(),
     };
-
-    if let Value::Map(root) = &obj {
-        let keys: Vec<String> = split_path(d, &d.inputs.string(2));
-        root.remove_path(&keys).map_err(err)?;
-        return Ok(obj);
-    }
-
-    if let Value::List(root) = &obj {
-        let key = d.inputs.string(2);
-        if let Ok(idx) = key.parse::<usize>() {
-            if root.remove(idx).is_some() {
-                return Ok(obj);
-            }
+    let keys: Vec<String> = (2..=len).map(|i| d.inputs.string(i)).collect();
+    match &obj {
+        Value::Map(root) => {
+            root.remove_path(&keys).map_err(err)?;
+            Ok(obj)
         }
-        return Err(err("数组索引无效"));
+        Value::List(root) => {
+            root.remove_path(&keys).map_err(err)?;
+            Ok(obj)
+        }
+        _ => Err(err("JSON删仅支持对象或数组")),
     }
-
-    Err(err("JSON删仅支持对象或数组"))
 }
 
 /// JSON存在
@@ -762,19 +760,6 @@ fn json_obj_of(input: Value) -> crate::base::error::Result<Value> {
     }
 }
 
-/// JSON键删：按字面键删顶层字段；键不存在也算成功。
-fn json_key_delete(d: &mut DicInputs) -> crate::base::error::Result<Value> {
-    let obj = json_obj_of(d.inputs.get_cloned(1))?;
-    let key = d.inputs.string(2);
-    if key.is_empty() {
-        return Err(err("JSON键删：键不能为空"));
-    }
-    if let Value::Map(m) = &obj {
-        m.remove(&key);
-    }
-    Ok(obj)
-}
-
 /// 元素与目标值是否相等：容器按 JSON 深度比较，空值单独判等，标量按文本或数值比较。
 fn same_value(a: &Value, b: &Value) -> bool {
     use crate::runtime::core::value::convert::{
@@ -858,10 +843,9 @@ pub fn register() {
     reg("JSON判断", 1, false, is_json_fn);
     reg("JSON设置", 3, true, |d| json_set_impl(d, false));
     reg("JSON设置文本", 3, true, |d| json_set_impl(d, true));
-    reg("JSON键删", 2, false, json_key_delete);
     reg("JSON追加", 3, false, |d| json_add_impl(d, false));
     reg("JSON追加文本", 3, false, |d| json_add_impl(d, true));
-    reg("JSON删", 2, false, json_delete);
+    reg("JSON删", 2, true, json_delete);
     reg("JSON删值", 2, true, json_delete_value);
     reg("JSON存在", 2, false, json_is_key);
     reg("JSON长度", 1, false, json_len);
