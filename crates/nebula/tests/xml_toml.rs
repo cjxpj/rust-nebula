@@ -10,17 +10,17 @@ fn run(src: &str) -> String {
 fn xml_parse_and_generate_roundtrip() {
     let out = run(r#"[f]main
 文:<根 版本="1"><项>甲</项><项>乙</项><空/></根>
-果:$XML解析 %文%
-版:$JSON解析 %果% 根.@版本
-项:$JSON解析 %果% 根.项
-一:$JSON解析 %项% 0
-二:$JSON解析 %项% 1
-反:$XML生成 %果%
-含:$查找字 %反% <项>甲</项>
+果:$XML解析 %文%$
+版:$JSON解析 %果% 根 @版本$
+项:$JSON解析 %果% 根 项$
+一:$JSON解析 %项% 0$
+二:$JSON解析 %项% 1$
+反:$XML生成 %果%$
+含:$查找字 %反% <项>甲</项>$
 版%版% 一%一% 二%二% 含%含%
 "#);
     assert!(out.contains("版1 一甲 二乙"), "{out}");
-    assert!(out.contains("含0"), "{out}");
+    assert!(out.contains("含16"), "{out}");
 }
 
 #[test]
@@ -37,19 +37,21 @@ try=错:
 #[test]
 fn toml_parse_and_generate_roundtrip() {
     let out = run(r#"[f]main
-文:标题 = "示例"
+文:'''
+标题 = "示例"
 [数据库]
 端口 = 5432
 标签 = ["a", "b"]
-果:$TOML解析 %文%
-标:$JSON解析 %果% 标题
-端:$JSON解析 %果% 数据库.端口
-反:$TOML生成 %果%
-含:$查找字 %反% 端口
+'''
+果:$TOML解析 %文%$
+标:$JSON解析 %果% 标题$
+端:$JSON解析 %果% 数据库 端口$
+反:$TOML生成 %果%$
+含:$查找字 %反% 端口$
 标%标% 端%端% 含%含%
 "#);
     assert!(out.contains("标示例 端5432"), "{out}");
-    assert!(out.contains("含0"), "{out}");
+    assert!(!out.contains("含-1"), "{out}");
 }
 
 #[test]

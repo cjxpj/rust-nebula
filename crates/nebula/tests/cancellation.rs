@@ -43,6 +43,7 @@ fn host_cancel_interrupts_delay() {
     assert!(out.contains("执行已取消"), "输出={out:?}");
 }
 
+#[cfg(feature = "http-client")]
 #[test]
 fn http_request_is_clamped_to_the_wall_budget() {
     init();

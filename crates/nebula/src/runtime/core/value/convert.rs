@@ -233,7 +233,7 @@ fn json_num_eq(a: &serde_json::Number, b: &serde_json::Number) -> bool {
 }
 
 /// JSON 值深度相等：对象按字段（键序无关）、数组按元素顺序、数值按数值比较。
-fn json_value_eq(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+pub fn json_value_eq(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     use serde_json::Value as J;
     match (a, b) {
         (J::Null, J::Null) => true,

@@ -255,6 +255,7 @@ fn write_archive(src: &Path, files: &[String], file: File) -> Result<(), String>
     let dt = zip::DateTime::from_date_and_time(FIXED_YEAR, 1, 1, 0, 0, 0)
         .map_err(|_| "无法构造固定归档时间".to_string())?;
     let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
+        .system(zip::System::Unix)
         .compression_method(zip::CompressionMethod::Deflated)
         .last_modified_time(dt)
         .unix_permissions(0o644);

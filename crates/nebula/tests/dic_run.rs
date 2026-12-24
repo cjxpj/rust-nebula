@@ -252,6 +252,41 @@ m.d::true
     );
 }
 
+/// JSON删值：删除数组中所有等于任一指定值的元素，共享列表就地修改。
+#[test]
+fn json_delete_value_array() {
+    nebula::init();
+    let src = r#"
+[f]main
+a:[
+1,2,3,2
+]
+a1:$JSON删值 %a% 2$
+b:[
+1,2,3,2
+]
+b1:$JSON删值 %b% 1 3$
+c:[
+"a","b","a"
+]
+c1:$JSON删值 %c% a$
+d:[
+{"k":1},{"k":2},{"k":1}
+]
+d1:$JSON删值 %d% {"k":1}$
+s::[1,3,2]
+s1:$JSON删值 %s% 2$
+%a%|%a1%|%b%|%b1%|%c%|%c1%|%d%|%d1%|%s%|%s1%
+"#;
+    let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
+    assert_eq!(
+        out,
+        r#"[1,3]|[1,3]|[2,2]|[2,2]|["b"]|["b"]|[{"k":2}]|[{"k":2}]|[1,3,2]|[1,3]"#,
+        "got {:?}",
+        out
+    );
+}
+
 /// `+:` 追加类实例：把实例字段展开成 JSON 对象；元素可再解析回来。
 #[test]
 fn json_append_class_instance_expands_fields() {

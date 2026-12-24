@@ -775,6 +775,69 @@ fn json_key_delete(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     Ok(obj)
 }
 
+/// 元素与目标值是否相等：容器按 JSON 深度比较，空值单独判等，标量按文本或数值比较。
+fn same_value(a: &Value, b: &Value) -> bool {
+    use crate::runtime::core::value::convert::{
+        any_to_string, is_json_result, json_value_eq, value_to_json,
+    };
+    let structured = |v: &Value| matches!(v, Value::List(_) | Value::Tuple(_) | Value::Map(_));
+    if structured(a) || structured(b) {
+        let normalize = |v: &Value| match v {
+            Value::Str(s) => is_json_result(s)
+                .map(|parsed| value_to_json(&parsed))
+                .unwrap_or_else(|| value_to_json(v)),
+            _ => value_to_json(v),
+        };
+        return json_value_eq(&normalize(a), &normalize(b));
+    }
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Null, _) | (_, Value::Null) => false,
+        _ => {
+            let at = any_to_string(a);
+            let bt = any_to_string(b);
+            if at == bt {
+                return true;
+            }
+            match (
+                crate::runtime::core::value::number::parse(&at),
+                crate::runtime::core::value::number::parse(&bt),
+            ) {
+                (Some(x), Some(y)) => x == y,
+                _ => false,
+            }
+        }
+    }
+}
+
+/// JSON删值：删除数组中所有等于任一指定值的元素，共享列表就地修改。
+fn json_delete_value(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+    if d.inputs.len() < 2 {
+        return Err(err("缺少要删除的值"));
+    }
+    let input = d.inputs.get_cloned(1);
+    if matches!(input, Value::Tuple(_)) {
+        return Err(err("参数组（元组）不可修改"));
+    }
+    let targets: Vec<Value> = (2..=d.inputs.len())
+        .map(|i| d.inputs.get_cloned(i))
+        .collect();
+    let obj = json_obj_of(input)?;
+    match &obj {
+        Value::List(list) => {
+            let kept: Vec<Value> = list
+                .snapshot()
+                .into_iter()
+                .filter(|item| !targets.iter().any(|t| same_value(item, t)))
+                .collect();
+            list.clear();
+            list.extend(kept);
+            Ok(obj)
+        }
+        _ => Err(err("JSON删值仅支持数组")),
+    }
+}
+
 fn json_schema_of_type(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     if d.inputs.len() != 1 {
         return Err(err("参数错误"));
@@ -799,6 +862,7 @@ pub fn register() {
     reg("JSON追加", 3, false, |d| json_add_impl(d, false));
     reg("JSON追加文本", 3, false, |d| json_add_impl(d, true));
     reg("JSON删", 2, false, json_delete);
+    reg("JSON删值", 2, true, json_delete_value);
     reg("JSON存在", 2, false, json_is_key);
     reg("JSON长度", 1, false, json_len);
     reg("JSON全部键", 1, false, json_keys);

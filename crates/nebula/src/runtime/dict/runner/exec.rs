@@ -521,8 +521,12 @@ pub(super) fn trigger_hit(d: &NebulaDic, trigger: &str) -> bool {
 
 /// 全局函数词条是否属于当前词库自身：执行器会把调用方函数并入子词库供代码调用，
 /// 这些继承来的函数不能被触发词当作入口执行（否则聊天里发“状态”会跑到库的私有函数）。
+fn same_source_path(a: &str, b: &str) -> bool {
+    a.replace('\\', "/").trim_start_matches("./") == b.replace('\\', "/").trim_start_matches("./")
+}
+
 fn func_belongs_to_dic(d: &NebulaDic, entry: &crate::runtime::core::model::BuildDic) -> bool {
-    if entry.source_path.as_ref() == d.path.as_str() {
+    if same_source_path(entry.source_path.as_ref(), d.path.as_str()) {
         return true;
     }
     match (entry.source_lib.as_deref(), lib_name_of_path(&d.path)) {
