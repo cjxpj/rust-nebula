@@ -61,8 +61,9 @@
     return d.toLocaleTimeString('zh-CN', { hour12: false })
   }
 
+  // 运行实例标识：只用启动时间与实例 id，运行中切换函数 / 词库路径时保持一致
   function makeKey(r) {
-    return `${r.started_at || 0}:${r.id || 0}:${r.path || ''}:${r.function || ''}`
+    return `${r.started_at || 0}:${r.id || 0}`
   }
 
   function normalizeRecord(raw) {
