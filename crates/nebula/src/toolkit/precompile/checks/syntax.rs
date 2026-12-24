@@ -1132,6 +1132,116 @@ pub(crate) fn check_redundant_assign_output(
     }
 }
 
+/// 判断块头：返回（关键字, 条件文本）；只认 `如果:` / `否则如果:` / `条件循环:`。
+fn cond_header_of(t: &str) -> Option<(&'static str, &str)> {
+    for kw in ["如果:", "否则如果:", "条件循环:"] {
+        if let Some(rest) = t.strip_prefix(kw) {
+            let cond = rest.trim();
+            if !cond.is_empty() && !cond.ends_with(':') {
+                return Some((kw, cond));
+            }
+        }
+    }
+    None
+}
+
+/// NEB0120：`差:[%今%-%刷%]` 只用于下一行 `如果:%差%<120` 时，算式可直接写进条件。
+///
+/// 只认单行 `[…]` 算术表达式（不含 `$` 调用、不是单个变量引用）、下一行是同缩进的
+/// 判断块头且 `%变量%` 在条件里恰好读一次并参与比较。变量在本词条里前面写过 / 读过、
+/// 条件之后还会被读取、声明在模块作用域时不提示。
+pub(crate) fn check_redundant_cond_assign(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.len() < 2 {
+        return;
+    }
+    let code_set: HashSet<usize> = code.iter().copied().collect();
+    let module_keys = module_scope_keys(lines);
+    for (pos, &idx) in code.iter().enumerate() {
+        let Some(&cond_idx) = code.get(pos + 1) else {
+            continue;
+        };
+        let t = lines[idx].trim();
+        let Some(a) = crate::lang::syntax::lex_assign(t) else {
+            continue;
+        };
+        if a.op != crate::lang::syntax::AssignOp::Value || a.ty.is_some() || a.lib_scope {
+            continue;
+        }
+        let key = a.key.trim();
+        if !plain_read_target(key) || module_keys.contains(key) {
+            continue;
+        }
+        let value = a.value.trim();
+        let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) else {
+            continue;
+        };
+        if value.len() <= 2
+            || value.contains('$')
+            || is_plain_var_ref(value)
+            || !crate::runtime::num::count::is_string_or_arith_expr(inner.trim())
+        {
+            continue;
+        }
+        // 右值引用同名变量（读旧值）：删掉赋值后条件拿到的值会变。
+        if var_refs(value)
+            .iter()
+            .any(|(_, seg)| var_base_name(seg) == Some(key))
+        {
+            continue;
+        }
+        if crate::toolkit::precompile::lint::indent_width(&lines[cond_idx])
+            != crate::toolkit::precompile::lint::indent_width(&lines[idx])
+        {
+            continue;
+        }
+        let Some((kw, cond)) = cond_header_of(lines[cond_idx].trim()) else {
+            continue;
+        };
+        let refs = var_refs(cond);
+        let hits: Vec<&str> = refs
+            .iter()
+            .filter(|(_, seg)| var_base_name(seg) == Some(key))
+            .map(|(_, seg)| seg.as_str())
+            .collect();
+        // `%key%` 在条件里必须恰好读一次、就是它本身（`%key.x%` 不能直接替换）。
+        if hits.len() != 1 || hits[0] != key {
+            continue;
+        }
+        let token = format!("%{key}%");
+        let rest = cond.replacen(&token, "", 1);
+        // 裸 `%key%` 判断改成 `[算式]` 会被当成整条件方括号分组，语义可能不同；只提示参与比较的写法。
+        if !rest.contains(['<', '>', '=']) {
+            continue;
+        }
+        let (start, end) = entry_bounds(lines, idx);
+        if lines[start..idx]
+            .iter()
+            .any(|raw| line_writes_var(raw.trim(), key))
+            || key_used_before(lines, start, idx, key)
+            || key_used_in(lines, &code_set, cond_idx + 1, end, key)
+        {
+            continue;
+        }
+        let new_cond = cond.replacen(&token, value, 1);
+        warnings.push(BuildWarning::new(
+            crate::lang::diagnostic::code::REDUNDANT_COND_ASSIGN,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::lang::diagnostic::indent_column(&lines[idx]),
+            format!(
+                "`{key}` 只用于下一行判断：可删掉这行赋值，直接写 `{kw}{new_cond}`"
+            ),
+        ));
+    }
+}
+
 /// NEB0104：`别名:%参数%` 只是把函数参数原样复制一份。
 ///
 /// 只认右侧是所在词条声明的参数名。参数与别名在词条里都不再被重新赋值时，

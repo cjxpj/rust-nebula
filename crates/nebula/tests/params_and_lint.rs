@@ -2210,3 +2210,134 @@ fn duplicate_broadcast_function_not_warned() {
         d.data.warnings
     );
 }
+
+/// 单行内联 JSON 值只用于紧接着的整体追加：可直接写进追加里（NEB0119）。
+#[test]
+fn redundant_append_assign_warns() {
+    let old = "\n[f]main\n列:[]\n编号:7\n标题:设置\n图标:Setting\n排序:95\n项:{\"id\":\"%编号%\",\"title\":\"%标题%\",\"icon\":\"%图标%\",\"order\":%排序%}\n列+:%项%\n%列%\n";
+    let d = build(old);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0119")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 8, "应指向赋值行：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("列+:{\"id\":\"%编号%\""),
+        "建议应给出直接追加写法：{}",
+        hits[0].text
+    );
+
+    let direct = "\n[f]main\n列:[]\n编号:7\n标题:设置\n图标:Setting\n排序:95\n列+:{\"id\":\"%编号%\",\"title\":\"%标题%\",\"icon\":\"%图标%\",\"order\":%排序%}\n%列%\n";
+    let d_new = build(direct);
+    assert!(
+        !d_new.data.warnings.iter().any(|w| w.code == "NEB0119"),
+        "直接追加不应告警：{:?}",
+        d_new.data.warnings
+    );
+    let out_old = dic_run(&d, "main");
+    let out_new = dic_run(&d_new, "main");
+    assert_eq!(out_old, out_new, "直接追加与原写法输出应一致");
+    assert!(out_new.contains("\"id\":\"7\""), "插值应正常：{out_new}");
+}
+
+/// 方括号算术赋值只用于下一行判断：可直接写进条件里（NEB0120）。
+#[test]
+fn redundant_cond_assign_warns() {
+    let old = "\n[f]main\n刷:100\n今:230\n如果:%刷%!=\n    差:[%今%-%刷%]\n    如果:%差%<120\n        早\n    否则\n        晚\n    如果尾\n如果尾\n";
+    let d = build(old);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0120")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 6, "应指向赋值行：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains("如果:[%今%-%刷%]<120"),
+        "建议应给出直接判断写法：{}",
+        hits[0].text
+    );
+
+    let direct = "\n[f]main\n刷:100\n今:230\n如果:%刷%!=\n    如果:[%今%-%刷%]<120\n        早\n    否则\n        晚\n    如果尾\n如果尾\n";
+    let d_new = build(direct);
+    assert!(
+        !d_new.data.warnings.iter().any(|w| w.code == "NEB0120"),
+        "直接判断不应告警：{:?}",
+        d_new.data.warnings
+    );
+    assert_eq!(
+        dic_run(&d, "main"),
+        dic_run(&d_new, "main"),
+        "直接写进条件与原写法输出应一致"
+    );
+}
+
+/// 前面写过 / 读过、条件后还读、缩进不同、含调用、裸条件等不提示（NEB0120）。
+#[test]
+fn redundant_cond_assign_skips() {
+    let cases = [
+        // 前面给同名变量写过值：删掉这行条件会读到旧值
+        "\n[f]main\n差:1\n今:230\n刷:100\n差:[%今%-%刷%]\n如果:%差%<120\n早\n如果尾\n",
+        // 赋值前已经读过同名变量
+        "\n[f]main\n今:230\n刷:100\n差:0\n%差%\n差:[%今%-%刷%]\n如果:%差%<120\n早\n如果尾\n",
+        // 判断之后还会读取变量
+        "\n[f]main\n今:230\n刷:100\n差:[%今%-%刷%]\n如果:%差%<120\n    %差%\n如果尾\n",
+        // 判断在分支里（缩进不同）
+        "\n[f]main\n今:230\n刷:100\n差:[%今%-%刷%]\n如果:1\n    如果:%差%<120\n        早\n    如果尾\n如果尾\n",
+        // 右值含函数调用
+        "\n[函数]取\n130\n\n[f]main\n差:[$取$-1]\n如果:%差%<120\n早\n如果尾\n",
+        // 右值是单个变量引用（交给 NEB0095）
+        "\n[f]main\n原:10\n差:[%原%]\n如果:%差%<120\n早\n如果尾\n",
+        // 条件只是裸 `%差%` 判断
+        "\n[f]main\n今:230\n刷:100\n差:[%今%-%刷%]\n如果:%差%\n早\n如果尾\n",
+        // 右值不是方括号算术表达式
+        "\n[f]main\n今:230\n刷:100\n差:%今%\n如果:%差%<120\n早\n如果尾\n",
+        // 模块作用域变量可能被其他文件读取
+        "\n[f]初始化\n差:[1+2]\n\n[f]main\n如果:%差%<120\n早\n如果尾\n",
+    ];
+    for (i, src) in cases.iter().enumerate() {
+        let d = build(src);
+        assert!(
+            !d.data.warnings.iter().any(|w| w.code == "NEB0120"),
+            "误报 NEB0120（第 {} 例）：{:?}",
+            i + 1,
+            d.data.warnings
+        );
+    }
+}
+
+/// 前面已读 / 追加后还读 / 缩进不同 / 含调用 / 结构复制 / 非 JSON 值不作为追加赋值提示（NEB0119）。
+#[test]
+fn redundant_append_assign_skips() {
+    let cases = [
+        // 赋值前已经读过同名变量
+        "\n[f]main\n列:[]\n项:1\n%项%\n项:{\"a\":1}\n列+:%项%\n%列%\n",
+        // 追加之后还会读取变量
+        "\n[f]main\n列:[]\n项:{\"a\":1}\n列+:%项%\n%项%\n",
+        // 追加在分支里（缩进不同）
+        "\n[f]main\n列:[]\n项:{\"a\":1}\n如果:1\n    列+:%项%\n如果尾\n",
+        // 右值含函数调用
+        "\n[函数]取\n{\"a\":1}\n\n[f]main\n列:[]\n项:$取$\n列+:%项%\n%列%\n",
+        // 结构体复制交给 NEB0109
+        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%列%\n",
+        // 追加的是原样文本（+::），内联 JSON 会改变存储类型
+        "\n[f]main\n列:[]\n项:{\"a\":1}\n列+::%项%\n%列%\n",
+        // 右值不是 JSON 值
+        "\n[f]main\n列:[]\n项:甲\n列+:%项%\n%列%\n",
+        // 模块作用域变量（[f]初始化）可能被其他文件读取
+        "\n[f]初始化\n项:{\"a\":1}\n\n[f]main\n列:[]\n列+:%项%\n%列%\n",
+    ];
+    for (i, src) in cases.iter().enumerate() {
+        let d = build(src);
+        assert!(
+            !d.data.warnings.iter().any(|w| w.code == "NEB0119"),
+            "误报 NEB0119（第 {} 例）：{:?}",
+            i + 1,
+            d.data.warnings
+        );
+    }
+}

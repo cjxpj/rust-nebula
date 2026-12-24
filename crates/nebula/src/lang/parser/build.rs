@@ -25,7 +25,8 @@ use crate::toolkit::precompile::checks::{
     check_lib_var_decls, check_loop_count_required, check_match_blocks,
     check_member_after_struct_block, check_nested_if_merge,
     check_output_before_return, check_private_lib_var_reads, check_redundant_alias_assign,
-    check_redundant_assign_output, check_redundant_empty_decl, check_regex_char_class,
+    check_redundant_append_assign, check_redundant_assign_output, check_redundant_cond_assign,
+    check_redundant_empty_decl, check_regex_char_class,
     check_same_value_assigns, check_struct_block_field_merge,
     check_struct_copy_append, check_tail_block_close, check_tail_return, check_too_many_args,
     check_trigger_anchor, check_true_compare, check_unclosed_dollar, check_undefined_funcs,
@@ -1775,12 +1776,16 @@ pub(crate) fn build_dic_opts(
     check_json_read_shortcut(&raw_lines, dic_path, &mut warnings);
     // 赋值只是复制参数：`别名:%参数%` 后面只读别名时，直接读参数即可。
     check_redundant_alias_assign(&raw_lines, dic_path, &mut warnings);
+    // 算术方括号赋值只用于下一行条件：算式可直接写进条件里。
+    check_redundant_cond_assign(&raw_lines, dic_path, &mut warnings);
     // 赋值只为输出：按原始源码行判断，块展开会把 `如果尾` 改写成注释，邻接会跨过块边界。
     check_redundant_assign_output(&raw_lines, dic_path, &json_fields, &mut warnings);
     // 块后紧跟字段写入：同样按原始源码行判断，展开后结构块正文已被折叠成 `变量:{…}`。
     check_member_after_struct_block(&raw_lines, dic_path, &mut warnings);
     // 结构体复制后逐字段赋值再整体追加：可合并成追加对象块 `列+:@名{ … }`。
     check_struct_copy_append(&raw_lines, dic_path, &json_fields, &mut warnings);
+    // 单行内联 JSON 值只用于紧接着的追加：可直接写进追加里，省掉中间变量。
+    check_redundant_append_assign(&raw_lines, dic_path, &mut warnings);
     // 建对象后连续写字段：可一次并进结构块，省掉逐次 JSON 读写。
     check_struct_block_field_merge(&raw_lines, dic_path, &json_fields, &mut warnings);
     // 外层判断体只套一条嵌套判断：两个条件可合并成一条 `&&` 条件。

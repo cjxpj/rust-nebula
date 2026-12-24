@@ -748,6 +748,87 @@ pub(crate) fn check_struct_copy_append(
     }
 }
 
+/// 单行内联 JSON 值赋值后紧跟 `目标+:%变量%` 整体追加（NEB0119）：
+///
+/// ```text
+/// 项:{"id":"%编号%","title":"%标题%"}
+/// 列+:%项%
+/// ```
+///
+/// 等价于直接把 JSON 值写进追加：`列+:{"id":"%编号%","title":"%标题%"}`，省掉中间变量。
+/// 变量在本词条里前面已读过 / 追加后还读、两行缩进不同（追加可能在分支里）、
+/// 右值含 `$` 调用或 `@` 结构体 / 值链 / 文本框时不提示。
+pub(crate) fn check_redundant_append_assign(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.len() < 2 {
+        return;
+    }
+    let code_set: HashSet<usize> = code.iter().copied().collect();
+    let module_keys = super::vars::module_scope_keys(lines);
+    let mut entry_start = 0usize;
+    for (pos, &idx) in code.iter().enumerate() {
+        if !lines[idx].starts_with([' ', '\t'])
+            && crate::lang::syntax::parse_entry_head(lines[idx].trim()).is_some()
+        {
+            entry_start = idx;
+        }
+        let t = lines[idx].trim();
+        let Some(a) = crate::lang::syntax::lex_assign(t) else {
+            continue;
+        };
+        if a.op != crate::lang::syntax::AssignOp::Value || a.ty.is_some() || a.lib_scope {
+            continue;
+        }
+        let key = a.key.trim();
+        if !plain_read_target(key) || module_keys.contains(key) {
+            continue;
+        }
+        let value = a.value.trim();
+        if !is_inline_json_value(value) {
+            continue;
+        }
+        let Some(&append_idx) = code.get(pos + 1) else {
+            continue;
+        };
+        let indent = crate::toolkit::precompile::lint::indent_width(&lines[idx]);
+        if crate::toolkit::precompile::lint::indent_width(&lines[append_idx]) != indent {
+            continue;
+        }
+        let Some(target) = append_of(lines[append_idx].trim(), key) else {
+            continue;
+        };
+        let entry_stop = next_entry_line(lines, append_idx + 1);
+        if key_used_before(lines, entry_start, idx, key)
+            || key_used_in(lines, &code_set, append_idx + 1, entry_stop, key)
+        {
+            continue;
+        }
+        warnings.push(BuildWarning::new(
+            crate::lang::diagnostic::code::REDUNDANT_APPEND_ASSIGN,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::lang::diagnostic::indent_column(&lines[idx]),
+            format!(
+                "`{key}` 只用于下一行 `{target}+:%{key}%` 追加：可直接写 `{target}+:{value}`，省掉中间变量"
+            ),
+        ));
+    }
+}
+
+/// 单行内联 JSON 值：`{…}` 或 `[…]`，不含 `$` 调用 / 值链 / 结构体引用。
+fn is_inline_json_value(v: &str) -> bool {
+    if v.len() <= 2 || v.contains('$') || v.contains(">>>") {
+        return false;
+    }
+    (v.starts_with('{') && v.ends_with('}')) || (v.starts_with('[') && v.ends_with(']'))
+}
+
 /// 同一对象建好后连续写字段：`变量:@名` / `变量:@名{}` 复制出实例后紧接 `变量.键:值` / `变量.键::值`，
 /// 以及 `类名.成员:%变量%` 之后对成员的 `$JSON设置[$] %类名.成员% 键 值$`——
 /// 这些字段都能并进建对象的结构块，省掉逐次 JSON 读写。

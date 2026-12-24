@@ -114,6 +114,10 @@ pub mod code {
     pub const LIB_VAR_DECL: &str = "NEB0116";
     /// `$计算` 的运算符是固定写法：可直接写 `[...]` 表达式。
     pub const CALC_TO_BRACKET: &str = "NEB0118";
+    /// 单行 JSON 值赋值只用于紧接着的 `目标+:%变量%` 整体追加：可直接写进追加里。
+    pub const REDUNDANT_APPEND_ASSIGN: &str = "NEB0119";
+    /// 算术方括号赋值只用于下一行判断：可直接写进条件里。
+    pub const REDUNDANT_COND_ASSIGN: &str = "NEB0120";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -197,6 +201,8 @@ pub mod code {
         LIB_VAR_PRIVATE,
         LIB_VAR_DECL,
         CALC_TO_BRACKET,
+        REDUNDANT_APPEND_ASSIGN,
+        REDUNDANT_COND_ASSIGN,
     ];
 }
 
@@ -386,6 +392,8 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::LIB_VAR_PRIVATE, severity: Severity::Warning, title: "跨库读取私有库变量", hint: "库作用域变量默认私有：跨库读取需要在目标库用 `pub .变量:值` 声明公开（变量函数则写 `[公开变量]名`）；私有变量在运行期按未定义处理，读取结果为空、不会暴露原值。" },
     CodeInfo { code: code::LIB_VAR_DECL, severity: Severity::Error, title: "库作用域变量声明无效", hint: "公开库作用域变量写 `pub .变量:值`（可复合赋值或带类型标注），公开且锁定的库常量写 `pub const .变量:值`（初始化后不可再改写）；`let .变量` 不支持；`pub` 后必须跟 `.变量` 或 `const .变量`；函数列表只能写 `pub .变量=函数列表`。同一变量不能先以私有方式声明再写公开声明。" },
     CodeInfo { code: code::CALC_TO_BRACKET, severity: Severity::Warning, title: "`$计算` 可改用方括号", hint: "`$计算` 的运算符是固定写法（不是 `%变量%`）时，表达式可直接写 `[...]`：如 `$计算 %a% + 1$` 写成 `[%a%+1]`；中文运算符可换成对应符号（`加/减/乘/除/除余/幂/按位与/按位或/异或/左移/右移` 对应 `+ - * / % ^ & | 异或 << >>`）。`整除` / `根号` / `四舍五入` 没有等价的方括号写法，不提示；运算符由 `%变量%` 决定时才保留 `$计算$`。" },
+    CodeInfo { code: code::REDUNDANT_APPEND_ASSIGN, severity: Severity::Warning, title: "赋值只用于追加", hint: "`项:{…}` / `项:[…]` 单行内联 JSON 值赋值后，下一行只用 `列+:%项%` 把它整体追加进数组时，可直接写 `列+:{…}` / `列+:[…]`，省掉中间变量。变量在本词条里前面已读过、追加之后还会被读取、两行缩进不同（追加可能在分支里）、右值含 `$` 调用 / `@` 结构体 / 值链 / 文本框、或值不是单行 JSON 对象 / 数组时不提示；结构体复制追加交给 NEB0109，不重复报。" },
+    CodeInfo { code: code::REDUNDANT_COND_ASSIGN, severity: Severity::Warning, title: "赋值只用于条件", hint: "`差:[%今%-%刷%]` 这类方括号算术赋值后，下一行判断 `如果:%差%<120` 只读这一次时，可直接把算式写进条件 `如果:[%今%-%刷%]<120`，删掉中间变量。只认单行 `[…]` 算术表达式（不含 `$` 调用、不是单个变量引用）、下一行是同缩进的 `如果:` / `否则如果:` / `条件循环:` 且 `%变量%` 在条件里恰好读一次并参与比较；变量在本词条里前面写过 / 读过、条件之后还会被读取、声明在模块作用域（顶层 / `[f]初始化`）、条件只是裸 `%变量%` 判断时不提示。" },
 ];
 
 /// 按诊断码查静态元信息。
