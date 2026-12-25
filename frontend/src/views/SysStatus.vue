@@ -110,7 +110,6 @@
     </div>
 
     <div class="panel-card">
-      <h3 class="card-title">主机信息</h3>
       <ElDescriptions :column="isMobile ? 1 : 3" border :size="isMobile ? 'small' : 'default'">
         <ElDescriptionsItem label="主机名">{{ host.hostname || '-' }}</ElDescriptionsItem>
         <ElDescriptionsItem label="架构">{{ host.arch || '-' }}</ElDescriptionsItem>
@@ -125,7 +124,6 @@
     </div>
 
     <div class="panel-card">
-      <h3 class="card-title">磁盘分区</h3>
       <div class="disk-table-wrap">
         <ElTable :data="disk" :size="isMobile ? 'small' : 'default'" empty-text="暂无磁盘信息">
           <ElTableColumn label="挂载点" min-width="100">
@@ -650,8 +648,38 @@ function bindReloadAfterUpdate() {
 }
 
 .stat-dial {
+  position: relative;
   display: flex;
   justify-content: center;
+}
+
+.stat-dial::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 82%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(var(--dial-glow) / 0.26) 0%,
+    rgba(var(--dial-glow) / 0.1) 48%,
+    transparent 72%
+  );
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.stat-dial :deep(.el-progress) {
+  position: relative;
+  z-index: 1;
+}
+
+/* 允许光晕超出 SVG 视口，避免被裁成方形 */
+.stat-dial :deep(.el-progress-circle svg) {
+  overflow: visible;
 }
 
 .glow-load { --dial-glow: 168 85 247; }
@@ -660,8 +688,14 @@ function bindReloadAfterUpdate() {
 .glow-disk { --dial-glow: 230 162 60; }
 
 .stat-dial :deep(.el-progress-circle__path) {
-  filter: drop-shadow(0 0 4px rgba(var(--dial-glow) / 0.55))
-    drop-shadow(0 0 10px rgba(var(--dial-glow) / 0.35));
+  filter: drop-shadow(0 0 2px rgba(var(--dial-glow) / 0.9))
+    drop-shadow(0 0 6px rgba(var(--dial-glow) / 0.7))
+    drop-shadow(0 0 14px rgba(var(--dial-glow) / 0.45))
+    drop-shadow(0 0 26px rgba(var(--dial-glow) / 0.25));
+}
+
+.stat-dial :deep(.dial-value) {
+  text-shadow: 0 0 12px rgba(var(--dial-glow) / 0.5);
 }
 
 /* 圆盘中心：数值 + 名称两行，塞进 Element Plus 的 __text 容器里 */
@@ -703,13 +737,6 @@ function bindReloadAfterUpdate() {
 .panel-card {
   margin-bottom: 20px;
   padding: 12px 0;
-}
-
-.card-title {
-  margin: 0 0 16px;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
 }
 
 .disk-table-wrap {
@@ -765,11 +792,6 @@ function bindReloadAfterUpdate() {
   .panel-card {
     margin-bottom: 14px;
     padding: 8px 0;
-  }
-
-  .card-title {
-    font-size: 14px;
-    margin-bottom: 10px;
   }
 
   .last-update {

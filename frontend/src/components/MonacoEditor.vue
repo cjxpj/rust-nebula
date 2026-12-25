@@ -232,4 +232,9 @@ defineExpose({ getEditor: () => editor, getModel: () => editor?.getModel() || nu
   height: 100%;
   min-height: 300px;
 }
+
+/* Monaco 自带 1px 蓝色焦点外框，会在标签下方多出一条线，和标签页断开 */
+.monaco-editor-host :deep(.monaco-editor) {
+  outline: none;
+}
 </style>

@@ -1,49 +1,52 @@
 <template>
   <div class="doc-viewer" :class="{ 'is-flush': !publicMode }">
-    <div class="search-bar">
-      <div class="search-row">
-        <ElInput
-          v-model="searchText"
-          placeholder="搜索全部文档..."
-          clearable
-          :prefix-icon="Search"
-          size="default"
-          class="search-input"
-          @keydown.enter="jumpToNext"
-          @focus="searchFocused = true"
-          @blur="searchFocused = false"
-        >
-          <template #suffix v-if="searchText && matchCount > 0">
-            <span class="match-nav">
-              <span class="match-idx">{{ currentMatchIdx + 1 }}/{{ matchCount }}</span>
-              <ElButton link size="small" @mousedown.prevent @click="jumpToPrev">
-                <ElIcon><ArrowUp /></ElIcon>
-              </ElButton>
-              <ElButton link size="small" @mousedown.prevent @click="jumpToNext">
-                <ElIcon><ArrowDown /></ElIcon>
-              </ElButton>
+    <div class="doc-top">
+      <div class="search-bar">
+        <div class="search-row">
+          <ElInput
+            v-model="searchText"
+            placeholder="搜索全部文档..."
+            clearable
+            :prefix-icon="Search"
+            size="default"
+            class="search-input"
+            @keydown.enter="jumpToNext"
+            @focus="searchFocused = true"
+            @blur="searchFocused = false"
+          >
+            <template #suffix v-if="searchText && matchCount > 0">
+              <span class="match-nav">
+                <span class="match-idx">{{ currentMatchIdx + 1 }}/{{ matchCount }}</span>
+                <ElButton link size="small" @mousedown.prevent @click="jumpToPrev">
+                  <ElIcon><ArrowUp /></ElIcon>
+                </ElButton>
+                <ElButton link size="small" @mousedown.prevent @click="jumpToNext">
+                  <ElIcon><ArrowDown /></ElIcon>
+                </ElButton>
+              </span>
+            </template>
+          </ElInput>
+        </div>
+        <div v-if="searchFocused && searchText.trim()" class="search-results">
+          <div v-if="searching" class="search-tip">搜索中...</div>
+          <div v-else-if="!matchCount" class="search-tip">未找到「{{ searchText.trim() }}」</div>
+          <div
+            v-for="(item, idx) in hits"
+            :key="item.path + '#' + item.index"
+            class="search-result-item"
+            :class="{ active: idx === currentMatchIdx }"
+            @mousedown.prevent
+            @click="jumpTo(idx)"
+          >
+            <span class="result-num">{{ idx + 1 }}</span>
+            <span class="result-text">
+              <span class="result-doc">{{ item.title }}</span>
+              <span v-html="snippetHtml(item.snippet)"></span>
             </span>
-          </template>
-        </ElInput>
-      </div>
-      <div v-if="searchFocused && searchText.trim()" class="search-results">
-        <div v-if="searching" class="search-tip">搜索中...</div>
-        <div v-else-if="!matchCount" class="search-tip">未找到「{{ searchText.trim() }}」</div>
-        <div
-          v-for="(item, idx) in hits"
-          :key="item.path + '#' + item.index"
-          class="search-result-item"
-          :class="{ active: idx === currentMatchIdx }"
-          @mousedown.prevent
-          @click="jumpTo(idx)"
-        >
-          <span class="result-num">{{ idx + 1 }}</span>
-          <span class="result-text">
-            <span class="result-doc">{{ item.title }}</span>
-            <span v-html="snippetHtml(item.snippet)"></span>
-          </span>
+          </div>
         </div>
       </div>
+      <div v-if="!loading && !error && currentMtimeText" class="doc-meta">{{ currentMtimeText }}</div>
     </div>
 
     <div class="doc-body">
@@ -986,6 +989,21 @@ const docList = ref([])
 const currentPath = ref('')
 const currentTitle = ref('')
 const currentGroup = ref('')
+const currentMtime = ref(0)
+
+// Unix 秒 → 本地日期时间（与面板其余时间显示保持一致）
+function formatMtime(ts) {
+  if (!ts) return ''
+  const d = new Date(ts * 1000)
+  if (Number.isNaN(d.getTime())) return ''
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+const currentMtimeText = computed(() => {
+  const text = formatMtime(currentMtime.value)
+  return text ? `修改时间：${text}` : ''
+})
 
 // 分组名可以带一层子分组（扩展库/<库名>）：一级渲染分组标题，二级渲染库折叠栏。
 const docGroups = computed(() => {
@@ -1175,6 +1193,7 @@ function applyDoc(entry) {
   currentTitle.value = entry.title || ''
   // 单库标签页里分组取子目录名（函数 / 面板事件 …），根目录文档归根组。
   currentGroup.value = entry.group || (libScope.value ? ROOT_GROUP : '')
+  currentMtime.value = Number(entry.mtime) || 0
   docHtml.value = entry.html
   loading.value = false
   const jump = pendingJump
@@ -1217,6 +1236,7 @@ async function loadDoc(doc = '') {
       path: data.path || '',
       title: data.title || '',
       group: data.group || '',
+      mtime: Number(data.mtime) || 0,
     }
     setCachedDoc(doc, entry)
     if (!doc && entry.path) setCachedDoc(entry.path, entry)
@@ -1254,12 +1274,14 @@ async function refreshCurrentDoc() {
       path: data.path || '',
       title: data.title || '',
       group: data.group || '',
+      mtime: Number(data.mtime) || 0,
     }
     setCachedDoc(path, entry)
     if (!path && entry.path) setCachedDoc(entry.path, entry)
     currentPath.value = entry.path || ''
     currentTitle.value = entry.title || ''
     currentGroup.value = entry.group || (libScope.value ? ROOT_GROUP : '')
+    currentMtime.value = entry.mtime
     error.value = ''
     docHtml.value = entry.html
     loading.value = false
@@ -1341,6 +1363,7 @@ watch(libScope, async () => {
   currentPath.value = ''
   currentTitle.value = ''
   currentGroup.value = ''
+  currentMtime.value = 0
   hits.value = []
   searchText.value = ''
   error.value = ''
@@ -1373,9 +1396,27 @@ onBeforeUnmount(() => {
   padding: 0;
 }
 
-.search-bar {
+.doc-top {
   flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   margin-bottom: 12px;
+}
+
+.search-bar {
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-meta {
+  flex-shrink: 0;
+  padding-top: 7px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--el-text-color-secondary, #909399);
+  white-space: nowrap;
 }
 
 .search-row {
@@ -1972,6 +2013,15 @@ onBeforeUnmount(() => {
 @media (max-width: 768px) {
   .doc-viewer {
     padding: 8px 12px;
+  }
+
+  .doc-top {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .doc-meta {
+    padding-top: 0;
   }
 
   .search-row {

@@ -1071,7 +1071,7 @@ const pageTitle = computed(() => {
   if (isTempDicPage(activePage.value)) {
     return tempDicTitle(activePage.value) || '临时词库'
   }
-  return pageTitleMap.value[activePage.value] || 'Nebula'
+  return pageTitleMap.value[activePage.value] || knownPageTitles.value[activePage.value] || 'Nebula'
 })
 
 const sidebarItems = computed(() => {
@@ -2024,7 +2024,7 @@ const pageMeta = computed(() => {
 function tabTitle(id) {
   const tab = tabById(id)
   if (tab && tab.name) return tab.name
-  return pageMeta.value[id]?.title || pageTitleMap.value[id] || id
+  return pageMeta.value[id]?.title || pageTitleMap.value[id] || knownPageTitles.value[id] || id
 }
 
 function pageIcon(id) {
@@ -2182,6 +2182,7 @@ function paneTabTitle(t) {
     t.name ||
     pageMeta.value[t.pageId]?.title ||
     pageTitleMap.value[t.pageId] ||
+    knownPageTitles.value[t.pageId] ||
     '页面'
   )
 }
@@ -3047,6 +3048,8 @@ function iconOf(name) {
 }
 
 const pluginMenus = ref({ groups: [], items: [] })
+// 菜单项历史标题：关闭插件后其菜单项会从列表消失，已打开的标签页仍用最后已知标题，避免回退成内部 id
+const knownPageTitles = ref({})
 
 async function loadPluginMenus() {
   try {
@@ -3054,6 +3057,11 @@ async function loadPluginMenus() {
     const groups = Array.isArray(data?.groups) ? data.groups : []
     const items = Array.isArray(data?.items) ? data.items : []
     pluginMenus.value = { groups, items }
+    const titles = { ...knownPageTitles.value }
+    for (const it of items) {
+      if (it && it.id && it.title) titles[it.id] = it.title
+    }
+    knownPageTitles.value = titles
     // 自定义页面（url / html / htmlFile）的内容来自菜单项本身，菜单变了窗格里要重新取一次组件
     for (const pane of splitPanes.value) {
       for (const t of pane.tabs) {
