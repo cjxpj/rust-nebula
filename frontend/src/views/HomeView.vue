@@ -4387,8 +4387,20 @@ onUnmounted(() => {
   display: flex;
   align-items: stretch;
   background: var(--vsc-tab-bg);
-  border-bottom: 1px solid var(--vsc-border);
   user-select: none;
+}
+
+/* 底部分隔线画在标签下层：激活标签用编辑器底色盖住自己下方那一段，
+   视觉上和下方页面连成一体（VS Code 的标签页效果） */
+.vsc-tabs::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--vsc-border);
+  pointer-events: none;
 }
 
 /* 从底部输出面板拖过来时，整条标签栏提示松开后开新标签 */
@@ -4408,6 +4420,8 @@ onUnmounted(() => {
 }
 
 .vsc-tabs-scroll {
+  position: relative;
+  z-index: 1;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -4439,7 +4453,9 @@ onUnmounted(() => {
 }
 
 .vsc-tab.is-active {
+  position: relative;
   background: var(--vsc-editor-bg);
+  color: var(--vsc-editor-fg);
   opacity: 1;
 }
 

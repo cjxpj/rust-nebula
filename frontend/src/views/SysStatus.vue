@@ -30,7 +30,7 @@
     </div>
 
     <div class="stat-grid">
-      <div class="stat-card">
+      <div class="stat-card glow-load">
         <div class="stat-dial">
           <ElProgress
             type="dashboard"
@@ -48,7 +48,7 @@
         <div class="stat-detail">权重：CPU 50% · 内存 30% · IO 20%</div>
       </div>
 
-      <div class="stat-card">
+      <div class="stat-card glow-cpu">
         <div class="stat-dial">
           <ElProgress
             type="dashboard"
@@ -68,7 +68,7 @@
         </div>
       </div>
 
-      <div class="stat-card">
+      <div class="stat-card glow-mem">
         <div class="stat-dial">
           <ElProgress
             type="dashboard"
@@ -88,7 +88,7 @@
         </div>
       </div>
 
-      <div class="stat-card">
+      <div class="stat-card glow-disk">
         <div class="stat-dial">
           <ElProgress
             type="dashboard"
@@ -645,22 +645,23 @@ function bindReloadAfterUpdate() {
 }
 
 .stat-card {
-  padding: 20px;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 12px;
-  transition: border-color 0.25s, box-shadow 0.25s;
+  padding: 12px 0;
   text-align: center;
-}
-
-.stat-card:hover {
-  border-color: var(--el-color-primary-light-5);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
 }
 
 .stat-dial {
   display: flex;
   justify-content: center;
+}
+
+.glow-load { --dial-glow: 168 85 247; }
+.glow-cpu { --dial-glow: 64 158 255; }
+.glow-mem { --dial-glow: 103 194 58; }
+.glow-disk { --dial-glow: 230 162 60; }
+
+.stat-dial :deep(.el-progress-circle__path) {
+  filter: drop-shadow(0 0 4px rgba(var(--dial-glow) / 0.55))
+    drop-shadow(0 0 10px rgba(var(--dial-glow) / 0.35));
 }
 
 /* 圆盘中心：数值 + 名称两行，塞进 Element Plus 的 __text 容器里 */
@@ -700,17 +701,8 @@ function bindReloadAfterUpdate() {
 }
 
 .panel-card {
-  margin-bottom: 16px;
-  padding: 28px 32px;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 12px;
-  transition: border-color 0.25s, box-shadow 0.25s;
-}
-
-.panel-card:hover {
-  border-color: var(--el-color-primary-light-5);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+  margin-bottom: 20px;
+  padding: 12px 0;
 }
 
 .card-title {
@@ -757,11 +749,6 @@ function bindReloadAfterUpdate() {
     gap: 8px;
   }
 
-  .stat-card {
-    padding: 12px 10px;
-    border-radius: 10px;
-  }
-
   .dial-value {
     font-size: 21px;
   }
@@ -776,8 +763,8 @@ function bindReloadAfterUpdate() {
   }
 
   .panel-card {
-    padding: 14px 12px;
-    border-radius: 8px;
+    margin-bottom: 14px;
+    padding: 8px 0;
   }
 
   .card-title {
@@ -806,7 +793,7 @@ function bindReloadAfterUpdate() {
   }
 
   .stat-card {
-    padding: 10px 8px;
+    padding: 8px 0;
   }
 
   .dial-value {
@@ -822,7 +809,7 @@ function bindReloadAfterUpdate() {
   }
 
   .panel-card {
-    padding: 12px 10px;
+    padding: 6px 0;
   }
 }
 
