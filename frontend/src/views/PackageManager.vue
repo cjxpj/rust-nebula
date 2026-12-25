@@ -179,22 +179,29 @@
                 </template>
               </div>
 
-              <div
-                :ref="(el) => setDescEl(lib.name, el)"
-                class="lib-desc"
-                :class="{ expanded: isExpanded(lib.name), collapsible: overflowing[lib.name] }"
-                @click.stop="onDescClick(lib.name, $event)"
-                v-html="renderDesc(lib.desc)"
-              ></div>
+              <div class="lib-desc-wrap" :class="{ 'is-expanded': isExpanded(lib.name) }">
+                <div
+                  :ref="(el) => setDescEl(lib.name, el)"
+                  class="lib-desc"
+                  :class="{ expanded: isExpanded(lib.name), collapsible: overflowing[lib.name] }"
+                  :style="descStyle(lib.name)"
+                  @click.stop="onDescClick(lib.name, $event)"
+                  @transitionend="onDescTransitionEnd(lib.name, $event)"
+                  v-html="renderDesc(lib.desc)"
+                ></div>
+                <button
+                  v-if="overflowing[lib.name]"
+                  type="button"
+                  class="lib-desc-more"
+                  :class="{ expanded: isExpanded(lib.name) }"
+                  :title="isExpanded(lib.name) ? '收起' : '展开'"
+                  :aria-label="isExpanded(lib.name) ? '收起描述' : '展开描述'"
+                  @click.stop="toggleDesc(lib.name)"
+                >
+                  <span></span><span></span><span></span>
+                </button>
+              </div>
               <p v-if="lib.warn" class="lib-warn">{{ lib.warn }}</p>
-              <button
-                v-if="overflowing[lib.name]"
-                type="button"
-                class="lib-desc-toggle"
-                @click.stop="toggleDesc(lib.name)"
-              >
-                {{ isExpanded(lib.name) ? '收起' : '展开' }}
-              </button>
             </div>
 
             <div class="lib-side" @click.stop>
@@ -424,6 +431,7 @@ const taskBusy = ref({})
 const source = ref('')
 const expanded = ref({})
 const overflowing = ref({})
+const descHeights = ref({})
 const descEls = new Map()
 
 // 云端库默认一起显示：本地库与索引里的云端库共用这一张列表。
@@ -783,10 +791,40 @@ function isExpanded(name) {
   return !!expanded.value[name]
 }
 
+// 过渡期间的高度：给 max-height 一个像素目标值，让展开 / 收起可平滑动画。
+function descStyle(name) {
+  const h = descHeights.value[name]
+  return h ? { maxHeight: h + 'px' } : {}
+}
+
 // 只有被折叠的长描述才允许点击展开 / 收起。
 function toggleDesc(name) {
   if (!overflowing.value[name]) return
-  expanded.value = { ...expanded.value, [name]: !expanded.value[name] }
+  const el = descEls.get(name)
+  const willExpand = !expanded.value[name]
+  if (el) {
+    // 记录完整内容高度，作为展开目标高度；收起时先钉住当前高度再释放。
+    descHeights.value = { ...descHeights.value, [name]: el.scrollHeight }
+  }
+  expanded.value = { ...expanded.value, [name]: willExpand }
+  if (!willExpand) {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const next = { ...descHeights.value }
+        delete next[name]
+        descHeights.value = next
+      })
+    })
+  }
+}
+
+// max-height 过渡结束后清掉固定高度，展开态改为内容自适应。
+function onDescTransitionEnd(name, e) {
+  if (e.target !== descEls.get(name) || e.propertyName !== 'max-height') return
+  if (!descHeights.value[name]) return
+  const next = { ...descHeights.value }
+  delete next[name]
+  descHeights.value = next
 }
 
 // 比较 scrollHeight 与 clientHeight，重新标记哪些描述需要折叠。
@@ -1253,6 +1291,7 @@ watch([filteredLibs, expanded, visibleCount], async () => {
 
 function onResize() {
   viewportWidth.value = window.innerWidth
+  descHeights.value = {}
   measureDescriptions()
 }
 
@@ -1400,25 +1439,24 @@ onUnmounted(() => {
   user-select: none;
 }
 
-/* 插件列表：一行一个 */
+/* 插件列表：分割线分行 */
 .lib-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
 }
 
 .lib-row {
   display: flex;
   gap: 14px;
   align-items: flex-start;
-  padding: 16px 18px;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 14px;
+  padding: 16px 10px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  border-radius: 0;
   animation: row-in 0.22s cubic-bezier(0.2, 0.7, 0.3, 1);
-  transition:
-    border-color 0.2s,
-    box-shadow 0.2s;
+  transition: background 0.2s;
 }
 
 @keyframes row-in {
@@ -1433,13 +1471,8 @@ onUnmounted(() => {
   }
 }
 
-.lib-row.is-cloud {
-  background: color-mix(in srgb, var(--el-fill-color-lighter) 50%, var(--el-bg-color));
-}
-
 .lib-row:hover {
-  border-color: color-mix(in srgb, var(--el-color-primary) 42%, var(--el-border-color));
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  background: var(--el-fill-color-lighter);
 }
 
 .lib-avatar {
@@ -1619,6 +1652,13 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
+.lib-desc-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .lib-desc {
   max-height: 3.2em;
   margin: 0;
@@ -1627,6 +1667,8 @@ onUnmounted(() => {
   line-height: 1.6;
   color: var(--el-text-color-regular);
   word-break: break-word;
+  transform-origin: top;
+  transition: max-height 0.4s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .lib-desc.collapsible {
@@ -1635,7 +1677,78 @@ onUnmounted(() => {
 
 .lib-desc.expanded {
   max-height: none;
-  overflow: visible;
+  animation: desc-elastic 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes desc-elastic {
+  0% {
+    transform: scaleY(0.9);
+  }
+
+  45% {
+    transform: scaleY(1.04);
+  }
+
+  70% {
+    transform: scaleY(0.98);
+  }
+
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+/* 描述末尾的三个点：收起时贴在文本右下角，展开后跟在文本后面 */
+.lib-desc-more {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--el-fill-color-light);
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.lib-desc-more span {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--el-text-color-secondary);
+  transition:
+    background 0.2s,
+    transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.lib-desc-more:hover {
+  background: color-mix(in srgb, var(--el-color-primary) 14%, transparent);
+  transform: scale(1.08);
+}
+
+.lib-desc-more:hover span {
+  background: var(--el-color-primary);
+}
+
+.lib-desc-more.expanded {
+  position: static;
+  align-self: flex-end;
+  margin-top: 2px;
+}
+
+.lib-desc-more.expanded span:nth-child(2) {
+  transform: translateY(-2px);
+}
+
+.lib-desc-more.expanded span:nth-child(3) {
+  transform: translateY(-1px);
 }
 
 .lib-desc :deep(p) {
@@ -1719,20 +1832,7 @@ onUnmounted(() => {
   color: var(--el-color-danger);
 }
 
-.lib-desc-toggle {
-  align-self: flex-start;
-  margin-top: -3px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--el-color-primary);
-  font-size: 12px;
-  cursor: pointer;
-}
 
-.lib-desc-toggle:hover {
-  opacity: 0.8;
-}
 
 .lib-side {
   display: flex;
@@ -1789,10 +1889,8 @@ onUnmounted(() => {
   display: flex;
   gap: 14px;
   align-items: center;
-  padding: 16px 18px;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 14px;
+  padding: 16px 10px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 .sk-lines {
@@ -2108,6 +2206,14 @@ onUnmounted(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .lib-row {
+    animation: none;
+    transition: none;
+  }
+
+  .lib-desc,
+  .lib-desc.expanded,
+  .lib-desc-more,
+  .lib-desc-more span {
     animation: none;
     transition: none;
   }

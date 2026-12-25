@@ -2999,20 +2999,27 @@ function entryTitle(entry) {
   return entry.type === 'group' ? entry.group.title : entry.item.title
 }
 
-// 活动栏高亮：资源管理器 / 运行和调试 / 分组对应侧栏内容，单页对应当前标签
+// 活动栏高亮：资源管理器 / 运行和调试 / 分组对应侧栏内容，单页对应当前标签；
+// 侧栏收起时当前标签若是单页条目（如「插件」），高亮让给该单页，避免指示条还停在原侧栏图标上
 function isEntryActive(entry) {
+  if (entry.type === 'item') {
+    return sidebarCollapsed.value && activeTabId.value === entry.item.id
+  }
+  if (sidebarCollapsed.value) {
+    const activeItem = activityEntries.value.find((e) => e.type === 'item' && e.item.id === activeTabId.value)
+    if (activeItem) return false
+  }
   if (entry.type === 'files') return activeSection.value.type === 'files'
   if (entry.type === 'run') return activeSection.value.type === 'run'
-  if (entry.type === 'group') {
-    return activeSection.value.type === 'group' && activeSection.value.id === entry.group.id
-  }
-  return activeTabId.value === entry.item.id
+  return activeSection.value.type === 'group' && activeSection.value.id === entry.group.id
 }
 
-// 活动栏：资源管理器 / 运行和调试 / 分组再次点击收起侧栏；单页直接打开标签
+// 活动栏：资源管理器 / 运行和调试 / 分组再次点击收起侧栏；单页直接打开标签并收起侧栏
 function onActivityClick(entry) {
   if (entry.type === 'item') {
     openPage(entry.item.id)
+    // 单页没有自己的二级菜单，点它时收起仍在展示别的分组的侧栏
+    sidebarCollapsed.value = true
     return
   }
   const kind = entry.type

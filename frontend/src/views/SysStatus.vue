@@ -1,5 +1,22 @@
 <template>
   <div class="page">
+    <svg class="water-defs" width="0" height="0" aria-hidden="true">
+      <defs>
+        <filter id="dialWaterRipple" x="-25%" y="-25%" width="150%" height="150%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.014 0.065" numOctaves="2" seed="4" result="noise">
+            <animate
+              attributeName="baseFrequency"
+              dur="7s"
+              values="0.014 0.065;0.019 0.09;0.011 0.05;0.014 0.065"
+              repeatCount="indefinite"
+            />
+          </feTurbulence>
+          <feDisplacementMap in="SourceGraphic" in2="noise" scale="14" xChannelSelector="R" yChannelSelector="G">
+            <animate attributeName="scale" dur="5s" values="14;17;12;14" repeatCount="indefinite" />
+          </feDisplacementMap>
+        </filter>
+      </defs>
+    </svg>
     <div class="page-header">
       <div class="refresh-row">
         <span v-if="lastUpdate && !isMobile" class="last-update">更新于 {{ lastUpdate }}</span>
@@ -54,6 +71,10 @@
                 color="#a855f7"
                 :show-text="false"
               />
+              <div class="reflect-text">
+                <span class="dial-value load-color">{{ percentText(smoothOverall) }}</span>
+                <span class="dial-label">系统负载</span>
+              </div>
             </div>
           </div>
         </div>
@@ -84,6 +105,10 @@
                 color="#409eff"
                 :show-text="false"
               />
+              <div class="reflect-text">
+                <span class="dial-value cpu-color">{{ percentText(smoothCpu) }}</span>
+                <span class="dial-label">CPU 使用率</span>
+              </div>
             </div>
           </div>
         </div>
@@ -116,6 +141,10 @@
                 color="#67c23a"
                 :show-text="false"
               />
+              <div class="reflect-text">
+                <span class="dial-value mem-color">{{ percentText(smoothMem) }}</span>
+                <span class="dial-label">内存使用率</span>
+              </div>
             </div>
           </div>
         </div>
@@ -148,6 +177,10 @@
                 color="#e6a23c"
                 :show-text="false"
               />
+              <div class="reflect-text">
+                <span class="dial-value disk-color">{{ percentText(smoothDiskIo) }}</span>
+                <span class="dial-label">磁盘 IO</span>
+              </div>
             </div>
           </div>
         </div>
@@ -691,7 +724,7 @@ function bindReloadAfterUpdate() {
 }
 
 .stat-card {
-  padding: 12px 0;
+  padding: 12px 0 66px;
   text-align: center;
 }
 
@@ -731,38 +764,87 @@ function bindReloadAfterUpdate() {
   overflow: visible;
 }
 
+.water-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 .dial-reflect {
-  position: relative;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
   z-index: 0;
   width: var(--dial-size);
-  height: 116px;
-  margin-top: -24px;
-  margin-bottom: -56px;
+  height: 136px;
+  margin: 0 auto;
   overflow: hidden;
   pointer-events: none;
   user-select: none;
-  /* 绕圆环底边向后倾倒并向左斜切：近端贴住环脚，远端向屏幕里收窄、向左偏移 */
+  opacity: 0.82;
+  /* 水倒影：镜像落在圆环正下方水面，后移并略作透视压扁，像贴着水面往后倒 */
   transform-origin: top center;
-  transform: perspective(170px) rotateX(-42deg) skewX(-24deg);
+  transform: perspective(200px) rotateX(-26deg);
   -webkit-mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 0.9) 0%,
-    rgba(0, 0, 0, 0.55) 40%,
-    rgba(0, 0, 0, 0.2) 75%,
+    rgba(0, 0, 0, 0.88) 0%,
+    rgba(0, 0, 0, 0.6) 42%,
+    rgba(0, 0, 0, 0.32) 72%,
     transparent 100%
   );
   mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 0.9) 0%,
-    rgba(0, 0, 0, 0.55) 40%,
-    rgba(0, 0, 0, 0.2) 75%,
+    rgba(0, 0, 0, 0.88) 0%,
+    rgba(0, 0, 0, 0.6) 42%,
+    rgba(0, 0, 0, 0.32) 72%,
     transparent 100%
   );
 }
 
 .dial-reflect-inner {
+  position: relative;
   transform: scaleY(-1);
-  filter: blur(0.6px);
+  /* 用 SVG 湍流位移做水波扰动，再轻微柔化 */
+  filter: url(#dialWaterRipple) blur(0.9px);
+  animation: dial-water-sway 4.5s ease-in-out infinite;
+}
+
+/* 水面轻晃：叠一层很轻的水平漂移与斜切，配合滤镜里的湍流变化 */
+@keyframes dial-water-sway {
+  0%,
+  100% {
+    transform: scaleY(-1) translateX(0) skewX(0deg);
+  }
+  50% {
+    transform: scaleY(-1) translateX(1.5px) skewX(0.7deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dial-reflect-inner {
+    animation: none;
+  }
+}
+
+/* 圆盘中心的数值与名称一起映到水面（随镜像倒置，被水波滤镜扰出涟漪） */
+.reflect-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* 倒影里的灰色轨道淡化成同色系水光，让整圈倒影轮廓可见 */
+.dial-reflect :deep(.el-progress-circle__track) {
+  stroke: rgba(var(--dial-glow) / 0.22);
 }
 
 .glow-load { --dial-glow: 168 85 247; }
@@ -813,6 +895,8 @@ function bindReloadAfterUpdate() {
 .load-color { color: #a855f7; }
 
 .stat-detail {
+  position: relative;
+  z-index: 2;
   margin-top: 12px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
@@ -820,6 +904,7 @@ function bindReloadAfterUpdate() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-shadow: 0 0 6px rgba(0, 0, 0, 0.9), 0 0 2px rgba(0, 0, 0, 0.95);
 }
 
 .panel-card {
@@ -872,16 +957,24 @@ function bindReloadAfterUpdate() {
     font-size: 11px;
   }
 
+  .stat-card {
+    padding-bottom: 46px;
+  }
+
   .stat-detail {
     margin-top: 6px;
     font-size: 11px;
   }
 
   .dial-reflect {
-    height: 84px;
-    margin-top: -18px;
-    margin-bottom: -42px;
-    transform: perspective(120px) rotateX(-42deg) skewX(-24deg);
+    top: calc(100% + 2px);
+    height: 96px;
+    margin: 0 auto;
+    transform: perspective(150px) rotateX(-26deg);
+  }
+
+  .dial-reflect-inner {
+    filter: url(#dialWaterRipple) blur(0.7px);
   }
 
   .panel-card {
@@ -910,7 +1003,7 @@ function bindReloadAfterUpdate() {
   }
 
   .stat-card {
-    padding: 8px 0;
+    padding: 8px 0 42px;
   }
 
   .dial-value {
