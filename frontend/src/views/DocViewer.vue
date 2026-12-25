@@ -96,10 +96,11 @@
                   v-for="d in g.docs"
                   :key="d.path"
                   :class="['doc-tree-item', { active: d.path === currentPath }]"
-                  :title="d.title"
+                  :title="docTreeTitle(d)"
                   @click="selectDoc(d.path)"
                 >
-                  {{ docLabel(d) }}
+                  <span class="doc-tree-item-title">{{ docLabel(d) }}</span>
+                  <span v-if="d.mtime" class="doc-tree-item-time">{{ formatMtime(d.mtime) }}</span>
                 </div>
                 <div
                   v-for="sg in g.subgroups"
@@ -136,10 +137,11 @@
                         v-for="d in sg.docs"
                         :key="d.path"
                         :class="['doc-tree-item', { active: d.path === currentPath }]"
-                        :title="d.title"
+                        :title="docTreeTitle(d)"
                         @click="selectDoc(d.path)"
                       >
-                        {{ docLabel(d) }}
+                        <span class="doc-tree-item-title">{{ docLabel(d) }}</span>
+                        <span v-if="d.mtime" class="doc-tree-item-time">{{ formatMtime(d.mtime) }}</span>
                       </div>
                     </div>
                   </Transition>
@@ -279,7 +281,8 @@
                   :class="['doc-tree-item', { active: d.path === currentPath }]"
                   @click="onDrawerDocSelect(d.path)"
                 >
-                  {{ docLabel(d) }}
+                  <span class="doc-tree-item-title">{{ docLabel(d) }}</span>
+                  <span v-if="d.mtime" class="doc-tree-item-time">{{ formatMtime(d.mtime) }}</span>
                 </div>
                 <div
                   v-for="sg in g.subgroups"
@@ -318,7 +321,8 @@
                         :class="['doc-tree-item', { active: d.path === currentPath }]"
                         @click="onDrawerDocSelect(d.path)"
                       >
-                        {{ docLabel(d) }}
+                        <span class="doc-tree-item-title">{{ docLabel(d) }}</span>
+                        <span v-if="d.mtime" class="doc-tree-item-time">{{ formatMtime(d.mtime) }}</span>
                       </div>
                     </div>
                   </Transition>
@@ -1159,6 +1163,24 @@ function docLabel(d) {
   return name.replace(/\.md$/, '').replace(/^\d+[-.]/, '')
 }
 
+// 文档树条目悬停提示：标题 + 该文档自己的修改时间
+function docTreeTitle(d) {
+  const time = formatMtime(d.mtime)
+  const name = docLabel(d)
+  return time ? `${name}\n修改时间：${time}` : name
+}
+
+// 当前文档刷新后同步目录条目的修改时间
+function updateDocMtime(path, mtime) {
+  if (!path || !mtime) return
+  const item = docList.value.find((d) => d.path === path)
+  if (item) item.mtime = mtime
+  const key = libScope.value ? 'lib:' + libScope.value : ''
+  const cached = getCachedDocList(key)
+  const cachedItem = cached?.find?.((d) => d.path === path)
+  if (cachedItem) cachedItem.mtime = mtime
+}
+
 // 单库模式下只去掉「扩展库 → 库名」这层仓库前缀，不把目录平铺：
 // 子目录（函数/、面板事件/ …）按目录名作为折叠分组，根目录文档归到根组「文档」。
 function scopeDocList(list) {
@@ -1194,6 +1216,7 @@ function applyDoc(entry) {
   // 单库标签页里分组取子目录名（函数 / 面板事件 …），根目录文档归根组。
   currentGroup.value = entry.group || (libScope.value ? ROOT_GROUP : '')
   currentMtime.value = Number(entry.mtime) || 0
+  updateDocMtime(currentPath.value, currentMtime.value)
   docHtml.value = entry.html
   loading.value = false
   const jump = pendingJump
@@ -1282,6 +1305,7 @@ async function refreshCurrentDoc() {
     currentTitle.value = entry.title || ''
     currentGroup.value = entry.group || (libScope.value ? ROOT_GROUP : '')
     currentMtime.value = entry.mtime
+    updateDocMtime(currentPath.value, currentMtime.value)
     error.value = ''
     docHtml.value = entry.html
     loading.value = false
@@ -1788,19 +1812,35 @@ onBeforeUnmount(() => {
   border-left: none;
 }
 
-/* 文档条目：选中态整行实心主题色胶囊 */
+/* 文档条目：选中态整行实心主题色胶囊；标题下方显示该文档自己的修改时间 */
 .doc-tree-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   font-size: 13px;
   color: var(--el-text-color-regular, #606266);
   padding: 5px 8px;
   border-radius: 6px;
   cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   transition:
     color 0.15s,
     background 0.15s;
+}
+
+.doc-tree-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-tree-item-time {
+  font-size: 11px;
+  line-height: 1.35;
+  font-weight: 400;
+  color: var(--el-text-color-secondary, #9aa0a6);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .doc-tree-item:hover {
@@ -1808,10 +1848,19 @@ onBeforeUnmount(() => {
   background: var(--el-fill-color-light, #f5f7fa);
 }
 
+.doc-tree-item:hover .doc-tree-item-time {
+  color: var(--el-color-primary, #409eff);
+  opacity: 0.75;
+}
+
 .doc-tree-item.active {
   color: #fff;
   background: var(--el-color-primary, #409eff);
   font-weight: 600;
+}
+
+.doc-tree-item.active .doc-tree-item-time {
+  color: rgba(255, 255, 255, 0.78);
 }
 
 /* 二级折叠栏：嵌套在分组内，标题更轻量 */
@@ -2088,6 +2137,7 @@ onBeforeUnmount(() => {
 
 .dark .doc-tree { border-color: #444; }
 .dark .doc-tree-item { color: #bbb; }
+.dark .doc-tree-item-time { color: #888; }
 .dark .drawer-tab { color: #bbb; }
 
 mark.search-highlight {

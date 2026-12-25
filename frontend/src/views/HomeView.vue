@@ -283,7 +283,7 @@
               class="vsc-sidebar-item"
               :class="{ active: activePage === item.id }"
               :title="item.title"
-              @click="openPage(item.id)"
+              @click="onSidebarItemClick(item)"
               @contextmenu="onSidebarItemContextMenu($event, item)"
             >
               <ElIcon v-if="iconOf(item.icon)"><component :is="iconOf(item.icon)" /></ElIcon>
@@ -726,6 +726,47 @@ import {
   Timer,
   Promotion,
   Picture,
+  Wallet,
+  Money,
+  Coin,
+  CreditCard,
+  Ticket,
+  Goods,
+  ShoppingCart,
+  TrendCharts,
+  DataAnalysis,
+  PieChart,
+  Histogram,
+  VideoCamera,
+  VideoCameraFilled,
+  Film,
+  Camera,
+  Headset,
+  Mic,
+  Star,
+  StarFilled,
+  Notebook,
+  Memo,
+  Calendar,
+  Clock,
+  Bell,
+  Lock,
+  Key,
+  User,
+  UserFilled,
+  Tools,
+  House,
+  Shop,
+  Search,
+  Edit,
+  Link,
+  Share,
+  Download,
+  Upload,
+  InfoFilled,
+  Warning,
+  CircleCheck,
+  QuestionFilled,
 } from '@element-plus/icons-vue'
 import { apiPost, onPush } from '@/api.js'
 import { uploadFileTo } from '@/fileUpload.js'
@@ -2989,6 +3030,16 @@ function onActivityClick(entry) {
   }
 }
 
+// 二级侧栏里的插件项：插件已经打开（活动标签就是它）时再点一次页面不会变化，
+// 直接收起二级侧栏给出反馈，避免看起来像点击没反应。
+function onSidebarItemClick(item) {
+  if (activeTabId.value === item.id) {
+    sidebarCollapsed.value = true
+    return
+  }
+  openPage(item.id)
+}
+
 function openMobileNav() {
   mobileMenuOpen.value = true
 }
@@ -3041,6 +3092,49 @@ const ICONS = {
   Timer,
   Promotion,
   Picture,
+  Wallet,
+  Money,
+  Coin,
+  CreditCard,
+  Ticket,
+  Goods,
+  ShoppingCart,
+  TrendCharts,
+  DataAnalysis,
+  PieChart,
+  Histogram,
+  VideoCamera,
+  VideoCameraFilled,
+  Film,
+  Camera,
+  Headset,
+  Mic,
+  Star,
+  StarFilled,
+  Notebook,
+  Memo,
+  Calendar,
+  Clock,
+  Bell,
+  Lock,
+  Key,
+  User,
+  UserFilled,
+  Tools,
+  House,
+  Shop,
+  Search,
+  Edit,
+  Link,
+  Share,
+  Download,
+  Upload,
+  InfoFilled,
+  Warning,
+  CircleCheck,
+  QuestionFilled,
+  Folder,
+  Refresh,
   Robot: RobotIcon,
 }
 function iconOf(name) {

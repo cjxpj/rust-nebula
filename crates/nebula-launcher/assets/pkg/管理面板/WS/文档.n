@@ -489,7 +489,8 @@ lk有:$存在文件夹 %lk目%$
 如果尾
 %lk列%
 
-// 文档列表：返回 {list:[{path,title,group,rev}]}；rev 用于前端判断文档是否变化。
+// 文档列表：返回 {list:[{path,title,group,rev,mtime}]}；rev 用于前端判断文档是否变化，
+// mtime 是每个文档文件的修改时间（Unix 秒，内存注入正文无文件时不返回）。
 // 带 lib 参数时只列该库的文档（库管理「查看文档」打开的库文档标签页）。
 [函数]文档列表 请求数据
 lb库:
@@ -513,6 +514,7 @@ lb列:[]
         path::%lb项.path%
         group::$文档分组 %lb项.path%$
     }
+    lb时:0
     如果:%lb项.title%!=
         lb条.title::%lb项.title%
         lb条.rev:%lb项.rev%
@@ -520,12 +522,17 @@ lb列:[]
         lb条.title:$文档标题 %lb项.file%$
         如果:%lb项.rev%!=
             lb条.rev:$SHA256 %lb项.path%%lb项.rev%$
+            lb时:$取指纹时间 %lb项.rev%$
         否则
             lb指:$文档文件指纹 %lb项.file%$
             如果:%lb指%!=
                 lb条.rev:$SHA256 %lb项.path%%lb指%$
+                lb时:$取指纹时间 %lb指%$
             如果尾
         如果尾
+    如果尾
+    如果:%lb时%>0
+        lb条.mtime:%lb时%
     如果尾
     lb列+:%lb条%
 结束

@@ -31,7 +31,7 @@
 
     <div class="stat-grid">
       <div class="stat-card glow-load">
-        <div class="stat-dial">
+        <div class="stat-dial" :style="{ '--dial-size': dialSize + 'px' }">
           <ElProgress
             type="dashboard"
             :percentage="Math.min(100, Math.round(smoothOverall))"
@@ -44,12 +44,24 @@
               <span class="dial-label">系统负载</span>
             </template>
           </ElProgress>
+          <div class="dial-reflect" aria-hidden="true">
+            <div class="dial-reflect-inner">
+              <ElProgress
+                type="dashboard"
+                :percentage="Math.min(100, Math.round(smoothOverall))"
+                :width="dialSize"
+                :stroke-width="dialStroke"
+                color="#a855f7"
+                :show-text="false"
+              />
+            </div>
+          </div>
         </div>
         <div class="stat-detail">权重：CPU 50% · 内存 30% · IO 20%</div>
       </div>
 
       <div class="stat-card glow-cpu">
-        <div class="stat-dial">
+        <div class="stat-dial" :style="{ '--dial-size': dialSize + 'px' }">
           <ElProgress
             type="dashboard"
             :percentage="Math.min(100, Math.round(smoothCpu))"
@@ -62,6 +74,18 @@
               <span class="dial-label">CPU 使用率</span>
             </template>
           </ElProgress>
+          <div class="dial-reflect" aria-hidden="true">
+            <div class="dial-reflect-inner">
+              <ElProgress
+                type="dashboard"
+                :percentage="Math.min(100, Math.round(smoothCpu))"
+                :width="dialSize"
+                :stroke-width="dialStroke"
+                color="#409eff"
+                :show-text="false"
+              />
+            </div>
+          </div>
         </div>
         <div class="stat-detail">
           {{ cpu.cores }} 核心<span v-if="!isMobile"> · {{ cpu.model || '未知型号' }}</span><span v-if="cpuTemp > 0"> · {{ cpuTemp.toFixed(0) }}℃</span>
@@ -69,7 +93,7 @@
       </div>
 
       <div class="stat-card glow-mem">
-        <div class="stat-dial">
+        <div class="stat-dial" :style="{ '--dial-size': dialSize + 'px' }">
           <ElProgress
             type="dashboard"
             :percentage="Math.min(100, Math.round(smoothMem))"
@@ -82,6 +106,18 @@
               <span class="dial-label">内存使用率</span>
             </template>
           </ElProgress>
+          <div class="dial-reflect" aria-hidden="true">
+            <div class="dial-reflect-inner">
+              <ElProgress
+                type="dashboard"
+                :percentage="Math.min(100, Math.round(smoothMem))"
+                :width="dialSize"
+                :stroke-width="dialStroke"
+                color="#67c23a"
+                :show-text="false"
+              />
+            </div>
+          </div>
         </div>
         <div class="stat-detail">
           {{ formatBytes(mem.used) }} / {{ formatBytes(mem.total) }}
@@ -89,7 +125,7 @@
       </div>
 
       <div class="stat-card glow-disk">
-        <div class="stat-dial">
+        <div class="stat-dial" :style="{ '--dial-size': dialSize + 'px' }">
           <ElProgress
             type="dashboard"
             :percentage="Math.min(100, Math.round(smoothDiskIo))"
@@ -102,6 +138,18 @@
               <span class="dial-label">磁盘 IO</span>
             </template>
           </ElProgress>
+          <div class="dial-reflect" aria-hidden="true">
+            <div class="dial-reflect-inner">
+              <ElProgress
+                type="dashboard"
+                :percentage="Math.min(100, Math.round(smoothDiskIo))"
+                :width="dialSize"
+                :stroke-width="dialStroke"
+                color="#e6a23c"
+                :show-text="false"
+              />
+            </div>
+          </div>
         </div>
         <div class="stat-detail">
           读 {{ formatRate(diskIo.read_rate) }} · 写 {{ formatRate(diskIo.write_rate) }}
@@ -650,15 +698,16 @@ function bindReloadAfterUpdate() {
 .stat-dial {
   position: relative;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
 }
 
 .stat-dial::before {
   content: '';
   position: absolute;
-  top: 50%;
+  top: calc(var(--dial-size) / 2);
   left: 50%;
-  width: 82%;
+  width: calc(var(--dial-size) * 0.82);
   aspect-ratio: 1;
   transform: translate(-50%, -50%);
   border-radius: 50%;
@@ -682,6 +731,40 @@ function bindReloadAfterUpdate() {
   overflow: visible;
 }
 
+.dial-reflect {
+  position: relative;
+  z-index: 0;
+  width: var(--dial-size);
+  height: 116px;
+  margin-top: -24px;
+  margin-bottom: -56px;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  /* 绕圆环底边向后倾倒并向左斜切：近端贴住环脚，远端向屏幕里收窄、向左偏移 */
+  transform-origin: top center;
+  transform: perspective(170px) rotateX(-42deg) skewX(-24deg);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.9) 0%,
+    rgba(0, 0, 0, 0.55) 40%,
+    rgba(0, 0, 0, 0.2) 75%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.9) 0%,
+    rgba(0, 0, 0, 0.55) 40%,
+    rgba(0, 0, 0, 0.2) 75%,
+    transparent 100%
+  );
+}
+
+.dial-reflect-inner {
+  transform: scaleY(-1);
+  filter: blur(0.6px);
+}
+
 .glow-load { --dial-glow: 168 85 247; }
 .glow-cpu { --dial-glow: 64 158 255; }
 .glow-mem { --dial-glow: 103 194 58; }
@@ -692,6 +775,11 @@ function bindReloadAfterUpdate() {
     drop-shadow(0 0 6px rgba(var(--dial-glow) / 0.7))
     drop-shadow(0 0 14px rgba(var(--dial-glow) / 0.45))
     drop-shadow(0 0 26px rgba(var(--dial-glow) / 0.25));
+}
+
+.dial-reflect :deep(.el-progress-circle__path) {
+  filter: drop-shadow(0 0 3px rgba(var(--dial-glow) / 0.7))
+    drop-shadow(0 0 10px rgba(var(--dial-glow) / 0.35));
 }
 
 .stat-dial :deep(.dial-value) {
@@ -787,6 +875,13 @@ function bindReloadAfterUpdate() {
   .stat-detail {
     margin-top: 6px;
     font-size: 11px;
+  }
+
+  .dial-reflect {
+    height: 84px;
+    margin-top: -18px;
+    margin-bottom: -42px;
+    transform: perspective(120px) rotateX(-42deg) skewX(-24deg);
   }
 
   .panel-card {
