@@ -126,7 +126,14 @@
 
             <div class="lib-main">
               <div class="lib-title-row">
-                <h3 class="lib-name" :title="lib.title || lib.name">{{ lib.title || lib.name }}</h3>
+                <h3
+                  class="lib-name"
+                  :class="{ 'has-docs': lib.docs }"
+                  :title="lib.docs ? '查看该插件的文档' : lib.title || lib.name"
+                  @click="openDocs(lib)"
+                >
+                  {{ lib.title || lib.name }}
+                </h3>
                 <span v-if="lib.version" class="lib-version">v{{ lib.version }}</span>
                 <div
                   v-if="lib.local || lib.builtin || lib.warn || (lib.local && lib.autoUpdate)"
@@ -167,7 +174,17 @@
               </div>
 
               <div class="lib-sub">
-                <span v-if="lib.author" class="lib-author">{{ lib.author }}</span>
+                <a
+                  v-if="lib.author"
+                  class="lib-author"
+                  :href="authorUrl(lib.author)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="打开开发者 GitHub 主页"
+                  @click.stop
+                >
+                  {{ lib.author }}
+                </a>
                 <span v-if="lib.author" class="lib-sep">/</span>
                 <code class="lib-dir" :title="lib.name">{{ lib.name }}</code>
                 <template v-if="lib.local || lib.count || lib.updated">
@@ -179,45 +196,28 @@
                 </template>
               </div>
 
-              <div class="lib-desc-wrap" :class="{ 'is-expanded': isExpanded(lib.name) }">
-                <div
-                  :ref="(el) => setDescEl(lib.name, el)"
-                  class="lib-desc"
-                  :class="{ expanded: isExpanded(lib.name), collapsible: overflowing[lib.name] }"
-                  :style="descStyle(lib.name)"
-                  @click.stop="onDescClick(lib.name, $event)"
-                  @transitionend="onDescTransitionEnd(lib.name, $event)"
-                  v-html="renderDesc(lib.desc)"
-                ></div>
-                <button
-                  v-if="overflowing[lib.name]"
-                  type="button"
-                  class="lib-desc-more"
-                  :class="{ expanded: isExpanded(lib.name) }"
-                  :title="isExpanded(lib.name) ? '收起' : '展开'"
-                  :aria-label="isExpanded(lib.name) ? '收起描述' : '展开描述'"
-                  @click.stop="toggleDesc(lib.name)"
-                >
-                  <span></span><span></span><span></span>
-                </button>
-              </div>
+              <div
+                :ref="(el) => setDescEl(lib.name, el)"
+                class="lib-desc"
+                :class="{ expanded: isExpanded(lib.name), collapsible: overflowing[lib.name] }"
+                :style="descStyle(lib.name)"
+                @click.stop="onDescClick(lib.name, $event)"
+                @transitionend="onDescTransitionEnd(lib.name, $event)"
+                v-html="renderDesc(lib.desc)"
+              ></div>
               <p v-if="lib.warn" class="lib-warn">{{ lib.warn }}</p>
+              <button
+                v-if="overflowing[lib.name]"
+                type="button"
+                class="lib-desc-toggle"
+                @click.stop="toggleDesc(lib.name)"
+              >
+                {{ isExpanded(lib.name) ? '收起' : '展开' }}
+              </button>
             </div>
 
             <div class="lib-side" @click.stop>
               <div class="lib-side-top">
-                <ElButton
-                  v-if="lib.local && !lib.builtin"
-                  text
-                  circle
-                  size="small"
-                  type="danger"
-                  :icon="Delete"
-                  :loading="removing === lib.name"
-                  title="删除插件"
-                  aria-label="删除插件"
-                  @click="remove(lib.name)"
-                />
                 <div
                   v-if="canAutoStart(lib)"
                   class="autostart"
@@ -235,16 +235,6 @@
               </div>
               <div class="lib-side-bottom">
                 <ElButton
-                  link
-                  size="small"
-                  :icon="Document"
-                  :disabled="!lib.docs"
-                  :title="lib.docs ? '查看该插件的文档' : '该插件没有文档'"
-                  @click="openDocs(lib)"
-                >
-                  文档
-                </ElButton>
-                <ElButton
                   v-if="lib.cloud"
                   size="small"
                   :type="!lib.local || lib.hasUpdate ? 'primary' : 'default'"
@@ -254,6 +244,18 @@
                 >
                   {{ lib.hasUpdate ? '更新' : lib.local ? '重新下载' : '下载' }}
                 </ElButton>
+                <ElButton
+                  v-if="lib.local && !lib.builtin"
+                  text
+                  circle
+                  size="small"
+                  type="danger"
+                  :icon="Delete"
+                  :loading="removing === lib.name"
+                  title="删除插件"
+                  aria-label="删除插件"
+                  @click="remove(lib.name)"
+                />
               </div>
             </div>
           </article>
@@ -385,7 +387,6 @@ import {
   Loading,
   Box,
   Download,
-  Document,
   Search,
   Delete,
   Link,
@@ -744,6 +745,13 @@ function toneOf(name) {
 
 function iconChar(lib) {
   return String(lib?.title || lib?.name || '?').charAt(0).toUpperCase()
+}
+
+// 作者名 → 开发者 GitHub 主页；已经是完整链接时直接沿用。
+function authorUrl(author) {
+  const v = String(author || '').trim()
+  if (/^https?:\/\//i.test(v)) return v
+  return 'https://github.com/' + encodeURIComponent(v)
 }
 
 // 插件仓库描述按 Markdown 渲染：禁用原始 HTML，保留换行与自动链接，链接在新窗口打开。
@@ -1556,6 +1564,16 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+.lib-name.has-docs {
+  cursor: pointer;
+  transition: color 0.2s;
+}
+
+.lib-name.has-docs:hover {
+  color: var(--el-color-primary);
+  text-decoration: underline;
+}
+
 .lib-version {
   flex-shrink: 0;
   padding: 1px 7px;
@@ -1623,8 +1641,15 @@ onUnmounted(() => {
 
 .lib-author {
   overflow: hidden;
+  color: inherit;
+  text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color 0.2s;
+}
+
+.lib-author:hover {
+  color: var(--el-color-primary);
 }
 
 .lib-sep {
@@ -1650,13 +1675,6 @@ onUnmounted(() => {
   font-size: 11px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
-}
-
-.lib-desc-wrap {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
 }
 
 .lib-desc {
@@ -1696,59 +1714,6 @@ onUnmounted(() => {
   100% {
     transform: scaleY(1);
   }
-}
-
-/* 描述末尾的三个点：收起时贴在文本右下角，展开后跟在文本后面 */
-.lib-desc-more {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  display: inline-flex;
-  gap: 3px;
-  align-items: center;
-  justify-content: center;
-  height: 22px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--el-fill-color-light);
-  cursor: pointer;
-  transition:
-    background 0.2s,
-    transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.lib-desc-more span {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--el-text-color-secondary);
-  transition:
-    background 0.2s,
-    transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.lib-desc-more:hover {
-  background: color-mix(in srgb, var(--el-color-primary) 14%, transparent);
-  transform: scale(1.08);
-}
-
-.lib-desc-more:hover span {
-  background: var(--el-color-primary);
-}
-
-.lib-desc-more.expanded {
-  position: static;
-  align-self: flex-end;
-  margin-top: 2px;
-}
-
-.lib-desc-more.expanded span:nth-child(2) {
-  transform: translateY(-2px);
-}
-
-.lib-desc-more.expanded span:nth-child(3) {
-  transform: translateY(-1px);
 }
 
 .lib-desc :deep(p) {
@@ -1830,6 +1795,21 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.5;
   color: var(--el-color-danger);
+}
+
+.lib-desc-toggle {
+  align-self: flex-start;
+  margin-top: -3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.lib-desc-toggle:hover {
+  opacity: 0.8;
 }
 
 
@@ -2211,9 +2191,7 @@ onUnmounted(() => {
   }
 
   .lib-desc,
-  .lib-desc.expanded,
-  .lib-desc-more,
-  .lib-desc-more span {
+  .lib-desc.expanded {
     animation: none;
     transition: none;
   }
