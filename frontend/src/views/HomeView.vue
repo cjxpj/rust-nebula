@@ -1929,44 +1929,6 @@ const activityEntries = computed(() => [FILES_ENTRY, RUN_ENTRY, ...navEntries.va
 const openTabs = ref([])
 const activeTabId = ref('')
 
-// 活动栏左侧激活条：用一条独立指示条跟随当前按钮滑动，
-// 而不是每个按钮各自显隐 ::before（那样切换是硬跳的）。
-const activityListRef = ref(null)
-const activityIndicator = ref({ ready: false, visible: false, top: 0, height: 48 })
-const activeActivityKey = computed(() => {
-  const entry = activityEntries.value.find((e) => isEntryActive(e))
-  return entry ? entry.key : ''
-})
-
-function updateActivityIndicator() {
-  const list = activityListRef.value
-  if (!list) return
-  const key = activeActivityKey.value
-  const btn = key
-    ? Array.from(list.querySelectorAll('.vsc-activity-btn[data-activity-key]')).find(
-        (el) => el.dataset.activityKey === key,
-      )
-    : null
-  if (!btn) {
-    activityIndicator.value.visible = false
-    activityIndicator.value.ready = true
-    return
-  }
-  activityIndicator.value = {
-    ready: true,
-    visible: true,
-    top: btn.offsetTop,
-    height: btn.offsetHeight,
-  }
-}
-
-watch(
-  [activeActivityKey, isMobile],
-  () => nextTick(updateActivityIndicator),
-  { flush: 'post' },
-)
-onMounted(() => nextTick(updateActivityIndicator))
-
 function tabById(id) {
   return openTabs.value.find((t) => t.id === id) || null
 }
@@ -3169,6 +3131,44 @@ const navEntries = computed(() => {
   }
   return entries.sort((a, b) => a.order - b.order)
 })
+
+// 活动栏左侧激活条：用一条独立指示条跟随当前按钮滑动，
+// 而不是每个按钮各自显隐 ::before（那样切换是硬跳的）。
+const activityListRef = ref(null)
+const activityIndicator = ref({ ready: false, visible: false, top: 0, height: 48 })
+const activeActivityKey = computed(() => {
+  const entry = activityEntries.value.find((e) => isEntryActive(e))
+  return entry ? entry.key : ''
+})
+
+function updateActivityIndicator() {
+  const list = activityListRef.value
+  if (!list) return
+  const key = activeActivityKey.value
+  const btn = key
+    ? Array.from(list.querySelectorAll('.vsc-activity-btn[data-activity-key]')).find(
+        (el) => el.dataset.activityKey === key,
+      )
+    : null
+  if (!btn) {
+    activityIndicator.value.visible = false
+    activityIndicator.value.ready = true
+    return
+  }
+  activityIndicator.value = {
+    ready: true,
+    visible: true,
+    top: btn.offsetTop,
+    height: btn.offsetHeight,
+  }
+}
+
+watch(
+  [activeActivityKey, isMobile],
+  () => nextTick(updateActivityIndicator),
+  { flush: 'post' },
+)
+onMounted(() => nextTick(updateActivityIndicator))
 
 const pageGroupMap = computed(() => {
   const m = {}
