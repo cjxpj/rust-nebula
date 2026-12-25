@@ -23,3 +23,26 @@ $db_写 panel password %哈%$
 $断言 相等 %对% true$
 错:$校验身份 错误密码$
 $断言 相等 %错% false$
+
+[测试]过期快捷码与旧口令识别
+目录:$创建临时目录 过期凭证$
+$设置工作目录 %目录%$
+连:$打开sqlite %目录%/data.db$
+$全局变量 全局数据库 %连%$
+建:CREATE TABLE IF NOT EXISTS fs_files (key TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL)
+_:$连.执行 %建%$
+旧码:ABCDEFGHIJKLMNOP
+旧哈:$SHA256 %旧码%$
+_:$db_写 panel quick_hash %旧哈%$
+$载入快捷码过期表$
+对:$旧快捷码匹配 %旧码%$
+$断言 相等 %对% true$
+错:$旧快捷码匹配 新码123456789012$
+$断言 相等 %错% false$
+$更新口令 原密码123$"
+原哈:$口令哈希$
+$更新口令 新密码456$
+新哈:$口令哈希$
+$断言 不相等 %新哈% %原哈%$
+旧口令哈:$db_读 panel password_prev$
+$断言 相等 %旧口令哈% %原哈%$

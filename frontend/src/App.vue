@@ -9,7 +9,7 @@ import { ref, onMounted, onUnmounted, provide } from 'vue'
 import HomeView from '@/views/HomeView.vue'
 import Login from '@/views/Login.vue'
 import DocViewer from '@/views/DocViewer.vue'
-import { apiPost, onPush, disconnect, onUnauthorized, onWsAddressRequired, getStoredWsAddress, saveWsAddress, DEFAULT_WS_ADDRESS } from '@/api.js'
+import { apiPost, connectWs, onPush, disconnect, onUnauthorized, onWsAddressRequired, getStoredWsAddress, saveWsAddress, DEFAULT_WS_ADDRESS } from '@/api.js'
 import { clearDocCache } from '@/docCache.js'
 
 // 公开文档页：服务端在直出面板产物时注入 window.__NEBULA_DOCS__=1，
@@ -161,15 +161,9 @@ onMounted(async () => {
   const savedKey = localStorage.getItem('nebula_opui_key') || sessionStorage.getItem('nebula_opui_key')
   if (savedKey) {
     try {
-      const data = await apiPost({ type: 'check_opui_key', data: { key: savedKey } }, { noRetry: true })
-      if (data.valid) {
-        needLogin.value = false
-        return
-      }
-      // 服务端明确判定口令无效：销毁本地凭证，回登录页重新输入
-      sessionStorage.removeItem('nebula_opui_key')
-      localStorage.removeItem('nebula_opui_key')
-      needLogin.value = true
+      // 复用 WS 连接自带的凭证校验：避免与 Login 页 connectWs 的自动认证重复发一次 check_opui_key。
+      await connectWs()
+      needLogin.value = false
       return
     } catch (e) {
       console.error('[OPUI Auth] session check failed:', e)

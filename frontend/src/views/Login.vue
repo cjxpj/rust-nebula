@@ -170,6 +170,7 @@ import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { config } from '@/config.js'
 import {
   apiPost,
+  disconnect,
   getWsConnected,
   onWsStatusChange,
   connectWs,
@@ -270,6 +271,13 @@ async function doLogin(k) {
 
   logging.value = true
   try {
+    // 手动登录以输入的密码为准：先丢掉浏览器里残留的旧凭证，避免 WS 自动认证拿旧 key 抢先失败。
+    const storedKey = localStorage.getItem('nebula_opui_key') || sessionStorage.getItem('nebula_opui_key')
+    if (storedKey && storedKey !== keyToTry) {
+      sessionStorage.removeItem('nebula_opui_key')
+      localStorage.removeItem('nebula_opui_key')
+      disconnect()
+    }
     const data = await apiPost({ type: 'check_opui_key', data: { key: keyToTry } }, { noRetry: true })
     if (data.valid) {
       const storage = rememberMe.value ? localStorage : sessionStorage
@@ -458,6 +466,10 @@ async function submitForgotReset() {
     ElMessage.success('密码已重置，请使用新密码登录')
     forgotVisible.value = false
     key.value = ''
+    // 旧密码 / 旧快捷登录码已失效，清掉本地残留凭证避免下次刷新自动校验失败。
+    sessionStorage.removeItem('nebula_opui_key')
+    localStorage.removeItem('nebula_opui_key')
+    disconnect()
   } catch (e) {
     const msg = String(e?.message || '')
     if (msg.includes('秒后重试')) {
