@@ -208,6 +208,20 @@ sk0:$JSON解析 %请求数据% 参数0$
         $生成快捷码 %请求数据%$
     如果是:reset_opui_password
         $重置口令 %请求数据%$
+    如果是:opui_email_ready
+        $邮箱可用检查$
+    如果是:get_email_captcha
+        $取图形验证码$
+    如果是:get_opui_email
+        $取绑定邮箱$
+    如果是:send_bind_email_code
+        $发绑定邮箱码 %请求数据%$
+    如果是:confirm_bind_email
+        $确认绑定邮箱 %请求数据%$
+    如果是:send_reset_email_code
+        $发重置邮件码 %请求数据%$
+    如果是:reset_opui_password_by_email
+        $邮箱重置口令 %请求数据%$
     如果是:pkg_list
         $库列表$
     如果是:pkg_catalog

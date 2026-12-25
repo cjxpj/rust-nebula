@@ -218,6 +218,16 @@
 
             <div class="lib-side" @click.stop>
               <div class="lib-side-top">
+                <ElButton
+                  v-if="lib.cloud"
+                  size="small"
+                  :type="!lib.local || lib.hasUpdate ? 'primary' : 'default'"
+                  :icon="lib.hasUpdate ? Refresh : Download"
+                  :loading="!!cloudInstalling[lib.name]"
+                  @click="installCloud(lib)"
+                >
+                  {{ lib.hasUpdate ? '更新' : lib.local ? '重下' : '下载' }}
+                </ElButton>
                 <div
                   v-if="canAutoStart(lib)"
                   class="autostart"
@@ -234,16 +244,6 @@
                 </div>
               </div>
               <div class="lib-side-bottom">
-                <ElButton
-                  v-if="lib.cloud"
-                  size="small"
-                  :type="!lib.local || lib.hasUpdate ? 'primary' : 'default'"
-                  :icon="lib.hasUpdate ? Refresh : Download"
-                  :loading="!!cloudInstalling[lib.name]"
-                  @click="installCloud(lib)"
-                >
-                  {{ lib.hasUpdate ? '更新' : lib.local ? '重新下载' : '下载' }}
-                </ElButton>
                 <ElButton
                   v-if="lib.local && !lib.builtin"
                   text
@@ -835,12 +835,13 @@ function onDescTransitionEnd(name, e) {
   descHeights.value = next
 }
 
-// 比较 scrollHeight 与 clientHeight，重新标记哪些描述需要折叠。
+// 按完整内容高度判断是否超过两行，避免展开 / 收起过渡期间因当前高度变化误判成不需要折叠。
 function measureDescriptions() {
   const next = {}
   for (const [name, el] of descEls) {
     if (!el) continue
-    next[name] = expanded.value[name] || el.scrollHeight > el.clientHeight + 1
+    const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 20.8
+    next[name] = expanded.value[name] || el.scrollHeight > lineHeight * 2 + 1
   }
   overflowing.value = next
 }
@@ -1154,7 +1155,7 @@ async function install() {
 }
 
 async function installCloud(lib) {
-  const verb = lib.hasUpdate ? '更新' : lib.local ? '重新下载' : '下载'
+  const verb = lib.hasUpdate ? '更新' : lib.local ? '重下' : '下载'
   try {
     await ElMessageBox.confirm(
       `${verb}「${lib.title || lib.name}」后会自动启动该插件：预加载并执行初始化，可能立即注册路由 / 面板事件。`,
@@ -1819,6 +1820,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   flex-direction: column;
   gap: 8px;
+  align-self: stretch;
   align-items: flex-end;
   justify-content: space-between;
   min-height: 100%;

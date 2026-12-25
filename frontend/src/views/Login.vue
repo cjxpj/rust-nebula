@@ -88,7 +88,9 @@
         >
           {{ lockActive ? `${lockRemain} 秒后可重试` : logging ? '验证中...' : '登录' }}
         </button>
-        <button class="forgot-link" type="button" @click="openForgot">忘记密码？</button>
+        <button class="forgot-link" type="button" :disabled="forgotChecking" @click="openForgot">
+          {{ forgotChecking ? '检查中...' : '忘记密码？' }}
+        </button>
       </div>
     </div>
 
@@ -97,8 +99,8 @@
         <ElFormItem label="验证码">
           <div class="forgot-code-row">
             <ElInput v-model="forgotCode" placeholder="请输入邮箱收到的验证码" />
-            <ElButton :loading="forgotSending" @click="sendResetCode">
-              {{ forgotCodeSent ? '重新发送' : '发送验证码' }}
+            <ElButton :disabled="sendLockActive" @click="openCaptcha">
+              {{ sendLockActive ? `${sendLockRemain} 秒后可重试` : forgotCodeSent ? '重新发送' : '发送验证码' }}
             </ElButton>
           </div>
           <div v-if="forgotMasked" class="forgot-hint">验证码已发送至 {{ forgotMasked }}</div>
@@ -118,8 +120,45 @@
       </ElForm>
       <template #footer>
         <ElButton @click="forgotVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="forgotSubmitting" @click="submitForgotReset">
-          确认重置
+        <ElButton
+          type="primary"
+          :loading="forgotSubmitting"
+          :disabled="resetLockActive"
+          @click="submitForgotReset"
+        >
+          {{ resetLockActive ? `${resetLockRemain} 秒后可重试` : '确认重置' }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog v-model="captchaVisible" title="图形验证码" width="min(340px, 92%)">
+      <ElForm label-position="top" @submit.prevent>
+        <ElFormItem label="请输入图中字符">
+          <div class="captcha-row">
+            <ElInput
+              v-model="captchaCode"
+              maxlength="4"
+              placeholder="不区分大小写"
+              @keyup.enter="confirmSendResetCode"
+            />
+            <img
+              v-if="captchaImage"
+              :src="captchaImage"
+              class="captcha-img"
+              alt="图形验证码"
+              title="点击刷新"
+              @click="loadCaptcha"
+            />
+            <button v-else type="button" class="captcha-img captcha-placeholder" @click="loadCaptcha">
+              加载验证码
+            </button>
+          </div>
+        </ElFormItem>
+      </ElForm>
+      <template #footer>
+        <ElButton @click="captchaVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="captchaSending" @click="confirmSendResetCode">
+          确认发送
         </ElButton>
       </template>
     </ElDialog>
@@ -276,8 +315,8 @@ async function doLogin(k) {
   }
 }
 
+const forgotChecking = ref(false)
 const forgotVisible = ref(false)
-const forgotSending = ref(false)
 const forgotSubmitting = ref(false)
 const forgotCodeSent = ref(false)
 const forgotMasked = ref('')
@@ -285,30 +324,116 @@ const forgotCode = ref('')
 const forgotNewPwd = ref('')
 const forgotConfirmPwd = ref('')
 
-function openForgot() {
-  forgotCode.value = ''
-  forgotNewPwd.value = ''
-  forgotConfirmPwd.value = ''
-  forgotCodeSent.value = false
-  forgotMasked.value = ''
-  forgotVisible.value = true
-}
+// 邮箱发送验证码有独立冷却：点击忘记密码时从服务端同步剩余秒数，本地独自倒计时解锁发送按钮。
+const {
+  active: sendLockActive,
+  remain: sendLockRemain,
+  start: startSendLock,
+  stop: stopSendLock,
+} = useCooldown()
+// 确认重置与登录共用服务端冷却计数，前端同样用倒计时禁用确认按钮。
+const { active: resetLockActive, remain: resetLockRemain, start: startResetLock } = useCooldown()
 
-async function sendResetCode() {
-  forgotSending.value = true
+const captchaVisible = ref(false)
+const captchaImage = ref('')
+const captchaCode = ref('')
+const captchaLoading = ref(false)
+const captchaSending = ref(false)
+
+// 忘记密码入口：先检查面板是否绑定邮箱；未配置提示不可用，已配置则同步邮箱冷却。
+async function openForgot() {
+  if (forgotChecking.value) return
+  forgotChecking.value = true
   try {
-    const d = await apiPost({ type: 'send_reset_email_code', data: {} }, { noRetry: true })
-    forgotCodeSent.value = true
-    forgotMasked.value = (d && d.account) || ''
-    ElMessage.success('验证码已发送到绑定邮箱，请查收')
+    const d = await apiPost({ type: 'opui_email_ready', data: {} }, { noRetry: true })
+    if (!d || d.bound !== true) {
+      ElMessage.warning('此功能未配置')
+      return
+    }
+    forgotCode.value = ''
+    forgotNewPwd.value = ''
+    forgotConfirmPwd.value = ''
+    forgotCodeSent.value = false
+    forgotMasked.value = ''
+    stopSendLock()
+    const remain = Number(d.cooldown) || 0
+    if (remain > 0) startSendLock(`请 ${remain} 秒后重试`)
+    forgotVisible.value = true
   } catch (e) {
-    ElMessage.error(e?.message || '验证码发送失败')
+    ElMessage.error(e?.message || '检查邮箱配置失败')
   } finally {
-    forgotSending.value = false
+    forgotChecking.value = false
   }
 }
 
+// 打开图形验证码弹窗并加载图片。
+function openCaptcha() {
+  if (sendLockActive.value) return
+  captchaCode.value = ''
+  captchaImage.value = ''
+  captchaVisible.value = true
+  loadCaptcha()
+}
+
+// 加载图形验证码。
+async function loadCaptcha() {
+  if (captchaLoading.value) return
+  captchaLoading.value = true
+  try {
+    const d = await apiPost({ type: 'get_email_captcha', data: {} }, { noRetry: true })
+    captchaImage.value = (d && d.image) || ''
+    captchaCode.value = ''
+  } catch (e) {
+    ElMessage.error(e?.message || '获取图形验证码失败')
+  } finally {
+    captchaLoading.value = false
+  }
+}
+
+// 校验图形验证码通过后发送邮箱验证码，成功后进入发送冷却倒计时。
+async function confirmSendResetCode() {
+  const code = captchaCode.value.trim()
+  if (!code) {
+    ElMessage.warning('请输入图形验证码')
+    return
+  }
+  if (captchaSending.value || sendLockActive.value) return
+  captchaSending.value = true
+  try {
+    const d = await apiPost(
+      { type: 'send_reset_email_code', data: { captcha_code: code } },
+      { noRetry: true },
+    )
+    forgotCodeSent.value = true
+    forgotMasked.value = (d && d.account) || ''
+    captchaVisible.value = false
+    const remain = Number(d && d.cooldown) || 0
+    if (remain > 0) startSendLock(`请 ${remain} 秒后重试`)
+    ElMessage.success('验证码已发送到绑定邮箱，请查收')
+  } catch (e) {
+    const msg = String(e?.message || '')
+    // 邮箱发送独立冷却：只警告并倒计时，不影响登录冷却计数。
+    if (msg.includes('秒后重试')) {
+      startSendLock(msg)
+      captchaVisible.value = false
+      ElNotification({
+        title: '邮箱冷却中',
+        message: msg,
+        type: 'warning',
+        duration: 3000,
+      })
+    } else {
+      ElMessage.error(msg || '验证码发送失败')
+      loadCaptcha()
+    }
+  } finally {
+    captchaSending.value = false
+  }
+}
+
+// 校验邮箱验证码并重置密码，冷却表现与登录保持一致。
 async function submitForgotReset() {
+  if (resetLockActive.value || forgotSubmitting.value) return
   if (!forgotCode.value.trim()) {
     ElMessage.warning('请输入验证码')
     return
@@ -334,7 +459,18 @@ async function submitForgotReset() {
     forgotVisible.value = false
     key.value = ''
   } catch (e) {
-    ElMessage.error(e?.message || '重置失败')
+    const msg = String(e?.message || '')
+    if (msg.includes('秒后重试')) {
+      startResetLock(msg)
+      ElNotification({
+        title: '登录受限',
+        message: msg,
+        type: 'error',
+        duration: 3000,
+      })
+    } else {
+      ElMessage.error(msg || '重置失败')
+    }
   } finally {
     forgotSubmitting.value = false
   }
@@ -619,6 +755,34 @@ onUnmounted(() => {
 
 .forgot-hint {
   margin-top: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.forgot-link:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.captcha-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.captcha-img {
+  flex-shrink: 0;
+  width: 132px;
+  height: 44px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  cursor: pointer;
+}
+
+.captcha-placeholder {
+  padding: 0;
   font-size: 12px;
   color: var(--el-text-color-secondary);
 }

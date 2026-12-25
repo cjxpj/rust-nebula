@@ -82,6 +82,46 @@ token=?
 [JSON]重置结果
 password=?
 
+// 邮箱配置：面板绑定邮箱与 SMTP 发信参数，存 data.db 键值 panel/email。
+[JSON]邮箱设置
+bound:false
+server=文本:
+port=文本:465
+account=文本:
+password=文本:
+nickname=文本:
+
+// 邮箱状态：设置页与忘记密码检查读取的绑定信息（不含 SMTP 密码）。
+[JSON]邮箱状态
+bound:false
+account=文本:
+server=文本:
+port=文本:465
+nickname=文本:
+
+// 邮箱可用：忘记密码入口检查结果，cooldown 是邮箱发送冷却剩余秒数。
+[JSON]邮箱可用
+bound:false
+cooldown:0
+
+// 图形验证码：data:image/png;base64,... 图片地址。
+[JSON]图形验证码
+image=文本:
+
+// 邮箱验证码发送结果：account 为掩码后的收件邮箱，cooldown 为发送冷却秒数。
+[JSON]邮箱验证码发送结果
+account=文本:
+cooldown:0
+
+// 待绑定邮箱：发送绑定验证码后暂存的待确认配置。
+[JSON]待绑定邮箱
+code=文本:
+server=文本:
+port=文本:465
+account=文本:
+password=文本:
+nickname=文本:
+
 [JSON]背景设置
 desktop=?
 mobile=?

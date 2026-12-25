@@ -33,6 +33,25 @@ $引入 @/审计$
         返回
     如果尾
 如果尾
+// 忘记密码接口：启动邮箱重置流程的入口允许未登录访问，但仅在面板已设置口令时开放，
+// 未设口令时仍按下方规则判定（黑名单与访问防火墙仍然先生效）。
+忘接口:false
+匹配:%类型%
+    如果是:opui_email_ready
+        忘接口:true
+    如果是:get_email_captcha
+        忘接口:true
+    如果是:send_reset_email_code
+        忘接口:true
+    如果是:reset_opui_password_by_email
+        忘接口:true
+结束
+如果:%忘接口%==true
+    有:$有口令$
+    如果:%有%==true
+        返回
+    如果尾
+如果尾
 如果:%类型%==check_opui_key
     有:$有口令$
     本:$本机访问$

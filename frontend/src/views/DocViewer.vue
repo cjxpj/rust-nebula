@@ -1399,7 +1399,6 @@ onBeforeUnmount(() => {
 .doc-top {
   position: relative;
   flex-shrink: 0;
-  margin-bottom: 12px;
 }
 
 .search-bar {
