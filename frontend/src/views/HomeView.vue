@@ -11,12 +11,18 @@
 
       <div class="vsc-body">
         <nav v-if="!isMobile" class="vsc-activity">
-          <div class="vsc-activity-list">
+          <div ref="activityListRef" class="vsc-activity-list">
+            <div
+              class="vsc-activity-indicator"
+              :class="{ 'is-ready': activityIndicator.ready, 'is-visible': activityIndicator.visible }"
+              :style="{ transform: `translateY(${activityIndicator.top}px)`, height: activityIndicator.height + 'px' }"
+            ></div>
             <button
               v-for="entry in activityEntries"
               :key="entry.key"
               class="vsc-activity-btn"
               :class="{ active: isEntryActive(entry) }"
+              :data-activity-key="entry.key"
               :title="entryTitle(entry)"
               @click="onActivityClick(entry)"
             >
@@ -38,11 +44,13 @@
           </div>
         </nav>
 
-        <aside
-          v-if="!isMobile && !sidebarCollapsed"
-          class="vsc-sidebar"
-          :style="{ width: sidebarWidth + 'px' }"
-        >
+        <Transition name="vsc-sidebar-collapse">
+          <aside
+            v-if="!isMobile && !sidebarCollapsed"
+            class="vsc-sidebar"
+            :style="{ width: sidebarWidth + 'px', '--vsc-sidebar-width': sidebarWidth + 'px' }"
+          >
+            <Transition name="vsc-side" mode="out-in">
           <div
             v-if="activeSection.type === 'files'"
             class="vsc-files"
@@ -75,39 +83,41 @@
               <ElProgress :percentage="uploadState.percent" :stroke-width="4" :show-text="false" />
             </div>
             <div v-loading="fileExplorer.loading" class="vsc-files-list" @contextmenu.prevent="onFilesContextMenu">
-              <div
-                v-for="entry in visibleFileEntries"
-                :key="entry.node.path"
-                class="vsc-file-item"
-                :class="{ 'is-drop-target': filesDropPath === entry.node.path }"
-                :style="{ paddingLeft: 14 + entry.depth * 14 + 'px' }"
-                :title="entry.node.path"
-                role="button"
-                tabindex="0"
-                draggable="true"
-                @click="onExplorerEntry(entry.node)"
-                @keydown.enter="onExplorerEntry(entry.node)"
-                @dragstart="onExplorerEntryDragStart($event, entry.node)"
-                @dragend="onExplorerEntryDragEnd"
-                @contextmenu.prevent.stop="onEntryContextMenu($event, entry.node)"
-                @dragover="onEntryDragOver($event, entry.node)"
-                @drop="onEntryDrop($event, entry.node)"
-              >
-                <ElIcon
-                  class="vsc-file-caret"
-                  :class="{ expanded: entry.node.dir && entry.node.expanded }"
-                  :size="12"
+              <TransitionGroup name="vsc-file-tree" tag="div" class="vsc-file-tree">
+                <div
+                  v-for="entry in visibleFileEntries"
+                  :key="entry.node.path"
+                  class="vsc-file-item"
+                  :class="{ 'is-drop-target': filesDropPath === entry.node.path }"
+                  :style="{ paddingLeft: 14 + entry.depth * 14 + 'px' }"
+                  :title="entry.node.path"
+                  role="button"
+                  tabindex="0"
+                  draggable="true"
+                  @click="onExplorerEntry(entry.node)"
+                  @keydown.enter="onExplorerEntry(entry.node)"
+                  @dragstart="onExplorerEntryDragStart($event, entry.node)"
+                  @dragend="onExplorerEntryDragEnd"
+                  @contextmenu.prevent.stop="onEntryContextMenu($event, entry.node)"
+                  @dragover="onEntryDragOver($event, entry.node)"
+                  @drop="onEntryDrop($event, entry.node)"
                 >
-                  <ArrowRight v-if="entry.node.dir" />
-                </ElIcon>
-                <ElIcon :size="15" :color="entry.node.dir ? '#e6a23c' : '#409eff'">
-                  <FolderOpened v-if="entry.node.dir && entry.node.expanded" />
-                  <Folder v-else-if="entry.node.dir" />
-                  <Document v-else />
-                </ElIcon>
-                <span class="vsc-file-name">{{ entry.node.name }}</span>
-                <ElIcon v-if="entry.node.loading" class="vsc-file-loading" :size="12"><Loading /></ElIcon>
-              </div>
+                  <ElIcon
+                    class="vsc-file-caret"
+                    :class="{ expanded: entry.node.dir && entry.node.expanded }"
+                    :size="12"
+                  >
+                    <ArrowRight v-if="entry.node.dir" />
+                  </ElIcon>
+                  <ElIcon :size="15" :color="entry.node.dir ? '#e6a23c' : '#409eff'">
+                    <FolderOpened v-if="entry.node.dir && entry.node.expanded" />
+                    <Folder v-else-if="entry.node.dir" />
+                    <Document v-else />
+                  </ElIcon>
+                  <span class="vsc-file-name">{{ entry.node.name }}</span>
+                  <ElIcon v-if="entry.node.loading" class="vsc-file-loading" :size="12"><Loading /></ElIcon>
+                </div>
+              </TransitionGroup>
               <div v-if="!visibleFileEntries.length && !fileExplorer.loading" class="vsc-sidebar-empty">
                 目录为空
               </div>
@@ -281,14 +291,18 @@
             </button>
             <div v-if="!sidebarItems.length" class="vsc-sidebar-empty">没有可显示的页面</div>
           </div>
-        </aside>
+            </Transition>
+          </aside>
+        </Transition>
 
-        <div
-          v-if="!isMobile && !sidebarCollapsed"
-          class="vsc-sidebar-resizer"
-          title="拖动调整侧栏宽度"
-          @mousedown="startSidebarResize"
-        ></div>
+        <Transition name="vsc-sidebar-collapse">
+          <div
+            v-if="!isMobile && !sidebarCollapsed"
+            class="vsc-sidebar-resizer"
+            title="拖动调整侧栏宽度"
+            @mousedown="startSidebarResize"
+          ></div>
+        </Transition>
 
         <input
           ref="ctxFileInput"
@@ -1914,6 +1928,44 @@ const activityEntries = computed(() => [FILES_ENTRY, RUN_ENTRY, ...navEntries.va
 // { id, type: 'page' | 'file', path?, name?, dirty? }
 const openTabs = ref([])
 const activeTabId = ref('')
+
+// 活动栏左侧激活条：用一条独立指示条跟随当前按钮滑动，
+// 而不是每个按钮各自显隐 ::before（那样切换是硬跳的）。
+const activityListRef = ref(null)
+const activityIndicator = ref({ ready: false, visible: false, top: 0, height: 48 })
+const activeActivityKey = computed(() => {
+  const entry = activityEntries.value.find((e) => isEntryActive(e))
+  return entry ? entry.key : ''
+})
+
+function updateActivityIndicator() {
+  const list = activityListRef.value
+  if (!list) return
+  const key = activeActivityKey.value
+  const btn = key
+    ? Array.from(list.querySelectorAll('.vsc-activity-btn[data-activity-key]')).find(
+        (el) => el.dataset.activityKey === key,
+      )
+    : null
+  if (!btn) {
+    activityIndicator.value.visible = false
+    activityIndicator.value.ready = true
+    return
+  }
+  activityIndicator.value = {
+    ready: true,
+    visible: true,
+    top: btn.offsetTop,
+    height: btn.offsetHeight,
+  }
+}
+
+watch(
+  [activeActivityKey, isMobile],
+  () => nextTick(updateActivityIndicator),
+  { flush: 'post' },
+)
+onMounted(() => nextTick(updateActivityIndicator))
 
 function tabById(id) {
   return openTabs.value.find((t) => t.id === id) || null
@@ -3642,12 +3694,36 @@ onUnmounted(() => {
 }
 
 .vsc-activity-list {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
+}
+
+/* 活动栏激活指示条：一条独立的竖条随选中项平滑滑动 */
+.vsc-activity-indicator {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2px;
+  background: var(--vsc-activity-active);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.vsc-activity-indicator.is-ready {
+  transition:
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease;
+}
+
+.vsc-activity-indicator.is-visible {
+  opacity: 1;
 }
 
 .vsc-activity-footer {
@@ -3671,25 +3747,20 @@ onUnmounted(() => {
   font-size: 22px;
   cursor: pointer;
   opacity: 0.8;
+  transition:
+    opacity 0.2s ease,
+    color 0.2s ease,
+    background-color 0.2s ease;
 }
 
 .vsc-activity-btn:hover {
   opacity: 1;
+  background: var(--vsc-hover);
 }
 
 .vsc-activity-btn.active {
   color: var(--vsc-activity-active);
   opacity: 1;
-}
-
-.vsc-activity-btn.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: var(--vsc-activity-active);
 }
 
 .vsc-sidebar {
@@ -3734,6 +3805,7 @@ onUnmounted(() => {
 }
 
 .vsc-sidebar-item {
+  position: relative;
   width: 100%;
   height: 28px;
   display: flex;
@@ -3748,6 +3820,27 @@ onUnmounted(() => {
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
+  transition:
+    background-color 0.18s ease,
+    box-shadow 0.18s ease,
+    color 0.18s ease;
+}
+
+/* 左侧细高亮条随选中项淡入/伸缩，切换菜单不再硬切 */
+.vsc-sidebar-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--el-color-primary, #409eff);
+  opacity: 0;
+  transform: scaleY(0.4);
+  transition:
+    opacity 0.2s ease,
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .vsc-sidebar-item:hover {
@@ -3759,10 +3852,20 @@ onUnmounted(() => {
   box-shadow: inset 0 0 0 1px rgba(64, 158, 255, 0.45);
 }
 
+.vsc-sidebar-item.active::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
 .vsc-sidebar-item .el-icon {
   flex-shrink: 0;
   font-size: 15px;
   opacity: 0.85;
+  transition: opacity 0.18s ease;
+}
+
+.vsc-sidebar-item.active .el-icon {
+  opacity: 1;
 }
 
 .vsc-sidebar-item-text {
@@ -3815,6 +3918,7 @@ onUnmounted(() => {
 }
 
 .vsc-files-list {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -4215,14 +4319,16 @@ onUnmounted(() => {
   background: var(--el-border-color-lighter);
 }
 
+/* 箭头旋转跟随目录开合：展开快、收起慢，都带轻微回弹 */
 .vsc-file-caret {
   flex-shrink: 0;
   opacity: 0.6;
-  transition: transform 0.15s ease;
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .vsc-file-caret.expanded {
   transform: rotate(90deg);
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .vsc-file-loading {
@@ -4527,6 +4633,13 @@ onUnmounted(() => {
   --el-menu-hover-bg-color: transparent;
 }
 
+.mobile-menu :deep(.el-menu-item),
+.mobile-menu :deep(.el-sub-menu__title) {
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
 .mobile-drawer-footer {
   margin-top: auto;
   padding-top: 8px;
@@ -4540,6 +4653,112 @@ onUnmounted(() => {
   justify-content: flex-start;
   margin: 0;
   padding: 8px 12px;
+}
+
+/* ===== 左侧菜单过渡动画 ===== */
+
+/* 文件树展开 / 收起：子项弹性弹出，展开快、收起慢一点 */
+.vsc-file-tree-enter-active {
+  transition:
+    opacity 0.16s ease-out,
+    transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform-origin: left center;
+}
+
+.vsc-file-tree-leave-active {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+  transition:
+    opacity 0.26s ease-in,
+    transform 0.32s cubic-bezier(0.34, 1.3, 0.64, 1);
+  transform-origin: left center;
+}
+
+.vsc-file-tree-enter-from {
+  opacity: 0;
+  transform: translateX(-12px) scaleY(0.55);
+}
+
+.vsc-file-tree-leave-to {
+  opacity: 0;
+  transform: translateX(-8px) scaleY(0.7);
+}
+
+/* 下方行让位时跟着一起弹性滑开 / 合拢 */
+.vsc-file-tree-move {
+  transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* 侧栏内容切换：先淡出再淡入，带轻微横向位移，避免内容硬跳 */
+.vsc-side-enter-active {
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vsc-side-leave-active {
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+}
+
+.vsc-side-enter-from {
+  opacity: 0;
+  transform: translateX(10px);
+}
+
+.vsc-side-leave-to {
+  opacity: 0;
+  transform: translateX(-6px);
+}
+
+/* 侧栏折叠 / 展开：只在切换瞬间做宽度过渡，拖动改宽时没有过渡类，跟手不拖影 */
+.vsc-sidebar-collapse-enter-active,
+.vsc-sidebar-collapse-leave-active {
+  transition:
+    width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease;
+  overflow: hidden;
+}
+
+.vsc-sidebar-collapse-enter-from,
+.vsc-sidebar-collapse-leave-to {
+  width: 0 !important;
+  opacity: 0;
+}
+
+/* 折叠过程中让内容保持原宽度被裁切，不随外壳一起挤压换行 */
+.vsc-sidebar-collapse-enter-active > *,
+.vsc-sidebar-collapse-leave-active > * {
+  min-width: var(--vsc-sidebar-width);
+}
+
+.vsc-sidebar-resizer.vsc-sidebar-collapse-enter-from,
+.vsc-sidebar-resizer.vsc-sidebar-collapse-leave-to {
+  flex-basis: 0 !important;
+  min-width: 0 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vsc-activity-indicator,
+  .vsc-activity-btn,
+  .vsc-sidebar-item,
+  .vsc-sidebar-item::before,
+  .vsc-sidebar-item .el-icon,
+  .vsc-file-caret,
+  .vsc-file-tree-enter-active,
+  .vsc-file-tree-leave-active,
+  .vsc-file-tree-move,
+  .vsc-side-enter-active,
+  .vsc-side-leave-active,
+  .vsc-sidebar-collapse-enter-active,
+  .vsc-sidebar-collapse-leave-active,
+  .mobile-menu :deep(.el-menu-item),
+  .mobile-menu :deep(.el-sub-menu__title) {
+    transition: none !important;
+  }
 }
 
 </style>

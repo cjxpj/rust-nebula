@@ -1025,7 +1025,7 @@ const docGroups = computed(() => {
 })
 
 // ===== 左侧「文档」分组折叠 =====
-// 根目录文档没有分组标题，统一排到列表底部；其余分组默认只展开当前文档所在那个。
+// 根目录文档没有分组标题，排在列表最前（《基础语法》作为入门首篇）；其余分组默认只展开当前文档所在那个。
 const ROOT_GROUP = '文档'
 const groupOpen = reactive({})
 let autoOpenedGroup = ''
@@ -1066,11 +1066,11 @@ function saveViewState() {
 watch(currentPath, saveViewState)
 watch(groupOpen, saveViewState, { deep: true })
 
-// 根目录文档排到最后，其余分组保持文档列表里的原始顺序
+// 根目录文档（首篇《基础语法》）排在「函数」等分组之前，其余分组保持文档列表里的原始顺序
 const orderedDocGroups = computed(() => {
   const rest = docGroups.value.filter((g) => g.name !== ROOT_GROUP)
   const root = docGroups.value.filter((g) => g.name === ROOT_GROUP)
-  return [...rest, ...root]
+  return [...root, ...rest]
 })
 
 const activeDocGroup = computed(() => {

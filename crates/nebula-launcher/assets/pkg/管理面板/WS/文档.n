@@ -534,11 +534,11 @@ lb列:$文档排序 %lb列%$
     list:%lb列%
 }
 
-// 单篇文档：返回 {content,path,title,group}；空路径取《语言示例》。
+// 单篇文档：返回 {content,path,title,group}；空路径取《基础语法》。
 [函数]文档获取 请求数据
 g文:$JSON解析 %请求数据% doc$
 如果:%g文%==
-    g文:语言示例.md
+    g文:基础语法.md
 如果尾
 如果:$查找字 %g文% ..$!=-1
     {"status":"error","error":"非法文档路径"}
