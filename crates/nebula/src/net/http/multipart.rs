@@ -43,12 +43,12 @@ impl Limits {
     /// `max_total` 还要与流式正文总上限取较小者，见 [`resolve_max_total`]。
     pub fn from_settings(fallback_total: usize) -> Limits {
         Limits::from_parts(
-            settings::MULTIPART_MAX_BYTES,
-            settings::HTTP_MAX_STREAM_BODY_BYTES,
+            settings::multipart_max_bytes(),
+            settings::http_max_stream_body_bytes(),
             fallback_total,
-            settings::MULTIPART_MAX_FILE_BYTES as u64,
-            settings::MULTIPART_MAX_FILES,
-            settings::MULTIPART_MAX_FIELD_BYTES as u64,
+            settings::multipart_max_file_bytes() as u64,
+            settings::multipart_max_files(),
+            settings::multipart_max_field_bytes() as u64,
         )
     }
 
@@ -79,7 +79,7 @@ impl Limits {
 /// 这一项只约束 chunked 读取器与 multipart 解析器；普通请求的定长正文仍然
 /// 只受服务器的普通请求体上限约束。
 pub fn stream_body_limit() -> u64 {
-    stream_body_limit_from(settings::HTTP_MAX_STREAM_BODY_BYTES)
+    stream_body_limit_from(settings::http_max_stream_body_bytes())
 }
 
 /// 按给定配置值计算流式正文上限；0 表示只保留硬上限。
@@ -192,7 +192,7 @@ impl SpoolBudget {
         if n == 0 {
             return Ok(());
         }
-        let limit = crate::host::settings::MULTIPART_SPOOL_MAX_BYTES;
+        let limit = crate::host::settings::multipart_spool_max_bytes();
         let total = SPOOL_BYTES.fetch_add(n, Ordering::SeqCst) + n;
         if total > limit {
             SPOOL_BYTES.fetch_sub(n, Ordering::SeqCst);
@@ -1234,7 +1234,7 @@ mod tests {
     fn multipart_total_is_independent_of_the_ordinary_body_limit() {
         let fallback = 1 << 20;
         let limits = Limits::from_settings(fallback);
-        let expected = (settings::MULTIPART_MAX_BYTES as u64).min(stream_body_limit());
+        let expected = (settings::multipart_max_bytes() as u64).min(stream_body_limit());
         assert_eq!(limits.max_total, expected);
         // 默认 multipart 上限是 256 MiB，不应被服务器的 1 MiB 普通正文上限压低。
         assert!(limits.max_total > fallback as u64, "{}", limits.max_total);

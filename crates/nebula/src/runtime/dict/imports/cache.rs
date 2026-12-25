@@ -59,6 +59,7 @@ pub(super) fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string(),
+        param_spec: std::sync::OnceLock::new(),
         ret_type: j
             .get("ret_type")
             .and_then(|v| v.as_str())
@@ -233,8 +234,15 @@ pub(super) fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Val
             })
         })
         .collect();
+    // 运行期画像：合并已有提示与当前 JIT 热点（不保存任何用户值）。
+    let mut hot_funcs = v.profile.hot_funcs.clone();
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    hot_funcs.extend(crate::runtime::exec::jit::hot_funcs(v));
+    hot_funcs.sort();
+    hot_funcs.dedup();
     Some(serde_json::json!({
         "version": DIC_CACHE_VERSION,
+        "profile": { "hot_funcs": hot_funcs },
         "dic": v.dic.iter().map(|d| build_dic_to_json(d)).collect::<Vec<_>>(),
         "dic_funcs": funcs_to_json(&v.dic_funcs),
         "class": serde_json::Value::Object(class_obj),
@@ -255,6 +263,16 @@ pub(super) fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Val
 /// 从序列化 JSON 重建 BuildValue（MyFunc 与 Class.Fn 为空）。
 pub(super) fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
     let mut v = BuildValue::new();
+    if let Some(p) = j.get("profile") {
+        if let Some(a) = p.get("hot_funcs").and_then(|x| x.as_array()) {
+            v.profile.hot_funcs = a
+                .iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect();
+            v.profile.hot_funcs.sort();
+            v.profile.hot_funcs.dedup();
+        }
+    }
     if let Some(a) = j.get("dic").and_then(|x| x.as_array()) {
         v.dic = a.iter().map(|d| Arc::new(build_dic_from_json(d))).collect();
     }
@@ -634,11 +652,11 @@ pub fn load_dic_cache(cache_dir: &str, dic_path: &str, main_hash: &str) -> Optio
         if dep == dic_path {
             continue;
         }
-        let c = read_dic_file_content(dep).ok()?;
-        if &dic_hash_bytes(&c.raw) != h {
+        let (hash, encrypted) = memoized_dep_fingerprint(dep)?;
+        if &hash != h {
             return None;
         }
-        if c.encrypted {
+        if encrypted {
             return None;
         }
     }

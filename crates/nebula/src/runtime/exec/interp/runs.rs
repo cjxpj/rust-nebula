@@ -31,7 +31,7 @@ pub(super) fn is_structured_out(v: &Value) -> bool {
 }
 
 /// 登记一行输出的结构化值（附带它的文本渲染），供函数边界按原值返回。
-pub(super) fn record_out_value(sys: &SysState, rendered: &str, value: &Value) {
+pub(crate) fn record_out_value(sys: &SysState, rendered: &str, value: &Value) {
     if rendered.is_empty() || !is_structured_out(value) {
         return;
     }

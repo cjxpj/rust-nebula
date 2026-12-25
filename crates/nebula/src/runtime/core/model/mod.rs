@@ -2,10 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-use std::sync::atomic::AtomicU64;
-
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
 use std::sync::{Arc, Mutex};
 
@@ -73,6 +70,8 @@ pub struct BuildDic {
     pub text: Vec<String>,
     pub line_nums: Vec<i64>,
     pub param_rule: String,
+    /// 惰性缓存的参数规则解析结果（同一词条多次调用复用）。
+    pub(crate) param_spec: std::sync::OnceLock<crate::runtime::core::inputs::ParamSpec>,
     /// 返回值类型标注（`=> 类型`）；None 表示不检查。
     pub ret_type: Option<crate::lang::types::Type>,
     /// 函数头声明的泛型类型变量（`名称<T, U>`）。
@@ -158,6 +157,7 @@ impl BuildDic {
             text: Vec::new(),
             line_nums: Vec::new(),
             param_rule: String::new(),
+            param_spec: std::sync::OnceLock::new(),
             ret_type: None,
             type_params: Vec::new(),
             desc: String::new(),
@@ -182,6 +182,12 @@ impl BuildDic {
     /// 本词条函数帧需要注入的保留变量（首次调用时扫描正文并缓存）。
     pub fn var_needs(&self) -> VarNeeds {
         *self.var_needs.get_or_init(|| scan_var_needs(&self.text))
+    }
+
+    /// 本词条参数规则解析结果（首次调用时解析并缓存）。
+    pub fn param_spec(&self) -> &crate::runtime::core::inputs::ParamSpec {
+        self.param_spec
+            .get_or_init(|| crate::runtime::core::inputs::parse_param_spec(&self.param_rule))
     }
 
     /// 取本词条正文的编译指令（首次调用时编译并缓存）。
@@ -321,6 +327,7 @@ pub use func::InjectableFunc;
 pub use func::build_func_index;
 pub use dic::TriggerIndex;
 pub use dic::BuildValue;
+pub use dic::ProfileData;
 pub use dic::FuncInjection;
 pub use dic::InjectionTarget;
 #[allow(unused_imports)]

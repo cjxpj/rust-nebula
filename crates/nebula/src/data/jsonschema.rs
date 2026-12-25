@@ -8,15 +8,6 @@ use crate::base::regex_util;
 use crate::host::settings;
 use crate::lang::types::Type;
 
-/// schema 序列化后的字节数上限（settings 为 0 时不限制）。
-const MAX_BYTES_CFG: usize = settings::JSON_SCHEMA_MAX_BYTES;
-/// schema 与实例的嵌套深度上限（settings 为 0 时不限制）。
-const MAX_DEPTH_CFG: usize = settings::JSON_SCHEMA_MAX_DEPTH;
-/// 单次遍历允许经过的 JSON 节点数上限（settings 为 0 时不限制）。
-const MAX_NODES_CFG: usize = settings::JSON_SCHEMA_MAX_NODES;
-/// 单次校验最多收集的错误条数（settings 为 0 时不限制）。
-const MAX_ISSUES_CFG: usize = settings::JSON_SCHEMA_MAX_ISSUES;
-
 /// 0 表示不限制，其余值原样返回。
 const fn or_unlimited(n: usize) -> usize {
     if n == 0 {
@@ -26,17 +17,21 @@ const fn or_unlimited(n: usize) -> usize {
     }
 }
 
+/// schema 序列化后的字节数上限（0 表示不限制）。
 fn max_bytes() -> usize {
-    or_unlimited(MAX_BYTES_CFG)
+    or_unlimited(settings::json_schema_max_bytes())
 }
+/// schema 与实例的嵌套深度上限（0 表示不限制）。
 fn max_depth() -> usize {
-    or_unlimited(MAX_DEPTH_CFG)
+    or_unlimited(settings::json_schema_max_depth())
 }
+/// 单次遍历允许经过的 JSON 节点数上限（0 表示不限制）。
 fn max_nodes() -> usize {
-    or_unlimited(MAX_NODES_CFG)
+    or_unlimited(settings::json_schema_max_nodes())
 }
+/// 单次校验最多收集的错误条数（0 表示不限制）。
 fn issues_limit() -> usize {
-    or_unlimited(MAX_ISSUES_CFG)
+    or_unlimited(settings::json_schema_max_issues())
 }
 /// actual 的字符数上限。
 const ACTUAL_CHARS: usize = 80;

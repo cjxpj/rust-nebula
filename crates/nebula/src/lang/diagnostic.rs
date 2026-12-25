@@ -350,7 +350,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::UNKNOWN_TYPE, severity: Severity::Error, title: "未知类型", hint: "可用类型：任意/文本/数值/布尔/字节/时间/空，以及 [T]、{K:V}、{字段:T}、T?、A|B；函数头 <T> 声明的类型变量也可用。" },
     CodeInfo { code: code::MISSING_FIELD, severity: Severity::Warning, title: "缺少字段", hint: "结构类型要求字段存在；在映射或 JSON 中补上该字段，或把字段标成可选 T?。" },
     CodeInfo { code: code::EXTRA_FIELD, severity: Severity::Warning, title: "多余字段", hint: "结构类型默认只校验声明字段；多余字段可用映射类型 {文本:任意} 或 任意 接收。" },
-    CodeInfo { code: code::CALL_DEPTH_EXCEEDED, severity: Severity::Error, title: "调用层级过深", hint: "检查递归是否有终止条件；可在 settings.rs 调整 MAX_CALL_DEPTH，或用执行器 设置调用深度 收紧。" },
+    CodeInfo { code: code::CALL_DEPTH_EXCEEDED, severity: Severity::Error, title: "调用层级过深", hint: "检查递归是否有终止条件；可用全局变量 MAX_CALL_DEPTH 调整上限，或用执行器 设置调用深度 收紧。" },
     CodeInfo { code: code::MISSING_RETURN_TYPE, severity: Severity::Error, title: "函数缺少返回类型", hint: "开启严格返回类型标注后，函数头必须写 `=> 类型`；不需要返回值时写 `=> 空`。" },
     CodeInfo { code: code::INTERFACE_METHOD_MISSING, severity: Severity::Error, title: "接口方法缺失", hint: "实现接口的类必须提供接口声明的每个方法，或在父类链上继承该方法。" },
     CodeInfo { code: code::INTERFACE_SIGNATURE_MISMATCH, severity: Severity::Error, title: "接口签名不匹配", hint: "实现方法的参数个数与返回类型必须与接口成员签名一致；不需要约束时省略括号或 => 类型。" },

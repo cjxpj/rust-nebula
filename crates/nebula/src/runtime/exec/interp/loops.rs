@@ -116,7 +116,7 @@ pub(super) fn for_each_init(ctx: &ExecCtx, frames: &mut Vec<FeFrame>, depth: usi
                             serde_json::Value::String(s) => s.clone(),
                             other => other.to_string(),
                         };
-                        (Value::number(i as f64), Value::Str(s))
+                        (Value::number(i), Value::Str(s))
                     })
                     .collect(),
                 _ => Vec::new(),
@@ -149,7 +149,7 @@ fn task_list_items_of(ctx: &ExecCtx, expr: &str) -> Option<Vec<(Value, Value)>> 
                     Value::Null => Value::Str("null".to_string()),
                     other => Value::Str(any_to_string(&other)),
                 };
-                (Value::number(i as f64), value)
+                (Value::number(i), value)
             })
             .collect(),
     )
@@ -184,7 +184,7 @@ pub(super) fn tuple_items_of(ctx: &ExecCtx, expr: &str) -> Option<Vec<(Value, Va
                     Value::Str(s) => s.clone(),
                     other => any_to_string(other),
                 };
-                (Value::number(i as f64), Value::Str(text))
+                (Value::number(i), Value::Str(text))
             })
             .collect(),
     )

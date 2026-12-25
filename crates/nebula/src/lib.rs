@@ -103,6 +103,9 @@ pub fn init() {
         #[cfg(not(target_arch = "wasm32"))]
         builtins::sys::mark_start();
         builtins::register_all();
+        if crate::host::settings::mem_track_allocs() {
+            crate::base::memtrack::set_enabled(true);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             for f in LIB_ASSETS.files() {

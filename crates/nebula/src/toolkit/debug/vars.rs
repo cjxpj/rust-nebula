@@ -40,8 +40,8 @@ const INTERNAL_VARS: [&str; 4] = ["触发词", "触发", "行数", "库目录"];
 pub fn scopes(ctx: &ExecCtx) -> Vec<ScopeSnapshot> {
     scopes_with_limits(
         ctx,
-        settings::DAP_VARS_MAX_DEPTH,
-        settings::DAP_VARS_MAX_PER_LEVEL,
+        settings::dap_vars_max_depth(),
+        settings::dap_vars_max_per_level(),
         usize::MAX,
     )
 }
@@ -186,11 +186,9 @@ pub fn set_variable(
     if text.is_empty() {
         return Err("值不能为空：清空请显式写成 空 或 null".to_string());
     }
-    if text.chars().count() > settings::DAP_EVAL_MAX_CHARS {
-        return Err(format!(
-            "值过长：最多 {} 个字符",
-            settings::DAP_EVAL_MAX_CHARS
-        ));
+    let max_chars = settings::dap_eval_max_chars();
+    if text.chars().count() > max_chars {
+        return Err(format!("值过长：最多 {max_chars} 个字符"));
     }
     let value = parse_set_value(ctx, text)?;
     // 文件作用域写文件实例根，库作用域写库模块；函数作用域在当前执行帧
@@ -236,8 +234,8 @@ struct SnapLimits {
 impl SnapLimits {
     fn default_dap() -> SnapLimits {
         SnapLimits {
-            max_depth: settings::DAP_VARS_MAX_DEPTH,
-            max_per: settings::DAP_VARS_MAX_PER_LEVEL,
+            max_depth: settings::dap_vars_max_depth(),
+            max_per: settings::dap_vars_max_per_level(),
             remaining: usize::MAX,
         }
     }
@@ -514,11 +512,9 @@ pub fn eval(ctx: &ExecCtx, expr: &str) -> Result<EvalOutcome, String> {
     if text.is_empty() {
         return Err("表达式为空：请提供变量名或算式".to_string());
     }
-    if text.chars().count() > settings::DAP_EVAL_MAX_CHARS {
-        return Err(format!(
-            "表达式过长：最多 {} 个字符",
-            settings::DAP_EVAL_MAX_CHARS
-        ));
+    let max_chars = settings::dap_eval_max_chars();
+    if text.chars().count() > max_chars {
+        return Err(format!("表达式过长：最多 {max_chars} 个字符"));
     }
     if text.contains('$') {
         return Err("调试求值不支持 $函数…$ 调用：只能读取变量、做算术或条件判断".to_string());
@@ -527,9 +523,10 @@ pub fn eval(ctx: &ExecCtx, expr: &str) -> Result<EvalOutcome, String> {
         return Err("调试求值不支持赋值：只能读取变量或计算表达式".to_string());
     }
 
+    let wall_ms = settings::dap_eval_wall_ms();
     let quota = Arc::new(crate::security::quota::Quota::new(
-        settings::DAP_EVAL_FUEL,
-        settings::DAP_EVAL_WALL_MS,
+        settings::dap_eval_fuel(),
+        wall_ms,
         0,
     ));
     let _guard = crate::security::quota::enter(quota.clone());
@@ -543,11 +540,8 @@ pub fn eval(ctx: &ExecCtx, expr: &str) -> Result<EvalOutcome, String> {
     } else {
         eval_text(ctx, text)
     };
-    if started.elapsed() > Duration::from_millis(settings::DAP_EVAL_WALL_MS) {
-        return Err(format!(
-            "求值超时：超过 {}ms 限制",
-            settings::DAP_EVAL_WALL_MS
-        ));
+    if started.elapsed() > Duration::from_millis(wall_ms) {
+        return Err(format!("求值超时：超过 {wall_ms}ms 限制"));
     }
     if let Some(kind) = quota.exceeded() {
         return Err(format!("求值被中止：{}", kind.message()));

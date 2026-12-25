@@ -95,7 +95,7 @@ pub fn enabled() -> bool {
     match ENABLED.load(Ordering::SeqCst) {
         ENABLED_ON => true,
         ENABLED_OFF => false,
-        _ => crate::host::settings::bool_of("EXT_HOST", crate::host::settings::EXT_HOST),
+        _ => crate::host::settings::ext_host(),
     }
 }
 
@@ -148,9 +148,9 @@ pub fn reset_host_config() {
 }
 
 fn host_config() -> HostConfig {
-    let timeout_ms = crate::host::settings::u64_of("EXT_HOST_TIMEOUT_MS", crate::host::settings::EXT_HOST_TIMEOUT_MS);
-    let program = crate::host::settings::text_of("EXT_HOST_PROGRAM", crate::host::settings::EXT_HOST_PROGRAM);
-    let seal_root = crate::host::settings::text_of("EXT_HOST_SEAL_ROOT", crate::host::settings::EXT_HOST_SEAL_ROOT);
+    let timeout_ms = crate::host::settings::ext_host_timeout_ms();
+    let program = crate::host::settings::ext_host_program();
+    let seal_root = crate::host::settings::ext_host_seal_root();
     let mut cfg = HostConfig {
         program: program
             .filter(|p| !p.trim().is_empty())
@@ -163,10 +163,7 @@ fn host_config() -> HostConfig {
         } else {
             timeout_ms
         }),
-        max_restarts: crate::host::settings::usize_of(
-            "EXT_HOST_MAX_RESTARTS",
-            crate::host::settings::EXT_HOST_MAX_RESTARTS as usize,
-        ) as u32,
+        max_restarts: crate::host::settings::ext_host_max_restarts(),
     };
     if let Some(over) = config_slot().lock().unwrap().clone() {
         if over.program.is_some() {

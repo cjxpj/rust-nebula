@@ -23,6 +23,12 @@ pub struct TriggerIndex {
     pub regex: Vec<usize>,
 }
 
+/// 跨进程运行期画像：只保存热点提示（不保存用户值），用于二次启动跳过冷预热阈值。
+#[derive(Clone, Debug, Default)]
+pub struct ProfileData {
+    pub hot_funcs: Vec<String>,
+}
+
 pub struct BuildValue {
     pub dic: Vec<Arc<BuildDic>>,
     pub dic_funcs: HashMap<String, Vec<Arc<BuildDic>>>,
@@ -56,6 +62,8 @@ pub struct BuildValue {
     /// `//@注入` 登记项：编译期收集，库初始化完成后写入目标库函数列表 / 库公开命名空间。
     pub injections: Vec<FuncInjection>,
     pub deps: HashMap<String, String>,
+    /// 持久化画像（热点函数提示）。
+    pub profile: ProfileData,
     pub dir: String,
     pub sandbox: bool,
     /// 是否启用函数黑白名单；与路径/网络沙箱分开，默认 true。
@@ -72,7 +80,6 @@ pub struct BuildValue {
     pub(crate) method_cache: Mutex<HashMap<String, HashMap<String, Option<Arc<BuildDic>>>>>,
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub(crate) jit_budget: crate::runtime::exec::jit::JitBudget,
-    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub(crate) func_gen: AtomicU64,
 }
 
@@ -115,6 +122,7 @@ impl BuildValue {
             deco_vars: Vec::new(),
             injections: Vec::new(),
             deps: HashMap::new(),
+            profile: ProfileData::default(),
             dir: String::new(),
             sandbox: false,
             func_sandbox: true,
@@ -129,7 +137,6 @@ impl BuildValue {
             method_cache: Mutex::new(HashMap::new()),
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             jit_budget: crate::runtime::exec::jit::JitBudget::default(),
-            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             func_gen: AtomicU64::new(0),
         }
     }
@@ -146,12 +153,10 @@ impl BuildValue {
         self.func_index = std::sync::OnceLock::new();
         self.callable_names = std::sync::OnceLock::new();
         self.fold_env = std::sync::OnceLock::new();
-        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
         self.func_gen.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// 函数表代次（JIT 用来判定原生代码是否过期）。
-    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    /// 函数表代次（内联缓存 / JIT 用来判定解析结果是否过期）。
     pub fn func_generation(&self) -> u64 {
         self.func_gen.load(Ordering::Relaxed)
     }
@@ -179,6 +184,7 @@ impl BuildValue {
             deco_vars: self.deco_vars.clone(),
             injections: self.injections.clone(),
             deps: self.deps.clone(),
+            profile: self.profile.clone(),
             dir: self.dir.clone(),
             sandbox: self.sandbox,
             func_sandbox: self.func_sandbox,
@@ -193,7 +199,6 @@ impl BuildValue {
             method_cache: Mutex::new(HashMap::new()),
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             jit_budget: Default::default(),
-            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             func_gen: AtomicU64::new(self.func_gen.load(Ordering::Relaxed)),
         }
     }

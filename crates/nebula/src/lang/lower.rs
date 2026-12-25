@@ -11,9 +11,27 @@ pub struct FoldEnv {
     pub no_func_fold: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
+pub(crate) struct SingleSlotCache {
+    pub(crate) slot: u32,
+    pub(crate) value: crate::runtime::core::value::Value,
+    pub(crate) text: String,
+}
+
+#[derive(Debug)]
 pub struct LowerPlan {
     pub segs: Vec<Seg>,
+    /// 单槽输出最近一次的值与渲染结果（只缓存标量，容器/字节保持原路径）。
+    pub(crate) single_cache: std::sync::Mutex<Option<SingleSlotCache>>,
+}
+
+impl Clone for LowerPlan {
+    fn clone(&self) -> Self {
+        Self {
+            segs: self.segs.clone(),
+            single_cache: std::sync::Mutex::new(None),
+        }
+    }
 }
 
 /// 为一条输出语句正文尝试生成 lowering 计划。
@@ -31,7 +49,10 @@ pub fn lower_leaf(text: &str) -> Option<Arc<LowerPlan>> {
             other => other,
         })
         .collect();
-    Some(Arc::new(LowerPlan { segs }))
+    Some(Arc::new(LowerPlan {
+        segs,
+        single_cache: std::sync::Mutex::new(None),
+    }))
 }
 
 /// [算术] 常量折叠：把文本中「内容不含 %/$、含运算符、且能被 [crate::runtime::num::count::count] 求值」的 [...] 段替换为其结果。仅用于会被 count_text 求值的上下文（条件、循环表达式、

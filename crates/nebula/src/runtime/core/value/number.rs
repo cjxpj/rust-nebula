@@ -272,6 +272,10 @@ pub fn to_f64(v: &BigDecimal) -> f64 {
 
 /// 数值格式化：去尾零、普通范围不用科学计数法，超大数用科学计数法。
 pub fn fmt(v: &BigDecimal) -> String {
+    // 安全整数直接用 i64 输出，跳过 normalized / order_of_magnitude 与字符串清理。
+    if let Some(i) = to_safe_i64(v) {
+        return i.to_string();
+    }
     let n = v.normalized();
     if n.is_zero() {
         return "0".to_string();
@@ -322,6 +326,28 @@ pub fn to_i64(v: &BigDecimal) -> Option<i64> {
 /// 取 i64，非整数向零截断；越界返回 None。
 pub fn to_i64_lossy(v: &BigDecimal) -> Option<i64> {
     v.to_i64()
+}
+
+/// 取安全整数（精确 i64 且落在 ±(2^53−1)）：走内部 scale 快判，避免对超大指数做展开或构造边界。
+pub fn to_safe_i64(v: &BigDecimal) -> Option<i64> {
+    let (int_val, scale) = v.as_bigint_and_scale();
+    if int_val.is_zero() {
+        return Some(0);
+    }
+    // scale > 0 表示带小数位；快速路径只处理整数（调用方会回退精确 BigDecimal 路径）。
+    // scale < -15 时值至少 1e16，已超过安全整数上界。
+    if scale > 0 || scale < -15 {
+        return None;
+    }
+    let exp = (-scale) as u32;
+    let i = int_val.to_i64()?;
+    let pow = 10i64.checked_pow(exp)?;
+    let r = i.checked_mul(pow)?;
+    if (-MAX_SAFE_INT_I64..=MAX_SAFE_INT_I64).contains(&r) {
+        Some(r)
+    } else {
+        None
+    }
 }
 
 /// 向下取整。

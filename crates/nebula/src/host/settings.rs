@@ -37,6 +37,10 @@ pub fn usize_of(name: &str, default: usize) -> usize {
     int_of(name, default as i64).max(0) as usize
 }
 
+pub fn u32_of(name: &str, default: u32) -> u32 {
+    int_of(name, default as i64).clamp(0, u32::MAX as i64) as u32
+}
+
 /// 文本设置：全局变量为空时返回 `default`。
 pub fn text_of(name: &str, default: Option<&str>) -> Option<String> {
     raw_var(name).or_else(|| default.map(str::to_string))
@@ -53,6 +57,220 @@ pub fn list_of(name: &str, default: &[&str]) -> Vec<String> {
             .collect(),
         None => default.iter().map(|s| (*s).to_string()).collect(),
     }
+}
+
+// ---------------------------------------------------------------------------
+// 配置读取入口：每个 settings 常量都有同名全局变量可覆盖
+// ---------------------------------------------------------------------------
+
+macro_rules! getters_bool {
+    ($($f:ident => $c:ident),* $(,)?) => {
+        $(
+            #[doc = concat!("读取 `", stringify!($c), "`：全局变量同名键优先，未设置回退常量默认值。")]
+            pub fn $f() -> bool {
+                bool_of(stringify!($c), $c)
+            }
+        )*
+    };
+}
+
+macro_rules! getters_u64 {
+    ($($f:ident => $c:ident),* $(,)?) => {
+        $(
+            #[doc = concat!("读取 `", stringify!($c), "`：全局变量同名键优先，未设置回退常量默认值。")]
+            pub fn $f() -> u64 {
+                u64_of(stringify!($c), $c)
+            }
+        )*
+    };
+}
+
+macro_rules! getters_usize {
+    ($($f:ident => $c:ident),* $(,)?) => {
+        $(
+            #[doc = concat!("读取 `", stringify!($c), "`：全局变量同名键优先，未设置回退常量默认值。")]
+            pub fn $f() -> usize {
+                usize_of(stringify!($c), $c)
+            }
+        )*
+    };
+}
+
+macro_rules! getters_u32 {
+    ($($f:ident => $c:ident),* $(,)?) => {
+        $(
+            #[doc = concat!("读取 `", stringify!($c), "`：全局变量同名键优先，未设置回退常量默认值。")]
+            pub fn $f() -> u32 {
+                u32_of(stringify!($c), $c)
+            }
+        )*
+    };
+}
+
+macro_rules! getters_text {
+    ($($f:ident => $c:ident),* $(,)?) => {
+        $(
+            #[doc = concat!("读取 `", stringify!($c), "`：全局变量同名键优先，未设置回退常量默认值。")]
+            pub fn $f() -> String {
+                text_of(stringify!($c), Some($c)).unwrap_or_default()
+            }
+        )*
+    };
+}
+
+macro_rules! getters_text_opt {
+    ($($f:ident => $c:ident),* $(,)?) => {
+        $(
+            #[doc = concat!("读取 `", stringify!($c), "`：全局变量同名键优先，未设置回退常量默认值。")]
+            pub fn $f() -> Option<String> {
+                text_of(stringify!($c), $c)
+            }
+        )*
+    };
+}
+
+macro_rules! getters_list {
+    ($($f:ident => $c:ident),* $(,)?) => {
+        $(
+            #[doc = concat!("读取 `", stringify!($c), "`：全局变量同名键优先（逗号 / 分号 / 换行分隔），未设置回退常量默认值。")]
+            pub fn $f() -> Vec<String> {
+                list_of(stringify!($c), $c)
+            }
+        )*
+    };
+}
+
+getters_bool! {
+    mem_track_allocs => MEM_TRACK_ALLOCS,
+    http_gzip => HTTP_GZIP,
+    ws_require_token_without_origin => WS_REQUIRE_TOKEN_WITHOUT_ORIGIN,
+    http2_enabled => HTTP2_ENABLED,
+    http2_prior_knowledge_any => HTTP2_PRIOR_KNOWLEDGE_ANY,
+    metrics_public => METRICS_PUBLIC,
+    log_stdout => LOG_STDOUT,
+    config_strict => CONFIG_STRICT,
+    disable_csrf => DISABLE_CSRF,
+    allow_extensions => ALLOW_EXTENSIONS,
+    ext_allow_unsigned => EXT_ALLOW_UNSIGNED,
+    ext_host => EXT_HOST,
+    executor_isolation => EXECUTOR_ISOLATION,
+    disable_sandbox => DISABLE_SANDBOX,
+    install_signal_handlers => INSTALL_SIGNAL_HANDLERS,
+    trust_proxy => TRUST_PROXY,
+    ws_deflate => WS_DEFLATE,
+    tenant_auth_required => TENANT_AUTH_REQUIRED,
+}
+
+getters_u64! {
+    max_fuel => MAX_FUEL,
+    max_wall_ms => MAX_WALL_MS,
+    pool_shutdown_grace_ms => POOL_SHUTDOWN_GRACE_MS,
+    dap_eval_fuel => DAP_EVAL_FUEL,
+    dap_eval_wall_ms => DAP_EVAL_WALL_MS,
+    http_header_timeout_ms => HTTP_HEADER_TIMEOUT_MS,
+    http_keepalive_idle_ms => HTTP_KEEPALIVE_IDLE_MS,
+    startup_route_wait_ms => STARTUP_ROUTE_WAIT_MS,
+    http2_body_timeout_ms => HTTP2_BODY_TIMEOUT_MS,
+    http2_idle_timeout_ms => HTTP2_IDLE_TIMEOUT_MS,
+    ws_idle_timeout_ms => WS_IDLE_TIMEOUT_MS,
+    multipart_spool_max_bytes => MULTIPART_SPOOL_MAX_BYTES,
+    dic_cache_mem_ttl_secs => DIC_CACHE_MEM_TTL_SECS,
+    dic_cache_dep_check_secs => DIC_CACHE_DEP_CHECK_SECS,
+    temp_retention_secs => TEMP_RETENTION_SECS,
+    log_max_bytes => LOG_MAX_BYTES,
+    zip_max_entry_bytes => ZIP_MAX_ENTRY_BYTES,
+    zip_max_total_bytes => ZIP_MAX_TOTAL_BYTES,
+    ext_host_timeout_ms => EXT_HOST_TIMEOUT_MS,
+    executor_pool_idle_ms => EXECUTOR_POOL_IDLE_MS,
+    executor_pool_acquire_ms => EXECUTOR_POOL_ACQUIRE_MS,
+    shutdown_drain_ms => SHUTDOWN_DRAIN_MS,
+    tenant_auth_token_max_bytes => TENANT_AUTH_TOKEN_MAX_BYTES,
+    tenant_auth_window_secs => TENANT_AUTH_WINDOW_SECS,
+    tenant_auth_lock_secs => TENANT_AUTH_LOCK_SECS,
+    db_pool_idle_ms => DB_POOL_IDLE_MS,
+    db_pool_acquire_ms => DB_POOL_ACQUIRE_MS,
+}
+
+getters_usize! {
+    max_output_bytes => MAX_OUTPUT_BYTES,
+    max_call_depth => MAX_CALL_DEPTH,
+    max_async_threads => MAX_ASYNC_THREADS,
+    pool_max_workers => POOL_MAX_WORKERS,
+    pool_queue_capacity => POOL_QUEUE_CAPACITY,
+    dap_eval_max_chars => DAP_EVAL_MAX_CHARS,
+    dap_vars_max_per_level => DAP_VARS_MAX_PER_LEVEL,
+    dap_vars_max_depth => DAP_VARS_MAX_DEPTH,
+    max_allocation_bytes => MAX_ALLOCATION_BYTES,
+    max_memory_bytes => MAX_MEMORY_BYTES,
+    http_max_body_bytes => HTTP_MAX_BODY_BYTES,
+    http_max_stream_body_bytes => HTTP_MAX_STREAM_BODY_BYTES,
+    http_max_conns_per_ip => HTTP_MAX_CONNS_PER_IP,
+    http_max_conns => HTTP_MAX_CONNS,
+    http_max_half_open_per_ip => HTTP_MAX_HALF_OPEN_PER_IP,
+    http_keepalive_max_requests => HTTP_KEEPALIVE_MAX_REQUESTS,
+    http_gzip_min_bytes => HTTP_GZIP_MIN_BYTES,
+    ws_max_message_bytes => WS_MAX_MESSAGE_BYTES,
+    ws_max_queue_bytes => WS_MAX_QUEUE_BYTES,
+    regex_max_replacements => REGEX_MAX_REPLACEMENTS,
+    multipart_max_bytes => MULTIPART_MAX_BYTES,
+    multipart_max_file_bytes => MULTIPART_MAX_FILE_BYTES,
+    multipart_max_files => MULTIPART_MAX_FILES,
+    multipart_max_field_bytes => MULTIPART_MAX_FIELD_BYTES,
+    json_schema_max_bytes => JSON_SCHEMA_MAX_BYTES,
+    json_schema_max_depth => JSON_SCHEMA_MAX_DEPTH,
+    json_schema_max_nodes => JSON_SCHEMA_MAX_NODES,
+    json_schema_max_issues => JSON_SCHEMA_MAX_ISSUES,
+    dic_cache_mem_max_entries => DIC_CACHE_MEM_MAX_ENTRIES,
+    dic_cache_mem_max_bytes => DIC_CACHE_MEM_MAX_BYTES,
+    dic_cache_resident_max_entries => DIC_CACHE_RESIDENT_MAX_ENTRIES,
+    dic_cache_resident_max_bytes => DIC_CACHE_RESIDENT_MAX_BYTES,
+    log_max_files => LOG_MAX_FILES,
+    zip_max_entries => ZIP_MAX_ENTRIES,
+    executor_pool_size => EXECUTOR_POOL_SIZE,
+    ws_deflate_min_bytes => WS_DEFLATE_MIN_BYTES,
+    tenant_auth_max_fails => TENANT_AUTH_MAX_FAILS,
+    tenant_auth_max_states => TENANT_AUTH_MAX_STATES,
+    tenant_key_max_bytes => TENANT_KEY_MAX_BYTES,
+    db_pool_size => DB_POOL_SIZE,
+}
+
+getters_u32! {
+    http2_max_streams => HTTP2_MAX_STREAMS,
+    http2_max_header_list_bytes => HTTP2_MAX_HEADER_LIST_BYTES,
+    dic_cache_promote_hits => DIC_CACHE_PROMOTE_HITS,
+    dic_cache_persist_hits => DIC_CACHE_PERSIST_HITS,
+    ext_host_max_restarts => EXT_HOST_MAX_RESTARTS,
+}
+
+getters_text! {
+    log_level => LOG_LEVEL,
+    log_format => LOG_FORMAT,
+    capability_mode => CAPABILITY_MODE,
+    tenant_auth_file => TENANT_AUTH_FILE,
+    tenant_quota_file => TENANT_QUOTA_FILE,
+}
+
+getters_text_opt! {
+    ws_handshake_token => WS_HANDSHAKE_TOKEN,
+    metrics_token => METRICS_TOKEN,
+    log_file => LOG_FILE,
+    repl_history => REPL_HISTORY,
+    config_schema => CONFIG_SCHEMA,
+    session_key => SESSION_KEY,
+    session_key_old => SESSION_KEY_OLD,
+    ext_trust_file => EXT_TRUST_FILE,
+    ext_revoke_file => EXT_REVOKE_FILE,
+    ext_host_program => EXT_HOST_PROGRAM,
+    ext_host_seal_root => EXT_HOST_SEAL_ROOT,
+    executor_worker => EXECUTOR_WORKER,
+    capability_policy => CAPABILITY_POLICY,
+}
+
+getters_list! {
+    cors_allow_origins => CORS_ALLOW_ORIGINS,
+    allow_paths => ALLOW_PATHS,
+    allow_net => ALLOW_NET,
+    trusted_proxies => TRUSTED_PROXIES,
 }
 
 /// 环境变量代理：ureq 自身不读环境变量（未启用 proxy-from-env），由这里统一补上。
@@ -185,10 +403,7 @@ pub fn global_proxy_protocol() -> Option<String> {
 pub fn client_ip_policy() -> (bool, Vec<String>) {
     match global_proxy_protocol() {
         Some(raw) => parse_client_ip_platform(&raw),
-        None => (
-            bool_of("TRUST_PROXY", TRUST_PROXY),
-            default_client_ip_headers(),
-        ),
+        None => (trust_proxy(), default_client_ip_headers()),
     }
 }
 

@@ -290,7 +290,7 @@ impl WsWriter {
         // 压缩后没有更小（近似不可压数据）或压缩失败时回退明文，避免线路上反而膨胀。
         let (wire, rsv1) = if !control
             && self.inner.deflate
-            && payload.len() >= crate::host::settings::WS_DEFLATE_MIN_BYTES
+            && payload.len() >= crate::host::settings::ws_deflate_min_bytes()
         {
             match ws::deflate_payload(payload) {
                 Some(compressed) if compressed.len() < payload.len() => (compressed, true),
@@ -402,10 +402,7 @@ pub(super) fn ws_origin_allowed(headers: &HashMap<String, String>) -> bool {
 
 /// 缺失 Origin 的握手校验：默认放行非浏览器客户端；打开开关后要求令牌。
 pub(super) fn ws_no_origin_token_ok(headers: &HashMap<String, String>) -> bool {
-    if !crate::host::settings::bool_of(
-        "WS_REQUIRE_TOKEN_WITHOUT_ORIGIN",
-        crate::host::settings::WS_REQUIRE_TOKEN_WITHOUT_ORIGIN,
-    ) {
+    if !crate::host::settings::ws_require_token_without_origin() {
         return true;
     }
     let given = headers
@@ -419,7 +416,7 @@ pub(super) fn ws_no_origin_token_ok(headers: &HashMap<String, String>) -> bool {
                     .map(|t| t.trim().to_string())
             })
         });
-    match crate::host::settings::text_of("WS_HANDSHAKE_TOKEN", crate::host::settings::WS_HANDSHAKE_TOKEN) {
+    match crate::host::settings::ws_handshake_token() {
         Some(expected) => given
             .map(|g| ct_eq_bytes(expected.as_bytes(), g.as_bytes()))
             .unwrap_or(false),

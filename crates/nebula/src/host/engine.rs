@@ -60,7 +60,7 @@ impl Engine {
         }
         // 信号处理只安装一次；失败只告警，不影响引擎启动（嵌入式宿主可自行
         // 调用 Engine::shutdown 完成同样的停机流程）。
-        if crate::host::settings::INSTALL_SIGNAL_HANDLERS {
+        if crate::host::settings::install_signal_handlers() {
             if let Err(e) = crate::host::shutdown::install_signal_handlers() {
                 log_tag_err("停机", &format!("信号处理安装失败：{}", e));
             }

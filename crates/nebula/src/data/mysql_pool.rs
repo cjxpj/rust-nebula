@@ -22,13 +22,13 @@ impl PoolConfig {
     /// 按 settings.rs 的 DB_POOL_* 三项构造；`DB_POOL_SIZE == 0` 表示不限制。
     pub(crate) fn from_settings() -> PoolConfig {
         PoolConfig {
-            size: if settings::DB_POOL_SIZE == 0 {
+            size: if settings::db_pool_size() == 0 {
                 usize::MAX
             } else {
-                settings::DB_POOL_SIZE
+                settings::db_pool_size()
             },
-            idle_ms: settings::DB_POOL_IDLE_MS,
-            acquire_ms: settings::DB_POOL_ACQUIRE_MS,
+            idle_ms: settings::db_pool_idle_ms(),
+            acquire_ms: settings::db_pool_acquire_ms(),
         }
     }
 }
@@ -355,8 +355,8 @@ mod tests {
     fn config_defaults_follow_settings() {
         let cfg = PoolConfig::from_settings();
         assert_eq!(cfg.size, usize::MAX, "DB_POOL_SIZE = 0 表示不限制");
-        assert_eq!(cfg.idle_ms, settings::DB_POOL_IDLE_MS);
-        assert_eq!(cfg.acquire_ms, settings::DB_POOL_ACQUIRE_MS);
+        assert_eq!(cfg.idle_ms, settings::db_pool_idle_ms());
+        assert_eq!(cfg.acquire_ms, settings::db_pool_acquire_ms());
         assert_eq!(cfg.idle_ms, 60_000);
         assert_eq!(cfg.acquire_ms, 5_000);
     }

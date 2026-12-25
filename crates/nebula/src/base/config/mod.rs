@@ -635,10 +635,10 @@ fn config_files(config_dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-/// 生产入口：schema 路径与严格模式来自 `settings.rs`，不读取环境变量。
+/// 生产入口：schema 路径与严格模式来自 `settings.rs`（全局变量同名键优先）。
 pub fn validate_startup(dir: &Path) -> Result<StartupCheck, String> {
-    let schema = crate::host::settings::CONFIG_SCHEMA.map(PathBuf::from);
-    validate_startup_with(dir, schema.as_deref(), crate::host::settings::CONFIG_STRICT)
+    let schema = crate::host::settings::config_schema().map(PathBuf::from);
+    validate_startup_with(dir, schema.as_deref(), crate::host::settings::config_strict())
 }
 
 /// 解析 schema 路径：未配置时用 `dir/config.schema.json`，相对路径按 `dir` 解析。

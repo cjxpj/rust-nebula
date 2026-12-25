@@ -3,10 +3,10 @@ use super::*;
 /// 隐式赋值（按静态槽）：函数帧内优先本帧 / 块级作用域，可更新包级变量（库模块 / 实例根，
 /// 结构体常量除外）；非函数帧按最近定义处，未定义落模块根。
 pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
-    let name = crate::runtime::core::value::name_of_id(id);
-    if name.as_deref() == Some("_") {
+    if crate::runtime::core::value::name_is(id, "_") {
         return;
     }
+    let name = crate::runtime::core::value::name_arc(id);
     // 透明写入：已是指针变量且右值不是指针时，写入目标槽位而不是替换指针本身。
     if !matches!(val, Value::Ptr(_)) {
         if let Some(Value::Ptr(ptr)) = ctx.val.get_raw_id(id) {
@@ -26,8 +26,7 @@ pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
             return;
         } else if !name
             .as_deref()
-            .map(|n| ctx.dic.json_names.contains(n))
-            .unwrap_or(false)
+            .is_some_and(|n| ctx.dic.json_names.contains(n))
         {
             // 函数只能更新包级变量（库模块；普通词库为实例根），不写调用方局部帧；
             // `[JSON]` 模板常量不可被裸名覆盖，落本帧。
@@ -50,8 +49,7 @@ pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
     if !ctx.dic.in_header.load(std::sync::atomic::Ordering::Relaxed)
         && name
             .as_deref()
-            .map(|n| ctx.dic.json_fields.contains_key(n))
-            .unwrap_or(false)
+            .is_some_and(|n| ctx.dic.json_fields.contains_key(n))
     {
         p.set_base_id(id, val);
         return;

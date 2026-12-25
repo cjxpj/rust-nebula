@@ -224,10 +224,10 @@ impl Val {
                 return true;
             }
         }
-        if let Some(name) = name_of_id(id) {
+        if let Some(name) = name_arc(id) {
             let mut obj = self.obj.lock().unwrap_or_else(|e| e.into_inner());
-            if obj.contains_key(&name) {
-                obj.insert(name, val.clone());
+            if obj.contains_key(name.as_ref()) {
+                obj.insert(name.to_string(), val.clone());
                 return true;
             }
         }
@@ -236,23 +236,23 @@ impl Val {
 
     /// 按 ID 读自身字符串表（不向父帧递归）。
     pub(super) fn get_extra_self_by_id(&self, id: u32) -> Option<Value> {
-        let name = name_of_id(id)?;
+        let name = name_arc(id)?;
         {
             let mut once = self.once.lock().unwrap_or_else(|e| e.into_inner());
-            if once.contains(&name) {
-                once.remove(&name);
+            if once.contains(name.as_ref()) {
+                once.remove(name.as_ref());
                 drop(once);
                 return self
                     .obj
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .remove(&name);
+                    .remove(name.as_ref());
             }
         }
         self.obj
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&name)
+            .get(name.as_ref())
             .cloned()
     }
 

@@ -1412,6 +1412,7 @@ pub(crate) fn build_dic_opts(
                         text,
                         line_nums,
                         param_rule: f_param_rule.clone(),
+                        param_spec: std::sync::OnceLock::new(),
                         ret_type: f_ret_type.clone(),
                         type_params: f_type_params.clone(),
                         desc: current_func_desc.clone(),
@@ -1598,6 +1599,7 @@ pub(crate) fn build_dic_opts(
             text,
             line_nums,
             param_rule: String::new(),
+            param_spec: std::sync::OnceLock::new(),
             ret_type: None,
             type_params: Vec::new(),
             desc: String::new(),
@@ -1903,6 +1905,7 @@ pub(crate) fn build_dic_opts(
         deco_vars,
         injections: local_injections,
         deps: stack.deps.clone(),
+        profile: Default::default(),
         dir: String::new(),
         sandbox: false,
         func_sandbox: true,
@@ -1917,7 +1920,6 @@ pub(crate) fn build_dic_opts(
         method_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
         jit_budget: crate::runtime::exec::jit::JitBudget::default(),
-        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
         func_gen: std::sync::atomic::AtomicU64::new(0),
     }
 }

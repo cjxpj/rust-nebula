@@ -115,7 +115,7 @@ pub fn compile(pattern: &str) -> Result<Arc<Regex>, String> {
 
 /// 当前进程允许的替换次数。settings 为 0 表示不限制，其它值按硬上限截断。
 pub fn replacement_limit() -> usize {
-    match crate::host::settings::REGEX_MAX_REPLACEMENTS {
+    match crate::host::settings::regex_max_replacements() {
         0 => usize::MAX,
         n => n.min(MAX_REPLACEMENTS_LIMIT),
     }

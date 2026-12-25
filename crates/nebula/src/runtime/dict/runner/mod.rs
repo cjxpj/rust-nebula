@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use std::sync::atomic::{AtomicI8, Ordering};
 
-use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, Once, OnceLock};
 
 use crate::base::error::{EngineError, Result};
 

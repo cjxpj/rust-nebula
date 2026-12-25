@@ -703,7 +703,7 @@ impl DicVal {
     pub fn get_raw_id(&self, id: u32) -> Option<Value> {
         self.scope
             .get_raw_id(id)
-            .or_else(|| name_of_id(id).and_then(|name| get_global_var(&name)))
+            .or_else(|| name_arc(id).and_then(|name| get_global_var(&name)))
     }
 
     /// 显式 `*变量` 读取：每个 `*` 解引用一层，不做额外透明解引用。
@@ -781,6 +781,8 @@ use interner::interner;
 pub use interner::intern;
 pub use interner::lookup_id;
 pub use interner::name_of_id;
+pub use interner::name_arc;
+pub use interner::name_is;
 #[allow(unused_imports)]
 use interner::U32Hasher;
 #[allow(unused_imports)]

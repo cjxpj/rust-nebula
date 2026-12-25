@@ -136,20 +136,20 @@ static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 static LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
 
 fn initial_state() -> State {
-    let level = Level::parse(crate::host::settings::LOG_LEVEL).unwrap_or(Level::Info);
-    let format = Format::parse(crate::host::settings::LOG_FORMAT).unwrap_or(Format::Text);
-    let stdout = crate::host::settings::LOG_STDOUT;
-    let max_bytes = crate::host::settings::LOG_MAX_BYTES.clamp(1, MAX_MAX_BYTES);
-    let max_files = crate::host::settings::LOG_MAX_FILES.min(MAX_MAX_FILES);
+    let level = Level::parse(&crate::host::settings::log_level()).unwrap_or(Level::Info);
+    let format = Format::parse(&crate::host::settings::log_format()).unwrap_or(Format::Text);
+    let stdout = crate::host::settings::log_stdout();
+    let max_bytes = crate::host::settings::log_max_bytes().clamp(1, MAX_MAX_BYTES);
+    let max_files = crate::host::settings::log_max_files().min(MAX_MAX_FILES);
 
     let mut state = State {
         format,
         stdout,
         sink: None,
     };
-    if let Some(path) = crate::host::settings::LOG_FILE {
+    if let Some(path) = crate::host::settings::log_file() {
         // 文件打不开时退回纯标准输出，不因为日志配置让引擎起不来。
-        let _ = state.open_sink(Path::new(path), max_bytes, max_files);
+        let _ = state.open_sink(Path::new(&path), max_bytes, max_files);
     }
     LEVEL.store(level as u8, Ordering::Relaxed);
     state

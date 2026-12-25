@@ -245,8 +245,7 @@ fn build_config(
     }
     let mut config = builder.with_cert_resolver(Arc::new(SniResolver { default, by_name }));
     // HTTP/2 通过 ALPN 协商；未启用时只宣告 http/1.1，客户端仍可正常回落。
-    config.alpn_protocols = if crate::host::settings::bool_of("HTTP2_ENABLED", crate::host::settings::HTTP2_ENABLED)
-    {
+    config.alpn_protocols = if crate::host::settings::http2_enabled() {
         vec![b"h2".to_vec(), b"http/1.1".to_vec()]
     } else {
         vec![b"http/1.1".to_vec()]

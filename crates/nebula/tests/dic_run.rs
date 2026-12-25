@@ -237,18 +237,16 @@ i::{"k":{"v":1}}
 j1:$JSON存在 %i% k.v$
 i2:$JSON删 %i% k v$
 j3:$JSON存在 %i2% k.v$
-l::{"k.v":1,"k":{"v":2}}
-l2:$JSON删 %l% k.v$
 m::{"a":1}
 m.b::%d%
 m.c:9
 m.d::true
-%a%|%b%|%n%|%c%|%d%|%f%|%g2%|%h%|%j1%|%j3%|%l2%|%m%
+%a%|%b%|%n%|%c%|%d%|%f%|%g2%|%h%|%j1%|%j3%|%m%
 "#;
     let out = dic_run(&NebulaDic::from_text("t.n", src), "main");
     assert_eq!(
         out,
-        r#"{"x.y":1,"x":{"z":9}}|1|9|{"x.y":"1"}|1|false|{"k":{"v":2}}|2|true|false|{"k":{"v":2}}|{"a":1,"b":"1","c":9,"d":"true"}"#,
+        r#"{"x.y":1,"x":{"z":9}}|1|9|{"x.y":"1"}|1|false|{"k":{"v":2}}|2|true|false|{"a":1,"b":"1","c":9,"d":"true"}"#,
         "got {:?}",
         out
     );

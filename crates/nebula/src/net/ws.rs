@@ -36,7 +36,7 @@ const READ_POLL: Duration = Duration::from_millis(500);
 
 /// 读取进程级单条消息上限，越界值回退默认值。
 pub fn max_message_bytes() -> usize {
-    let v = crate::host::settings::WS_MAX_MESSAGE_BYTES;
+    let v = crate::host::settings::ws_max_message_bytes();
     if (1024..=MAX_CONFIGURED_MESSAGE_BYTES).contains(&v) {
         v
     } else {
@@ -46,7 +46,7 @@ pub fn max_message_bytes() -> usize {
 
 /// 读取进程级发送队列上限，越界值回退默认值。
 pub fn max_queue_bytes() -> usize {
-    let v = crate::host::settings::WS_MAX_QUEUE_BYTES;
+    let v = crate::host::settings::ws_max_queue_bytes();
     if (64 * 1024..=MAX_SEND_QUEUE_BYTES).contains(&v) {
         v
     } else {
@@ -312,7 +312,7 @@ impl WsConn {
             sec_key,
             protocol,
             max_message,
-            crate::host::settings::WS_IDLE_TIMEOUT_MS,
+            crate::host::settings::ws_idle_timeout_ms(),
             Arc::new(AtomicBool::new(false)),
             deflate,
         )
@@ -581,7 +581,7 @@ impl WsConn {
                 },
             ));
         }
-        if !control && self.deflate && payload.len() >= crate::host::settings::WS_DEFLATE_MIN_BYTES {
+        if !control && self.deflate && payload.len() >= crate::host::settings::ws_deflate_min_bytes() {
             if let Some(compressed) = deflate_payload(payload) {
                 if compressed.len() < payload.len() {
                     return write_frame_rsv1(&mut *self.writer, opcode, true, &compressed);

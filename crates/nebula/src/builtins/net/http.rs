@@ -664,7 +664,7 @@ fn run_child_isolated(
         trigger: trigger.to_string(),
         args,
         // 复用宿主的墙钟上限；worker 侧还会用同一超时做自保看门狗。
-        timeout_ms: crate::host::settings::MAX_WALL_MS,
+        timeout_ms: crate::host::settings::max_wall_ms(),
         allow_paths: isolation_allow_paths(),
         path_sandbox,
         func_sandbox: sandbox.is_some(),
@@ -1018,7 +1018,7 @@ fn create_runner(d: &DicInputs) -> Value {
     local.set("路径沙箱", Value::Str("false".to_string()));
     local.set(
         "隔离",
-        Value::Str(if crate::host::settings::EXECUTOR_ISOLATION {
+        Value::Str(if crate::host::settings::executor_isolation() {
             "true".to_string()
         } else {
             "false".to_string()
@@ -1158,15 +1158,15 @@ fn create_runner(d: &DicInputs) -> Value {
             "设置调用深度".to_string(),
             Arc::new(move |d: &mut DicInputs| {
                 let raw = d.inputs.string(1);
-                let n = raw.trim().parse::<usize>().map_err(|_| {
-                    crate::base::error::EngineError::new("设置调用深度：需要 8 到 4096 之间的整数")
-                })?;
-                if !(crate::security::quota::MIN_MAX_CALL_DEPTH..=crate::security::quota::MAX_CONFIGURED_CALL_DEPTH)
-                    .contains(&n)
-                {
-                    return Err(crate::base::error::EngineError::new(
-                        "设置调用深度：需要 8 到 4096 之间的整数",
-                    ));
+                let min = crate::security::quota::min_max_call_depth();
+                let max = crate::security::quota::max_configured_call_depth();
+                let msg = format!("设置调用深度：需要 {min} 到 {max} 之间的整数");
+                let n = raw
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| crate::base::error::EngineError::new(msg.clone()))?;
+                if !(min..=max).contains(&n) {
+                    return Err(crate::base::error::EngineError::new(msg));
                 }
                 let cap = n.min(crate::security::quota::effective_max_call_depth());
                 local.set("调用深度", Value::number(cap as f64));

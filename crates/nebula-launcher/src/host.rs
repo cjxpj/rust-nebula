@@ -196,7 +196,7 @@ pub fn shutdown() -> HostResult {
     let Some(s) = guard.as_mut() else {
         return Ok(serde_json::json!({ "stopped": false }));
     };
-    let timeout = Duration::from_millis(nebula::host::settings::SHUTDOWN_DRAIN_MS);
+    let timeout = Duration::from_millis(nebula::host::settings::shutdown_drain_ms());
     s.engine
         .shutdown(timeout)
         .map(|report| {

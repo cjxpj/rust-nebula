@@ -58,13 +58,19 @@ pub trait Runtime {
     /// 纯输出行：按编译期分段计划渲染。
     fn out_lower(&mut self, plan: &LowerPlan) -> String;
     /// 整行 $函数 …$ 直接调用。
-    fn call_fast(&mut self, args: &crate::runtime::core::inputs::Args, slots: &[Option<u32>]) -> String;
+    fn call_fast(
+        &mut self,
+        args: &crate::runtime::core::inputs::Args,
+        slots: &[Option<u32>],
+        cache: &crate::runtime::exec::inline_cache::InlineCache,
+    ) -> String;
     /// 变量:$函数 …$ 直接调用并赋值。
     fn assign_call_fast(
         &mut self,
         id: u32,
         args: &crate::runtime::core::inputs::Args,
         slots: &[Option<u32>],
+        cache: &crate::runtime::exec::inline_cache::InlineCache,
     ) -> bool;
     fn func_block(&mut self, text: &str, lines: &[String], line_nums: &[i64]) -> String;
     fn try_block(
@@ -190,6 +196,7 @@ fn exec_call_fast<R: Runtime>(rt: &mut R, b: &Instr) -> String {
                 .as_ref()
                 .map(|v| v.as_slice())
                 .unwrap_or(&[]),
+            b.inline_cache(),
         ),
         None => rt.line(b.line, &b.text, None),
     }
@@ -205,6 +212,7 @@ fn exec_assign_call_fast<R: Runtime>(rt: &mut R, b: &Instr) -> String {
                     .as_ref()
                     .map(|v| v.as_slice())
                     .unwrap_or(&[]),
+                b.inline_cache(),
             ) {
                 return String::new();
             }
@@ -247,7 +255,21 @@ pub fn run<R: Runtime>(instrs: &[Instr], rt: &mut R) -> String {
 pub(crate) fn run_with<R: Runtime>(
     instrs: &[Instr],
     rt: &mut R,
+    skip_line: Option<bool>,
+) -> String {
+    run_inner(instrs, rt, skip_line, 0)
+}
+
+/// 从指定指令下标继续执行（MIR 前缀 deopt 后由 VM 接管尾部）。
+pub(crate) fn run_from<R: Runtime>(instrs: &[Instr], rt: &mut R, start_pc: usize) -> String {
+    run_inner(instrs, rt, None, start_pc)
+}
+
+fn run_inner<R: Runtime>(
+    instrs: &[Instr],
+    rt: &mut R,
     _skip_line: Option<bool>,
+    start_pc: usize,
 ) -> String {
     let mut frames: Vec<Frame> = Vec::new();
     let mut switch_vals: Vec<String> = Vec::new();
@@ -264,7 +286,7 @@ pub(crate) fn run_with<R: Runtime>(
     }
 
     // 行号用于错误位置与 %行%：无论是否启用行变量都记录，避免诊断位置恒为 0。
-    let mut pc: isize = 0;
+    let mut pc: isize = start_pc as isize;
 
     while pc < instrs.len() as isize {
         if !rt.tick() {
@@ -475,11 +497,11 @@ pub(crate) fn run_with<R: Runtime>(
                 }
                 f.i += 1;
                 if f.count == i64::MIN || f.i <= f.count {
-                    let (name, i, id) = (f.var_name.clone(), f.i, f.var_id);
-                    if id != 0 {
-                        rt.set_var_int_id(id, i);
-                    } else if !name.is_empty() {
-                        rt.set_var_int(&name, i);
+                    let i = f.i;
+                    if f.var_id != 0 {
+                        rt.set_var_int_id(f.var_id, i);
+                    } else if !f.var_name.is_empty() {
+                        rt.set_var_int(&f.var_name, i);
                     }
                     pc = arg as isize - 1;
                 }

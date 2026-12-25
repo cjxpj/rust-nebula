@@ -195,7 +195,7 @@ impl Pool {
         let Some(slot) = crate::runtime::state::task::reserve_thread() else {
             return Err(format!(
                 "并发上限：任务线程已达上限（{}）",
-                crate::host::settings::MAX_ASYNC_THREADS
+                crate::host::settings::max_async_threads()
             ));
         };
         let result = std::thread::Builder::new()
@@ -250,12 +250,12 @@ pub fn default_workers() -> usize {
     let cpus = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
-    cpus.min(crate::host::settings::POOL_MAX_WORKERS).max(1)
+    cpus.min(crate::host::settings::pool_max_workers()).max(1)
 }
 
 /// 进程级共享池；首次访问时创建。
 pub fn global() -> &'static Arc<Pool> {
-    GLOBAL.get_or_init(|| Pool::new(default_workers(), crate::host::settings::POOL_QUEUE_CAPACITY))
+    GLOBAL.get_or_init(|| Pool::new(default_workers(), crate::host::settings::pool_queue_capacity()))
 }
 
 /// 向全局池提交任务。

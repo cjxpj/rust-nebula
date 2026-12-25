@@ -26,8 +26,43 @@ enum Node {
 
 #[derive(Clone, Debug)]
 enum Num {
-    Num(BigDecimal),
+    Int(i64),
+    Dec(BigDecimal),
     Str(String),
+}
+
+impl Num {
+    fn from_decimal(v: BigDecimal) -> Num {
+        if let Some(i) = number::to_safe_i64(&v) {
+            Num::Int(i)
+        } else {
+            Num::Dec(v)
+        }
+    }
+
+    fn to_decimal(&self) -> BigDecimal {
+        match self {
+            Num::Int(i) => BigDecimal::from(*i),
+            Num::Dec(v) => v.clone(),
+            Num::Str(s) => s.parse::<BigDecimal>().unwrap_or_default(),
+        }
+    }
+
+    fn into_value(self) -> Value {
+        match self {
+            Num::Int(i) => Value::number(i),
+            Num::Dec(v) => Value::number(v),
+            Num::Str(s) => Value::Str(s),
+        }
+    }
+}
+
+fn safe_int(r: i64) -> Option<i64> {
+    if (-number::MAX_SAFE_INT_I64..=number::MAX_SAFE_INT_I64).contains(&r) {
+        Some(r)
+    } else {
+        None
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -53,10 +88,14 @@ impl ExprPlan {
     /// 求值为结构化 Value：数值为 Number，文本为 Str；失败时返回 None。
     pub fn eval(&self, mut get: impl FnMut(u32) -> Option<Value>) -> Option<Value> {
         let n = eval_node(&self.root, &mut get)?;
-        Some(match n {
-            Num::Num(v) => Value::number(v),
-            Num::Str(s) => Value::Str(s),
-        })
+        Some(n.into_value())
+    }
+
+    /// 把表达式树降级为 MIR 栈式操作（后序：变量/常量入栈，运算弹出操作数）。
+    pub(crate) fn mir_ops(&self) -> Vec<crate::runtime::exec::mir::MirExprOp> {
+        let mut out = Vec::new();
+        emit_mir_node(&self.root, &mut out);
+        out
     }
 
     /// 只接受「整数常量 + 变量 + 加减乘与一元负号」的表达式 JIT；
@@ -116,6 +155,32 @@ fn emit_int_expr(
         Node::Str(_) => return None,
     }
     Some(())
+}
+
+fn emit_mir_node(node: &Node, out: &mut Vec<crate::runtime::exec::mir::MirExprOp>) {
+    use crate::runtime::exec::mir::{MirBinOp, MirExprOp};
+    match node {
+        Node::Num(v) => out.push(MirExprOp::ConstNumber(v.clone())),
+        Node::Str(s) => out.push(MirExprOp::ConstStr(s.clone())),
+        Node::Var(id) => out.push(MirExprOp::Var(*id)),
+        Node::Neg(v) => {
+            emit_mir_node(v, out);
+            out.push(MirExprOp::Neg);
+        }
+        Node::Bin(op, l, r) => {
+            emit_mir_node(l, out);
+            emit_mir_node(r, out);
+            out.push(MirExprOp::Bin(match op {
+                BinOp::Add => MirBinOp::Add,
+                BinOp::Sub => MirBinOp::Sub,
+                BinOp::Mul => MirBinOp::Mul,
+                BinOp::Div => MirBinOp::Div,
+                BinOp::Pow => MirBinOp::Pow,
+                BinOp::Shl => MirBinOp::Shl,
+                BinOp::Shr => MirBinOp::Shr,
+            }));
+        }
+    }
 }
 
 struct Parser<'a> {
@@ -279,11 +344,15 @@ impl<'a> Parser<'a> {
 
 fn eval_node(node: &Node, get: &mut impl FnMut(u32) -> Option<Value>) -> Option<Num> {
     match node {
-        Node::Num(v) => Some(Num::Num(v.clone())),
+        Node::Num(v) => Some(Num::from_decimal(v.clone())),
         Node::Str(s) => Some(Num::Str(s.clone())),
         Node::Var(id) => value_to_num(&get(*id)?),
         Node::Neg(v) => match eval_node(v, get)? {
-            Num::Num(n) => Some(Num::Num(-n)),
+            Num::Int(i) => match safe_int(i.checked_neg()?) {
+                Some(n) => Some(Num::Int(n)),
+                None => Some(Num::Dec(-BigDecimal::from(i))),
+            },
+            Num::Dec(n) => Some(Num::Dec(-n)),
             Num::Str(_) => None,
         },
         Node::Bin(op, l, r) => {
@@ -304,11 +373,21 @@ fn eval_bin(op: BinOp, l: Num, r: Num) -> Option<Num> {
             _ => None,
         };
     }
-    let (a, b) = match (l, r) {
-        (Num::Num(a), Num::Num(b)) => (a, b),
-        _ => return None,
-    };
-    Some(Num::Num(match op {
+    // 安全整数域直接 i64 运算，超出安全域再按 BigDecimal 精确计算。
+    if let (Num::Int(a), Num::Int(b)) = (&l, &r) {
+        let fast = match op {
+            BinOp::Add => a.checked_add(*b).and_then(safe_int),
+            BinOp::Sub => a.checked_sub(*b).and_then(safe_int),
+            BinOp::Mul => a.checked_mul(*b).and_then(safe_int),
+            _ => None,
+        };
+        if let Some(v) = fast {
+            return Some(Num::Int(v));
+        }
+    }
+    let a = l.to_decimal();
+    let b = r.to_decimal();
+    Some(Num::from_decimal(match op {
         BinOp::Add => a + b,
         BinOp::Sub => a - b,
         BinOp::Mul => a * b,
@@ -322,7 +401,7 @@ fn eval_bin(op: BinOp, l: Num, r: Num) -> Option<Num> {
 /// 运行期变量 → 数字：只接受 Number / 可等价解析的数字字符串，其余作为文本处理。
 fn value_to_num(v: &Value) -> Option<Num> {
     match v {
-        Value::Number(n) => Some(Num::Num(n.clone())),
+        Value::Number(n) => Some(Num::from_decimal(n.clone())),
         Value::Str(s) => num_from_str(s).or_else(|| Some(Num::Str(s.clone()))),
         _ => None,
     }
@@ -330,5 +409,5 @@ fn value_to_num(v: &Value) -> Option<Num> {
 
 fn num_from_str(s: &str) -> Option<Num> {
     let t = s.trim();
-    number::parse(t).map(Num::Num)
+    number::parse(t).map(Num::from_decimal)
 }

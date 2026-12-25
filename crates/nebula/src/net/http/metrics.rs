@@ -81,7 +81,7 @@ nebula_build_info{{version=\"{}\"}} 1\n",
 }
 
 pub(super) fn metrics_public() -> bool {
-    crate::host::settings::bool_of("METRICS_PUBLIC", crate::host::settings::METRICS_PUBLIC)
+    crate::host::settings::metrics_public()
 }
 
 pub(super) fn remote_is_loopback(remote: &str) -> bool {
@@ -139,9 +139,7 @@ pub(super) fn health_endpoint(req: &HttpRequest, server: &HttpServer) -> Option<
 /// 除回环白名单外还要求请求没有携带任何转发头：反代把远端折叠成 127.0.0.1 时，
 /// 不能仅凭 remote_addr 就当成回环；配置了 `METRICS_TOKEN` 时还必须校验令牌。
 pub(super) fn metrics_allowed(req: &HttpRequest, server: &HttpServer) -> bool {
-    if let Some(expected) =
-        crate::host::settings::text_of("METRICS_TOKEN", crate::host::settings::METRICS_TOKEN)
-    {
+    if let Some(expected) = crate::host::settings::metrics_token() {
         let given = req
             .headers
             .get("x-metrics-token")

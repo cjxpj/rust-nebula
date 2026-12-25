@@ -1,7 +1,7 @@
-﻿# 一键升级产品版本号：Cargo 清单与锁文件、Android versionCode/versionName、Linux Release 默认 tag 同步。
+﻿# 一键升级产品版本号：Cargo 清单与锁文件、Android versionCode/versionName、Release 工作流默认 tag 同步。
 # 用法：
-#   ./build/version.ps1            自动补丁位 +1（如 0.8.3 -> 0.8.4）
-#   ./build/version.ps1 0.9.0      升级到指定版本
+#   ./build/一键更新版本号.ps1            自动补丁位 +1（如 0.8.3 -> 0.8.4）
+#   ./build/一键更新版本号.ps1 0.9.0      升级到指定版本
 param(
     [Parameter(Position = 0)]
     [string]$Version
@@ -65,11 +65,14 @@ Replace-InFile "wasm/Cargo.lock" '(\[\[package\]\]\r?\nname = "nebula"\r?\nversi
 Replace-InFile "android/app/build.gradle.kts" '(?m)^(\s*versionCode\s*=\s*)\d+' "`${1}$versionCode" "versionCode"
 Replace-InFile "android/app/build.gradle.kts" '(?m)^(\s*versionName\s*=\s*")[^"]+(")' "`${1}$Version`${2}" "versionName"
 
-$workflow = Read-Text ".github/workflows/linux-release.yml"
-if ($workflow.Contains("v$oldVersion")) {
-    Write-Text ".github/workflows/linux-release.yml" ($workflow.Replace("v$oldVersion", "v$Version"))
-} else {
-    Write-Host ".github/workflows/linux-release.yml 未找到 v$oldVersion，已跳过" -ForegroundColor Yellow
+foreach ($wf in @(".github/workflows/linux-release.yml", ".github/workflows/windows-release.yml")) {
+    if (-not (Test-Path (Join-Path $Root $wf))) { continue }
+    $workflow = Read-Text $wf
+    if ($workflow.Contains("v$oldVersion")) {
+        Write-Text $wf ($workflow.Replace("v$oldVersion", "v$Version"))
+    } else {
+        Write-Host "$wf 未找到 v$oldVersion，已跳过" -ForegroundColor Yellow
+    }
 }
 
 Write-Host "版本号 $oldVersion -> $Version（Android versionCode = $versionCode）" -ForegroundColor Green

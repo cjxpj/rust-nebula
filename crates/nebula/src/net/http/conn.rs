@@ -141,8 +141,8 @@ pub(super) fn reserve_conn(ip: Option<IpAddr>, per_ip: usize) -> Option<ConnGuar
     try_reserve_conn(
         ip,
         per_ip,
-        crate::host::settings::HTTP_MAX_CONNS,
-        crate::host::settings::HTTP_MAX_HALF_OPEN_PER_IP,
+        crate::host::settings::http_max_conns(),
+        crate::host::settings::http_max_half_open_per_ip(),
     )
     .ok()
 }
@@ -159,7 +159,7 @@ pub(super) fn parse_max_conns_per_ip(raw: &str) -> Option<usize> {
 }
 
 pub(super) fn default_max_conns_per_ip() -> usize {
-    let v = crate::host::settings::HTTP_MAX_CONNS_PER_IP;
+    let v = crate::host::settings::http_max_conns_per_ip();
     if v <= MAX_CONFIGURED_CONNS_PER_IP {
         v
     } else {
@@ -201,14 +201,9 @@ pub(super) fn handle_conn(
     let peer = stream.peer_addr().ok();
     // 明文 HTTP/2：客户端直接以 h2c 前导开头，转交异步 h2 服务端。
     // 默认只接受回环来源的 h2c，避免公网明文端口绕过连接数模型或造成代理协议混淆。
-    if crate::host::settings::bool_of("HTTP2_ENABLED", crate::host::settings::HTTP2_ENABLED)
-        && h2::looks_like_h2c(&stream)
-    {
+    if crate::host::settings::http2_enabled() && h2::looks_like_h2c(&stream) {
         let loopback = peer.map(|a| a.ip().is_loopback()).unwrap_or(false);
-        if crate::host::settings::bool_of(
-            "HTTP2_PRIOR_KNOWLEDGE_ANY",
-            crate::host::settings::HTTP2_PRIOR_KNOWLEDGE_ANY,
-        ) || loopback
+        if crate::host::settings::http2_prior_knowledge_any() || loopback
         {
             return h2::serve_plain(stream, server, peer, guard);
         }
@@ -453,7 +448,7 @@ pub(super) fn prepare_ws(
     };
     // 压缩协商：总开关、路由开关、客户端提议三者同时满足才启用；
     // 不认识的扩展或无法满足的参数（如 server_max_window_bits）按 RFC 7692 安全忽略。
-    let deflate = crate::host::settings::WS_DEFLATE
+    let deflate = crate::host::settings::ws_deflate()
         && route.allow_deflate
         && parsed
             .headers

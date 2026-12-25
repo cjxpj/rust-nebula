@@ -135,7 +135,7 @@ impl RouteRegistry {
             path,
             handler,
             protocols,
-            crate::host::settings::bool_of("WS_DEFLATE", crate::host::settings::WS_DEFLATE),
+            crate::host::settings::ws_deflate(),
         );
     }
 

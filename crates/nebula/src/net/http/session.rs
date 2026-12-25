@@ -57,10 +57,8 @@ fn read_key(name: &str, value: Option<&str>) -> Result<Option<Vec<u8>>, String> 
 
 fn keys() -> Result<std::sync::Arc<Keys>, String> {
     static CACHE: OnceLock<Mutex<Option<(String, String, std::sync::Arc<Keys>)>>> = OnceLock::new();
-    let current_raw =
-        crate::host::settings::text_of("SESSION_KEY", crate::host::settings::SESSION_KEY).unwrap_or_default();
-    let old_raw = crate::host::settings::text_of("SESSION_KEY_OLD", crate::host::settings::SESSION_KEY_OLD)
-        .unwrap_or_default();
+    let current_raw = crate::host::settings::session_key().unwrap_or_default();
+    let old_raw = crate::host::settings::session_key_old().unwrap_or_default();
     let slot = CACHE.get_or_init(|| Mutex::new(None));
     let mut guard = slot.lock().unwrap();
     if let Some((c, o, k)) = guard.as_ref() {
@@ -260,7 +258,7 @@ fn csrf_forbidden(reason: &str) -> HttpResponse {
 /// 非安全方法且请求带 __csrf Cookie 时强制校验；无 Cookie 的接口不涉及会话身份，直接放行。
 /// Authorization: Bearer 请求按设计豁免。运行期 `DISABLE_CSRF` 可全局关闭。
 pub fn csrf_guard(req: &HttpRequest) -> Option<HttpResponse> {
-    if crate::host::settings::bool_of("DISABLE_CSRF", crate::host::settings::DISABLE_CSRF) {
+    if crate::host::settings::disable_csrf() {
         return None;
     }
     if matches!(req.method.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE") {

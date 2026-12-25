@@ -10,6 +10,27 @@ pub const DEFAULT_MAX_CALL_DEPTH: usize = 64;
 pub const MIN_MAX_CALL_DEPTH: usize = 8;
 pub const MAX_CONFIGURED_CALL_DEPTH: usize = 4096;
 
+/// 默认最大调用层级：全局变量 `DEFAULT_MAX_CALL_DEPTH` 优先。
+pub fn default_max_call_depth() -> usize {
+    crate::host::settings::usize_of("DEFAULT_MAX_CALL_DEPTH", DEFAULT_MAX_CALL_DEPTH)
+}
+
+/// 调用层级下限：全局变量 `MIN_MAX_CALL_DEPTH` 优先。
+pub fn min_max_call_depth() -> usize {
+    crate::host::settings::usize_of("MIN_MAX_CALL_DEPTH", MIN_MAX_CALL_DEPTH)
+}
+
+/// 调用层级可配置上限：全局变量 `MAX_CONFIGURED_CALL_DEPTH` 优先。
+pub fn max_configured_call_depth() -> usize {
+    crate::host::settings::usize_of("MAX_CONFIGURED_CALL_DEPTH", MAX_CONFIGURED_CALL_DEPTH)
+        .max(min_max_call_depth())
+}
+
+/// 把调用层级收进当前配置的上下限内。
+pub fn clamp_max_call_depth(depth: usize) -> usize {
+    depth.clamp(min_max_call_depth(), max_configured_call_depth())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuotaKind {
     Fuel,
@@ -94,7 +115,7 @@ impl Quota {
             started: crate::base::util::monotonic_secs(),
             max_output,
             max_memory_bytes: 0,
-            max_depth: DEFAULT_MAX_CALL_DEPTH,
+            max_depth: default_max_call_depth(),
             output_used: AtomicUsize::new(0),
             ticks: AtomicU64::new(0),
             paused_nanos: AtomicU64::new(0),
@@ -105,14 +126,14 @@ impl Quota {
     /// 按 settings.rs 的进程级配置创建默认配额。
     pub fn from_settings() -> Quota {
         let mut q = Quota::new(
-            crate::host::settings::MAX_FUEL,
-            crate::host::settings::MAX_WALL_MS,
-            crate::host::settings::MAX_OUTPUT_BYTES,
+            crate::host::settings::max_fuel(),
+            crate::host::settings::max_wall_ms(),
+            crate::host::settings::max_output_bytes(),
         );
-        q.max_memory_bytes = crate::host::settings::MAX_MEMORY_BYTES;
-        q.max_depth = match crate::host::settings::MAX_CALL_DEPTH {
-            0 => DEFAULT_MAX_CALL_DEPTH,
-            n => n.clamp(MIN_MAX_CALL_DEPTH, MAX_CONFIGURED_CALL_DEPTH),
+        q.max_memory_bytes = crate::host::settings::max_memory_bytes();
+        q.max_depth = match crate::host::settings::max_call_depth() {
+            0 => default_max_call_depth(),
+            n => clamp_max_call_depth(n),
         };
         q.apply_tenant_limits();
         q
@@ -150,7 +171,7 @@ impl Quota {
         self.max_depth = if depth == 0 {
             0
         } else {
-            depth.clamp(MIN_MAX_CALL_DEPTH, MAX_CONFIGURED_CALL_DEPTH)
+            clamp_max_call_depth(depth)
         };
         self
     }
@@ -304,7 +325,7 @@ thread_local! {
 pub fn effective_max_call_depth() -> usize {
     let quota_limit = match current() {
         Some(q) => normalized_depth(q.max_depth),
-        None => DEFAULT_MAX_CALL_DEPTH,
+        None => default_max_call_depth(),
     };
     quota_limit.min(DEPTH_LIMIT.with(|c| c.get()))
 }

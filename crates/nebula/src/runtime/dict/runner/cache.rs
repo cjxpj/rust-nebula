@@ -60,6 +60,64 @@ pub fn init_dic_cache() {
     });
 }
 
+/// 同一词库主键的并发编译单飞状态。
+#[derive(Default)]
+struct InFlight {
+    done: Mutex<bool>,
+    cv: Condvar,
+}
+
+fn in_flight() -> &'static Mutex<HashMap<String, Arc<InFlight>>> {
+    static M: OnceLock<Mutex<HashMap<String, Arc<InFlight>>>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct InFlightGuard {
+    key: String,
+    entry: Arc<InFlight>,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        {
+            let mut done = self.entry.done.lock().unwrap_or_else(|e| e.into_inner());
+            *done = true;
+        }
+        self.entry.cv.notify_all();
+        let mut g = in_flight().lock().unwrap_or_else(|e| e.into_inner());
+        if g.get(&self.key)
+            .is_some_and(|e| Arc::ptr_eq(e, &self.entry))
+        {
+            g.remove(&self.key);
+        }
+    }
+}
+
+/// 尝试成为主编译者；若已有其他线程在编译同一键，等待其完成后返回 None。
+fn begin_in_flight(key: &str) -> Option<InFlightGuard> {
+    let existing = {
+        let mut g = in_flight().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(e) = g.get(key) {
+            Some(e.clone())
+        } else {
+            let e = Arc::new(InFlight::default());
+            g.insert(key.to_string(), e.clone());
+            return Some(InFlightGuard {
+                key: key.to_string(),
+                entry: e,
+            });
+        }
+    };
+    if let Some(e) = existing {
+        crate::runtime::dict::compile_cache::record_single_flight_wait();
+        let mut done = e.done.lock().unwrap_or_else(|err| err.into_inner());
+        while !*done {
+            done = e.cv.wait(done).unwrap_or_else(|err| err.into_inner());
+        }
+    }
+    None
+}
+
 /// 编译词库并接入分层缓存：内存临时层 → 常驻层 → 磁盘；命中即复用，未命中则编译。
 /// 内存层由全局变量 `DIC_CACHE_MEM` 控制（默认关闭），磁盘层由 [disk_cache_enabled] 控制。
 pub(super) fn build_dic_cached(
@@ -93,29 +151,83 @@ pub(super) fn build_dic_cached(
         return Arc::new(build());
     }
 
-    if let Some(v) = crate::runtime::dict::compile_cache::lookup(&norm_path, main_hash) {
-        return v;
-    }
-
     let cache_dir = crate::runtime::dict::imports::dic_cache_dir_for(path);
-    if disk_cache_enabled() {
-        if let Some(v) = crate::runtime::dict::imports::load_dic_cache(&cache_dir, &norm_path, main_hash) {
-            crate::runtime::dict::compile_cache::record_disk_hit();
-            let data = Arc::new(v);
-            crate::runtime::dict::compile_cache::insert(&norm_path, main_hash, &cache_dir, data.clone(), true);
+    let cache_active =
+        crate::runtime::dict::compile_cache::memory_enabled() || disk_cache_enabled();
+    let key = format!("{norm_path}\u{1}{main_hash}");
+
+    loop {
+        if let Some(v) = crate::runtime::dict::compile_cache::lookup(&norm_path, main_hash) {
+            return v;
+        }
+        if disk_cache_enabled() {
+            if let Some(v) =
+                crate::runtime::dict::imports::load_dic_cache(&cache_dir, &norm_path, main_hash)
+            {
+                crate::runtime::dict::compile_cache::record_disk_hit();
+                let data = Arc::new(v);
+                crate::runtime::dict::compile_cache::insert(
+                    &norm_path,
+                    main_hash,
+                    &cache_dir,
+                    data.clone(),
+                    true,
+                );
+                return data;
+            }
+        }
+
+        let _guard = if cache_active {
+            match begin_in_flight(&key) {
+                Some(g) => Some(g),
+                // 其他线程完成编译/落盘后重新走一遍缓存查询。
+                None => continue,
+            }
+        } else {
+            None
+        };
+
+        // 成为主编译者后再次确认缓存（等待期间可能已有结果）。
+        if let Some(v) = crate::runtime::dict::compile_cache::lookup(&norm_path, main_hash) {
+            return v;
+        }
+        if disk_cache_enabled() {
+            if let Some(v) =
+                crate::runtime::dict::imports::load_dic_cache(&cache_dir, &norm_path, main_hash)
+            {
+                crate::runtime::dict::compile_cache::record_disk_hit();
+                let data = Arc::new(v);
+                crate::runtime::dict::compile_cache::insert(
+                    &norm_path,
+                    main_hash,
+                    &cache_dir,
+                    data.clone(),
+                    true,
+                );
+                return data;
+            }
+        }
+
+        let data = Arc::new(build());
+        if has_import_error(&data) {
+            // 引入目标缺失/损坏的结果既不复用也不落盘：补装库后同样的源码必须重新诊断。
+            crate::runtime::dict::compile_cache::remove(&norm_path, main_hash);
+            crate::runtime::dict::imports::remove_dic_cache(&cache_dir, &norm_path);
             return data;
         }
-    }
-
-    let data = Arc::new(build());
-    if has_import_error(&data) {
-        // 引入目标缺失/损坏的结果既不复用也不落盘：补装库后同样的源码必须重新诊断。
-        crate::runtime::dict::compile_cache::remove(&norm_path, main_hash);
-        crate::runtime::dict::imports::remove_dic_cache(&cache_dir, &norm_path);
+        crate::runtime::dict::compile_cache::insert(
+            &norm_path,
+            main_hash,
+            &cache_dir,
+            data.clone(),
+            false,
+        );
+        // 仅磁盘缓存启用时，落盘是异步的；等落盘完成再释放单飞，避免等待线程重复编译。
+        if !crate::runtime::dict::compile_cache::memory_enabled() && disk_cache_enabled() {
+            crate::runtime::dict::compile_cache::flush_persist();
+        }
         return data;
     }
-    crate::runtime::dict::compile_cache::insert(&norm_path, main_hash, &cache_dir, data.clone(), false);
-    data
 }
 
 /// 编译结果是否含引入失败（缺库 / 缺入口 / 目标损坏）。

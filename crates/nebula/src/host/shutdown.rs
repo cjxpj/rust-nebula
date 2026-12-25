@@ -212,7 +212,7 @@ pub fn register_builtins() -> Result<()> {
         })?;
         register_builtin("task-pool", PRIORITY_TASK_POOL, || {
             crate::runtime::state::pool::shutdown_global(Duration::from_millis(
-                crate::host::settings::POOL_SHUTDOWN_GRACE_MS,
+                crate::host::settings::pool_shutdown_grace_ms(),
             ));
             Ok(())
         })?;
@@ -280,7 +280,7 @@ fn spawn_signal_watcher() -> std::result::Result<(), String> {
 
 /// 信号线程上的完整停机流程：排空 → 钩子 → 汇总 → 退出。
 fn shutdown_from_signal() {
-    let drain_ms = crate::host::settings::SHUTDOWN_DRAIN_MS.min(MAX_DRAIN_MS);
+    let drain_ms = crate::host::settings::shutdown_drain_ms().min(MAX_DRAIN_MS);
     let drained = crate::net::http::shutdown_and_drain(Duration::from_millis(drain_ms));
     if !drained {
         eprintln!("[停机] HTTP 在 {} ms 内未完全排空，强制继续", drain_ms);

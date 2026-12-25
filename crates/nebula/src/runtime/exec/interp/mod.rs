@@ -133,6 +133,35 @@ thread_local! {
     static LAST_REPORTED_EXC: RefCell<Option<(usize, String)>> = const { RefCell::new(None) };
 }
 
+/// 更新当前行号与 `行数` 变量（VM 与 MIR 共用）。
+pub(crate) fn set_line_state(ctx: &ExecCtx, line: i64) {
+    ctx.set_line(line);
+    // 行号已被编译期登记过时走静态槽写入，避免每行重复做字符串哈希；
+    // 未登记时保持按名字写入的原语义（不主动 intern 新名字）。
+    static LINE_ID: OnceLock<u32> = OnceLock::new();
+    let value = Value::number(line);
+    if let Some(&id) = LINE_ID.get() {
+        ctx.val.scope.set_id(id, value);
+    } else if let Some(id) = crate::runtime::core::value::lookup_id("行数") {
+        let _ = LINE_ID.set(id);
+        ctx.val.scope.set_id(id, value);
+    } else {
+        ctx.val.scope.set("行数", value);
+    }
+}
+
+/// MIR / VM 共用的输出追加（带输出配额检查）。
+pub(crate) fn append_output(ctx: &ExecCtx, s: &str) {
+    if s.is_empty() {
+        return;
+    }
+    if !crate::security::quota::add_output(s.len()) {
+        ctx.set_stop(true);
+        return;
+    }
+    ctx.output.add(s);
+}
+
 impl<'a> Runtime for Interp<'a> {
     fn line(&mut self, line: i64, text: &str, lower: Option<&LowerPlan>) -> String {
         self.ctx.set_line(line);
@@ -216,8 +245,7 @@ impl<'a> Runtime for Interp<'a> {
     }
 
     fn set_line(&mut self, line: i64) {
-        self.ctx.set_line(line);
-        self.ctx.val.scope.set("行数", Value::number(line as f64));
+        set_line_state(self.ctx, line);
     }
 
     fn jump_abs_offset(&mut self, expr: &str) -> Option<i64> {
@@ -354,15 +382,41 @@ impl<'a> Runtime for Interp<'a> {
     }
 
     fn assign_int_fast(&mut self, id: u32, v_type: i8, arg: i64) -> bool {
-        // `-:` 对列表是删索引、`+:` 对列表是追加，都不能按整数快路径处理，交回慢路径。
+        // 保持既有读取次数：仅对列表 / JSON 文本的 `+:` / `-:` 提前回退。
         if v_type == 1 || v_type == 2 {
             match self.ctx.val.get_id(id) {
-                Some(Value::Str(s)) if crate::runtime::core::value::convert::is_json_result(&s).is_some() => return false,
-                Some(Value::List(_)) | Some(Value::Tuple(_)) | Some(Value::Map(_)) => return false,
+                Some(Value::Str(s))
+                    if crate::runtime::core::value::convert::is_json_result(&s).is_some() =>
+                {
+                    return false;
+                }
+                Some(Value::List(_)) | Some(Value::Tuple(_)) | Some(Value::Map(_)) => {
+                    return false;
+                }
                 _ => {}
             }
         }
         let left = self.ctx.val.get_id(id).unwrap_or(Value::Null);
+        // 安全整数域用 i64 直接算，避免每轮循环都构造 BigDecimal 做加减乘。
+        if matches!(v_type, 1 | 2 | 7) {
+            if let Value::Number(n) = &left {
+                if let Some(x) = crate::runtime::core::value::number::to_safe_i64(n) {
+                    let res = match v_type {
+                        1 => x.checked_sub(arg),
+                        2 => x.checked_add(arg),
+                        _ => x.checked_mul(arg),
+                    };
+                    if let Some(r) = res.filter(|r| {
+                        (-crate::runtime::core::value::number::MAX_SAFE_INT_I64
+                            ..=crate::runtime::core::value::number::MAX_SAFE_INT_I64)
+                            .contains(r)
+                    }) {
+                        put_var_slot(self.ctx, id, Value::number(r));
+                        return true;
+                    }
+                }
+            }
+        }
         let right = Value::number(arg);
         match v_type {
             1 => match num_sub(&left, &right) {
@@ -444,10 +498,10 @@ impl<'a> Runtime for Interp<'a> {
         if self.ctx.stop() {
             return String::new();
         }
-        let v = crate::runtime::render::template::render_segments(
+        let v = crate::runtime::render::template::render_lower_cached(
             &self.ctx.val.scope,
             Some(&self.ctx.val.root()),
-            &plan.segs,
+            plan,
         );
         let s = any_to_string(&v);
         if !s.is_empty() {
@@ -460,8 +514,13 @@ impl<'a> Runtime for Interp<'a> {
         s
     }
 
-    fn call_fast(&mut self, args: &crate::runtime::core::inputs::Args, slots: &[Option<u32>]) -> String {
-        let v = match funcs_impl(self.ctx, args, slots, true) {
+    fn call_fast(
+        &mut self,
+        args: &crate::runtime::core::inputs::Args,
+        slots: &[Option<u32>],
+        cache: &crate::runtime::exec::inline_cache::InlineCache,
+    ) -> String {
+        let v = match funcs_impl(self.ctx, args, slots, true, Some(cache)) {
             Ok(v) => v,
             Err(e) => Value::Str(e.message),
         };
@@ -489,8 +548,9 @@ impl<'a> Runtime for Interp<'a> {
         id: u32,
         args: &crate::runtime::core::inputs::Args,
         slots: &[Option<u32>],
+        cache: &crate::runtime::exec::inline_cache::InlineCache,
     ) -> bool {
-        match funcs_impl(self.ctx, args, slots, true) {
+        match funcs_impl(self.ctx, args, slots, true, Some(cache)) {
             Ok(Value::Str(s)) => put_var_slot(self.ctx, id, Value::Str(s)),
             Ok(other) => put_var_slot(self.ctx, id, other),
             Err(e) => put_var_slot(self.ctx, id, Value::Str(e.message)),
@@ -679,13 +739,19 @@ use trigger::run_trigger_eval;
 #[allow(unused_imports)]
 use args::apply_named_params;
 #[allow(unused_imports)]
+use args::apply_named_params_spec;
+#[allow(unused_imports)]
 use args::has_named_args;
 #[allow(unused_imports)]
 use args::reorder_named_args;
 #[allow(unused_imports)]
+use args::reorder_named_args_spec;
+#[allow(unused_imports)]
 use args::resolve_call_args;
 #[allow(unused_imports)]
 use args::apply_rest_param;
+#[allow(unused_imports)]
+use args::apply_rest_param_spec;
 #[allow(unused_imports)]
 use args::is_spread_arg;
 #[allow(unused_imports)]
@@ -787,7 +853,7 @@ use runs::take_explicit_bytes;
 #[allow(unused_imports)]
 use runs::take_out_bytes;
 #[allow(unused_imports)]
-use runs::record_out_value;
+pub(crate) use runs::record_out_value;
 #[allow(unused_imports)]
 use runs::is_structured_out;
 #[allow(unused_imports)]

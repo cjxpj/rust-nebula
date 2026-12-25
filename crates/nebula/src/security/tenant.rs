@@ -165,9 +165,10 @@ pub struct TenantQuotaLimits {
 /// 只接受四类键：指令数、执行毫秒、输出字节、内存字节（也接受 fuel / wall_ms /
 /// output_bytes / memory_bytes 别名）。值为 0 或无法解析的项忽略，表示不覆盖。
 pub fn quota_limits(id: &TenantId) -> Option<TenantQuotaLimits> {
-    let path = resolve_path(id, Path::new(crate::host::settings::TENANT_QUOTA_FILE)).ok()?;
+    let quota_file = crate::host::settings::tenant_quota_file();
+    let path = resolve_path(id, Path::new(&quota_file)).ok()?;
     let meta = fs::metadata(&path).ok()?;
-    if !meta.is_file() || meta.len() > crate::host::settings::TENANT_KEY_MAX_BYTES as u64 {
+    if !meta.is_file() || meta.len() > crate::host::settings::tenant_key_max_bytes() as u64 {
         return None;
     }
     let text = fs::read_to_string(&path).ok()?;
@@ -279,7 +280,8 @@ fn tenant_token(id: &TenantId) -> std::result::Result<Option<String>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("读取租户目录失败：{e}")),
     }
-    let path = resolve_path(id, Path::new(crate::host::settings::TENANT_AUTH_FILE))?;
+    let auth_file = crate::host::settings::tenant_auth_file();
+    let path = resolve_path(id, Path::new(&auth_file))?;
     let meta = match fs::symlink_metadata(&path) {
         Ok(md) => md,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -291,7 +293,7 @@ fn tenant_token(id: &TenantId) -> std::result::Result<Option<String>, String> {
     if !meta.is_file() {
         return Err("租户令牌不是普通文件".to_string());
     }
-    if meta.len() > crate::host::settings::TENANT_AUTH_TOKEN_MAX_BYTES {
+    if meta.len() > crate::host::settings::tenant_auth_token_max_bytes() {
         return Err("租户令牌文件过大".to_string());
     }
     let raw = fs::read_to_string(&path).map_err(|e| format!("读取租户令牌失败：{e}"))?;
@@ -347,10 +349,10 @@ fn auth_lock_remaining(key: &str) -> Option<u64> {
 #[cfg(not(target_arch = "wasm32"))]
 fn auth_record_failure(key: &str) -> Option<u64> {
     let now = Instant::now();
-    let window = Duration::from_secs(crate::host::settings::TENANT_AUTH_WINDOW_SECS.max(1));
-    let max_fails = crate::host::settings::TENANT_AUTH_MAX_FAILS.max(1);
-    let lock = Duration::from_secs(crate::host::settings::TENANT_AUTH_LOCK_SECS.max(1));
-    let max_states = crate::host::settings::TENANT_AUTH_MAX_STATES.max(1);
+    let window = Duration::from_secs(crate::host::settings::tenant_auth_window_secs().max(1));
+    let max_fails = crate::host::settings::tenant_auth_max_fails().max(1);
+    let lock = Duration::from_secs(crate::host::settings::tenant_auth_lock_secs().max(1));
+    let max_states = crate::host::settings::tenant_auth_max_states().max(1);
     let mut map = auth_states().lock().unwrap_or_else(|e| e.into_inner());
     if map.len() >= max_states && !map.contains_key(key) {
         if let Some(old) = map.keys().next().cloned() {
@@ -490,14 +492,7 @@ fn auth_reject(key: &str) -> HttpResponse {
 pub fn authorize_http(id: &TenantId, req: &HttpRequest) -> std::result::Result<(), HttpResponse> {
     let token = match tenant_token(id) {
         Ok(Some(token)) => token,
-        Ok(None)
-            if !crate::host::settings::bool_of(
-                "TENANT_AUTH_REQUIRED",
-                crate::host::settings::TENANT_AUTH_REQUIRED,
-            ) =>
-        {
-            return Ok(())
-        }
+        Ok(None) if !crate::host::settings::tenant_auth_required() => return Ok(()),
         Ok(None) => {
             let key = auth_key(id, req);
             return Err(auth_reject(&key));
@@ -598,10 +593,10 @@ fn builtin_key(d: &mut DicInputs) -> Result<Value> {
     if !meta.is_file() {
         return Err(EngineError::new(format!("租户密钥不是普通文件：{raw}")));
     }
-    if meta.len() > crate::host::settings::TENANT_KEY_MAX_BYTES as u64 {
+    let key_max = crate::host::settings::tenant_key_max_bytes();
+    if meta.len() > key_max as u64 {
         return Err(EngineError::new(format!(
-            "租户密钥过大：{raw}（上限 {} 字节）",
-            crate::host::settings::TENANT_KEY_MAX_BYTES
+            "租户密钥过大：{raw}（上限 {key_max} 字节）"
         )));
     }
     let text = fs::read_to_string(&path)

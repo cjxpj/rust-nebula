@@ -120,7 +120,7 @@ fn current_exe_path() -> Result<std::path::PathBuf> {
 fn shutdown_before_restart() {
     use std::io::Write as _;
 
-    let drain = Duration::from_millis(crate::host::settings::SHUTDOWN_DRAIN_MS.min(RESTART_DRAIN_MS));
+    let drain = Duration::from_millis(crate::host::settings::shutdown_drain_ms().min(RESTART_DRAIN_MS));
     if !crate::net::http::shutdown_and_drain(drain) {
         eprintln!("[重启] HTTP 未在 {} ms 内排空，继续重启", drain.as_millis());
     }

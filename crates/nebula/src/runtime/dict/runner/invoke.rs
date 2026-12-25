@@ -134,7 +134,6 @@ pub fn inject_func(
     );
     bv.callable_names = std::sync::OnceLock::new();
     bv.fold_env = std::sync::OnceLock::new();
-    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     bv.func_gen.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
@@ -421,12 +420,8 @@ pub(super) fn call_entry_with_values_p(
         }
         frame.set(&format!("括号{}", i + 1), a.clone());
     }
-    let cap_rule = if entry.param_rule.is_empty() {
-        "0"
-    } else {
-        entry.param_rule.as_str()
-    };
-    if let Some(cap) = crate::runtime::core::inputs::rule_max(cap_rule) {
+    let spec = entry.param_spec();
+    if let Some(cap) = spec.max {
         for i in (args.len() + 1)..=cap {
             let id = param_id(i);
             if id != 0 {
@@ -437,7 +432,6 @@ pub(super) fn call_entry_with_values_p(
             frame.set(&format!("括号{}", i), Value::Str(String::new()));
         }
     }
-    let spec = crate::runtime::core::inputs::parse_param_spec(cap_rule);
     if spec.is_named() {
         for (i, p) in spec.names.iter().enumerate() {
             let pos = format!("参数{}", i + 1);

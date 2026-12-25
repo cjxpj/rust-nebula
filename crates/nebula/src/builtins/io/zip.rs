@@ -713,17 +713,17 @@ impl ZipLimits {
     fn from_settings() -> Self {
         Self {
             max_entries: clamp_limit(
-                crate::host::settings::ZIP_MAX_ENTRIES as u64,
+                crate::host::settings::zip_max_entries() as u64,
                 FALLBACK_MAX_ENTRIES,
                 HARD_MAX_ENTRIES,
             ) as usize,
             max_entry_bytes: clamp_limit(
-                crate::host::settings::ZIP_MAX_ENTRY_BYTES,
+                crate::host::settings::zip_max_entry_bytes(),
                 FALLBACK_MAX_ENTRY_BYTES,
                 HARD_MAX_ENTRY_BYTES,
             ),
             max_total_bytes: clamp_limit(
-                crate::host::settings::ZIP_MAX_TOTAL_BYTES,
+                crate::host::settings::zip_max_total_bytes(),
                 FALLBACK_MAX_TOTAL_BYTES,
                 HARD_MAX_TOTAL_BYTES,
             ),
@@ -1097,7 +1097,7 @@ mod zip_limits_tests {
         assert_eq!(
             limits.max_entries,
             clamp_limit(
-                crate::host::settings::ZIP_MAX_ENTRIES as u64,
+                crate::host::settings::zip_max_entries() as u64,
                 FALLBACK_MAX_ENTRIES,
                 HARD_MAX_ENTRIES
             ) as usize
@@ -1105,7 +1105,7 @@ mod zip_limits_tests {
         assert_eq!(
             limits.max_entry_bytes,
             clamp_limit(
-                crate::host::settings::ZIP_MAX_ENTRY_BYTES,
+                crate::host::settings::zip_max_entry_bytes(),
                 FALLBACK_MAX_ENTRY_BYTES,
                 HARD_MAX_ENTRY_BYTES
             )
@@ -1113,7 +1113,7 @@ mod zip_limits_tests {
         assert_eq!(
             limits.max_total_bytes,
             clamp_limit(
-                crate::host::settings::ZIP_MAX_TOTAL_BYTES,
+                crate::host::settings::zip_max_total_bytes(),
                 FALLBACK_MAX_TOTAL_BYTES,
                 HARD_MAX_TOTAL_BYTES
             )

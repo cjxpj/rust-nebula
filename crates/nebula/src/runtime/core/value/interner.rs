@@ -3,7 +3,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Interner {
     pub(super) map: HashMap<String, u32>,
-    pub(super) names: Vec<String>,
+    pub(super) names: Vec<Arc<str>>,
 }
 
 pub(super) fn interner() -> &'static RwLock<Interner> {
@@ -24,7 +24,7 @@ pub fn intern(name: &str) -> u32 {
         return id;
     }
     let id = (g.names.len() + 1) as u32;
-    g.names.push(name.to_string());
+    g.names.push(Arc::from(name));
     g.map.insert(name.to_string(), id);
     id
 }
@@ -41,11 +41,27 @@ pub fn lookup_id(name: &str) -> Option<u32> {
 
 /// ID → 名字（用于 get_all、动态回退）。
 pub fn name_of_id(id: u32) -> Option<String> {
+    name_arc(id).map(|s| s.to_string())
+}
+
+/// ID → 共享名字（热路径只做一次 Arc 引用计数，避免每次分配 String）。
+pub fn name_arc(id: u32) -> Option<Arc<str>> {
     if id == 0 {
         return None;
     }
     let g = interner().read().unwrap_or_else(|e| e.into_inner());
     g.names.get((id as usize) - 1).cloned()
+}
+
+/// 在不克隆名字的前提下判断 ID 是否等于指定名字。
+pub fn name_is(id: u32, expected: &str) -> bool {
+    if id == 0 {
+        return false;
+    }
+    let g = interner().read().unwrap_or_else(|e| e.into_inner());
+    g.names
+        .get((id as usize) - 1)
+        .is_some_and(|name| &**name == expected)
 }
 
 #[derive(Default)]

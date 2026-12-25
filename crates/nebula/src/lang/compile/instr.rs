@@ -119,6 +119,10 @@ pub struct Instr {
     pub src_id: u32,
     #[serde(skip)]
     pub lower: Option<std::sync::Arc<crate::lang::lower::LowerPlan>>,
+    #[serde(skip)]
+    pub(crate) inline_cache: std::sync::OnceLock<std::sync::Arc<crate::runtime::exec::inline_cache::InlineCache>>,
+    #[serde(skip)]
+    pub(crate) mir_cache: std::sync::OnceLock<Option<std::sync::Arc<crate::runtime::exec::mir::MirFunction>>>,
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     #[serde(skip)]
     pub(crate) jit_loop: std::sync::OnceLock<Option<std::sync::Arc<crate::runtime::exec::jit::JitLoop>>>,
@@ -329,8 +333,33 @@ impl Instr {
             call_arg_slots: None,
             src_id: 0,
             lower: None,
+            inline_cache: std::sync::OnceLock::new(),
+            mir_cache: std::sync::OnceLock::new(),
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             jit_loop: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// 取（或惰性创建）本指令站点的内联缓存。
+    pub(crate) fn inline_cache(
+        &self,
+    ) -> &std::sync::Arc<crate::runtime::exec::inline_cache::InlineCache> {
+        self.inline_cache
+            .get_or_init(|| std::sync::Arc::new(crate::runtime::exec::inline_cache::InlineCache::default()))
+    }
+
+    /// 取（或惰性编译）以本指令为首条指令的字节码前缀 MIR。
+    pub(crate) fn mir_compiled(
+        &self,
+        instrs: &[Instr],
+    ) -> Option<std::sync::Arc<crate::runtime::exec::mir::MirFunction>> {
+        match self.mir_cache.get() {
+            Some(cached) => cached.clone(),
+            None => {
+                let compiled = crate::runtime::exec::mir::compile_prefix(instrs).map(std::sync::Arc::new);
+                let _ = self.mir_cache.set(compiled.clone());
+                compiled
+            }
         }
     }
 }

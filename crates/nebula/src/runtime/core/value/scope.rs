@@ -16,7 +16,7 @@ pub fn session_scope_var(key: &str) -> Option<Value> {
 }
 
 pub(super) fn session_scope_var_id(id: u32) -> Option<Value> {
-    session_scope_var(&name_of_id(id)?)
+    session_scope_var(&name_arc(id)?)
 }
 
 /// 当前线程会话变量的快照；非会话线程返回 None。

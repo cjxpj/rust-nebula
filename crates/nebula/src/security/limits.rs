@@ -18,7 +18,7 @@ pub fn max_allocation_bytes() -> usize {
     if let Some(n) = OVERRIDE.with(|c| c.get()) {
         return n;
     }
-    match crate::host::settings::MAX_ALLOCATION_BYTES {
+    match crate::host::settings::max_allocation_bytes() {
         0 => usize::MAX,
         n => n.clamp(MIN_MAX_ALLOCATION_BYTES, MAX_CONFIGURED_ALLOCATION_BYTES),
     }

@@ -29,7 +29,7 @@ pub fn run_func_indexed(
         if item.private && item.owner.as_deref() != caller_owner {
             continue;
         }
-        if let Some(cap) = crate::runtime::core::inputs::rule_max(&rule) {
+        if let Some(cap) = item.param_spec().max {
             if param_count > cap {
                 return FuncLookup::ParamErr {
                     name: t_name.to_string(),
@@ -74,7 +74,7 @@ pub(super) fn find_func_owned(
         } else {
             item.param_rule.as_str()
         };
-        if let Some(cap) = crate::runtime::core::inputs::rule_max(rule) {
+        if let Some(cap) = item.param_spec().max {
             if argc > cap {
                 return OwnedLookup::ParamErr(rule.to_string());
             }
@@ -97,7 +97,7 @@ pub(crate) fn resolve_local_func(ctx: &ExecCtx, name: &str, argc: usize) -> Opti
 
 /// 函数调用分发。
 pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
-    funcs_impl(ctx, args, &[], true)
+    funcs_impl(ctx, args, &[], true, None)
 }
 
 /// 函数调用分发的内部实现；slots 为实参「单个 %变量%」的静态槽 ID（可为空）。
@@ -106,6 +106,7 @@ pub(super) fn funcs_impl(
     args: &Args,
     slots: &[Option<u32>],
     allow_spread: bool,
+    cache: Option<&crate::runtime::exec::inline_cache::InlineCache>,
 ) -> Result<Value> {
     if args.list.is_empty() {
         return Ok(Value::Str("$$".to_string()));
@@ -116,7 +117,7 @@ pub(super) fn funcs_impl(
     // `$函数 ...%数组%$` / `...%文本%$`：数组元素或字符逐个展开成实参；展开后槽位对不上，按无槽重跑一次。
     if allow_spread && has_spread_args(args) {
         let expanded = expand_spread_args(ctx, args);
-        return funcs_impl(ctx, &expanded, &[], false);
+        return funcs_impl(ctx, &expanded, &[], false, None);
     }
     if ctx.sys.no_func.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(Value::Str(format!("${}$", args.string_list().join(" "))));
@@ -357,7 +358,19 @@ pub(super) fn funcs_impl(
                 }
             }
         }
-        match find_func_owned(&ctx.dic, name, args.len(), ctx.owner.as_deref()) {
+        let lookup = match cache.and_then(|c| c.lookup_call(ctx, name, args.len())) {
+            Some(entry) => OwnedLookup::Found { entry },
+            None => {
+                let resolved = find_func_owned(&ctx.dic, name, args.len(), ctx.owner.as_deref());
+                if let OwnedLookup::Found { entry } = &resolved {
+                    if let Some(c) = cache {
+                        c.store_call(ctx, name, args.len(), entry.clone());
+                    }
+                }
+                resolved
+            }
+        };
+        match lookup {
             OwnedLookup::Found { entry } => {
                 let fname = entry.trigger.as_str();
                 // 函数黑白名单必须覆盖词库内自定义函数：自定义函数走词条索引的快速路径，
@@ -385,19 +398,16 @@ pub(super) fn funcs_impl(
                     )));
                 }
                 let funcv = pooled_val();
-                let module_name = entry
-                    .owner
-                    .as_deref()
-                    .map(str::to_string)
-                    .or_else(|| entry.source_lib.as_deref().map(str::to_string))
-                    .or_else(|| {
-                        if crate::runtime::dict::runner::path_maybe_lib(&ctx.val.root()) {
-                            ctx_lib_name(ctx)
-                        } else {
-                            None
-                        }
-                    });
-                let module = module_name.as_deref().map(crate::runtime::dict::runner::lib_module);
+                // 直接取库模块，避免每次调用都先把 owner 克隆成 String。
+                let module = if let Some(owner) = entry.owner.as_deref() {
+                    Some(crate::runtime::dict::runner::lib_module(owner))
+                } else if let Some(lib) = entry.source_lib.as_deref() {
+                    Some(crate::runtime::dict::runner::lib_module(lib))
+                } else if crate::runtime::dict::runner::path_maybe_lib(&ctx.val.root()) {
+                    ctx_lib_name(ctx).map(|name| crate::runtime::dict::runner::lib_module(&name))
+                } else {
+                    None
+                };
                 if let Some(m) = &module {
                     funcv.set_parent(Some(m.clone()));
                 } else {
@@ -421,12 +431,12 @@ pub(super) fn funcs_impl(
                 } else {
                     entry.param_rule.as_str()
                 };
-                let named_spec = crate::runtime::core::inputs::parse_param_spec(cap_rule);
+                let named_spec = entry.param_spec();
                 let named_rule = named_spec.is_named();
-                let has_named = has_named_args(args, &named_spec);
+                let has_named = has_named_args(args, named_spec);
                 let ordered_args;
                 let args: &Args = if has_named {
-                    ordered_args = reorder_named_args(args, cap_rule);
+                    ordered_args = reorder_named_args_spec(args, named_spec);
                     &ordered_args
                 } else {
                     args
@@ -482,7 +492,7 @@ pub(super) fn funcs_impl(
                                 Value::Str(s) => crate::runtime::render::template::val_text_str(
                                     &ctx.val.scope,
                                     Some(&ctx.val.root()),
-                                    s,
+                                    s.as_str(),
                                 ),
                                 _ => arg.clone(),
                             },
@@ -534,7 +544,7 @@ pub(super) fn funcs_impl(
                         funcv.set_id(tw_id, Value::Str(args.joined()));
                     }
                     if need_params {
-                        if let Some(cap) = crate::runtime::core::inputs::rule_max(cap_rule) {
+                        if let Some(cap) = named_spec.max {
                             for i in (argc + 1)..=cap {
                                 let id = crate::runtime::dict::runner::param_id(i);
                                 if id != 0 {
@@ -549,10 +559,10 @@ pub(super) fn funcs_impl(
                         }
                     }
                     if named_rule {
-                        apply_named_params(ctx, cap_rule, &funcv);
+                        apply_named_params_spec(ctx, named_spec, &funcv);
                     }
                     if named_spec.rest.is_some() {
-                        apply_rest_param(cap_rule, &funcv, &rest_values);
+                        apply_rest_param_spec(named_spec, &funcv, &rest_values);
                     }
                     match crate::lang::types::check_rule_frame_bind(
                         cap_rule,
@@ -589,7 +599,7 @@ pub(super) fn funcs_impl(
                     funcv.set("触发词", Value::Str(text.clone()));
                     run_trigger_eval(ctx, &text, fname, &funcv);
                     let bound = apply_positional_args_values(ctx, &args.list[1..], &funcv);
-                    if let Some(cap) = crate::runtime::core::inputs::rule_max(cap_rule) {
+                    if let Some(cap) = named_spec.max {
                         for i in args.list.len()..=cap {
                             funcv.set(&format!("参数{}", i), Value::Str(String::new()));
                         }
@@ -598,14 +608,14 @@ pub(super) fn funcs_impl(
                         for (i, value) in bound.iter().enumerate() {
                             funcv.set(&format!("括号{}", i + 1), value.clone());
                         }
-                        if let Some(cap) = crate::runtime::core::inputs::rule_max(cap_rule) {
+                        if let Some(cap) = named_spec.max {
                             for i in bound.len() + 1..=cap {
                                 funcv.set(&format!("括号{}", i), Value::Str(String::new()));
                             }
                         }
                     }
-                    apply_named_params(ctx, cap_rule, &funcv);
-                    apply_rest_param(cap_rule, &funcv, &bound);
+                    apply_named_params_spec(ctx, named_spec, &funcv);
+                    apply_rest_param_spec(named_spec, &funcv, &bound);
                     match crate::lang::types::check_rule_frame_bind(
                         cap_rule,
                         &funcv,

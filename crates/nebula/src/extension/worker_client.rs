@@ -48,9 +48,7 @@ pub fn default_worker_program() -> Option<String> {
             }
         }
     }
-    settings::EXECUTOR_WORKER
-        .map(|s| s.to_string())
-        .filter(|s| !s.trim().is_empty())
+    settings::executor_worker().filter(|s| !s.trim().is_empty())
 }
 
 /// 构造 worker 进程命令：管道与最小环境在这里统一设置，隐藏参数由调用方补充。
@@ -189,10 +187,10 @@ struct PoolConfig {
 
 fn settings_config() -> PoolConfig {
     PoolConfig {
-        size: settings::EXECUTOR_POOL_SIZE,
+        size: settings::executor_pool_size(),
         // 0 会把「空闲立即回收」变成每个请求都重启进程，至少给 1ms。
-        idle: Duration::from_millis(settings::EXECUTOR_POOL_IDLE_MS.max(1)),
-        acquire: Duration::from_millis(settings::EXECUTOR_POOL_ACQUIRE_MS.max(1)),
+        idle: Duration::from_millis(settings::executor_pool_idle_ms().max(1)),
+        acquire: Duration::from_millis(settings::executor_pool_acquire_ms().max(1)),
     }
 }
 

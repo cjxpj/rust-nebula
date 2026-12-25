@@ -140,5 +140,5 @@ fn interface_checks_stay_compatible() {
 /// 缓存格式版本已递增；缓存字段结构变化后随缓存重建。
 #[test]
 fn cache_version_is_bumped() {
-    assert_eq!(nebula::runtime::dict::imports::DIC_CACHE_VERSION, 34);
+    assert_eq!(nebula::runtime::dict::imports::DIC_CACHE_VERSION, 35);
 }

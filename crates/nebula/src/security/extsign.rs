@@ -365,8 +365,7 @@ fn normalize_sha256(raw: &str) -> Option<String> {
 /// 找到库根的吊销列表：优先运行期 `EXT_REVOKE_FILE`，
 /// 否则从库目录向上最多 5 层查找 revoked-extensions.json。
 pub fn revoke_file_for(lib_dir: &Path) -> PathBuf {
-    if let Some(custom) = crate::host::settings::text_of("EXT_REVOKE_FILE", crate::host::settings::EXT_REVOKE_FILE)
-    {
+    if let Some(custom) = crate::host::settings::ext_revoke_file() {
         if !custom.trim().is_empty() {
             return PathBuf::from(custom);
         }
@@ -974,7 +973,7 @@ pub fn verify_native_extension(ext: &Path, lib_dir: &Path) -> Result<VerifiedExt
     verify_native_extension_with(
         ext,
         lib_dir,
-        crate::host::settings::bool_of("EXT_ALLOW_UNSIGNED", crate::host::settings::EXT_ALLOW_UNSIGNED),
+        crate::host::settings::ext_allow_unsigned(),
     )
 }
 
@@ -1028,7 +1027,7 @@ fn verify_native_extension_with(
 /// 找到库根的可信密钥文件：优先运行期 `EXT_TRUST_FILE`，
 /// 否则从库目录向上最多 5 层查找 trusted-keys.json。
 pub fn trust_file_for(lib_dir: &Path) -> PathBuf {
-    if let Some(custom) = crate::host::settings::text_of("EXT_TRUST_FILE", crate::host::settings::EXT_TRUST_FILE) {
+    if let Some(custom) = crate::host::settings::ext_trust_file() {
         if !custom.trim().is_empty() {
             return PathBuf::from(custom);
         }

@@ -1,0 +1,131 @@
+name: Windows Release
+
+# 在 Windows 上原生构建 Windows 产物并挂到已有 Release。
+# 手动触发：gh workflow run windows-release.yml -f tag=v0.12.4
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要上传到的 Release tag（如 v0.12.4）'
+        required: true
+        type: string
+        default: 'v0.12.4'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          # jit 依赖 Cranelift 0.136（需 1.96+）；跟随当前稳定版 1.100.1
+          toolchain: 1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # 管理面板/public 被 gitignore，fresh checkout 里没有；与 Linux 包保持一致，
+      # 必须先构建前端，否则内嵌词库缺面板页面资源。
+      - name: Build panel frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build:panel
+
+      # .cargo/config.toml 把 TMP/TEMP 强制指向 target；先建目录，避免某些构建脚本找不到临时目录。
+      - name: Prepare target directory
+        run: New-Item -ItemType Directory -Force target | Out-Null
+
+      # 对应 build/dll.ps1：原生库同时作为启动器的 --dll 内嵌来源（MC 端等按 NebulaVersion 释放）。
+      - name: Build native library
+        run: cargo build --release -p nebula --lib --features standard
+
+      - name: Stage native library
+        run: |
+          New-Item -ItemType Directory -Force dist/win | Out-Null
+          Copy-Item target/release/nebula.dll dist/win/ -Force
+          Copy-Item target/release/nebula.dll.lib dist/win/ -Force -ErrorAction SilentlyContinue
+          Copy-Item crates/nebula/include/nebula.h dist/win/ -Force
+
+      - name: Build portable launcher
+        run: cargo build --release -p nebula-launcher --bin nebula-launcher --features standard
+
+      - name: Build packer
+        run: cargo build --release -p nebula-launcher --no-default-features --bin nebula-pack
+
+      - name: Ensure UPX
+        run: |
+          if (-not (Get-Command upx -ErrorAction SilentlyContinue)) {
+            choco install upx -y --no-progress
+          }
+          upx --version
+
+      - name: Package
+        run: |
+          $dll = 'dist/win/nebula.dll'
+          if (-not (Test-Path $dll -PathType Leaf)) {
+            throw "原生库缺失：$dll"
+          }
+          # UPX 必须先于 nebula-pack：包体追加后再压缩会让 NEBULABUNDLE-V2 不在最后 16 字节，
+          # release 下 read_self() 会静默返回 None（不释放 pkg/start），因此先压缩启动器副本再追加包体。
+          $launcher = 'target/release/nebula-launcher.exe'
+          $launcherUpx = 'target/release/nebula-launcher.upx.exe'
+          Copy-Item $launcher $launcherUpx -Force
+          upx --lzma -9 $launcherUpx
+          if ($LASTEXITCODE -ne 0) { throw "upx 失败（退出码 $LASTEXITCODE）" }
+          ./target/release/nebula-pack.exe `
+            --launcher $launcherUpx `
+            --pkg crates/nebula-launcher/assets/pkg `
+            --start crates/nebula-launcher/assets/start `
+            --dll $dll `
+            --out dist/nebula.exe
+          if ($LASTEXITCODE -ne 0) { throw "nebula-pack 失败（退出码 $LASTEXITCODE）" }
+          Get-Item dist/nebula.exe | Select-Object FullName, Length
+
+      - name: Verify embedded bundle
+        run: |
+          # bundle::read_self() 按最后 25 字节解析，最后 16 字节必须是魔数。
+          $path = 'dist/nebula.exe'
+          $fs = [System.IO.File]::OpenRead((Resolve-Path $path).ProviderPath)
+          try {
+            if ($fs.Length -lt 25) { throw "产物过小，不可能含包体：$path" }
+            $fs.Seek($fs.Length - 16, [System.IO.SeekOrigin]::Begin) | Out-Null
+            $magicBuf = New-Object byte[] 16
+            [void]$fs.Read($magicBuf, 0, 16)
+            $magic = [System.Text.Encoding]::ASCII.GetString($magicBuf, 0, 15)
+            if ($magic -ne 'NEBULABUNDLE-V2') {
+              throw "尾部包魔数校验失败：末尾为 '$magic'，不是 NEBULABUNDLE-V2"
+            }
+            $fs.Seek($fs.Length - 25, [System.IO.SeekOrigin]::Begin) | Out-Null
+            $lenBuf = New-Object byte[] 8
+            [void]$fs.Read($lenBuf, 0, 8)
+            $payloadLen = [System.BitConverter]::ToUInt64($lenBuf, 0)
+            Write-Host "bundle payload: $payloadLen bytes"
+            # 阈值取压缩后的量级：只有词库时不到 1 MB；带上面板前端与原生库后远大于 3 MB，
+            # 低于阈值说明前端没构建或资源漏打。
+            if ($payloadLen -le 3000000) {
+              throw "包体过小（$payloadLen 字节），疑似前端未构建或资源漏打"
+            }
+            Write-Host 'bundle footer OK'
+          } finally {
+            $fs.Close()
+          }
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload $env:TAG dist/nebula.exe --clobber

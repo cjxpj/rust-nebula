@@ -252,10 +252,7 @@ pub(super) fn root_has_capability_keys(text: &str) -> bool {
 
 /// 宿主策略默认模式：运行期 `CAPABILITY_MODE` 优先，缺省用 settings。
 pub fn default_mode() -> CapMode {
-    match crate::host::settings::text_of("CAPABILITY_MODE", Some(crate::host::settings::CAPABILITY_MODE)) {
-        Some(text) => CapMode::parse(&text).unwrap_or(CapMode::Legacy),
-        None => CapMode::Legacy,
-    }
+    CapMode::parse(&crate::host::settings::capability_mode()).unwrap_or(CapMode::Legacy)
 }
 
 pub fn load(path: &Path) -> std::result::Result<CapPolicy, String> {
@@ -306,7 +303,7 @@ pub fn load_manifest_with_mode(
 /// 运行期 `CAPABILITY_MODE = "enforce"` 时即使没有策略文件也安装空策略（全部拒绝）。
 pub fn install_from_settings() -> std::result::Result<(), String> {
     let mode = default_mode();
-    let configured = crate::host::settings::text_of("CAPABILITY_POLICY", crate::host::settings::CAPABILITY_POLICY);
+    let configured = crate::host::settings::capability_policy();
     let configured = configured.as_deref().map(str::trim).filter(|path| !path.is_empty());
     let mut loaded = match configured {
         Some(path) => Some(load_with_mode(Path::new(path), mode)?),

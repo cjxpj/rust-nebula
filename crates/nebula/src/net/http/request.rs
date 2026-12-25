@@ -218,7 +218,7 @@ pub(crate) fn cors_allow_origin() -> Option<String> {
 
 /// 按来源头计算应回显的 CORS 来源；HTTP/2 路径在异步线程上直接传请求头值。
 pub(crate) fn cors_origin_for(origin: Option<&str>) -> Option<String> {
-    let allow = crate::host::settings::list_of("CORS_ALLOW_ORIGINS", crate::host::settings::CORS_ALLOW_ORIGINS);
+    let allow = crate::host::settings::cors_allow_origins();
     if allow.is_empty() {
         return Some("*".to_string());
     }
@@ -659,7 +659,7 @@ pub(super) fn read_http<S: Read>(stream: &mut S, max_body: usize) -> std::io::Re
         stream,
         &mut pending,
         max_body,
-        Duration::from_millis(crate::host::settings::HTTP_HEADER_TIMEOUT_MS),
+        Duration::from_millis(crate::host::settings::http_header_timeout_ms()),
         &ServerLimits::default(),
     )
 }

@@ -172,8 +172,88 @@ pub fn val_text_str(v: &Val, vv: Option<&Val>, s: &str) -> Value {
     val_text(v, vv, &Value::Str(s.to_string()))
 }
 
+/// 单段渲染结果规整：只有变量组（元组）需要字符串化，其余保留原类型。
+fn single_segment_value(processed: Value) -> Value {
+    match processed {
+        Value::Tuple(_) => Value::Str(any_to_string(&processed)),
+        other => other,
+    }
+}
+
+/// 标量值是否逐字节等价（用于单槽输出缓存命中判定）。
+fn scalar_same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Number(x), Value::Number(y)) => x == y,
+        (Value::Str(x), Value::Str(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// 单槽输出带内联缓存：值未变化时复用上次渲染文本。
+pub(crate) fn render_lower_cached(
+    v: &Val,
+    vv: Option<&Val>,
+    plan: &crate::lang::lower::LowerPlan,
+) -> Value {
+    if let [Seg::Slot(id)] = plan.segs.as_slice() {
+        let Some(cur) = resolve_slot(v, vv, *id) else {
+            return match crate::runtime::core::value::name_arc(*id) {
+                Some(name) => Value::Str(format!("%{}%", name)),
+                None => Value::Str(String::new()),
+            };
+        };
+        if matches!(
+            cur,
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::Str(_)
+        ) {
+            {
+                let g = plan
+                    .single_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if let Some(c) = g.as_ref() {
+                    if c.slot == *id && scalar_same(&cur, &c.value) {
+                        crate::runtime::exec::inline_cache::record_out_hit();
+                        return Value::Str(c.text.clone());
+                    }
+                }
+            }
+            crate::runtime::exec::inline_cache::record_out_miss();
+            let text = any_to_string(&cur);
+            let mut g = plan
+                .single_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            *g = Some(crate::lang::lower::SingleSlotCache {
+                slot: *id,
+                value: cur,
+                text: text.clone(),
+            });
+            return Value::Str(text);
+        }
+        return single_segment_value(cur);
+    }
+    render_segments(v, vv, &plan.segs)
+}
+
 /// 按已编译分段渲染（编译期 lowering 用，跳过全局分段缓存与字符串重扫）。
 pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value {
+    // 热点常见形态是单个 `%变量%` / 槽位：直接返回原值，跳过 String 分配与逐段拼接。
+    if segs.len() == 1 {
+        return match &segs[0] {
+            Seg::Lit(t) => Value::Str(t.clone()),
+            Seg::Var(name) => single_segment_value(render_var(v, vv, name)),
+            Seg::Slot(id) => match resolve_slot(v, vv, *id) {
+                Some(processed) => single_segment_value(processed),
+                None => match crate::runtime::core::value::name_arc(*id) {
+                    Some(name) => Value::Str(format!("%{}%", name)),
+                    None => Value::Str(String::new()),
+                },
+            },
+        };
+    }
     let cap: usize = segs
         .iter()
         .map(|s| match s {
@@ -211,7 +291,7 @@ pub(crate) fn render_segments(v: &Val, vv: Option<&Val>, segs: &[Seg]) -> Value 
                     _ => result.push_str(&any_to_string(&processed)),
                 },
                 None => {
-                    if let Some(name) = crate::runtime::core::value::name_of_id(*id) {
+                    if let Some(name) = crate::runtime::core::value::name_arc(*id) {
                         result.push('%');
                         result.push_str(&name);
                         result.push('%');
@@ -272,9 +352,12 @@ fn resolve_slot(p: &Val, g: Option<&Val>, id: u32) -> Option<Value> {
         .get_raw_id(id)
         .or_else(|| g.and_then(|g| g.get_raw_id(id)))
         .or_else(|| {
-            let name = crate::runtime::core::value::name_of_id(id);
+            let name = crate::runtime::core::value::name_arc(id);
             if g.is_some() {
-                if let Some(v) = name.as_deref().and_then(crate::runtime::core::value::get_global_var) {
+                if let Some(v) = name
+                    .as_deref()
+                    .and_then(crate::runtime::core::value::get_global_var)
+                {
                     return Some(v);
                 }
             }
@@ -347,27 +430,34 @@ fn run_getter(
 }
 
 /// 正在执行的变量 getter 守卫；Drop 时从活动表弹出。
-struct ActiveGuard;
+struct ActiveGuard {
+    depth: usize,
+}
 
 impl Drop for ActiveGuard {
     fn drop(&mut self) {
         ACTIVE_GETTERS.with(|s| {
-            s.borrow_mut().pop();
+            let mut s = s.borrow_mut();
+            if s.len() >= self.depth {
+                s.truncate(self.depth.saturating_sub(1));
+            } else {
+                s.pop();
+            }
         });
     }
 }
 
 /// 登记正在执行的变量键；同名重入返回 None（调用方按未命中处理）。
 fn enter_active(key: &str) -> Option<ActiveGuard> {
-    let entered = ACTIVE_GETTERS.with(|s| {
+    let depth = ACTIVE_GETTERS.with(|s| {
         let mut s = s.borrow_mut();
         if s.iter().any(|n| n == key) {
-            return false;
+            return None;
         }
         s.push(key.to_string());
-        true
-    });
-    entered.then_some(ActiveGuard)
+        Some(s.len())
+    })?;
+    Some(ActiveGuard { depth })
 }
 
 fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {

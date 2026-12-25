@@ -36,7 +36,7 @@ impl<S: Write> StreamSink for DirectSink<S> {
         if self.keep_alive {
             head.push_str(&format!(
                 "Keep-Alive: timeout={}\r\n",
-                crate::host::settings::HTTP_KEEPALIVE_IDLE_MS / 1000
+                crate::host::settings::http_keepalive_idle_ms() / 1000
             ));
         }
         for (k, v) in extra {
@@ -294,7 +294,7 @@ pub(super) fn write_response<S: Write>(
     if keep_alive {
         head.push_str(&format!(
             "Keep-Alive: timeout={}\r\n",
-            crate::host::settings::HTTP_KEEPALIVE_IDLE_MS / 1000
+            crate::host::settings::http_keepalive_idle_ms() / 1000
         ));
     }
     for (k, v) in extra {
@@ -375,11 +375,11 @@ pub(super) fn dynamic_gzip(
     {
         return (false, None);
     }
-    let min = crate::host::settings::usize_of("HTTP_GZIP_MIN_BYTES", crate::host::settings::HTTP_GZIP_MIN_BYTES);
+    let min = crate::host::settings::http_gzip_min_bytes();
     if body.len() < min {
         return (false, None);
     }
-    if !crate::host::settings::bool_of("HTTP_GZIP", crate::host::settings::HTTP_GZIP) {
+    if !crate::host::settings::http_gzip() {
         return (true, None);
     }
     let Some(accept) = request_header("accept-encoding") else {

@@ -61,13 +61,15 @@ pub(super) fn high_risk_cap(name: &str) -> Option<Cap> {
         "执行网页词库" => Cap::CodeLoad,
         "STOP" | "重启" => Cap::StateShared,
         "添加定时任务" | "删除定时任务" | "定时任务列表" => Cap::TaskSpawn,
-        "创建WS" | "注册WS" | "创建服务器" => Cap::NetListen,
+        "创建WS" | "注册WS" | "创建服务器" | "注册路由" | "终止服务器" => Cap::NetListen,
         "WS连接" | "设置Ngrok" => Cap::NetOut,
         // 进程级临时键值：写入即影响后续所有执行，按共享状态管控。
         "临时写" => Cap::StateShared,
+        "回收库" | "开启运行监听" | "关闭运行监听" | "清空运行监听" => Cap::StateShared,
+        "监视目录" | "注册机器人" | "重载机器人" | "机器人移除" => Cap::StateShared,
         // 调试执行会加载并运行一份词库，等价于执行词库代码。
         // 调试会话起独立 DAP 子进程跑同一份代码，按同一能力管控。
-        "调试执行" | "调试会话" => Cap::CodeLoad,
+        "调试执行" | "调试会话" | "执行PHP网页词库" | "执行PHP网页词库文件" => Cap::CodeLoad,
         "设置工作目录" => Cap::FsWrite,
         "PHP" | "Python" | "执行DEX" | "Shizuku执行" | "音频转Silk" => Cap::ProcSpawn,
         "Shizuku检查" | "设备信息" | "设备电量" => Cap::DeviceInfo,

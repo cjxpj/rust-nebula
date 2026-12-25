@@ -35,14 +35,14 @@ pub struct DicCacheConfig {
 impl Default for DicCacheConfig {
     fn default() -> Self {
         Self {
-            ttl: Duration::from_secs(settings::DIC_CACHE_MEM_TTL_SECS),
-            mem_max_entries: settings::DIC_CACHE_MEM_MAX_ENTRIES,
-            mem_max_bytes: settings::DIC_CACHE_MEM_MAX_BYTES,
-            resident_max_entries: settings::DIC_CACHE_RESIDENT_MAX_ENTRIES,
-            resident_max_bytes: settings::DIC_CACHE_RESIDENT_MAX_BYTES,
-            promote_hits: settings::DIC_CACHE_PROMOTE_HITS,
-            persist_hits: settings::DIC_CACHE_PERSIST_HITS,
-            dep_check: Duration::from_secs(settings::DIC_CACHE_DEP_CHECK_SECS),
+            ttl: Duration::from_secs(settings::dic_cache_mem_ttl_secs()),
+            mem_max_entries: settings::dic_cache_mem_max_entries(),
+            mem_max_bytes: settings::dic_cache_mem_max_bytes(),
+            resident_max_entries: settings::dic_cache_resident_max_entries(),
+            resident_max_bytes: settings::dic_cache_resident_max_bytes(),
+            promote_hits: settings::dic_cache_promote_hits(),
+            persist_hits: settings::dic_cache_persist_hits(),
+            dep_check: Duration::from_secs(settings::dic_cache_dep_check_secs()),
         }
     }
 }
@@ -62,6 +62,14 @@ pub struct DicCacheStats {
     pub misses: u64,
     /// 常驻层写入磁盘的次数。
     pub persisted: u64,
+    /// 因 TTL、依赖变更或容量上限被淘汰的条目数。
+    pub evictions: u64,
+    /// 内存层依赖签名复核次数。
+    pub dep_checks: u64,
+    /// 内存层依赖签名复核累计耗时（纳秒）。
+    pub dep_check_ns: u64,
+    /// 单飞编译中等待其他线程完成的次数。
+    pub single_flight_waits: u64,
 }
 
 impl DicCacheStats {
@@ -142,6 +150,10 @@ struct Inner {
     disk_hits: u64,
     misses: u64,
     persisted: u64,
+    evictions: u64,
+    dep_checks: u64,
+    dep_check_ns: u64,
+    single_flight_waits: u64,
 }
 
 fn config() -> &'static Mutex<DicCacheConfig> {
@@ -178,6 +190,10 @@ pub fn stats() -> DicCacheStats {
         disk_hits: g.disk_hits,
         misses: g.misses,
         persisted: g.persisted,
+        evictions: g.evictions,
+        dep_checks: g.dep_checks,
+        dep_check_ns: g.dep_check_ns,
+        single_flight_waits: g.single_flight_waits,
         ..Default::default()
     };
     for e in g.entries.values() {
@@ -195,6 +211,12 @@ pub fn stats() -> DicCacheStats {
 /// 记录一次内存未命中后的磁盘命中。
 pub fn record_disk_hit() {
     inner().lock().unwrap().disk_hits += 1;
+}
+
+/// 记录单飞编译等待次数。
+pub fn record_single_flight_wait() {
+    let mut g = inner().lock().unwrap();
+    g.single_flight_waits = g.single_flight_waits.saturating_add(1);
 }
 
 /// 待落盘的编译产物。
@@ -308,32 +330,60 @@ pub fn lookup(path: &str, main_hash: &str) -> Option<Arc<BuildValue>> {
     let cfg = get_config();
     let key = cache_key(path, main_hash);
     let now = Ticks::now();
-    let mut persist = None;
 
-    let data = {
-        let mut g = inner().lock().unwrap();
-        let stale = g
-            .entries
-            .get(&key)
-            .map(|e| {
-                if !e.resident && now.secs_since(e.last_used) > cfg.ttl.as_secs_f64() {
-                    return true;
-                }
-                // 依赖复核按间隔节流：绝大多数命中不产生文件 IO。
-                now.secs_since(e.deps_checked) >= cfg.dep_check.as_secs_f64() && !deps_unchanged(&e.deps_sig)
-            })
-            .unwrap_or(false);
-        if stale {
-            g.entries.remove(&key);
+    // 先在锁内只做内存判断并取走依赖签名快照；文件元数据复核放到锁外，
+    // 避免一次依赖检查阻塞所有线程的缓存命中。
+    let mut g = inner().lock().unwrap();
+    if g
+        .entries
+        .get(&key)
+        .is_some_and(|e| !e.resident && now.secs_since(e.last_used) > cfg.ttl.as_secs_f64())
+    {
+        g.entries.remove(&key);
+        g.evictions = g.evictions.saturating_add(1);
+    }
+    let (due, sigs) = match g.entries.get_mut(&key) {
+        Some(e) if now.secs_since(e.deps_checked) >= cfg.dep_check.as_secs_f64() => {
+            e.deps_checked = now;
+            (true, Some(e.deps_sig.clone()))
         }
-        let Some(e) = g.entries.get_mut(&key) else {
+        Some(_) => (false, None),
+        None => {
             g.misses += 1;
             return None;
-        };
-        if now.secs_since(e.deps_checked) >= cfg.dep_check.as_secs_f64() {
-            e.deps_checked = now;
         }
+    };
+    if due {
+        let sigs = sigs.unwrap_or_default();
+        drop(g);
+        let started = Ticks::now();
+        let unchanged = deps_unchanged(&sigs);
+        let cost_ns = (Ticks::now().secs_since(started) * 1e9) as u64;
+        if !unchanged {
+            let mut g = inner().lock().unwrap();
+            g.dep_checks = g.dep_checks.saturating_add(1);
+            g.dep_check_ns = g.dep_check_ns.saturating_add(cost_ns);
+            // 期间可能已被新编译结果替换：只淘汰签名仍然是本次检查签名的那一条。
+            if g.entries
+                .get(&key)
+                .is_some_and(|e| e.deps_sig == sigs)
+            {
+                g.entries.remove(&key);
+                g.evictions = g.evictions.saturating_add(1);
+            }
+            g.misses += 1;
+            return None;
+        }
+        g = inner().lock().unwrap();
+        g.dep_checks = g.dep_checks.saturating_add(1);
+        g.dep_check_ns = g.dep_check_ns.saturating_add(cost_ns);
+    }
 
+    let mut persist = None;
+    let data = {
+        let Some(e) = g.entries.get_mut(&key) else {
+            return None;
+        };
         e.last_used = now;
         if now.secs_since(e.window_start) > cfg.ttl.as_secs_f64() {
             e.window_start = now;
@@ -364,6 +414,7 @@ pub fn lookup(path: &str, main_hash: &str) -> Option<Arc<BuildValue>> {
         g.memory_hits += 1;
         data
     };
+    drop(g);
 
     if let Some((p, dir, d, deps)) = persist {
         enqueue_persist(PersistJob {
@@ -456,34 +507,42 @@ fn enforce_caps(cfg: &DicCacheConfig) {
         .filter(|(_, e)| !e.resident && now.secs_since(e.last_used) > cfg.ttl.as_secs_f64())
         .map(|(k, _)| k.clone())
         .collect();
+    let expired_count = expired.len() as u64;
     for k in expired {
         g.entries.remove(&k);
     }
+    g.evictions = g.evictions.saturating_add(expired_count);
     evict_lru(&mut g, cfg, false);
     evict_lru(&mut g, cfg, true);
 }
 
 fn evict_lru(g: &mut Inner, cfg: &DicCacheConfig, resident: bool) {
-    loop {
-        let (count, bytes) = tier_usage(g, resident);
-        let (max_entries, max_bytes) = if resident {
-            (cfg.resident_max_entries, cfg.resident_max_bytes)
-        } else {
-            (cfg.mem_max_entries, cfg.mem_max_bytes)
-        };
+    let (mut count, mut bytes) = tier_usage(g, resident);
+    let (max_entries, max_bytes) = if resident {
+        (cfg.resident_max_entries, cfg.resident_max_bytes)
+    } else {
+        (cfg.mem_max_entries, cfg.mem_max_bytes)
+    };
+    if count <= max_entries && bytes <= max_bytes {
+        return;
+    }
+    // 按最久未使用排序后一次淘汰到限额内，避免每淘汰一条都全表扫描一次。
+    let mut candidates: Vec<(String, Ticks)> = g
+        .entries
+        .iter()
+        .filter(|(_, e)| e.resident == resident)
+        .map(|(k, e)| (k.clone(), e.last_used))
+        .collect();
+    candidates.sort_by_key(|(_, used)| *used);
+    for (victim, _) in candidates {
         if count <= max_entries && bytes <= max_bytes {
-            return;
+            break;
         }
-        let victim = g
-            .entries
-            .iter()
-            .filter(|(_, e)| e.resident == resident)
-            .min_by_key(|(_, e)| e.last_used)
-            .map(|(k, _)| k.clone());
-        let Some(victim) = victim else {
-            return;
-        };
-        g.entries.remove(&victim);
+        if let Some(e) = g.entries.remove(&victim) {
+            count = count.saturating_sub(1);
+            bytes = bytes.saturating_sub(e.size);
+            g.evictions = g.evictions.saturating_add(1);
+        }
     }
 }
 

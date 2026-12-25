@@ -746,7 +746,7 @@ fn handle_variables(shared: &Arc<Shared>, id: &Value, params: &Value) -> Outcome
         .unwrap_or(0)
         .max(0) as usize;
     let count = params.get("count").and_then(Value::as_i64).unwrap_or(0);
-    let per_level = crate::host::settings::DAP_VARS_MAX_PER_LEVEL;
+    let per_level = crate::host::settings::dap_vars_max_per_level();
     let mut state = lock(&shared.state);
     let vars = match state.var_refs.get(&reference) {
         Some(vars) => vars.clone(),

@@ -3,6 +3,15 @@ use super::*;
 /// 按 [函数]名 名 名=默认值 的空格规则把命名参数注入函数帧。
 pub(super) fn apply_named_params(ctx: &ExecCtx, rule: &str, funcv: &Val) {
     let spec = crate::runtime::core::inputs::parse_param_spec(rule);
+    apply_named_params_spec(ctx, &spec, funcv);
+}
+
+/// 用已缓存的参数规则注入命名参数。
+pub(super) fn apply_named_params_spec(
+    ctx: &ExecCtx,
+    spec: &crate::runtime::core::inputs::ParamSpec,
+    funcv: &Val,
+) {
     if !spec.is_named() {
         return;
     }
@@ -42,7 +51,15 @@ pub(super) fn has_named_args(args: &Args, spec: &crate::runtime::core::inputs::P
 /// 按声明顺序重排 `名=值` 具名实参：命中的名字写入对应位置，其余实参按原顺序补位。
 pub(super) fn reorder_named_args(args: &Args, rule: &str) -> Args {
     let spec = crate::runtime::core::inputs::parse_param_spec(rule);
-    if !spec.is_named() || args.list.len() <= 1 || !has_named_args(args, &spec) {
+    reorder_named_args_spec(args, &spec)
+}
+
+/// 用已缓存的参数规则重排具名实参。
+pub(super) fn reorder_named_args_spec(
+    args: &Args,
+    spec: &crate::runtime::core::inputs::ParamSpec,
+) -> Args {
+    if !spec.is_named() || args.list.len() <= 1 || !has_named_args(args, spec) {
         return args.clone();
     }
     let mut slots: Vec<Option<Value>> = vec![None; spec.names.len()];
@@ -103,6 +120,15 @@ pub(super) fn resolve_call_args(ctx: &ExecCtx, args: &Args) -> Args {
 /// 绑定变长参数 `...名称`：固定参数之后的实参收成数组写入 `%名称%`。
 pub(super) fn apply_rest_param(rule: &str, funcv: &Val, values: &[Value]) {
     let spec = crate::runtime::core::inputs::parse_param_spec(rule);
+    apply_rest_param_spec(&spec, funcv, values);
+}
+
+/// 用已缓存的参数规则绑定变长参数。
+pub(super) fn apply_rest_param_spec(
+    spec: &crate::runtime::core::inputs::ParamSpec,
+    funcv: &Val,
+    values: &[Value],
+) {
     let Some(rest) = &spec.rest else {
         return;
     };

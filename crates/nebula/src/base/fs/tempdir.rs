@@ -155,7 +155,7 @@ fn chmod_private(path: &Path) {
 }
 
 fn retention() -> Option<Duration> {
-    let secs = crate::host::settings::TEMP_RETENTION_SECS;
+    let secs = crate::host::settings::temp_retention_secs();
     if secs == 0 {
         return None;
     }

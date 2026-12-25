@@ -206,7 +206,7 @@ pub(super) fn client_ip_with_names(
     trust_proxy: bool,
     header_names: &[String],
 ) -> IpAddr {
-    let proxies = crate::host::settings::list_of("TRUSTED_PROXIES", crate::host::settings::TRUSTED_PROXIES);
+    let proxies = crate::host::settings::trusted_proxies();
     let trusted_refs: Vec<&str> = proxies.iter().map(String::as_str).collect();
     client_ip_with_names_inner(peer, headers, trust_proxy, &trusted_refs, header_names)
 }

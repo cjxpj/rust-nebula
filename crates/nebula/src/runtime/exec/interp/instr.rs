@@ -37,11 +37,37 @@ pub(super) fn dic_run_instrs_inner(ctx: &ExecCtx, instrs: &[Instr], skip_line: O
         run_trigger(&trigger, &get_dic_trigger, &ctx.val.scope);
     }
 
-    let mut rt = Interp {
-        ctx,
-        fe_frames: Vec::new(),
+    // MIR 前缀快路径：仅在无调试/监听/覆盖率劫持时尝试；Deopt 后由 VM 从对应指令继续。
+    let mut start_pc = 0usize;
+    let mut mir_done: Option<String> = None;
+    if crate::runtime::exec::mir::enabled()
+        && !crate::toolkit::debug::attached()
+        && !crate::toolkit::monitor::active()
+        && !crate::toolkit::coverage::is_active()
+    {
+        if let Some(first) = instrs.first() {
+            if let Some(mir) = first.mir_compiled(instrs) {
+                match crate::runtime::exec::mir::interpret(ctx, &mir) {
+                    crate::runtime::exec::mir::MirOutcome::Done(s) => mir_done = Some(s),
+                    crate::runtime::exec::mir::MirOutcome::Deopt { pc, .. } => start_pc = pc,
+                }
+            }
+        }
+    }
+    let out = match mir_done {
+        Some(s) => s,
+        None => {
+            let mut rt = Interp {
+                ctx,
+                fe_frames: Vec::new(),
+            };
+            if start_pc == 0 {
+                vm::run_with(instrs, &mut rt, skip_line)
+            } else {
+                vm::run_from(instrs, &mut rt, start_pc)
+            }
+        }
     };
-    let out = vm::run_with(instrs, &mut rt, skip_line);
     if let Some(kind) = crate::security::quota::take_exceeded() {
         let mut out = out;
         if !out.is_empty() && !out.ends_with('\n') {

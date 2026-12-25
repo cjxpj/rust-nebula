@@ -41,7 +41,7 @@ static THREADS: AtomicUsize = AtomicUsize::new(0);
 /// 申请一个后台线程名额；超过 [crate::host::settings::MAX_ASYNC_THREADS] 时返回 None。
 pub(crate) fn reserve_thread() -> Option<ThreadSlot> {
     let previous = THREADS.fetch_add(1, Ordering::SeqCst);
-    if previous >= crate::host::settings::MAX_ASYNC_THREADS {
+    if previous >= crate::host::settings::max_async_threads() {
         THREADS.fetch_sub(1, Ordering::SeqCst);
         return None;
     }

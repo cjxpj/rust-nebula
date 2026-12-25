@@ -63,12 +63,14 @@ pub(super) fn cmd_repl(args: &[String]) -> Result<i32, String> {
 fn enable_repl_sandbox() {
     let mut sb = nebula::security::sandbox::Sandbox::default();
     sb.enable();
-    for p in nebula::host::settings::ALLOW_PATHS.iter().map(|p| p.trim()) {
+    for p in nebula::host::settings::allow_paths() {
+        let p = p.trim();
         if !p.is_empty() {
             sb.allow_paths.push(p.to_string());
         }
     }
-    for h in nebula::host::settings::ALLOW_NET.iter().map(|h| h.trim()) {
+    for h in nebula::host::settings::allow_net() {
+        let h = h.trim();
         if !h.is_empty() {
             sb.allow_net.push(h.to_string());
         }
@@ -78,7 +80,7 @@ fn enable_repl_sandbox() {
 
 /// 默认历史文件：应用数据目录下的私有目录（settings::REPL_HISTORY 可覆盖）。
 fn default_repl_history() -> PathBuf {
-    if let Some(p) = nebula::host::settings::REPL_HISTORY {
+    if let Some(p) = nebula::host::settings::repl_history() {
         let p = p.trim();
         if !p.is_empty() {
             return PathBuf::from(p);

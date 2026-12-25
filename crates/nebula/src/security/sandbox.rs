@@ -16,22 +16,39 @@ pub const BLOCKED: &[&str] = &[
     "执行网页词库",
     "执行网页词库文件",
     "执行词库函数",
+    "执行PHP网页词库",
+    "执行PHP网页词库文件",
+    "调试执行",
+    "调试会话",
     "创建终端",
     "创建Shell终端",
+    "执行命令",
     "输入",
     "STOP",
     "重启",
     "设置自启动",
     "设置后台",
+    "开启运行监听",
+    "关闭运行监听",
+    "清空运行监听",
     "添加定时任务",
     "删除定时任务",
     "定时任务列表",
     "创建WS",
+    "注册WS",
     "创建服务器",
+    "注册路由",
+    "终止服务器",
     "设置Ngrok",
     "设置工作目录",
     "全局变量",
+    "临时写",
+    "回收库",
     "备份服务器",
+    "监视目录",
+    "注册机器人",
+    "重载机器人",
+    "机器人移除",
     "PHP",
     "Python",
     "执行DEX",
@@ -43,6 +60,8 @@ pub const BLOCKED: &[&str] = &[
     "发送通知",
     "设备信息",
     "设备电量",
+    "进程列表",
+    "进程信息",
 ];
 
 /// 函数名是否在内置高危名单内。
@@ -348,7 +367,7 @@ pub fn active() -> bool {
 
 /// 按全局变量里的运行期设置重建全局沙箱；Engine 启动与 `$全局变量$` 写入共用。
 pub fn apply_global_from_runtime() {
-    if crate::host::settings::bool_of("DISABLE_SANDBOX", crate::host::settings::DISABLE_SANDBOX) {
+    if crate::host::settings::disable_sandbox() {
         disable();
         return;
     }
@@ -361,13 +380,13 @@ pub fn apply_global_from_runtime() {
     if !pkg_root.as_os_str().is_empty() {
         sb.allow_paths.push(pkg_root.to_string_lossy().to_string());
     }
-    for p in crate::host::settings::list_of("ALLOW_PATHS", crate::host::settings::ALLOW_PATHS) {
+    for p in crate::host::settings::allow_paths() {
         let p = p.trim();
         if !p.is_empty() {
             sb.allow_paths.push(p.to_string());
         }
     }
-    for h in crate::host::settings::list_of("ALLOW_NET", crate::host::settings::ALLOW_NET) {
+    for h in crate::host::settings::allow_net() {
         let h = h.trim();
         if !h.is_empty() {
             sb.allow_net.push(h.to_string());
@@ -694,6 +713,7 @@ pub(crate) const PATH_FUNCS: &[(&str, &[usize])] = &[
 pub(crate) const PROCESS_EXEC: &[&str] = &[
     "启动进程",
     "结束进程",
+    "执行命令",
     "创建终端",
     "创建Shell终端",
     "PHP",

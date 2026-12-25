@@ -49,23 +49,23 @@ pub struct ServerLimits {
 impl Default for ServerLimits {
     fn default() -> Self {
         ServerLimits {
-            max_conns: crate::host::settings::HTTP_MAX_CONNS,
-            max_half_open_per_ip: crate::host::settings::HTTP_MAX_HALF_OPEN_PER_IP,
-            header_timeout_ms: crate::host::settings::HTTP_HEADER_TIMEOUT_MS,
-            keepalive_max_requests: crate::host::settings::HTTP_KEEPALIVE_MAX_REQUESTS,
-            keepalive_idle_ms: crate::host::settings::HTTP_KEEPALIVE_IDLE_MS,
-            stream_body_bytes: crate::host::settings::HTTP_MAX_STREAM_BODY_BYTES,
-            ws_max_message: crate::host::settings::WS_MAX_MESSAGE_BYTES,
-            ws_max_queue: crate::host::settings::WS_MAX_QUEUE_BYTES,
-            ws_idle_ms: crate::host::settings::WS_IDLE_TIMEOUT_MS,
-            h2_max_streams: crate::host::settings::HTTP2_MAX_STREAMS,
-            h2_max_header_list: crate::host::settings::HTTP2_MAX_HEADER_LIST_BYTES,
-            h2_body_timeout_ms: crate::host::settings::HTTP2_BODY_TIMEOUT_MS,
-            h2_idle_timeout_ms: crate::host::settings::HTTP2_IDLE_TIMEOUT_MS,
-            multipart_max_bytes: crate::host::settings::MULTIPART_MAX_BYTES,
-            multipart_max_file_bytes: crate::host::settings::MULTIPART_MAX_FILE_BYTES,
-            multipart_max_files: crate::host::settings::MULTIPART_MAX_FILES,
-            multipart_max_field_bytes: crate::host::settings::MULTIPART_MAX_FIELD_BYTES,
+            max_conns: crate::host::settings::http_max_conns(),
+            max_half_open_per_ip: crate::host::settings::http_max_half_open_per_ip(),
+            header_timeout_ms: crate::host::settings::http_header_timeout_ms(),
+            keepalive_max_requests: crate::host::settings::http_keepalive_max_requests(),
+            keepalive_idle_ms: crate::host::settings::http_keepalive_idle_ms(),
+            stream_body_bytes: crate::host::settings::http_max_stream_body_bytes(),
+            ws_max_message: crate::host::settings::ws_max_message_bytes(),
+            ws_max_queue: crate::host::settings::ws_max_queue_bytes(),
+            ws_idle_ms: crate::host::settings::ws_idle_timeout_ms(),
+            h2_max_streams: crate::host::settings::http2_max_streams(),
+            h2_max_header_list: crate::host::settings::http2_max_header_list_bytes(),
+            h2_body_timeout_ms: crate::host::settings::http2_body_timeout_ms(),
+            h2_idle_timeout_ms: crate::host::settings::http2_idle_timeout_ms(),
+            multipart_max_bytes: crate::host::settings::multipart_max_bytes(),
+            multipart_max_file_bytes: crate::host::settings::multipart_max_file_bytes(),
+            multipart_max_files: crate::host::settings::multipart_max_files(),
+            multipart_max_field_bytes: crate::host::settings::multipart_max_field_bytes(),
         }
     }
 }
@@ -540,7 +540,7 @@ impl HttpServer {
                     });
                     let Ok(tls_stream) = handshake else { return };
                     let alpn = tls_stream.get_ref().1.alpn_protocol().map(|p| p.to_vec());
-                    if crate::host::settings::bool_of("HTTP2_ENABLED", crate::host::settings::HTTP2_ENABLED)
+                    if crate::host::settings::http2_enabled()
                         && alpn.as_deref() == Some(b"h2")
                     {
                         let _ = h2::serve_tls(tls_stream, me2, remote_addr, guard);
@@ -633,7 +633,7 @@ pub fn parse_body_limit(raw: &str) -> Option<usize> {
 }
 
 pub(super) fn default_body_limit() -> usize {
-    let v = crate::host::settings::HTTP_MAX_BODY_BYTES;
+    let v = crate::host::settings::http_max_body_bytes();
     if v == 0 || v > MAX_CONFIGURED_BODY_BYTES {
         DEFAULT_MAX_BODY_BYTES
     } else {

@@ -1,8 +1,8 @@
 ﻿# 一键大版本更新：产品版本第二位 +1（补丁位归零）、引擎适配号 +1，
 # 全部库主版本 +1 并声明新适配版本，同步 README / 管理面板文档总览 / 文档示例。
 # 用法：
-#   ./build/major-version.ps1            自动升级第二位（如 0.9.0 -> 0.10.0）
-#   ./build/major-version.ps1 1.0.0      升级到指定产品版本
+#   ./build/一键大版本更新.ps1            自动升级第二位（如 0.9.0 -> 0.10.0）
+#   ./build/一键大版本更新.ps1 1.0.0      升级到指定产品版本
 param(
     [Parameter(Position = 0)]
     [string]$Version
@@ -101,7 +101,7 @@ if ($libs.Count -eq 0) {
 }
 
 $global:LASTEXITCODE = 0
-& "$PSScriptRoot/version.ps1" $Version
+& "$PSScriptRoot/一键更新版本号.ps1" $Version
 if ($global:LASTEXITCODE -ne 0) { exit 1 }
 
 $libRs = (New-Object System.Text.RegularExpressions.Regex('(LIB_ADAPTER_VERSION\s*:\s*u32\s*=\s*)\d+')).Replace($libRs, "`${1}$newAdapter", 1)

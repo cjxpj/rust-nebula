@@ -48,7 +48,7 @@ pub(super) fn ext_loaded_libs() -> &'static Mutex<HashSet<String>> {
 /// 属于供应链信任边界。只有运行期 `ALLOW_EXTENSIONS` 为 true 时才启用。
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn extensions_allowed() -> bool {
-    crate::host::settings::bool_of("ALLOW_EXTENSIONS", crate::host::settings::ALLOW_EXTENSIONS)
+    crate::host::settings::allow_extensions()
 }
 
 /// 库首次进入运行时加载其私有扩展（<pkg>/<库名>/扩展/）。
