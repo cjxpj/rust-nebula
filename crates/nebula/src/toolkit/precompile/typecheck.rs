@@ -9,8 +9,10 @@ use crate::lang::diagnostic::{self, code};
 use crate::runtime::core::inputs::{parse_param_spec, split_once_top_level, ParamSpec};
 use crate::runtime::core::model::{BuildDic, BuildWarning, DicClass};
 use crate::lang::types::{
-    bind_value, check_value, parse_type, parse_type_in, substitute, Type, TypeBindings,
+    bind_value, check_value, parse_type, parse_type_in, parse_type_with_structs, substitute, Type,
+    TypeBindings,
 };
+use crate::runtime::core::value::struct_schema::{coerce_text_leaf, record_fields};
 use crate::runtime::core::value::Value;
 
 #[derive(Clone, PartialEq)]
@@ -20,11 +22,56 @@ struct Sig {
     type_params: Vec<String>,
 }
 
+/// 已知的具名结构体：结构体名 + 字段类型。
+#[derive(Clone, PartialEq)]
+struct StructRef {
+    name: String,
+    fields: Vec<(String, Type)>,
+}
+
+impl StructRef {
+    fn label(&self) -> String {
+        if self.name.is_empty() {
+            "结构体".to_string()
+        } else {
+            format!("结构体「{}」", self.name)
+        }
+    }
+}
+
+/// 单个变量的候选结构类型：出现多种或无法确定类型时不报错，避免误报。
+#[derive(Default)]
+struct StructCand {
+    types: Vec<StructRef>,
+    unknown: bool,
+}
+
+impl StructCand {
+    fn add(&mut self, sr: StructRef) {
+        if !self.types.contains(&sr) {
+            self.types.push(sr);
+        }
+    }
+
+    fn poison(&mut self) {
+        self.unknown = true;
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WriteMode {
+    Set,
+    Append,
+    Delete,
+}
+
 struct Checker<'a> {
     file: &'a str,
     lines: &'a [String],
     sigs: HashMap<String, Option<Sig>>,
     classes: &'a HashMap<String, Arc<DicClass>>,
+    structs: &'a HashMap<String, Vec<(String, Type)>>,
+    struct_types: HashMap<String, Type>,
     seen: HashSet<(String, i64, String)>,
     out: Vec<BuildWarning>,
 }
@@ -34,16 +81,23 @@ pub fn check_build(
     funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
     entries: &[Arc<BuildDic>],
     classes: &HashMap<String, Arc<DicClass>>,
+    structs: &HashMap<String, Vec<(String, Type)>>,
     dic_path: &str,
     lines: &[String],
     warnings: &mut Vec<BuildWarning>,
 ) {
     let sigs = build_sigs(funcs);
+    let struct_types = structs
+        .iter()
+        .map(|(name, fields)| (name.clone(), Type::Record(fields.clone())))
+        .collect();
     let mut checker = Checker {
         file: dic_path,
         lines,
         sigs,
         classes,
+        structs,
+        struct_types,
         seen: HashSet::new(),
         out: Vec::new(),
     };
@@ -141,6 +195,7 @@ impl Checker<'_> {
             self.check_typed_decl(raw, line, class);
             self.check_calls(raw, line);
         }
+        self.check_struct_writes(e);
         self.check_returns(e);
     }
 
@@ -427,6 +482,383 @@ impl Checker<'_> {
         }
     }
 
+    /// 结构体字段写入的编译期检查：变量类型可确定时校验未知键 / 类型不符 / 追加目标。
+    fn check_struct_writes(&mut self, e: &BuildDic) {
+        if self.structs.is_empty() {
+            return;
+        }
+        let mut cand: HashMap<String, StructCand> = HashMap::new();
+        let mut copies: Vec<(String, String)> = Vec::new();
+        let spec = parse_param_spec(&e.param_rule);
+        for p in spec.names.iter().chain(spec.rest.iter()) {
+            let Some(raw_ty) = p.ty.as_deref() else {
+                continue;
+            };
+            if let Some(sr) = self.resolve_struct_type_expr(raw_ty) {
+                cand.entry(p.name.clone()).or_default().add(sr);
+            }
+        }
+        for raw in &e.text {
+            let t = raw.trim();
+            if t.is_empty() || t.starts_with("//") || t.starts_with("/*") {
+                continue;
+            }
+            let Some(a) = crate::lang::syntax::lex_assign(t) else {
+                continue;
+            };
+            let key = a.key.trim();
+            if key.is_empty() || key.contains(',') || !plain_ident(key) {
+                continue;
+            }
+            if a.op != crate::lang::syntax::AssignOp::Value {
+                cand.entry(key.to_string()).or_default().poison();
+                continue;
+            }
+            if let Some(raw_ty) = a.ty.as_deref() {
+                match self.resolve_struct_type_expr(raw_ty) {
+                    Some(sr) => cand.entry(key.to_string()).or_default().add(sr),
+                    None => cand.entry(key.to_string()).or_default().poison(),
+                }
+                continue;
+            }
+            let value = a.value.trim();
+            if let Some(src) = exact_var_ref(value) {
+                if src != key {
+                    copies.push((key.to_string(), src.to_string()));
+                    continue;
+                }
+            }
+            match self.infer_struct_rhs(value) {
+                Some(sr) => cand.entry(key.to_string()).or_default().add(sr),
+                None => cand.entry(key.to_string()).or_default().poison(),
+            }
+        }
+        for _ in 0..=copies.len() {
+            let mut changed = false;
+            for (dst, src) in &copies {
+                let src_cand = match cand.get(src) {
+                    Some(c) if !c.unknown && c.types.len() == 1 => Some(c.types[0].clone()),
+                    _ => None,
+                };
+                let entry = cand.entry(dst.clone()).or_default();
+                match src_cand {
+                    Some(sr) => {
+                        if !entry.types.contains(&sr) {
+                            entry.add(sr);
+                            changed = true;
+                        }
+                    }
+                    None => {
+                        if !entry.unknown {
+                            entry.poison();
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let vars: HashMap<String, StructRef> = cand
+            .into_iter()
+            .filter_map(|(name, c)| {
+                if !c.unknown && c.types.len() == 1 {
+                    Some((name, c.types[0].clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if vars.is_empty() {
+            return;
+        }
+        for (i, raw) in e.text.iter().enumerate() {
+            let line = e.line_nums.get(i).copied().unwrap_or(e.trigger_line);
+            self.check_struct_line(raw.trim(), &vars, line);
+        }
+    }
+
+    /// 解析类型表达式里的具名结构体（仅根是对象结构时返回）。
+    fn resolve_struct_type_expr(&self, raw: &str) -> Option<StructRef> {
+        let s = raw.trim();
+        if !s.contains('@') && !self.structs.contains_key(s) {
+            return None;
+        }
+        let ty = parse_type_with_structs(s, &self.struct_types).ok()?;
+        let Type::Record(fields) = &ty else {
+            return None;
+        };
+        if fields.is_empty() {
+            return None;
+        }
+        let name = match s.strip_prefix('@') {
+            Some(rest) => {
+                let n = read_ident(rest);
+                if n.is_empty() {
+                    String::new()
+                } else {
+                    n.to_string()
+                }
+            }
+            None => s.to_string(),
+        };
+        Some(StructRef {
+            name: self.struct_name_for(name, fields),
+            fields: fields.clone(),
+        })
+    }
+
+    /// 右值能确定为具名结构体时返回其结构（复制 / 带参构造 / 创建JSON / 返回结构体的函数调用）。
+    fn infer_struct_rhs(&self, value: &str) -> Option<StructRef> {
+        let v = value.trim();
+        if v.is_empty() {
+            return None;
+        }
+        if let Some(rest) = v.strip_prefix('@') {
+            if rest.starts_with('{') || rest.starts_with('[') {
+                return None;
+            }
+            let name = read_ident(rest);
+            if name.is_empty() {
+                return None;
+            }
+            let tail = &rest[name.len()..];
+            let after = tail.trim_start();
+            if !tail.is_empty()
+                && !tail.chars().next().is_some_and(char::is_whitespace)
+                && !after.starts_with('{')
+            {
+                return None;
+            }
+            let fields = self.structs.get(name)?;
+            return Some(StructRef {
+                name: name.to_string(),
+                fields: fields.clone(),
+            });
+        }
+        if v.starts_with('$') && v.ends_with('$') && v.matches('$').count() == 2 {
+            let inner = &v[1..v.len() - 1];
+            let args = crate::runtime::exec::interp::split_with_escape(inner);
+            let fname = args.first()?.trim();
+            if fname == "创建JSON" {
+                let name = args.get(1)?.trim();
+                let fields = self.structs.get(name)?;
+                return Some(StructRef {
+                    name: name.to_string(),
+                    fields: fields.clone(),
+                });
+            }
+            if fname.is_empty()
+                || fname.starts_with('!')
+                || fname.contains('.')
+                || fname.contains('%')
+                || fname.contains('$')
+            {
+                return None;
+            }
+            let sig = self.sigs.get(fname)?.as_ref()?;
+            let ret = sig.ret.as_ref()?;
+            return self.struct_from_ret_type(ret);
+        }
+        None
+    }
+
+    /// 返回类型里的结构体（跳过可空外壳）。
+    fn struct_from_ret_type(&self, ty: &Type) -> Option<StructRef> {
+        let fields = match ty {
+            Type::Record(fields) if !fields.is_empty() => fields,
+            Type::Optional(inner) => return self.struct_from_ret_type(inner),
+            _ => return None,
+        };
+        Some(StructRef {
+            name: self.struct_name_for(String::new(), fields),
+            fields: fields.clone(),
+        })
+    }
+
+    /// 字段表对应的结构体名；找不到同名定义时保持原名称（空串按「结构体」显示）。
+    fn struct_name_for(&self, hint: String, fields: &[(String, Type)]) -> String {
+        if !hint.is_empty() && self.structs.get(&hint).is_some_and(|f| f == fields) {
+            return hint;
+        }
+        self.structs
+            .iter()
+            .find(|(_, f)| *f == fields)
+            .map(|(n, _)| n.clone())
+            .unwrap_or(hint)
+    }
+
+    /// 单行上的结构体字段写入 / 追加 / 删除检查。
+    fn check_struct_line(
+        &mut self,
+        t: &str,
+        vars: &HashMap<String, StructRef>,
+        line: i64,
+    ) {
+        if let Some((base, path, value_at, str_)) =
+            crate::lang::syntax::json_member_write_path(t)
+        {
+            if let Some(root) = vars.get(base.trim()) {
+                let leaf = static_written_value(&t[value_at..], str_);
+                self.check_struct_path(root, &path, leaf, WriteMode::Set, line);
+            }
+            return;
+        }
+        if let Some((base, path, value_at, str_)) =
+            crate::lang::syntax::json_member_append_path(t)
+        {
+            if let Some(root) = vars.get(base.trim()) {
+                let leaf = static_written_value(&t[value_at..], str_);
+                self.check_struct_path(root, &path, leaf, WriteMode::Append, line);
+            }
+            return;
+        }
+        if !t.contains('$') {
+            return;
+        }
+        for (start, end) in crate::runtime::exec::interp::func_spans(t) {
+            if start >= end || end > t.len() {
+                continue;
+            }
+            let args =
+                crate::runtime::exec::interp::split_with_escape(&t[start..end]);
+            let Some(fname) = args.first().map(|s| s.trim()) else {
+                continue;
+            };
+            if !matches!(fname, "JSON设置" | "JSON设置文本" | "JSON追加" | "JSON删") {
+                continue;
+            }
+            let Some(base) = args.get(1).and_then(|s| exact_var_ref(s.trim())) else {
+                continue;
+            };
+            let Some(root) = vars.get(base) else {
+                continue;
+            };
+            let root = root.clone();
+            match fname {
+                "JSON删" => {
+                    if args.len() != 3 {
+                        continue;
+                    }
+                    let key = args[2].trim();
+                    if !plain_ident(key) {
+                        continue;
+                    }
+                    self.check_struct_path(
+                        &root,
+                        &[key],
+                        None,
+                        WriteMode::Delete,
+                        line,
+                    );
+                }
+                "JSON追加" => {
+                    if args.len() != 4 {
+                        continue;
+                    }
+                    let key = args[2].trim();
+                    if !plain_ident(key) {
+                        continue;
+                    }
+                    let leaf = static_written_value(&args[3], false);
+                    self.check_struct_path(
+                        &root,
+                        &[key],
+                        leaf,
+                        WriteMode::Append,
+                        line,
+                    );
+                }
+                _ => {
+                    if args.len() != 4 {
+                        continue;
+                    }
+                    let key = args[2].trim();
+                    if !plain_ident(key) {
+                        continue;
+                    }
+                    let str_ = fname == "JSON设置文本";
+                    let leaf = static_written_value(&args[3], str_);
+                    self.check_struct_path(&root, &[key], leaf, WriteMode::Set, line);
+                }
+            }
+        }
+    }
+
+    /// 沿结构体字段路径校验：未知键、写入值类型、追加目标、删除字段。
+    fn check_struct_path(
+        &mut self,
+        root: &StructRef,
+        path: &[&str],
+        leaf: Option<Value>,
+        mode: WriteMode,
+        line: i64,
+    ) {
+        let mut cur_label = root.label();
+        let mut cur_ty = Type::Record(root.fields.clone());
+        for (i, key) in path.iter().enumerate() {
+            let Some(fields) = record_fields(&cur_ty) else {
+                return;
+            };
+            let Some((_, field_ty)) = fields.iter().find(|(n, _)| n == key) else {
+                let msg = format!("{cur_label}没有字段「{key}」");
+                self.warn(code::EXTRA_FIELD, line, msg);
+                return;
+            };
+            let field_ty = field_ty.clone();
+            if i + 1 < path.len() {
+                cur_label = format!("{cur_label}字段「{key}」");
+                cur_ty = field_ty;
+                continue;
+            }
+            match mode {
+                WriteMode::Set => {
+                    if let Some(leaf) = leaf {
+                        if let Err(e) = validate_written_leaf(leaf, &field_ty) {
+                            let c = code_for_error(&e);
+                            self.warn(
+                                c,
+                                line,
+                                format!("{cur_label}字段「{key}」类型不符：{e}"),
+                            );
+                        }
+                    }
+                }
+                WriteMode::Append => match append_kind(&field_ty) {
+                    AppendKind::Any | AppendKind::Text => {}
+                    AppendKind::List(inner) => {
+                        if let Some(leaf) = leaf {
+                            if let Err(e) = validate_written_leaf(leaf, &inner) {
+                                let c = code_for_error(&e);
+                                self.warn(
+                                    c,
+                                    line,
+                                    format!("{cur_label}字段「{key}」类型不符：{e}"),
+                                );
+                            }
+                        }
+                    }
+                    AppendKind::Denied => {
+                        self.warn(
+                            code::TYPE_MISMATCH,
+                            line,
+                            format!("{cur_label}字段「{key}」不是数组，不能追加"),
+                        );
+                    }
+                },
+                WriteMode::Delete => {
+                    self.warn(
+                        code::TYPE_MISMATCH,
+                        line,
+                        format!("{cur_label}字段「{key}」不能删除"),
+                    );
+                }
+            }
+            return;
+        }
+    }
+
     fn warn(&mut self, code: &str, line: i64, msg: String) {
         if !self.seen.insert((code.to_string(), line, msg.clone())) {
             return;
@@ -442,6 +874,93 @@ impl Checker<'_> {
         self.out.push(BuildWarning::new(
             code, "warning", self.file, line, column, msg,
         ));
+    }
+}
+
+/// 纯变量名：字母 / 数字 / 下划线（汉字算字母）。
+fn plain_ident(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// 读取开头的标识符片段。
+fn read_ident(s: &str) -> &str {
+    let end = s
+        .char_indices()
+        .find(|(_, c)| !(c.is_alphanumeric() || *c == '_'))
+        .map(|(i, _)| i)
+        .unwrap_or(s.len());
+    &s[..end]
+}
+
+/// `%变量%` 精确引用（不含点路径 / 插值）时返回变量名。
+fn exact_var_ref(s: &str) -> Option<&str> {
+    let inner = s.strip_prefix('%')?.strip_suffix('%')?;
+    plain_ident(inner).then_some(inner)
+}
+
+/// 写入值的静态还原：按 `json_leaf_value` 的规则解析字面量（`::` 按原样文本）。
+fn static_written_value(raw: &str, str_: bool) -> Option<Value> {
+    // `@结构体` / 结构块副本等运行期复制的值无法静态还原，跳过类型判断。
+    if raw.trim_start().starts_with('@') {
+        return None;
+    }
+    let text = static_text(raw)?;
+    if str_ {
+        let t = text.trim();
+        let unquoted = t
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(t);
+        return Some(Value::Str(unquoted.to_string()));
+    }
+    Some(match serde_json::from_str::<serde_json::Value>(text.trim()) {
+        Ok(j) => crate::runtime::core::value::convert::json_to_value(&j),
+        Err(_) => Value::Str(text),
+    })
+}
+
+/// 按字段类型校验静态叶子值（文本字段接受数字 / 布尔，与运行期一致）。
+fn validate_written_leaf(leaf: Value, ty: &Type) -> Result<(), String> {
+    let leaf = coerce_text_leaf(leaf, ty);
+    check_value(&leaf, ty)?;
+    if let Some(extra) = extra_field(&leaf, ty) {
+        return Err(format!("结构类型含多余字段「{}」", extra));
+    }
+    Ok(())
+}
+
+enum AppendKind {
+    List(Type),
+    Any,
+    Text,
+    Denied,
+}
+
+/// 字段类型对应的追加目标，与运行期 `append_target` 保持一致。
+fn append_kind(ty: &Type) -> AppendKind {
+    match ty {
+        Type::List(inner) => AppendKind::List((**inner).clone()),
+        Type::Optional(inner) => append_kind(inner),
+        Type::Any | Type::Json => AppendKind::Any,
+        Type::Text => AppendKind::Text,
+        Type::Union(ts) => {
+            if let Some(inner) = ts.iter().find_map(|branch| match branch {
+                Type::List(sub) => Some((**sub).clone()),
+                _ => None,
+            }) {
+                AppendKind::List(inner)
+            } else if ts
+                .iter()
+                .any(|branch| matches!(branch, Type::Any | Type::Json))
+            {
+                AppendKind::Any
+            } else if ts.iter().any(|branch| matches!(branch, Type::Text)) {
+                AppendKind::Text
+            } else {
+                AppendKind::Denied
+            }
+        }
+        _ => AppendKind::Denied,
     }
 }
 

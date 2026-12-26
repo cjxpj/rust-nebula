@@ -40,8 +40,9 @@ pub const PRIVATE_DIR_NAME: &str = "private";
 
 /// 词库缓存格式版本；缓存字段结构变化后递增（26 → 27 包目录合并，27 → 28 移除成员类型，
 /// 28 → 29 `json_fields` 改为保存完整字段类型文本，29 → 30 结构体字段元数据按库隔离，
-/// 30 → 31 构建告警新增同名函数重复定义，31 → 32 编译产物新增结构体名集合 `json_names`）。
-pub const DIC_CACHE_VERSION: i64 = 35;
+/// 30 → 31 构建告警新增同名函数重复定义，31 → 32 编译产物新增结构体名集合 `json_names`，
+/// 35 → 36 磁盘缓存改为库清单 + 词条字节码分片）。
+pub const DIC_CACHE_VERSION: i64 = 36;
 
 // 宿主会话的注入类覆盖层（线程局部）。
 //
@@ -178,12 +179,6 @@ pub use load::build_dic_from_dir;
 use load::compile_dic_resource;
 #[allow(unused_imports)]
 use cache::build_dic_to_json;
-#[allow(unused_imports)]
-use cache::build_dic_from_json;
-#[allow(unused_imports)]
-use cache::funcs_to_json;
-#[allow(unused_imports)]
-use cache::funcs_from_json;
 #[allow(unused_imports)]
 use cache::build_value_serializable;
 #[allow(unused_imports)]

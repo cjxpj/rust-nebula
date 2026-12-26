@@ -15,9 +15,20 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// 共享有序映射（`{}`）。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SharedMap {
     inner: Mutex<IndexMap<String, Value>>,
+    /// `[JSON]` 结构体实例携带的字段描述；普通 JSON 对象为 None。
+    schema: Option<Arc<crate::runtime::core::value::struct_schema::StructSchema>>,
+}
+
+impl Default for SharedMap {
+    fn default() -> Self {
+        SharedMap {
+            inner: Mutex::new(IndexMap::new()),
+            schema: None,
+        }
+    }
 }
 
 impl SharedMap {
@@ -25,12 +36,31 @@ impl SharedMap {
     pub fn from_map(map: IndexMap<String, Value>) -> Arc<SharedMap> {
         Arc::new(SharedMap {
             inner: Mutex::new(map),
+            schema: None,
+        })
+    }
+
+    /// 用已有映射创建带结构体类型的共享句柄。
+    pub fn from_map_with_schema(
+        map: IndexMap<String, Value>,
+        schema: Arc<crate::runtime::core::value::struct_schema::StructSchema>,
+    ) -> Arc<SharedMap> {
+        Arc::new(SharedMap {
+            inner: Mutex::new(map),
+            schema: Some(schema),
         })
     }
 
     /// 新建空映射句柄。
     pub fn empty() -> Arc<SharedMap> {
         Self::from_map(IndexMap::new())
+    }
+
+    /// 结构体字段描述（普通 JSON 对象为 None）。
+    pub fn schema(
+        &self,
+    ) -> Option<&Arc<crate::runtime::core::value::struct_schema::StructSchema>> {
+        self.schema.as_ref()
     }
 
     /// 键数量。

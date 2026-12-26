@@ -252,3 +252,24 @@ fn marshal_preserves_json_fields() {
     assert_eq!(sub.len(), 1);
     assert_eq!(sub[0].0, "QQ");
 }
+
+/// 词条字节码分片：超目标大小时拆成多个分片，单文件超限的分片被跳过。
+#[test]
+fn cache_shards_pack_by_target_and_file_limit() {
+    let entries: Vec<(String, String)> = (0..5)
+        .map(|i| (format!("k{i}"), "x".repeat(40)))
+        .collect();
+    let shards = cache::pack_shards(entries.clone(), 120, 0);
+    assert!(shards.len() >= 3, "应拆成多个分片，实际 {}", shards.len());
+    let mut total = 0;
+    for (name, bytes) in &shards {
+        assert!(name.starts_with("shard_") && name.ends_with(".shard"));
+        assert!(bytes.len() <= 120, "分片不应超过目标大小");
+        let j: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        total += j.as_object().unwrap().len();
+    }
+    assert_eq!(total, 5, "所有字节码条目都应保留");
+
+    let skipped = cache::pack_shards(entries, 1024, 40);
+    assert!(skipped.is_empty(), "单文件上限过小时分片应被跳过");
+}

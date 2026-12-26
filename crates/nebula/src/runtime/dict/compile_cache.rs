@@ -2,6 +2,9 @@
 //!
 //! 内存层默认关闭，由启动词库通过全局变量 `DIC_CACHE_MEM` 开启；关闭时
 //! 命中/写入都不驻留产物，显式开启磁盘缓存的话编译结果直接落盘。
+//!
+//! 磁盘层由 `imports::save_dic_cache` 写成“库清单 + 词条字节码分片”，受总容量上限
+//! 约束；内存层按命中次数把条目提升为常驻并触发落盘，淘汰按 LRU 进行。
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -380,6 +383,7 @@ pub fn lookup(path: &str, main_hash: &str) -> Option<Arc<BuildValue>> {
     }
 
     let mut persist = None;
+    let mut promoted = false;
     let data = {
         let Some(e) = g.entries.get_mut(&key) else {
             return None;
@@ -393,10 +397,12 @@ pub fn lookup(path: &str, main_hash: &str) -> Option<Arc<BuildValue>> {
         if !e.resident && e.hits >= cfg.promote_hits {
             e.resident = true;
             e.resident_hits = 0;
+            promoted = true;
         } else if e.resident {
             e.resident_hits = e.resident_hits.saturating_add(1);
         }
         // 磁盘落盘受宿主开关控制：关闭时内存层仍然复用，只是不再写 private/.dic_cache。
+        // 落盘只写当前整库产物，分片与总容量裁剪由磁盘缓存层处理。
         if e.resident
             && !e.persisted
             && e.resident_hits >= cfg.persist_hits
@@ -415,6 +421,11 @@ pub fn lookup(path: &str, main_hash: &str) -> Option<Arc<BuildValue>> {
         data
     };
     drop(g);
+
+    // 命中提升到常驻层后立即按常驻层上限回收，避免等到下一次写入才淘汰。
+    if promoted {
+        enforce_caps(&cfg);
+    }
 
     if let Some((p, dir, d, deps)) = persist {
         enqueue_persist(PersistJob {

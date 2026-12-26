@@ -57,23 +57,25 @@ pub(super) fn create_json_struct(ctx: &ExecCtx, args: &Args, capture_err: bool) 
             return Ok(Value::Str(handle_func_error(ctx, "创建JSON", &msg, capture_err)));
         }
     };
-    // 判断：模板值给出带默认值字段的真实类型；再补上模板里没有的「只声明」字段
-    // （`键=?` / `键=@名称` / `键=?@{}` / `键=?@[]` 与内联嵌套结构），出现时按声明校验。
-    let mut ty = crate::lang::types::type_of_value(&template);
-    if let (Some(declared), crate::lang::types::Type::Record(fields)) =
-        (ctx.dic.json_fields.get(&name), &mut ty)
-    {
-        for (field, field_ty) in declared {
-            if !fields.iter().any(|(n, _)| n == field) {
-                fields.push((field.clone(), field_ty.clone()));
-            }
+    // 结构体字段描述：模板给出默认值，`json_fields` 补全「只声明」字段；
+    // 校验通过后挂上结构体类型，后续写入按字段校验。
+    let Some(schema) = super::json_ops::build_struct_schema(ctx, &name, &template) else {
+        let ty = crate::lang::types::type_of_value(&template);
+        if let Err(e) = crate::lang::types::check_value(&value, &ty) {
+            let enc =
+                crate::lang::types::encode_error(&format!("结构体「{}」校验失败：{}", name, e));
+            return Ok(Value::Str(handle_func_error(ctx, "创建JSON", &enc, capture_err)));
+        }
+        return Ok(value);
+    };
+    match crate::runtime::core::value::struct_schema::bind_struct_named(value, schema) {
+        Ok(bound) => Ok(bound),
+        Err(e) => {
+            let enc =
+                crate::lang::types::encode_error(&format!("结构体「{}」校验失败：{}", name, e));
+            Ok(Value::Str(handle_func_error(ctx, "创建JSON", &enc, capture_err)))
         }
     }
-    if let Err(e) = crate::lang::types::check_value(&value, &ty) {
-        let enc = crate::lang::types::encode_error(&format!("结构体「{}」校验失败：{}", name, e));
-        return Ok(Value::Str(handle_func_error(ctx, "创建JSON", &enc, capture_err)));
-    }
-    Ok(value)
 }
 
 pub(super) fn new_class_instance(ctx: &ExecCtx, args: &Args, capture_err: bool) -> Result<Value> {
@@ -296,11 +298,14 @@ pub(super) fn invoke_class_entry(
             )));
         }
     }
-    Some(take_call_result(
-        &child.sys,
-        res,
-        child.halted(),
-        force_text_return(entry.ret_type.as_ref()),
+    Some(bind_return_value(
+        take_call_result(
+            &child.sys,
+            res,
+            child.halted(),
+            force_text_return(entry.ret_type.as_ref()),
+        ),
+        entry.ret_type.as_ref(),
     ))
 }
 

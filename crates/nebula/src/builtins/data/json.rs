@@ -277,7 +277,8 @@ fn json_set_impl(d: &mut DicInputs, as_string: bool) -> crate::base::error::Resu
     }
     let keys: Vec<String> = (2..len).map(|i| d.inputs.string(i)).collect();
     let value = d.inputs.get_cloned(len);
-    let updated = crate::runtime::exec::interp::json_set_value_any(obj, &keys, &value, as_string);
+    let updated = crate::runtime::exec::interp::json_set_value_any(obj, &keys, &value, as_string)
+        .map_err(err)?;
     Ok(updated)
 }
 
@@ -322,6 +323,13 @@ fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::base::error::Resu
         } else {
             Value::Null
         };
+        // 对对象按路径写入值：结构体值按字段校验（未知键 / 类型不符报错）。
+        let last_val = crate::runtime::core::value::struct_schema::check_set_path(
+            &obj,
+            &keys,
+            last_val,
+        )
+        .map_err(err)?;
         let last_idx = keys.len().saturating_sub(1);
         let mut cur = root.clone();
         for (i, key) in keys.iter().enumerate() {
@@ -374,6 +382,7 @@ fn json_delete(d: &mut DicInputs) -> crate::base::error::Result<Value> {
         other => other.clone(),
     };
     let keys: Vec<String> = (2..=len).map(|i| d.inputs.string(i)).collect();
+    crate::runtime::core::value::struct_schema::check_delete_path(&obj, &keys).map_err(err)?;
     match &obj {
         Value::Map(root) => {
             root.remove_path(&keys).map_err(err)?;

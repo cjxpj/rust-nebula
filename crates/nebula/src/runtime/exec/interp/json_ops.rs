@@ -125,33 +125,28 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
                 }
             }
         }
-        // `@结构体名`：复制 [JSON] 结构体常量；后续参数按字段声明顺序依次填值。
+        // `@结构体名`：复制 [JSON] 结构体常量并挂上结构体类型；参数按字段声明顺序填值。
         let parts = split_struct_args(rest);
         if let Some((name, _)) = parts.first() {
             if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                if let Some(v) = ctx.val.get(name) {
-                    let is_struct = match &v {
-                        Value::Map(_) | Value::List(_) | Value::Tuple(_) => true,
-                        Value::Str(s) => crate::runtime::core::value::convert::is_json(s),
-                        _ => false,
-                    };
-                    if is_struct {
-                        let inst = if parts.len() > 1 {
-                            fill_json_struct_fields(ctx, crate::runtime::core::value::copy_value(&v), name, &parts[1..])
-                        } else {
-                            crate::runtime::core::value::copy_value(&v)
-                        };
-                        put_var_typed(ctx, decl, prefix, inst, ty);
+                match instantiate_struct(ctx, name, &parts[1..]) {
+                    Ok(Some(v)) => {
+                        put_var_typed(ctx, decl, prefix, v, ty);
                         return;
                     }
-                }
-                // 模板不在作用域（`$执行词库函数` 不跑目标文件头部，库头部的 `[JSON]名`
-                // 就没有登记）：按空对象起步，结构块 `@名{ … }` 展开出来的
-                // `_结构N:@名` + `_结构N.键::值` 才能照常建对象。否则整块退化成
-                // 文本 `_结构N.键::值@名`，调用方拿到的就不是 JSON 了。
-                if parts.len() == 1 {
-                    put_var_typed(ctx, decl, prefix, Value::map_empty(), ty);
-                    return;
+                    Ok(None) => {
+                        // 模板不在作用域且没有字段元数据（`$执行词库函数` 不跑目标文件头部）：
+                        // 按空对象起步，结构块 `@名{ … }` 展开出来的 `_结构N:@名` +
+                        // `_结构N.键::值` 才能照常建对象，不会退化成文本。
+                        if parts.len() == 1 {
+                            put_var_typed(ctx, decl, prefix, Value::map_empty(), ty);
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        handle_func_error(ctx, name, &crate::lang::types::encode_error(&e), false);
+                        return;
+                    }
                 }
             }
         }
@@ -181,14 +176,164 @@ pub(super) fn empty_struct_literal_name(text: &str) -> Option<&str> {
     (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(name)
 }
 
-/// 按 `[JSON]` 名称取一份结构体副本（对象 / 数组 / JSON 文本），其它类型返回 None。
-pub(super) fn struct_copy(ctx: &ExecCtx, name: &str) -> Option<Value> {
-    let v = ctx.val.get(name)?;
-    match &v {
-        Value::Map(_) | Value::List(_) | Value::Tuple(_) => Some(crate::runtime::core::value::copy_value(&v)),
-        Value::Str(s) if crate::runtime::core::value::convert::is_json(s) => Some(v),
-        _ => None,
+/// 值是否可作为 `[JSON]` 结构体模板（对象 / 数组 / 合法 JSON 文本）。
+fn is_struct_value(v: &Value) -> bool {
+    match v {
+        Value::Map(_) | Value::List(_) | Value::Tuple(_) => true,
+        Value::Str(s) => crate::runtime::core::value::convert::is_json(s),
+        _ => false,
     }
+}
+
+/// 取结构体字段描述：`[JSON]` 声明字段为骨架，模板默认值的实际类型更具体时细化
+/// （如 `键:%变量%` 推断成文本、运行时模板值是对象 / 数组）。
+pub(super) fn build_struct_schema(
+    ctx: &ExecCtx,
+    name: &str,
+    template: &Value,
+) -> Option<std::sync::Arc<crate::runtime::core::value::struct_schema::StructSchema>> {
+    use crate::lang::types::{type_of_value, Type};
+    use crate::runtime::core::value::struct_schema::StructSchema;
+    let parsed = match template {
+        Value::Str(s) => crate::runtime::core::value::convert::is_json_result(s)
+            .unwrap_or_else(|| template.clone()),
+        other => other.clone(),
+    };
+    if let (Some(declared), Value::Map(m)) = (ctx.dic.json_fields.get(name), &parsed) {
+        let observed: Vec<(String, Type)> = m
+            .iter()
+            .map(|(k, v)| (k, type_of_value(&v)))
+            .collect();
+        let fields = merge_record_fields(declared, &observed);
+        return Some(StructSchema::new(name, fields));
+    }
+    if let Some(declared) = ctx.dic.json_fields.get(name) {
+        return Some(StructSchema::new(name, declared.clone()));
+    }
+    if let Value::Map(m) = parsed {
+        let fields = m
+            .iter()
+            .map(|(k, v)| (k, crate::lang::types::type_of_value(&v)))
+            .collect();
+        return Some(StructSchema::new(name, fields));
+    }
+    None
+}
+
+/// 声明字段为骨架、模板实际值类型细化：声明是 Optional / Union / 列表 / 结构时保留约束。
+fn merge_record_fields(
+    declared: &[(String, crate::lang::types::Type)],
+    observed: &[(String, crate::lang::types::Type)],
+) -> Vec<(String, crate::lang::types::Type)> {
+    let mut out: Vec<(String, crate::lang::types::Type)> = Vec::with_capacity(declared.len());
+    for (name, ty) in declared {
+        let refined = match observed.iter().find(|(n, _)| n == name) {
+            Some((_, obs)) => refine_field_type(ty, obs),
+            None => ty.clone(),
+        };
+        out.push((name.clone(), refined));
+    }
+    for (name, ty) in observed {
+        if !out.iter().any(|(n, _)| n == name) {
+            out.push((name.clone(), ty.clone()));
+        }
+    }
+    out
+}
+
+fn refine_field_type(
+    declared: &crate::lang::types::Type,
+    observed: &crate::lang::types::Type,
+) -> crate::lang::types::Type {
+    use crate::lang::types::Type;
+    match declared {
+        Type::Optional(inner) => Type::Optional(Box::new(refine_field_type(inner, observed))),
+        Type::Union(_) => declared.clone(),
+        Type::Any => observed.clone(),
+        Type::Text => match observed {
+            Type::Text => Type::Text,
+            Type::Record(fields) if fields.is_empty() => Type::Text,
+            other => other.clone(),
+        },
+        Type::List(inner) => match observed {
+            Type::List(obs) if !matches!(obs.as_ref(), Type::Any) => {
+                Type::List(Box::new(refine_field_type(inner, obs)))
+            }
+            _ => declared.clone(),
+        },
+        Type::Record(fields) if !fields.is_empty() => match observed {
+            Type::Record(obs) => Type::Record(merge_record_fields(fields, obs)),
+            _ => declared.clone(),
+        },
+        _ => declared.clone(),
+    }
+}
+
+/// 复制 `[JSON]` 结构体模板并挂上类型（保持旧模板语义，允许缺必填字段）。
+pub(super) fn struct_copy(ctx: &ExecCtx, name: &str) -> Option<Value> {
+    instantiate_struct(ctx, name, &[]).ok().flatten()
+}
+
+/// 实例化 `@结构体名 [参数...]`：复制模板、挂上 schema、按字段声明顺序填值并校验。
+/// 返回 `Ok(None)` 表示名称既不是当前作用域模板也不是已声明结构体。
+pub(super) fn instantiate_struct(
+    ctx: &ExecCtx,
+    name: &str,
+    args: &[(String, bool)],
+) -> std::result::Result<Option<Value>, String> {
+    use crate::runtime::core::value::struct_schema::{
+        attach_loose, bind_typed_value, coerce_text_leaf,
+    };
+    let template_raw = ctx
+        .val
+        .get(name)
+        .filter(is_struct_value);
+    if template_raw.is_none() && !ctx.dic.json_fields.contains_key(name) {
+        return Ok(None);
+    }
+    let mut base = match &template_raw {
+        Some(v) => crate::runtime::core::value::copy_value(v),
+        None => Value::map_empty(),
+    };
+    if let Value::Str(s) = &base {
+        if let Some(parsed) = crate::runtime::core::value::convert::is_json_result(s) {
+            base = parsed;
+        }
+    }
+    let schema_ref = template_raw.as_ref().unwrap_or(&base);
+    let Some(schema) = build_struct_schema(ctx, name, schema_ref) else {
+        if args.is_empty() {
+            return Ok(Some(base));
+        }
+        return Err(format!("结构体「{}」不是对象，不能按位置填值", name));
+    };
+    if !matches!(base, Value::Map(_)) {
+        if args.is_empty() {
+            return Ok(Some(base));
+        }
+        return Err(format!("结构体「{}」不是对象，不能按位置填值", name));
+    }
+    base = attach_loose(base, schema.clone());
+    if let Value::Map(m) = &base {
+        for (i, (raw, quoted)) in args.iter().enumerate() {
+            let Some((field, field_ty)) = schema.fields.get(i) else {
+                return Err(format!(
+                    "结构体「{}」只有 {} 个字段，多出参数「{}」",
+                    name,
+                    schema.fields.len(),
+                    raw
+                ));
+            };
+            let arg = eval_arg_text(ctx, raw);
+            let force_text = *quoted || json_field_is_text(field_ty);
+            let leaf = json_leaf_value(&arg, force_text);
+            let leaf = coerce_text_leaf(leaf, field_ty);
+            let bound = bind_typed_value(leaf, field_ty)
+                .map_err(|e| format!("结构体「{}」字段「{}」{}", name, field, e))?;
+            m.insert(field.clone(), bound);
+        }
+    }
+    Ok(Some(base))
 }
 
 /// `变量.字段:@…` 右值的结构实例：`@名` / `@名{}` / `@%变量%`。
@@ -218,7 +363,10 @@ pub(super) fn struct_ref_value(ctx: &ExecCtx, text: &str) -> Option<Value> {
 
 /// 裸行 `@结构体名 [参数...]`：直接输出实例（名称必须是当前作用域里的结构体常量）。
 /// 用于 `let 临时:@结构体名 参数...` 紧跟 `%临时%` 的等价简写；普通文本里的 `@名字` 不受影响。
-pub(super) fn bare_struct_output(ctx: &ExecCtx, text: &str) -> Option<Value> {
+pub(super) fn bare_struct_output(
+    ctx: &ExecCtx,
+    text: &str,
+) -> Option<std::result::Result<Value, String>> {
     let rest = text.trim().strip_prefix('@')?;
     if rest.contains(['{', '}']) {
         return None;
@@ -228,12 +376,11 @@ pub(super) fn bare_struct_output(ctx: &ExecCtx, text: &str) -> Option<Value> {
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
         return None;
     }
-    let template = struct_copy(ctx, name)?;
-    if parts.len() > 1 {
-        Some(fill_json_struct_fields(ctx, template, name, &parts[1..]))
-    } else {
-        Some(template)
+    let has_template = ctx.val.get(name).is_some_and(|v| is_struct_value(&v));
+    if !has_template {
+        return None;
     }
+    Some(instantiate_struct(ctx, name, &parts[1..]).map(|v| v.unwrap_or(Value::Null)))
 }
 
 /// 拆分 `@结构体名` 后面的参数：返回（去引号后的参数, 是否整段被双引号包住）。
@@ -309,45 +456,6 @@ pub(super) fn split_struct_args(s: &str) -> Vec<(String, bool)> {
         out.push((buf, quoted));
     }
     out
-}
-
-/// `@结构体名 参数...`：复制结构体常量后，按字段声明顺序把参数填入顶层字段。
-/// 带引号参数 / `=` 文本字段按纯文本写入，其余字段按 JSON 值尝试解析。
-pub(super) fn fill_json_struct_fields(
-    ctx: &ExecCtx,
-    template: Value,
-    name: &str,
-    args: &[(String, bool)],
-) -> Value {
-    use crate::lang::types::Type;
-    let mut inst = match &template {
-        Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s.trim()) {
-            Ok(j) => crate::runtime::core::value::convert::json_to_value(&j),
-            Err(_) => template,
-        },
-        _ => template,
-    };
-    // 没有字段元数据时，退化为按常量已有键顺序填值（可选字段不会出现）。
-    let fields: Vec<(String, Type)> = match ctx.dic.json_fields.get(name) {
-        Some(f) => f.clone(),
-        None => match &inst {
-            Value::Map(m) => m.keys().into_iter().map(|k| (k, Type::Any)).collect(),
-            _ => Vec::new(),
-        },
-    };
-    for (i, (raw, quoted)) in args.iter().enumerate() {
-        let Some((field, field_ty)) = fields.get(i) else {
-            break;
-        };
-        let arg = eval_arg_text(ctx, raw);
-        inst = json_set_value_any(
-            inst,
-            std::slice::from_ref(field),
-            &arg,
-            *quoted || json_field_is_text(field_ty),
-        );
-    }
-    inst
 }
 
 /// 字段是否为纯文本：`=` 声明的字段 / 显式文本类型按文本写入，不做 JSON 解析。
@@ -446,6 +554,20 @@ pub(super) fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix:
                     }
                     Value::Map(m) => {
                         let key = any_to_string(&right);
+                        if m.schema().is_some() {
+                            if let Err(msg) = crate::runtime::core::value::struct_schema::check_delete_path(
+                                &target,
+                                std::slice::from_ref(&key),
+                            ) {
+                                handle_func_error(
+                                    ctx,
+                                    "JSON删",
+                                    &crate::lang::types::encode_error(&msg),
+                                    false,
+                                );
+                                return true;
+                            }
+                        }
                         m.remove(&key);
                         put_var(ctx, decl, prefix, target);
                         return true;
@@ -466,7 +588,14 @@ pub(super) fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix:
             let struct_inst = if force_string {
                 None
             } else {
-                bare_struct_output(ctx, suffix.trim())
+                match bare_struct_output(ctx, suffix.trim()) {
+                    Some(Ok(v)) => Some(v),
+                    Some(Err(msg)) => {
+                        handle_func_error(ctx, "结构体", &crate::lang::types::encode_error(&msg), false);
+                        return true;
+                    }
+                    None => None,
+                }
             };
             let is_struct = struct_inst.is_some();
             let null_literal = !force_string && is_null_literal_expr(suffix);
@@ -510,6 +639,18 @@ pub(super) fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix:
                         return true;
                     }
                     Value::Map(m) => {
+                        if let Some(schema) = m.schema() {
+                            handle_func_error(
+                                ctx,
+                                "JSON追加",
+                                &crate::lang::types::encode_error(&format!(
+                                    "{}不能追加元素",
+                                    schema.label()
+                                )),
+                                false,
+                            );
+                            return true;
+                        }
                         let key = m.len().to_string();
                         m.insert(key, add_value);
                         put_var(ctx, decl, prefix, j);
@@ -583,7 +724,12 @@ pub(super) fn run_simple_assign(ctx: &ExecCtx, v_type: i8, prefix: &str, suffix:
     true
 }
 
-pub fn json_set_value(data: Value, keys: &[String], dvalue: &str, str_: bool) -> Value {
+pub fn json_set_value(
+    data: Value,
+    keys: &[String],
+    dvalue: &str,
+    str_: bool,
+) -> std::result::Result<Value, String> {
     json_set_value_any(data, keys, &Value::Str(dvalue.to_string()), str_)
 }
 
@@ -599,22 +745,29 @@ pub fn as_json_container(data: Value) -> Value {
 /// 同 [json_set_value]，但值可以是真实结构（原样 JSON 框 / 类实例等）： 非字符串值按原值写入，字符串仍按 str_ 决定是否解析为 JSON。
 ///
 /// 目标是共享容器（`{}` / `[]`）时原地写入并返回同一句柄；文本形式先解析成句柄再写。
-pub fn json_set_value_any(data: Value, keys: &[String], dvalue: &Value, str_: bool) -> Value {
+/// 对带结构体类型的值按字段校验：未知键 / 字段类型不符返回错误且不改动原值。
+pub fn json_set_value_any(
+    data: Value,
+    keys: &[String],
+    dvalue: &Value,
+    str_: bool,
+) -> std::result::Result<Value, String> {
     if keys.is_empty() {
-        return data;
+        return Ok(data);
     }
     let leaf = json_leaf_value(dvalue, str_);
     let data = as_json_container(data);
+    let leaf = crate::runtime::core::value::struct_schema::check_set_path(&data, keys, leaf)?;
     match &data {
         Value::Map(m) => {
             m.set_path(keys, leaf);
-            data
+            Ok(data)
         }
         Value::List(l) => {
             l.set_path(keys, leaf);
-            data
+            Ok(data)
         }
-        _ => data,
+        _ => Ok(data),
     }
 }
 
@@ -634,22 +787,29 @@ pub(super) fn json_leaf_value(dvalue: &Value, str_: bool) -> Value {
 
 /// 同 [json_set_value_any]，但把值追加进路径末端：字段不存在时新建单元素数组，
 /// 已有数组 push、对象按数字键追加、文本按文本拼接。
-pub fn json_append_value_any(data: Value, keys: &[String], dvalue: &Value, str_: bool) -> Value {
+pub fn json_append_value_any(
+    data: Value,
+    keys: &[String],
+    dvalue: &Value,
+    str_: bool,
+) -> std::result::Result<Value, String> {
     if keys.is_empty() {
-        return data;
+        return Ok(data);
     }
     let leaf = json_leaf_value(dvalue, str_);
     let data = as_json_container(data);
+    let leaf =
+        crate::runtime::core::value::struct_schema::check_append_path(&data, keys, leaf)?;
     match &data {
         Value::Map(m) => {
             m.append_path(keys, leaf);
-            data
+            Ok(data)
         }
         Value::List(l) => {
             l.append_path(keys, leaf);
-            data
+            Ok(data)
         }
-        _ => data,
+        _ => Ok(data),
     }
 }
 

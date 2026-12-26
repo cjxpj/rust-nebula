@@ -685,11 +685,14 @@ pub(super) fn funcs_impl(
                 {
                     return Ok(Value::Str(handle_func_error(ctx, name, &enc, capture_err)));
                 }
-                return Ok(take_call_result(
-                    &child.sys,
-                    res,
-                    false,
-                    force_text_return(entry.ret_type.as_ref()),
+                return Ok(bind_return_value(
+                    take_call_result(
+                        &child.sys,
+                        res,
+                        false,
+                        force_text_return(entry.ret_type.as_ref()),
+                    ),
+                    entry.ret_type.as_ref(),
                 ));
             }
             OwnedLookup::ParamErr(rule) => {

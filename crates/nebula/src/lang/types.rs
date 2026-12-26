@@ -567,6 +567,14 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             let Some(map) = map else {
                 return Err(mismatch(ty, v));
             };
+            // 结构类型只接受声明的字段（空字段表表示任意对象，保持 `@{}` / `@[]` 旧语义）。
+            if !fields.is_empty() {
+                for key in map.keys() {
+                    if !fields.iter().any(|(name, _)| name == key) {
+                        return Err(format!("多余字段「{}」", key));
+                    }
+                }
+            }
             for (name, field_ty) in fields {
                 match map.get(name) {
                     Some(item) => {

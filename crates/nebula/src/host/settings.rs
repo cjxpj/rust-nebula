@@ -224,6 +224,8 @@ getters_usize! {
     dic_cache_mem_max_bytes => DIC_CACHE_MEM_MAX_BYTES,
     dic_cache_resident_max_entries => DIC_CACHE_RESIDENT_MAX_ENTRIES,
     dic_cache_resident_max_bytes => DIC_CACHE_RESIDENT_MAX_BYTES,
+    dic_cache_disk_max_file_bytes => DIC_CACHE_DISK_MAX_FILE_BYTES,
+    dic_cache_disk_max_bytes => DIC_CACHE_DISK_MAX_BYTES,
     log_max_files => LOG_MAX_FILES,
     zip_max_entries => ZIP_MAX_ENTRIES,
     executor_pool_size => EXECUTOR_POOL_SIZE,
@@ -572,6 +574,10 @@ pub const DIC_CACHE_MEM_MAX_BYTES: usize = 32 * 1024 * 1024;
 pub const DIC_CACHE_RESIDENT_MAX_ENTRIES: usize = 256;
 /// 常驻内存编译缓存估算字节上限。
 pub const DIC_CACHE_RESIDENT_MAX_BYTES: usize = 128 * 1024 * 1024;
+/// 磁盘编译缓存单个缓存文件的字节上限；超过阈值不写入。0 表示不限制。
+pub const DIC_CACHE_DISK_MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
+/// 磁盘编译缓存目录总容量字节上限；写入后超限时按修改时间淘汰最旧文件。0 表示不限制。
+pub const DIC_CACHE_DISK_MAX_BYTES: usize = 256 * 1024 * 1024;
 /// 临时层在存活窗口内命中多少次后提升到常驻内存。
 pub const DIC_CACHE_PROMOTE_HITS: u32 = 2;
 /// 常驻层命中多少次后写入磁盘编译缓存。

@@ -222,8 +222,47 @@ pub(super) fn put_var_typed(ctx: &ExecCtx, decl: Decl, key: &str, val: Value, ty
         );
         return false;
     }
+    let val = bind_decl_struct(ctx, raw, &parsed, val);
     put_var(ctx, decl, key, val);
     true
+}
+
+/// 类型标注里的结构体名：`@名称` / `@[]名称` / `@名称[]`。
+fn struct_ref_name(raw: &str) -> Option<&str> {
+    let t = raw.trim().strip_prefix('@')?;
+    let t = t.strip_prefix("[]").unwrap_or(t);
+    let t = t.strip_suffix("[]").unwrap_or(t).trim();
+    (!t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(t)
+}
+
+/// 标注为 `@结构体` 的变量写入时挂上结构体类型，后续字段写入按声明校验。
+fn bind_decl_struct(
+    ctx: &ExecCtx,
+    raw: &str,
+    parsed: &crate::lang::types::Type,
+    val: Value,
+) -> Value {
+    use crate::lang::types::Type;
+    let Some(name) = struct_ref_name(raw) else {
+        return val;
+    };
+    let fields = match ctx.dic.json_fields.get(name) {
+        Some(f) => Some(f.clone()),
+        None => match parsed {
+            Type::Record(f) if !f.is_empty() => Some(f.clone()),
+            Type::List(inner) => match inner.as_ref() {
+                Type::Record(f) if !f.is_empty() => Some(f.clone()),
+                _ => None,
+            },
+            _ => None,
+        },
+    };
+    let Some(fields) = fields else {
+        return val;
+    };
+    let bound = crate::runtime::core::value::struct_schema::bind_typed_value(val.clone(), parsed)
+        .unwrap_or(val);
+    crate::runtime::core::value::struct_schema::label_struct_value(bound, name, &fields)
 }
 
 /// 多值解构 `a,b,c:$函数$`：函数返回 JSON 数组时按顺序写入各变量；缺项写空文本。

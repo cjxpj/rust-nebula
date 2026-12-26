@@ -213,10 +213,13 @@ pub(super) fn run_type_method(
             ));
         }
     }
-    take_call_result(
-        &child.sys,
-        res,
-        child.halted(),
-        force_text_return(entry.ret_type.as_ref()),
+    bind_return_value(
+        take_call_result(
+            &child.sys,
+            res,
+            child.halted(),
+            force_text_return(entry.ret_type.as_ref()),
+        ),
+        entry.ret_type.as_ref(),
     )
 }

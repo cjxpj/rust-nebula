@@ -22,7 +22,21 @@ pub(super) fn build_dic_to_json(d: &BuildDic) -> serde_json::Value {
     })
 }
 
-pub(super) fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
+/// 由缓存条目构建词条：优先取内联 `code`，否则按清单里的 `key` 到分片表取字节码；
+/// 都没有时保持空槽，首次调用再按源码惰性编译。
+fn build_dic_from_cached_json(
+    j: &serde_json::Value,
+    codes: Option<&HashMap<String, String>>,
+) -> BuildDic {
+    let inline = j.get("code").and_then(|c| c.as_str()).map(|s| s.to_string());
+    let code = inline.or_else(|| {
+        let key = j.get("key")?.as_str()?;
+        codes?.get(key).cloned()
+    });
+    build_dic_from_value(j, code)
+}
+
+fn build_dic_from_value(j: &serde_json::Value, code: Option<String>) -> BuildDic {
     let strs = |k: &str| -> Vec<String> {
         j.get(k)
             .and_then(|v| v.as_array())
@@ -40,8 +54,8 @@ pub(super) fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
             .unwrap_or_default()
     };
     // 预编译字节码同时挂到两个槽位：函数调用与词条入口都直接执行预编译指令，不再回退源码编译。
-    let compiled = match j.get("code").and_then(|c| c.as_str()) {
-        Some(code) => std::sync::Arc::new(crate::runtime::core::model::CompiledBody::lazy(code.to_string())),
+    let compiled = match code {
+        Some(code) => std::sync::Arc::new(crate::runtime::core::model::CompiledBody::lazy(code)),
         None => std::sync::Arc::new(crate::runtime::core::model::CompiledBody::none()),
     };
     let compiled_lines = compiled.clone();
@@ -104,25 +118,33 @@ pub(super) fn build_dic_from_json(j: &serde_json::Value) -> BuildDic {
     }
 }
 
-pub(super) fn funcs_to_json(m: &HashMap<String, Vec<Arc<BuildDic>>>) -> serde_json::Value {
+fn funcs_to_json_with(
+    m: &HashMap<String, Vec<Arc<BuildDic>>>,
+    enc: &mut dyn FnMut(&BuildDic) -> serde_json::Value,
+) -> serde_json::Value {
     let mut o = serde_json::Map::new();
     for (k, v) in m {
         o.insert(
             k.clone(),
-            serde_json::Value::Array(v.iter().map(|d| build_dic_to_json(d)).collect()),
+            serde_json::Value::Array(v.iter().map(|d| enc(d)).collect()),
         );
     }
     serde_json::Value::Object(o)
 }
 
-pub(super) fn funcs_from_json(j: &serde_json::Value) -> HashMap<String, Vec<Arc<BuildDic>>> {
+fn funcs_from_cached_json(
+    j: &serde_json::Value,
+    codes: Option<&HashMap<String, String>>,
+) -> HashMap<String, Vec<Arc<BuildDic>>> {
     let mut m = HashMap::new();
     if let Some(o) = j.as_object() {
         for (k, v) in o {
             if let Some(a) = v.as_array() {
                 m.insert(
                     k.clone(),
-                    a.iter().map(|d| Arc::new(build_dic_from_json(d))).collect(),
+                    a.iter()
+                        .map(|d| Arc::new(build_dic_from_cached_json(d, codes)))
+                        .collect(),
                 );
             }
         }
@@ -131,19 +153,31 @@ pub(super) fn funcs_from_json(j: &serde_json::Value) -> HashMap<String, Vec<Arc<
 }
 
 /// 序列化可序列化的编译产物子集；含 bot 注入（my_func 非空或非注入类的方法非空）时返回 None。
-pub(super) fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
+/// 编译产物是否可序列化（不含 bot 注入的自定义函数与类方法）。
+fn value_serializable(v: &BuildValue) -> bool {
     if !v.my_func.is_empty() {
-        return None;
+        return false;
     }
     let injected = injected_class_names();
     for (name, c) in &v.class {
         if !c.fn_map.is_empty() && !injected.contains(name) {
-            return None;
+            return false;
         }
+    }
+    true
+}
+
+/// 按给定的词条编码器生成 BuildValue JSON。
+fn encode_build_value(
+    v: &BuildValue,
+    enc: &mut dyn FnMut(&BuildDic) -> serde_json::Value,
+) -> Option<serde_json::Value> {
+    if !value_serializable(v) {
+        return None;
     }
     let mut class_obj = serde_json::Map::new();
     for (name, c) in &v.class {
-        class_obj.insert(name.clone(), funcs_to_json(&c.dic_funcs));
+        class_obj.insert(name.clone(), funcs_to_json_with(&c.dic_funcs, enc));
     }
     let mut interface_obj = serde_json::Map::new();
     for (name, decl) in &v.interfaces {
@@ -217,7 +251,7 @@ pub(super) fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Val
                     serde_json::json!({ "kind": "library_list", "lib": lib, "var": var, "index": index })
                 }
             };
-            serde_json::json!({ "target": target, "entry": build_dic_to_json(&i.entry) })
+            serde_json::json!({ "target": target, "entry": enc(i.entry.as_ref()) })
         })
         .collect();
     let warnings: Vec<serde_json::Value> = v
@@ -243,8 +277,8 @@ pub(super) fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Val
     Some(serde_json::json!({
         "version": DIC_CACHE_VERSION,
         "profile": { "hot_funcs": hot_funcs },
-        "dic": v.dic.iter().map(|d| build_dic_to_json(d)).collect::<Vec<_>>(),
-        "dic_funcs": funcs_to_json(&v.dic_funcs),
+        "dic": v.dic.iter().map(|d| enc(d.as_ref())).collect::<Vec<_>>(),
+        "dic_funcs": funcs_to_json_with(&v.dic_funcs, enc),
         "class": serde_json::Value::Object(class_obj),
         "interfaces": serde_json::Value::Object(interface_obj),
         "interface_impls": interface_impls,
@@ -260,8 +294,54 @@ pub(super) fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Val
     }))
 }
 
+pub(super) fn build_value_serializable(v: &BuildValue) -> Option<serde_json::Value> {
+    encode_build_value(v, &mut |d| build_dic_to_json(d))
+}
+
+/// 把词条字节码拆成内容寻址条目：清单里的词条 JSON 去掉 `code` 并写入 `key`，
+/// 字节码按 key 去重后按词条出现顺序收集到 `entries` 供分片落盘。
+fn build_dic_to_manifest_json(
+    d: &BuildDic,
+    entries: &mut Vec<(String, String)>,
+    seen: &mut HashSet<String>,
+) -> serde_json::Value {
+    let mut j = build_dic_to_json(d);
+    let code = j
+        .as_object_mut()
+        .and_then(|o| o.remove("code"))
+        .and_then(|c| c.as_str().map(|s| s.to_string()));
+    let key = dic_hash(&serde_json::to_string(&j).unwrap_or_default());
+    if let Some(code) = code {
+        if !code.is_empty() && seen.insert(key.clone()) {
+            entries.push((key.clone(), code));
+        }
+    }
+    if let Some(o) = j.as_object_mut() {
+        o.insert("key".to_string(), serde_json::json!(key));
+    }
+    j
+}
+
+/// 生成可拆分的缓存清单：返回（不含字节码的词库骨架 JSON、按词条顺序排列的（key, 字节码））。
+fn build_value_sharded(v: &BuildValue) -> Option<(serde_json::Value, Vec<(String, String)>)> {
+    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let j = encode_build_value(v, &mut |d| {
+        build_dic_to_manifest_json(d, &mut entries, &mut seen)
+    })?;
+    Some((j, entries))
+}
+
 /// 从序列化 JSON 重建 BuildValue（MyFunc 与 Class.Fn 为空）。
 pub(super) fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue> {
+    build_value_from_cached_json(j, None)
+}
+
+/// 重建 BuildValue：词条字节码优先取内联 `code`，否则按清单 `key` 从分片表取。
+fn build_value_from_cached_json(
+    j: &serde_json::Value,
+    codes: Option<&HashMap<String, String>>,
+) -> Option<BuildValue> {
     let mut v = BuildValue::new();
     if let Some(p) = j.get("profile") {
         if let Some(a) = p.get("hot_funcs").and_then(|x| x.as_array()) {
@@ -274,10 +354,13 @@ pub(super) fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue>
         }
     }
     if let Some(a) = j.get("dic").and_then(|x| x.as_array()) {
-        v.dic = a.iter().map(|d| Arc::new(build_dic_from_json(d))).collect();
+        v.dic = a
+            .iter()
+            .map(|d| Arc::new(build_dic_from_cached_json(d, codes)))
+            .collect();
     }
     if let Some(df) = j.get("dic_funcs") {
-        v.dic_funcs = funcs_from_json(df);
+        v.dic_funcs = funcs_from_cached_json(df, codes);
     }
     if let Some(co) = j.get("class").and_then(|x| x.as_object()) {
         let mut m = HashMap::new();
@@ -288,7 +371,7 @@ pub(super) fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue>
                 name.clone(),
                 Arc::new(DicClass {
                     local_value,
-                    dic_funcs: Arc::new(funcs_from_json(cf)),
+                    dic_funcs: Arc::new(funcs_from_cached_json(cf, codes)),
                     fn_map: Arc::new(HashMap::new()),
                 }),
             );
@@ -520,7 +603,7 @@ pub(super) fn build_value_from_json(j: &serde_json::Value) -> Option<BuildValue>
             };
             v.injections.push(crate::runtime::core::model::FuncInjection {
                 target,
-                entry: std::sync::Arc::new(build_dic_from_json(entry)),
+                entry: std::sync::Arc::new(build_dic_from_cached_json(entry, codes)),
             });
         }
     }
@@ -578,59 +661,278 @@ pub fn dic_cache_path(cache_dir: &str, dic_path: &str) -> String {
         .into_owned()
 }
 
+/// 分片文件目标大小：函数字节码条目按此大小打包成多个分片文件。
+const SHARD_TARGET_BYTES: usize = 1024 * 1024;
+/// 分片文件扩展名（与清单 `.gob` 区分，避免被当作独立词库缓存列出）。
+const SHARD_EXT: &str = ".shard";
+
+/// 按目标大小把字节码条目打包成分片（内容寻址命名）；超过单文件上限的分片跳过。
+pub(super) fn pack_shards(
+    entries: Vec<(String, String)>,
+    target: usize,
+    max_file: usize,
+) -> Vec<(String, Vec<u8>)> {
+    let mut shards: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut shard_map = serde_json::Map::new();
+    let mut shard_est = 2usize;
+    let flush = |map: &mut serde_json::Map<String, serde_json::Value>,
+                 out: &mut Vec<(String, Vec<u8>)>| {
+        if map.is_empty() {
+            return;
+        }
+        let value = serde_json::Value::Object(std::mem::take(map));
+        if let Ok(bytes) = serde_json::to_vec(&value) {
+            if max_file == 0 || bytes.len() <= max_file {
+                let name = format!("shard_{}{}", dic_hash_bytes(&bytes), SHARD_EXT);
+                out.push((name, bytes));
+            }
+        }
+    };
+    for (key, code) in entries {
+        let quoted = serde_json::to_string(&code).map(|s| s.len()).unwrap_or(0);
+        let add = key.len() + quoted + 4;
+        if !shard_map.is_empty() && shard_est + add > target {
+            flush(&mut shard_map, &mut shards);
+            shard_est = 2;
+        }
+        shard_map.insert(key, serde_json::Value::String(code));
+        shard_est += add;
+    }
+    flush(&mut shard_map, &mut shards);
+    shards
+}
+
+/// 生成磁盘缓存清单骨架：词条只含元数据与 `key`，字节码按 key 收集到分片表。
 pub(super) fn build_cache_json(
     value: &BuildValue,
     deps: &HashMap<String, String>,
-) -> Option<serde_json::Value> {
-    let mut j = build_value_serializable(value)?;
+) -> Option<(serde_json::Value, Vec<(String, String)>)> {
+    let (mut j, codes) = build_value_sharded(value)?;
     if let Some(o) = j.as_object_mut() {
         o.insert("version".to_string(), serde_json::json!(DIC_CACHE_VERSION));
         o.insert("deps".to_string(), serde_json::json!(deps));
+        o.insert("shards".to_string(), serde_json::json!([]));
     }
-    Some(j)
+    Some((j, codes))
 }
 
-/// 将编译结果写入磁盘缓存（临时文件 + 原子替换）。
+/// 清单文件名（`<sha256 摘要>.gob`）。
+fn manifest_file_name(dic_path: &str) -> String {
+    format!("{}.gob", dic_hash(dic_path))
+}
+
+/// 分片文件名是否合法（只允许本模块生成的单层文件名）。
+fn valid_shard_name(name: &str) -> bool {
+    name.starts_with("shard_") && name.ends_with(SHARD_EXT) && !name.contains(['/', '\\'])
+}
+
+/// 原子写缓存目录下的单个文件；成功返回 true。
+fn write_cache_file(cache_dir: &str, file_name: &str, data: &[u8]) -> bool {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    if file_name.is_empty() || file_name.contains(['/', '\\']) {
+        return false;
+    }
+    let dir = PathBuf::from(cache_dir);
+    if !dir.as_os_str().is_empty() {
+        let _ = fs::create_dir_all(&dir);
+    }
+    let p = dir.join(file_name);
+    let tmp = format!(
+        "{}.{}.{}.tmp",
+        p.to_string_lossy(),
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    if fs::write(&tmp, data).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    if fs::rename(&tmp, &p).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
+
+/// 将编译结果拆成“库清单 + 函数分片”写入磁盘缓存。
+///
+/// 清单保存词库骨架（元数据与源码，不含字节码），每个词条的字节码按内容哈希单独成条，
+/// 打包进不超过目标大小的分片文件；清单与分片总和受总容量上限约束，放不下的分片跳过，
+/// 缺失分片对应的词条在加载后按需惰性编译。写入成功后按修改时间淘汰旧缓存。
 pub fn save_dic_cache(
     cache_dir: &str,
     dic_path: &str,
     value: &BuildValue,
     deps: &HashMap<String, String>,
 ) {
-    let Some(j) = build_cache_json(value, deps) else {
+    let Some((mut manifest, codes)) = build_cache_json(value, deps) else {
         return;
     };
-    let Ok(data) = serde_json::to_vec(&j) else {
-        return;
-    };
-    write_dic_cache_file(cache_dir, dic_path, &data);
-}
+    let max_file = crate::host::settings::dic_cache_disk_max_file_bytes();
+    let max_total = crate::host::settings::dic_cache_disk_max_bytes();
+    let budget = if max_total == 0 { usize::MAX } else { max_total };
 
-/// 将已编码的缓存字节写入磁盘（唯一临时文件 + 原子替换）。
-pub fn write_dic_cache_file(cache_dir: &str, dic_path: &str, data: &[u8]) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(0);
+    // 保持词条出现顺序；单条超过总上限的直接跳过。
+    let entries: Vec<(String, String)> = codes
+        .into_iter()
+        .filter(|(key, code)| {
+            let quoted = serde_json::to_string(code).map(|s| s.len()).unwrap_or(usize::MAX);
+            let entry_size = key.len().saturating_add(quoted).saturating_add(4);
+            max_total == 0 || entry_size <= budget
+        })
+        .collect();
 
-    let p = dic_cache_path(cache_dir, dic_path);
-    let pb = PathBuf::from(&p);
-    if let Some(dir) = pb.parent() {
-        if !dir.as_os_str().is_empty() {
-            let _ = fs::create_dir_all(dir);
+    // 按目标大小把字节码条目打包成分片（内容寻址命名）。
+    let shards = pack_shards(entries, SHARD_TARGET_BYTES, max_file);
+
+    // 先以空分片列表算出清单基础长度，再在总容量预算内选择放得下的分片。
+    let base_len = serde_json::to_vec(&manifest).map(|b| b.len()).unwrap_or(usize::MAX);
+    let mut chosen: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut used = base_len;
+    for (name, bytes) in shards {
+        let add = bytes.len() + name.len() + 2 + if chosen.is_empty() { 0 } else { 1 };
+        if used.saturating_add(add) > budget {
+            continue;
+        }
+        used += add;
+        chosen.push((name, bytes));
+    }
+
+    // 写入分片，再写清单；写失败的分片不列入清单。
+    let mut written: Vec<String> = Vec::new();
+    let mut keep: HashSet<String> = HashSet::new();
+    for (name, bytes) in &chosen {
+        if write_cache_file(cache_dir, name, bytes) {
+            written.push(name.clone());
+            keep.insert(name.clone());
         }
     }
-    let tmp = format!(
-        "{}.{}.{}.tmp",
-        p,
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    );
-    if fs::write(&tmp, data).is_err() {
-        let _ = fs::remove_file(&tmp);
+
+    let manifest_name = manifest_file_name(dic_path);
+    loop {
+        if let Some(o) = manifest.as_object_mut() {
+            o.insert("shards".to_string(), serde_json::json!(written));
+        }
+        let Ok(bytes) = serde_json::to_vec(&manifest) else {
+            return;
+        };
+        let shard_bytes: usize = chosen
+            .iter()
+            .filter(|(n, _)| written.contains(n))
+            .map(|(_, b)| b.len())
+            .sum();
+        let over_budget = bytes.len().saturating_add(shard_bytes) > budget;
+        let over_file = max_file > 0 && bytes.len() > max_file;
+        if !over_budget && !over_file {
+            if write_cache_file(cache_dir, &manifest_name, &bytes) {
+                keep.insert(manifest_name);
+                prune_dic_cache_dir(cache_dir, &keep);
+            }
+            return;
+        }
+        // 清单自身超限时无解；否则从尾部去掉一个分片重试。
+        if over_file || bytes.len() > budget {
+            return;
+        }
+        let Some((removed, _)) = chosen.pop() else {
+            return;
+        };
+        if let Some(pos) = written.iter().position(|n| n == &removed) {
+            written.remove(pos);
+        }
+    }
+}
+
+/// 将已编码的缓存字节写入磁盘（唯一临时文件 + 原子替换）并按总容量回收。
+pub fn write_dic_cache_file(cache_dir: &str, dic_path: &str, data: &[u8]) {
+    let max_file = crate::host::settings::dic_cache_disk_max_file_bytes();
+    let max_total = crate::host::settings::dic_cache_disk_max_bytes();
+    if (max_file > 0 && data.len() > max_file) || (max_total > 0 && data.len() > max_total) {
         return;
     }
-    if fs::rename(&tmp, &p).is_err() {
-        let _ = fs::remove_file(&tmp);
+    let name = manifest_file_name(dic_path);
+    if write_cache_file(cache_dir, &name, data) {
+        let mut keep = HashSet::new();
+        keep.insert(name);
+        prune_dic_cache_dir(cache_dir, &keep);
     }
+}
+
+/// 缓存目录总容量超过上限时按修改时间从旧到新删除清单与分片文件（保留刚写入的文件）。
+fn prune_dic_cache_dir(cache_dir: &str, keep: &HashSet<String>) {
+    let max_total = crate::host::settings::dic_cache_disk_max_bytes();
+    if max_total == 0 {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut entries: Vec<(PathBuf, String, u64, std::time::SystemTime)> = Vec::new();
+    let mut total: u64 = 0;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".gob") && !name.ends_with(SHARD_EXT) {
+            continue;
+        }
+        let Ok(md) = e.metadata() else {
+            continue;
+        };
+        if md.is_dir() {
+            continue;
+        }
+        let size = md.len();
+        total = total.saturating_add(size);
+        entries.push((
+            e.path(),
+            name,
+            size,
+            md.modified().unwrap_or(std::time::UNIX_EPOCH),
+        ));
+    }
+    if total <= max_total as u64 {
+        return;
+    }
+    entries.sort_by_key(|(_, _, _, modified)| *modified);
+    for (path, name, size, _) in entries {
+        if total <= max_total as u64 {
+            break;
+        }
+        if keep.contains(&name) {
+            continue;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+}
+
+/// 读取清单引用的分片字节码表；缺失或损坏的分片跳过（对应词条回退惰性编译）。
+fn load_shard_codes(cache_dir: &str, manifest: &serde_json::Value) -> HashMap<String, String> {
+    let mut codes = HashMap::new();
+    let Some(names) = manifest.get("shards").and_then(|s| s.as_array()) else {
+        return codes;
+    };
+    for name in names {
+        let Some(name) = name.as_str() else { continue };
+        if !valid_shard_name(name) {
+            continue;
+        }
+        let p = Path::new(cache_dir).join(name);
+        let Ok(data) = fs::read(&p) else { continue };
+        let Ok(j) = serde_json::from_slice::<serde_json::Value>(&data) else {
+            continue;
+        };
+        if let Some(o) = j.as_object() {
+            for (k, v) in o {
+                if let Some(code) = v.as_str() {
+                    codes.entry(k.clone()).or_insert_with(|| code.to_string());
+                }
+            }
+        }
+    }
+    codes
 }
 
 /// 读取并校验磁盘编译缓存；命中则返回重建的 BuildValue。
@@ -660,12 +962,13 @@ pub fn load_dic_cache(cache_dir: &str, dic_path: &str, main_hash: &str) -> Optio
             return None;
         }
     }
-    let mut v = build_value_from_json(&j)?;
+    let codes = load_shard_codes(cache_dir, &j);
+    let mut v = build_value_from_cached_json(&j, Some(&codes))?;
     v.deps = deps;
     Some(v)
 }
 
-/// 删除单个词库的磁盘编译缓存（引入失败的结果不落盘，避免补装库后仍读到旧错误）。
+/// 删除单个词库的磁盘编译缓存清单（引入失败的结果不落盘，避免补装库后仍读到旧错误）。
 pub fn remove_dic_cache(cache_dir: &str, dic_path: &str) {
     let _ = fs::remove_file(dic_cache_path(cache_dir, dic_path));
 }
@@ -683,7 +986,7 @@ pub struct DicCacheItem {
     pub deps: usize,
 }
 
-/// 列出磁盘编译缓存，按写入时间倒序。
+/// 列出磁盘编译缓存清单，按写入时间倒序；大小包含清单引用的分片。
 pub fn list_dic_cache() -> Vec<DicCacheItem> {
     let dir = dic_cache_dir();
     let mut items: Vec<DicCacheItem> = Vec::new();
@@ -707,10 +1010,11 @@ pub fn list_dic_cache() -> Vec<DicCacheItem> {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
+        let mut total_size = md.len();
         let mut item = DicCacheItem {
             name: name.clone(),
             dic_path: String::new(),
-            size: md.len() as i64,
+            size: 0,
             mod_time,
             deps: 0,
         };
@@ -719,14 +1023,25 @@ pub fn list_dic_cache() -> Vec<DicCacheItem> {
                 if let Some(deps) = j.get("deps").and_then(|d| d.as_object()) {
                     item.deps = deps.len();
                     for dep in deps.keys() {
-                        if format!("{}.gob", dic_hash(dep)) == name {
+                        if manifest_file_name(dep) == name {
                             item.dic_path = dep.clone();
                             break;
                         }
                     }
                 }
+                if let Some(shards) = j.get("shards").and_then(|s| s.as_array()) {
+                    for s in shards.iter().filter_map(|s| s.as_str()) {
+                        if !valid_shard_name(s) {
+                            continue;
+                        }
+                        if let Ok(smd) = fs::metadata(Path::new(&dir).join(s)) {
+                            total_size = total_size.saturating_add(smd.len());
+                        }
+                    }
+                }
             }
         }
+        item.size = total_size as i64;
         items.push(item);
     }
     items.sort_by(|a, b| b.mod_time.cmp(&a.mod_time));

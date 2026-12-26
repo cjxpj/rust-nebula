@@ -423,18 +423,23 @@ u:@用户 \"18\" 18
     assert_eq!(run_src(src).trim(), "{\"名\":\"18\",\"年龄\":18}");
 }
 
-/// 参数多于字段时忽略多余参数，不影响其余字段。
+/// 参数多于字段时报可捕获的类型错误，不产生实例。
 #[test]
-fn json_struct_copy_ignores_extra_args() {
+fn json_struct_copy_rejects_extra_args() {
     let src = "
 [JSON]用户
 名=?
 
 [f]main
-u:@用户 张三 多余
-%u%
+try=错:
+    u:@用户 张三 多余
+结束
+信息=%错.信息%
+%错.类型%
 ";
-    assert_eq!(run_src(src).trim(), "{\"名\":\"张三\"}");
+    let out = run_src(src);
+    assert!(out.contains("只有 1 个字段"), "多余参数应报错: {out:?}");
+    assert!(out.contains("类型"), "应报类型错误: {out:?}");
 }
 
 /// 类型 + 默认值结构块：`键=@结构体:@结构体{ … }` 复制结构体后覆盖块内字段。
@@ -549,11 +554,16 @@ a:a
 空:@a
 %空%
 改:@a{
-    a:改
+    a:@b{
+        a:改
+    }
 }
 %改%
 ";
-    assert_eq!(run_src(src).trim(), "{\"a\":{\"a\":\"a\"}}{\"a\":\"改\"}");
+    assert_eq!(
+        run_src(src).trim(),
+        "{\"a\":{\"a\":\"a\"}}{\"a\":{\"a\":\"改\"}}"
+    );
 }
 
 /// 前向引用的结构体类型：`键=@结构体` 可引用后声明的结构体，仍只声明类型。
@@ -615,7 +625,7 @@ a.a+:@b{}
 fn json_struct_array_field_member_append_forms() {
     let src = "
 [JSON]a
-a=@b[]
+a=列表
 
 [JSON]b
 a:a

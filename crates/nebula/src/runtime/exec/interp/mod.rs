@@ -169,7 +169,19 @@ impl<'a> Runtime for Interp<'a> {
             return String::new();
         }
         // 裸行 `@结构体名 参数...`：等价 `let 临时:@结构体名 参数...` + `%临时%`，直接输出实例。
-        if let Some(v) = bare_struct_output(self.ctx, text) {
+        if let Some(res) = bare_struct_output(self.ctx, text) {
+            let v = match res {
+                Ok(v) => v,
+                Err(msg) => {
+                    handle_func_error(
+                        self.ctx,
+                        "结构体",
+                        &crate::lang::types::encode_error(&msg),
+                        false,
+                    );
+                    return String::new();
+                }
+            };
             let s = any_to_string(&v);
             if !s.is_empty() {
                 record_out_value(self.ctx.sys.as_ref(), &s, &v);
@@ -185,7 +197,19 @@ impl<'a> Runtime for Interp<'a> {
             return String::new();
         }
         // `@结构体名 参数...` 直接输出 / 返回实例（与裸行输出同一套解析）。
-        if let Some(v) = bare_struct_output(self.ctx, text) {
+        if let Some(res) = bare_struct_output(self.ctx, text) {
+            let v = match res {
+                Ok(v) => v,
+                Err(msg) => {
+                    handle_func_error(
+                        self.ctx,
+                        "结构体",
+                        &crate::lang::types::encode_error(&msg),
+                        false,
+                    );
+                    return String::new();
+                }
+            };
             let s = any_to_string(&v);
             if !s.is_empty() {
                 record_out_value(self.ctx.sys.as_ref(), &s, &v);
@@ -859,6 +883,8 @@ use runs::is_structured_out;
 #[allow(unused_imports)]
 use runs::take_call_result;
 #[allow(unused_imports)]
+use runs::bind_return_value;
+#[allow(unused_imports)]
 use runs::force_text_return;
 pub use runs::runs;
 pub use runs::runs_any;
@@ -963,8 +989,6 @@ use json_ops::struct_ref_value;
 use json_ops::bare_struct_output;
 #[allow(unused_imports)]
 use json_ops::split_struct_args;
-#[allow(unused_imports)]
-use json_ops::fill_json_struct_fields;
 #[allow(unused_imports)]
 use json_ops::json_field_is_text;
 #[allow(unused_imports)]

@@ -195,7 +195,7 @@ fn public_json_fields_merge_across_libs() {
 fn json_struct_copy_works_inside_imported_lib() {
     write_lib(
         "VisCopy",
-        "\n[JSON]数据\n值:1\n\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n",
+        "\n[JSON]数据\n值:1\n甲=?\n\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n",
     );
     write_lib("VisCopyUse", "\n*:$引入 VisCopy$\n\n[公开函数]取\n$包 乙$\n");
     let d = NebulaDic::from_text(
@@ -210,7 +210,7 @@ fn json_struct_copy_works_inside_imported_lib() {
 fn json_struct_copy_empty_constant_inside_lib() {
     write_lib(
         "VisEmpty",
-        "\n[JSON]数据\n值=?\n\n[函数]数据 分组\n体:@数据\n体.分组:%分组%\n%体%\n\n[公开函数]取\na:[]\n$数据 %a%$\n",
+        "\n[JSON]数据\n值=?\n分组=?\n\n[函数]数据 分组\n体:@数据\n体.分组:%分组%\n%体%\n\n[公开函数]取\na:[]\n$数据 %a%$\n",
     );
     write_lib("VisEmptyUse", "\n*:$引入 VisEmpty$\n\n[公开函数]调\n$取$\n");
     let d = NebulaDic::from_text(
@@ -225,7 +225,7 @@ fn json_struct_copy_empty_constant_inside_lib() {
 fn json_struct_copy_declared_after_function() {
     write_lib(
         "VisAfter",
-        "\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n\n[JSON]数据\n值=?\n",
+        "\n[公开函数]包 甲\n体:@数据\n体.甲:%甲%\n%体%\n\n[JSON]数据\n值=?\n甲=?\n",
     );
     write_lib("VisAfterUse", "\n*:$引入 VisAfter$\n\n[公开函数]取\n$包 乙$\n");
     let d = NebulaDic::from_text(
@@ -240,7 +240,7 @@ fn json_struct_copy_declared_after_function() {
 fn json_struct_copy_then_json_store() {
     write_lib(
         "VisStore",
-        "\n[JSON]数据\n值=?\n\n[公开函数]包 甲\n体:@数据\n体:$JSON设置 %体% 甲 %甲%$\n%体%\n",
+        "\n[JSON]数据\n值=?\n甲=?\n\n[公开函数]包 甲\n体:@数据\n体:$JSON设置 %体% 甲 %甲%$\n%体%\n",
     );
     write_lib("VisStoreUse", "\n*:$引入 VisStore$\n\n[公开函数]取\n$包 乙$\n");
     let d = NebulaDic::from_text(

@@ -1873,6 +1873,7 @@ pub(crate) fn build_dic_opts(
         &chajian_text,
         &dic_text,
         &class,
+        &json_fields,
         dic_path,
         lines,
         &mut warnings,

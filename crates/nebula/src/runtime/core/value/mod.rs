@@ -678,7 +678,12 @@ pub fn copy_value(v: &Value) -> Value {
             for (k, val) in m.iter() {
                 nm.insert(k, copy_value(&val));
             }
-            Value::map(nm)
+            match m.schema() {
+                Some(schema) => {
+                    Value::Map(collection::SharedMap::from_map_with_schema(nm, schema.clone()))
+                }
+                None => Value::map(nm),
+            }
         }
         Value::Class(c) => Value::Class(Arc::new(ClassInstance {
             local_value: c.local_value.clone_deep(),
@@ -799,6 +804,7 @@ impl DicVal {
 pub mod collection;
 pub mod convert;
 pub mod number;
+pub mod struct_schema;
 mod interner;
 mod scope;
 mod val;

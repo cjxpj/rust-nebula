@@ -209,10 +209,12 @@ tables=?
 path=?
 binary:false
 content=?
+size=?
 
 [JSON]二进制内容
 path=?
 binary:true
+size=?
 
 [JSON]图片内容
 path=?

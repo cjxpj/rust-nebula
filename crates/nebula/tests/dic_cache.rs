@@ -1,11 +1,14 @@
 mod common;
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use nebula::runtime::core::model::BuildValue;
+use nebula::runtime::core::value::{set_global_var, Value};
 use nebula::runtime::dict::compile_cache::{self, DicCacheConfig};
 use nebula::runtime::dict::runner::{disk_cache_enabled, set_disk_cache};
 use nebula::{dic_run, init, NebulaDic};
@@ -41,6 +44,11 @@ fn fast_config() -> DicCacheConfig {
 fn set_memory_cache(on: bool) {
     let v = if on { "开启" } else { "" };
     nebula::runtime::core::value::set_global_var("DIC_CACHE_MEM", nebula::runtime::core::value::Value::Str(v.to_string()));
+}
+
+/// 设置整数配置项；空串回退到默认值。
+fn set_int_setting(name: &str, value: &str) {
+    set_global_var(name, Value::Str(value.to_string()));
 }
 
 #[test]
@@ -268,4 +276,199 @@ fn memory_cache_off_by_default() {
     compile_cache::set_config(DicCacheConfig::default());
     let _ = std::env::set_current_dir(prev_cwd);
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// 构造含多个带字节码函数的词库源码。
+fn multi_func_src(n: usize) -> String {
+    let mut s = String::from("\n[f]main\n分片缓存\n");
+    for i in 0..n {
+        s.push_str(&format!(
+            "\n[函数]功能{0} 参数1\nx:%参数1%\ny:[%x%+{0}]\n%y%\n",
+            i
+        ));
+    }
+    s
+}
+
+#[test]
+fn disk_cache_writes_manifest_and_shards() {
+    let _serial = SERIAL.lock().unwrap();
+    init();
+    set_int_setting("DIC_CACHE_DISK_MAX_BYTES", "");
+    set_int_setting("DIC_CACHE_DISK_MAX_FILE_BYTES", "");
+
+    let dir = temp_dir("shard");
+    let cache_dir = dir.join("cache").to_string_lossy().to_string();
+    let dic_path = dir.join("main.n").to_string_lossy().to_string();
+    let src = multi_func_src(3);
+    let hash = imports::dic_hash_bytes(src.as_bytes());
+    let d = NebulaDic::from_text(&dic_path, &src);
+    let mut deps = HashMap::new();
+    deps.insert(dic_path.clone(), hash.clone());
+
+    imports::save_dic_cache(&cache_dir, &dic_path, &d.data, &deps);
+    let manifest = PathBuf::from(imports::dic_cache_path(&cache_dir, &dic_path));
+    assert!(manifest.exists(), "应写入库清单");
+    let manifest_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    assert!(
+        manifest_json
+            .get("shards")
+            .and_then(|s| s.as_array())
+            .is_some_and(|a| !a.is_empty()),
+        "清单应记录分片列表"
+    );
+    let shard_count = fs::read_dir(&cache_dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".shard"))
+        .count();
+    assert!(shard_count >= 1, "应写出函数分片文件");
+    let keyed = manifest_json
+        .get("dic")
+        .and_then(|x| x.as_array())
+        .and_then(|a| a.iter().find(|d| d.get("key").is_some()))
+        .or_else(|| {
+            manifest_json
+                .get("dic_funcs")
+                .and_then(|x| x.as_object())
+                .and_then(|o| {
+                    o.values().find_map(|v| {
+                        v.as_array()?.iter().find(|d| d.get("key").is_some())
+                    })
+                })
+        })
+        .expect("清单词条应带内容寻址 key");
+    assert!(keyed.get("code").is_none(), "清单不应内联字节码");
+
+    let loaded = imports::load_dic_cache(&cache_dir, &dic_path, &hash).expect("应命中磁盘缓存");
+    assert_eq!(loaded.dic.len(), d.data.dic.len());
+    assert_eq!(loaded.dic_funcs.len(), d.data.dic_funcs.len());
+    let nd = NebulaDic::from_shared(&dic_path, Arc::new(loaded));
+    assert_eq!(dic_run(&nd, "main"), "分片缓存");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn disk_cache_respects_total_cap_when_shards_dont_fit() {
+    let _serial = SERIAL.lock().unwrap();
+    init();
+    set_int_setting("DIC_CACHE_DISK_MAX_FILE_BYTES", "");
+
+    let dir = temp_dir("shard_cap");
+    let cache_dir = dir.join("cache").to_string_lossy().to_string();
+    let dic_path = dir.join("cap.n").to_string_lossy().to_string();
+    let src = multi_func_src(3);
+    let hash = imports::dic_hash_bytes(src.as_bytes());
+    let d = NebulaDic::from_text(&dic_path, &src);
+    let mut deps = HashMap::new();
+    deps.insert(dic_path.clone(), hash.clone());
+
+    set_int_setting("DIC_CACHE_DISK_MAX_BYTES", "");
+    imports::save_dic_cache(&cache_dir, &dic_path, &d.data, &deps);
+    let manifest = PathBuf::from(imports::dic_cache_path(&cache_dir, &dic_path));
+    let manifest_len = fs::metadata(&manifest).unwrap().len();
+    let shard_total: u64 = fs::read_dir(&cache_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("shard"))
+        .map(|p| fs::metadata(p).unwrap().len())
+        .sum();
+    assert!(shard_total > 0, "应生成分片");
+    let total = manifest_len + shard_total;
+
+    // 上限压到总大小少 1 字节：分片放不下被跳过，清单仍能命中并惰性编译。
+    imports::clear_dic_cache(&cache_dir);
+    set_int_setting("DIC_CACHE_DISK_MAX_BYTES", &(total - 1).to_string());
+    imports::save_dic_cache(&cache_dir, &dic_path, &d.data, &deps);
+    assert!(manifest.exists(), "预算内的清单应保留");
+    let shards_after = fs::read_dir(&cache_dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".shard"))
+        .count();
+    assert_eq!(shards_after, 0, "超出总上限的分片应跳过");
+    let loaded =
+        imports::load_dic_cache(&cache_dir, &dic_path, &hash).expect("缺分片时清单仍应命中");
+    assert_eq!(loaded.dic_funcs.len(), d.data.dic_funcs.len());
+    let nd = NebulaDic::from_shared(&dic_path, Arc::new(loaded));
+    assert_eq!(dic_run(&nd, "main"), "分片缓存");
+
+    // 上限连清单都放不下时不写任何文件。
+    imports::clear_dic_cache(&cache_dir);
+    set_int_setting("DIC_CACHE_DISK_MAX_BYTES", "8");
+    imports::save_dic_cache(&cache_dir, &dic_path, &d.data, &deps);
+    assert!(!manifest.exists(), "清单超限时不应写入");
+
+    set_int_setting("DIC_CACHE_DISK_MAX_BYTES", "");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn disk_cache_prunes_old_files_including_shards() {
+    let _serial = SERIAL.lock().unwrap();
+    init();
+
+    let dir = temp_dir("prune");
+    let cache_dir = dir.to_string_lossy().to_string();
+    let old_shard = dir.join("shard_old.shard");
+    fs::write(&old_shard, vec![b'x'; 40]).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+
+    set_int_setting("DIC_CACHE_DISK_MAX_BYTES", "100");
+    imports::write_dic_cache_file(&cache_dir, "one.n", &vec![b'1'; 40]);
+    let p1 = PathBuf::from(imports::dic_cache_path(&cache_dir, "one.n"));
+    assert!(p1.exists());
+    assert!(old_shard.exists(), "未超限时不应删除旧分片");
+    std::thread::sleep(Duration::from_millis(20));
+    imports::write_dic_cache_file(&cache_dir, "two.n", &vec![b'2'; 40]);
+    let p2 = PathBuf::from(imports::dic_cache_path(&cache_dir, "two.n"));
+    assert!(!old_shard.exists(), "超限后应优先删除最旧的分片文件");
+    assert!(p1.exists(), "较新的缓存清单应保留");
+    assert!(p2.exists(), "刚写入的清单必须保留");
+
+    set_int_setting("DIC_CACHE_DISK_MAX_BYTES", "");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resident_tier_enforces_caps_on_promotion() {
+    let _serial = SERIAL.lock().unwrap();
+    init();
+    set_memory_cache(true);
+    set_disk_cache(Some(false));
+
+    compile_cache::clear();
+    compile_cache::set_config(DicCacheConfig {
+        ttl: Duration::from_secs(60),
+        mem_max_entries: 16,
+        mem_max_bytes: 16 << 20,
+        resident_max_entries: 1,
+        resident_max_bytes: 32 << 20,
+        promote_hits: 2,
+        persist_hits: 100,
+        dep_check: Duration::from_secs(1),
+    });
+    let data = Arc::new(BuildValue::new());
+    compile_cache::insert("vp_a.n", "ha", "cache", data.clone(), false);
+    compile_cache::insert("vp_b.n", "hb", "cache", data.clone(), false);
+
+    assert!(compile_cache::lookup("vp_a.n", "ha").is_some());
+    assert!(compile_cache::lookup("vp_a.n", "ha").is_some());
+    assert_eq!(compile_cache::stats().resident_entries, 1, "第 2 次命中应提升常驻");
+    assert!(compile_cache::lookup("vp_b.n", "hb").is_some());
+    assert!(compile_cache::lookup("vp_b.n", "hb").is_some());
+    let s = compile_cache::stats();
+    assert_eq!(
+        s.resident_entries, 1,
+        "提升常驻后应立即按上限回收，不应等下一次写入"
+    );
+    assert!(s.evictions >= 1, "超出常驻上限应记录淘汰");
+
+    set_disk_cache(None);
+    compile_cache::clear();
+    compile_cache::set_config(DicCacheConfig::default());
+    set_memory_cache(false);
 }
