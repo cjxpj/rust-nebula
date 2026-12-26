@@ -47,7 +47,7 @@ pub(super) fn run_func_box(
         &f.type_params,
     )
     .unwrap_or_default();
-    let funcv = Val::arc();
+    let funcv = pooled_val();
     funcv.set_call_frame(true);
     // 闭包按定义时的快照播种；普通函数值（%函数@名%）仍按调用方作用域播种。
     match &f.captured {
@@ -114,7 +114,12 @@ pub(super) fn run_func_box(
     }
     // 词条函数值（%函数@名%）属于定义它的库：执行帧沿用函数自身的 owner，
     // 否则库内私有函数调用会因 caller_owner 不匹配而解析失败（WS 回调里整段变字面文本）。
-    let child = ctx.child_owned(funcv, false, f.owner.clone());
+    let child = PooledFrame::new(
+        ctx.dic.clone(),
+        ctx.val.root(),
+        funcv,
+        f.owner.clone(),
+    );
     let _dbg_src = crate::toolkit::debug::enter_source(&f.source_path);
     let _source = crate::runtime::dict::runner::enter_source_path(&f.source_path);
     // 词条函数值（%函数@名%）的 default 为空，帧名回退到词条真实名称。

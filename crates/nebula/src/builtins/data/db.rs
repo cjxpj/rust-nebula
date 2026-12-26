@@ -103,6 +103,16 @@ impl DbHandle {
     }
 }
 
+impl Drop for DbHandle {
+    fn drop(&mut self) {
+        // 强引用释放即从句柄表摘除，避免 Weak 条目长期堆积。
+        handles()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
+    }
+}
+
 /// 句柄内的会话锁：同一线程重入同一个连接直接报错，其它线程排队等待。
 struct SessionLock<T> {
     value: Mutex<T>,
@@ -327,6 +337,8 @@ fn normalize_table_name(name: &str) -> Result<String> {
 
 /// 关闭：解除登记并释放对象持有的连接。
 fn db_method_close(d: &mut DicInputs, id: i64) -> Result<Value> {
+    // 先摘除表项：对象持有强引用释放时 Drop 也会摘除，若不先移除返回值会误报未关闭。
+    let removed = close_handle(id);
     let keys = d.v.scope.self_class().and_then(|inst| {
         let native = inst.local_value.native_arc()?;
         let handle = native.downcast::<DbHandle>().ok()?;
@@ -345,7 +357,6 @@ fn db_method_close(d: &mut DicInputs, id: i64) -> Result<Value> {
         drop(inst);
         Some(keys)
     });
-    let removed = close_handle(id);
     if let Some((sqlite, mysql)) = keys {
         close_unused_pools(sqlite, mysql);
     }

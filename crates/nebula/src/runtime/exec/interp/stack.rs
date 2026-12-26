@@ -133,32 +133,51 @@ pub(super) struct FramePool {
 }
 
 /// 取一个可复用的空变量表（池为空时新建）。
-pub(super) fn pooled_val() -> Arc<Val> {
+pub(crate) fn pooled_val() -> Arc<Val> {
     FRAME_POOL
         .with(|c| c.borrow_mut().vals.pop())
         .unwrap_or_else(Val::arc)
 }
 
-/// 归还一个未执行的函数帧（JIT 直接求值后调用）。
-#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-pub(super) fn recycle_val(v: Arc<Val>) {
-    if Arc::strong_count(&v) == 1 && Arc::weak_count(&v) == 0 {
-        if let Ok(v) = Arc::try_unwrap(v) {
-            v.reset_for_reuse();
-            FRAME_POOL.with(|c| {
-                let mut pool = c.borrow_mut();
-                if pool.vals.len() < FRAME_POOL_CAP {
-                    pool.vals.push(Arc::new(v));
-                }
-            });
+/// 在池借用之外完成复位与值释放；非独占时返回 None。
+macro_rules! prepare_pooled {
+    ($obj:expr) => {{
+        let mut obj = $obj;
+        // 唯一持有者时原地复位并复用原 Arc 分配，避免 try_unwrap + Arc::new 重新分配。
+        match Arc::get_mut(&mut obj) {
+            Some(v) => {
+                v.reset_for_reuse();
+                Some(obj)
+            }
+            None => None,
         }
+    }};
+}
+
+/// 入池并限制上限；池满时把对象返回给调用方，在借用外释放。
+fn push_pooled<T>(slot: &mut Vec<Arc<T>>, item: Option<Arc<T>>) -> Option<Arc<T>> {
+    match item {
+        Some(v) if slot.len() < FRAME_POOL_CAP => {
+            slot.push(v);
+            None
+        }
+        other => other,
     }
 }
 
-pub(super) struct PooledFrame(Option<ExecCtx>);
+/// 归还一个独占的函数帧（JIT 直接求值后调用）。
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+pub(crate) fn recycle_val(v: Arc<Val>) {
+    let recycled = prepare_pooled!(v);
+    let overflow = FRAME_POOL.with(|c| push_pooled(&mut c.borrow_mut().vals, recycled));
+    // 池满时在借用外释放，避免 Value 级联 Drop 重入解释器时撞上 RefCell 借用。
+    drop(overflow);
+}
+
+pub(crate) struct PooledFrame(Option<ExecCtx>);
 
 impl PooledFrame {
-    pub(super) fn new(
+    pub(crate) fn new(
         dic: Arc<crate::runtime::core::model::BuildValue>,
         g: Arc<Val>,
         p: Arc<Val>,
@@ -215,35 +234,18 @@ impl Drop for PooledFrame {
         } = ctx;
         let DicVal { scope: p } = val;
         drop(dic);
-        FRAME_POOL.with(|c| {
+        // 三类对象都在借用外复位，再一次性短暂借用池入池，减少 TLS 借用次数。
+        let p = prepare_pooled!(p);
+        let sys = prepare_pooled!(sys);
+        let output = prepare_pooled!(output);
+        let (p, sys, output) = FRAME_POOL.with(|c| {
             let mut pool = c.borrow_mut();
-            if pool.vals.len() < FRAME_POOL_CAP
-                && Arc::strong_count(&p) == 1
-                && Arc::weak_count(&p) == 0
-            {
-                if let Ok(v) = Arc::try_unwrap(p) {
-                    v.reset_for_reuse();
-                    pool.vals.push(Arc::new(v));
-                }
-            }
-            if pool.sys.len() < FRAME_POOL_CAP
-                && Arc::strong_count(&sys) == 1
-                && Arc::weak_count(&sys) == 0
-            {
-                if let Ok(s) = Arc::try_unwrap(sys) {
-                    s.reset_for_reuse();
-                    pool.sys.push(Arc::new(s));
-                }
-            }
-            if pool.outs.len() < FRAME_POOL_CAP
-                && Arc::strong_count(&output) == 1
-                && Arc::weak_count(&output) == 0
-            {
-                if let Ok(o) = Arc::try_unwrap(output) {
-                    o.reset_for_reuse();
-                    pool.outs.push(Arc::new(o));
-                }
-            }
+            (
+                push_pooled(&mut pool.vals, p),
+                push_pooled(&mut pool.sys, sys),
+                push_pooled(&mut pool.outs, output),
+            )
         });
+        drop((p, sys, output));
     }
 }

@@ -64,6 +64,12 @@ pub fn name_is(id: u32, expected: &str) -> bool {
         .is_some_and(|name| &**name == expected)
 }
 
+/// 是否为占位符 `_` 的静态槽 ID（赋值热路径用，避免每次查全局 intern 表）。
+pub fn id_is_underscore(id: u32) -> bool {
+    static UNDERSCORE_ID: OnceLock<u32> = OnceLock::new();
+    id != 0 && id == *UNDERSCORE_ID.get_or_init(|| intern("_"))
+}
+
 #[derive(Default)]
 pub(super) struct U32Hasher(u64);
 

@@ -390,6 +390,9 @@ impl PtrRef {
         if let Some(c) = map.get(&key).and_then(|w| w.upgrade()) {
             return c;
         }
+        if map.len() >= 64 {
+            map.retain(|_, w| w.strong_count() > 0);
+        }
         let c = Arc::new(Mutex::new(None));
         map.insert(key, Arc::downgrade(&c));
         c
@@ -592,34 +595,60 @@ pub struct PropAccessor {
     pub write_lines: Vec<i64>,
 }
 
-pub struct Val {
-    fast: Mutex<FastVars>,
+/// `Val` 的冷字段：普通变量帧很少用到，首次写入时再装箱分配，避免每个帧对象都背上全部锁与容器。
+struct ValCold {
     obj: Mutex<HashMap<String, Value>>,
     objlock: Mutex<HashSet<String>>,
     once: Mutex<HashSet<String>>,
     class: Mutex<Option<Arc<HashMap<String, Arc<Val>>>>>,
-    class_set: AtomicBool,
     self_class: Mutex<Option<Arc<crate::runtime::core::model::ClassInstance>>>,
     class_name: Mutex<Option<String>>,
     props: Mutex<Option<Arc<HashMap<String, PropAccessor>>>>,
     statics: Mutex<Vec<String>>,
+    native: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
+    /// 赋值专用外层帧（同 `parent`，弱引用）。
+    assign_parent: Mutex<Option<Weak<Val>>>,
+    scopes: Mutex<Vec<Arc<Val>>>,
+    /// 库名 → 库模块作用域：只供 `%库名.变量%` 显式读取，不参与裸名查找。
+    modules: Mutex<Option<Arc<Vec<(String, Arc<Val>)>>>>,
+    /// 库模块里显式公开的变量名（`pub .变量` 声明）；默认私有。
+    public_vars: Mutex<HashSet<String>>,
+}
+
+impl ValCold {
+    fn new() -> ValCold {
+        ValCold {
+            obj: Mutex::new(HashMap::new()),
+            objlock: Mutex::new(HashSet::new()),
+            once: Mutex::new(HashSet::new()),
+            class: Mutex::new(None),
+            self_class: Mutex::new(None),
+            class_name: Mutex::new(None),
+            props: Mutex::new(None),
+            statics: Mutex::new(Vec::new()),
+            native: Mutex::new(None),
+            assign_parent: Mutex::new(None),
+            scopes: Mutex::new(Vec::new()),
+            modules: Mutex::new(None),
+            public_vars: Mutex::new(HashSet::new()),
+        }
+    }
+}
+
+pub struct Val {
+    fast: Mutex<FastVars>,
+    /// 冷字段按需分配（首次写入冷字段时才装箱）。
+    cold: OnceLock<Box<ValCold>>,
+    class_set: AtomicBool,
     accessor_depth: AtomicUsize,
     /// 词法作用域父帧。**弱引用**：父帧 → 子帧（`scopes` / `obj` / `class`）是强引用，
     /// 子帧 → 父帧若也用 `Arc` 就形成环，实例根与库模块会互相续命、永不释放。
     /// 正常查找时父帧一定被调用栈 / 实例表持有，`upgrade` 不会失败。
     parent: Mutex<Option<Weak<Val>>>,
-    native: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     module: AtomicBool,
     call_frame: AtomicBool,
-    /// 赋值专用外层帧（同 `parent`，弱引用）。
-    assign_parent: Mutex<Option<Weak<Val>>>,
-    scopes: Mutex<Vec<Arc<Val>>>,
     has_scopes: AtomicBool,
-    /// 库名 → 库模块作用域：只供 `%库名.变量%` 显式读取，不参与裸名查找。
-    modules: Mutex<Option<Arc<Vec<(String, Arc<Val>)>>>>,
     has_modules: AtomicBool,
-    /// 库模块里显式公开的变量名（`pub .变量` 声明）；默认私有。
-    public_vars: Mutex<HashSet<String>>,
 }
 
 impl Default for Val {
@@ -783,6 +812,7 @@ pub use interner::lookup_id;
 pub use interner::name_of_id;
 pub use interner::name_arc;
 pub use interner::name_is;
+pub use interner::id_is_underscore;
 #[allow(unused_imports)]
 use interner::U32Hasher;
 #[allow(unused_imports)]

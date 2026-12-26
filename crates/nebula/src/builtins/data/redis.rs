@@ -41,6 +41,16 @@ impl RedisHandle {
     }
 }
 
+impl Drop for RedisHandle {
+    fn drop(&mut self) {
+        // 强引用释放即从句柄表摘除，避免 Weak 条目长期堆积。
+        handles()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
+    }
+}
+
 const REDIS_HANDLE_KEY: &str = "_redis_句柄_";
 const REDIS_KIND_KEY: &str = "_db_类型_";
 
@@ -308,10 +318,12 @@ fn build_class(handle: Arc<RedisHandle>) -> Value {
     m.insert(
         "关闭".to_string(),
         Arc::new(move |d: &mut DicInputs| {
+            // 先摘除表项：释放强引用会触发 Drop 摘除，顺序反了会导致返回值恒为 false。
+            let removed = close_handle(id);
             if let Some(inst) = d.v.scope.self_class() {
                 inst.local_value.clear_native();
             }
-            Ok(Value::Bool(close_handle(id)))
+            Ok(Value::Bool(removed))
         }),
     );
 

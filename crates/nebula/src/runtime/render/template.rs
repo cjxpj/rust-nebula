@@ -401,7 +401,7 @@ fn run_getter(
     inst: Option<Arc<crate::runtime::core::model::ClassInstance>>,
 ) -> Option<Value> {
     let _active = enter_active(active_key)?;
-    let frame = Val::arc();
+    let frame = crate::runtime::exec::interp::pooled_val();
     frame.set_call_frame(true);
     if let Some(ci) = &inst {
         frame.set("Class", Value::Class(ci.clone()));
@@ -422,10 +422,12 @@ fn run_getter(
     if let Some(p) = parent {
         frame.set_parent(Some(p));
     }
-    let mut ctx = crate::runtime::core::model::ExecCtx::new(dic);
-    ctx.trigger = false;
-    ctx.owner = entry.owner.clone();
-    ctx.val.scope = frame;
+    let ctx = crate::runtime::exec::interp::PooledFrame::new(
+        dic,
+        frame.clone(),
+        frame,
+        entry.owner.clone(),
+    );
     Some(Value::Str(crate::runtime::exec::interp::dic_run_entry(&ctx, &entry)))
 }
 

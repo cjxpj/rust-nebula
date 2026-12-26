@@ -718,12 +718,12 @@ use stack::FRAME_POOL_CAP;
 #[allow(unused_imports)]
 use stack::FramePool;
 #[allow(unused_imports)]
-use stack::pooled_val;
+pub(crate) use stack::pooled_val;
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
 #[allow(unused_imports)]
-use stack::recycle_val;
+pub(crate) use stack::recycle_val;
 #[allow(unused_imports)]
-use stack::PooledFrame;
+pub(crate) use stack::PooledFrame;
 #[allow(unused_imports)]
 use instr::dic_run_instrs_inner;
 #[allow(unused_imports)]

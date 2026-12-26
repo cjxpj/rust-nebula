@@ -132,7 +132,7 @@ pub(super) fn run_type_method(
             ));
         }
     }
-    let funcv = Val::arc();
+    let funcv = pooled_val();
     funcv.set_call_frame(true);
     let module_name = entry
         .owner
@@ -171,7 +171,12 @@ pub(super) fn run_type_method(
             ))
         }
     };
-    let child = ctx.child_owned(funcv, false, entry.owner.clone());
+    let child = PooledFrame::new(
+        ctx.dic.clone(),
+        ctx.val.root(),
+        funcv,
+        entry.owner.clone(),
+    );
     let _dbg_src = crate::toolkit::debug::enter_source(&entry.source_path);
     let _source = crate::runtime::dict::runner::enter_source_path(&entry.source_path);
     let _stack_frame = push_call_frame(&method_args[0], entry.source_path.as_ref(), ctx.line());

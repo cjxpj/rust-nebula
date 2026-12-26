@@ -371,7 +371,7 @@ pub(super) fn call_entry_with_values_p(
     if !d.val.root().str_eq_id(pid, &d.path) {
         d.val.root().set_raw_id(pid, Value::Str(d.path.clone()));
     }
-    let frame = Val::arc();
+    let frame = crate::runtime::exec::interp::pooled_val();
     frame.set_call_frame(true);
     for (k, v) in p.get_all() {
         frame.set_raw(&k, v);
@@ -456,16 +456,12 @@ pub(super) fn call_entry_with_values_p(
             frame.set_parent(Some(d.val.root()));
         }
     }
-    let ctx = ExecCtx {
-        dic: data.clone(),
-        val: DicVal { scope: frame },
-        sys: SysState::new(),
-        output: crate::runtime::core::model::SingleValue::arc(),
-        trigger: false,
-        cur_line: std::sync::atomic::AtomicI64::new(0),
-        owner: entry.owner.clone(),
-        caller_p: None,
-    };
+    let ctx = crate::runtime::exec::interp::PooledFrame::new(
+        data.clone(),
+        d.val.root(),
+        frame,
+        entry.owner.clone(),
+    );
     data.apply_resources(&ctx.val.scope);
     // 广播函数 / 函数值入口也要切换函数表：否则函数体里的 `%函数@名%` 取不到同库函数。
     let _func_index =

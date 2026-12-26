@@ -683,7 +683,7 @@ impl SysState {
     }
 
     /// 复位以便复用（仅由函数帧池在确认无外部引用时调用）。
-    pub fn reset_for_reuse(&self) {
+    pub fn reset_for_reuse(&mut self) {
         self.stop.store(false, Ordering::Relaxed);
         self.halted.store(false, Ordering::Relaxed);
         self.in_try.store(false, Ordering::Relaxed);
@@ -691,7 +691,8 @@ impl SysState {
         *self.ret_bytes.lock().unwrap() = None;
         *self.last_out_bytes.lock().unwrap() = None;
         *self.last_out_value.lock().unwrap() = None;
-        self.cancel.store(false, Ordering::Relaxed);
+        // 取消令牌可能被异步子任务共享，必须换新而不是原地清零，否则会抹掉子任务收到的取消信号。
+        self.cancel = Arc::new(AtomicBool::new(false));
     }
 }
 

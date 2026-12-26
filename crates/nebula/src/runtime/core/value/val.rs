@@ -4,32 +4,33 @@ impl Val {
     pub fn new() -> Val {
         Val {
             fast: Mutex::new(FastVars::new()),
-            obj: Mutex::new(HashMap::new()),
-            objlock: Mutex::new(HashSet::new()),
-            once: Mutex::new(HashSet::new()),
-            class: Mutex::new(None),
+            cold: OnceLock::new(),
             class_set: AtomicBool::new(false),
-            self_class: Mutex::new(None),
-            class_name: Mutex::new(None),
-            props: Mutex::new(None),
-            statics: Mutex::new(Vec::new()),
             accessor_depth: AtomicUsize::new(0),
             parent: Mutex::new(None),
-            native: Mutex::new(None),
             module: AtomicBool::new(false),
             call_frame: AtomicBool::new(false),
-            assign_parent: Mutex::new(None),
-            scopes: Mutex::new(Vec::new()),
             has_scopes: AtomicBool::new(false),
-            modules: Mutex::new(None),
             has_modules: AtomicBool::new(false),
-            public_vars: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// 冷字段容器：首次写入冷字段时分配。
+    #[inline]
+    pub(super) fn cold(&self) -> &ValCold {
+        self.cold.get_or_init(|| Box::new(ValCold::new()))
+    }
+
+    /// 只读路径使用：冷字段尚未分配时直接返回 None，避免读操作也触发分配。
+    #[inline]
+    pub(super) fn cold_opt(&self) -> Option<&ValCold> {
+        self.cold.get().map(|b| b.as_ref())
     }
 
     /// 把库模块变量标记为公开（`pub .变量` 声明）。
     pub fn mark_public_var(&self, key: &str) {
-        self.public_vars
+        self.cold()
+            .public_vars
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(key.to_string());
@@ -37,10 +38,14 @@ impl Val {
 
     /// 库模块变量是否已显式公开；未声明 `pub .` 的一律默认私有。
     pub fn is_public_var(&self, key: &str) -> bool {
-        self.public_vars
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(key)
+        self.cold_opt()
+            .map(|c| {
+                c.public_vars
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(key)
+            })
+            .unwrap_or(false)
     }
 
     /// 变量是否已被 `const` 锁定（后续写入被忽略）。
@@ -49,10 +54,14 @@ impl Val {
             let f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
             return f.has_locked && f.locked.contains(&id);
         }
-        self.objlock
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(key)
+        self.cold_opt()
+            .map(|c| {
+                c.objlock
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(key)
+            })
+            .unwrap_or(false)
     }
 
     pub fn arc() -> Arc<Val> {
@@ -62,7 +71,7 @@ impl Val {
     /// 原始读（按 ID，含一次性消费、块级作用域与外层帧链）。
     pub fn get_raw_id(&self, id: u32) -> Option<Value> {
         if self.has_scopes.load(Ordering::Relaxed) {
-            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            let scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
             for s in scopes.iter().rev() {
                 if let Some(v) = s.get_raw_id_chain(id) {
                     return Some(v);
@@ -131,10 +140,11 @@ impl Val {
             self.set_base_id(id, val);
             return;
         }
-        if self.objlock.lock().unwrap().contains(key) {
+        let cold = self.cold();
+        if cold.objlock.lock().unwrap().contains(key) {
             return;
         }
-        self.obj.lock().unwrap().insert(key.to_string(), val);
+        cold.obj.lock().unwrap().insert(key.to_string(), val);
     }
 
     /// 整数写入（按 ID）。
@@ -179,7 +189,7 @@ impl Val {
     /// 尝试写入最近的已定义帧（块级作用域 → 本帧 → 外层帧），未定义返回 false。
     pub fn try_assign_id(&self, id: u32, val: &Value) -> bool {
         if self.has_scopes.load(Ordering::Relaxed) {
-            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            let scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
             for s in scopes.iter().rev() {
                 if s.assign_if_defined_id(id, val) {
                     return true;
@@ -192,7 +202,7 @@ impl Val {
     /// 尝试写入本帧及块级作用域里已定义的名字（不沿外层帧链），未定义返回 false。
     pub fn try_assign_id_within_frame(&self, id: u32, val: &Value) -> bool {
         if self.has_scopes.load(Ordering::Relaxed) {
-            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            let scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
             for s in scopes.iter().rev() {
                 if s.assign_if_defined_own_id(id, val) {
                     return true;
@@ -224,8 +234,15 @@ impl Val {
                 return true;
             }
         }
+        // obj 为空时直接跳过字符串表回退，避免每次赋值都去查全局 intern 表。
+        let Some(cold) = self.cold_opt() else {
+            return false;
+        };
+        if cold.obj.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            return false;
+        }
         if let Some(name) = name_arc(id) {
-            let mut obj = self.obj.lock().unwrap_or_else(|e| e.into_inner());
+            let mut obj = cold.obj.lock().unwrap_or_else(|e| e.into_inner());
             if obj.contains_key(name.as_ref()) {
                 obj.insert(name.to_string(), val.clone());
                 return true;
@@ -236,20 +253,25 @@ impl Val {
 
     /// 按 ID 读自身字符串表（不向父帧递归）。
     pub(super) fn get_extra_self_by_id(&self, id: u32) -> Option<Value> {
+        // obj 为空或冷字段未分配时直接返回，避免每次静态槽未命中都去拿全局 intern 表锁。
+        let cold = self.cold_opt()?;
+        if cold.obj.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            return None;
+        }
         let name = name_arc(id)?;
         {
-            let mut once = self.once.lock().unwrap_or_else(|e| e.into_inner());
+            let mut once = cold.once.lock().unwrap_or_else(|e| e.into_inner());
             if once.contains(name.as_ref()) {
                 once.remove(name.as_ref());
                 drop(once);
-                return self
+                return cold
                     .obj
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(name.as_ref());
             }
         }
-        self.obj
+        cold.obj
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(name.as_ref())
@@ -262,23 +284,25 @@ impl Val {
             return self.get_raw_id(id).or_else(|| session_scope_var_id(id));
         }
         if self.has_scopes.load(Ordering::Relaxed) {
-            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            let scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
             for s in scopes.iter().rev() {
                 if let Some(v) = s.get_raw_inner(key) {
                     return Some(v);
                 }
             }
         }
-        {
-            let mut once = self.once.lock().unwrap();
-            if once.contains(key) {
-                once.remove(key);
-                drop(once);
-                return self.obj.lock().unwrap().remove(key);
+        if let Some(cold) = self.cold_opt() {
+            {
+                let mut once = cold.once.lock().unwrap_or_else(|e| e.into_inner());
+                if once.contains(key) {
+                    once.remove(key);
+                    drop(once);
+                    return cold.obj.lock().unwrap().remove(key);
+                }
             }
-        }
-        if let Some(v) = self.obj.lock().unwrap().get(key) {
-            return Some(v.clone());
+            if let Some(v) = cold.obj.lock().unwrap().get(key) {
+                return Some(v.clone());
+            }
         }
         if let Some(p) = self.parent() {
             if let Some(v) = p.get_raw_inner(key) {
@@ -294,7 +318,7 @@ impl Val {
             self.set_raw_id(id, val);
             return;
         }
-        self.obj.lock().unwrap().insert(key.to_string(), val);
+        self.cold().obj.lock().unwrap().insert(key.to_string(), val);
     }
 
     /// 语言层赋值：块级作用域 / 本帧 / 外层帧存在同名则写最近的定义处， 否则在最内层块（无块时本帧）定义。
@@ -303,7 +327,10 @@ impl Val {
             self.assign_id(id, val);
             return;
         }
-        if self.objlock.lock().unwrap().contains(key) {
+        if self
+            .cold_opt()
+            .is_some_and(|c| c.objlock.lock().unwrap().contains(key))
+        {
             return;
         }
         if self.try_assign(key, &val) {
@@ -315,7 +342,7 @@ impl Val {
     /// 尝试写入最近的已定义帧（块级作用域 → 本帧 → 外层帧），未定义返回 false。
     pub fn try_assign(&self, key: &str, val: &Value) -> bool {
         if self.has_scopes.load(Ordering::Relaxed) {
-            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            let scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
             for s in scopes.iter().rev() {
                 if s.assign_if_defined(key, val) {
                     return true;
@@ -328,7 +355,7 @@ impl Val {
     /// 尝试写入本帧及块级作用域里已定义的名字（不沿外层帧链），未定义返回 false。
     pub fn try_assign_within_frame(&self, key: &str, val: &Value) -> bool {
         if self.has_scopes.load(Ordering::Relaxed) {
-            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            let scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
             for s in scopes.iter().rev() {
                 if s.assign_if_defined_own(key, val) {
                     return true;
@@ -351,7 +378,8 @@ impl Val {
 
     /// 只写本帧已定义的名字（不查外层帧）。
     pub(super) fn assign_if_defined_own(&self, key: &str, val: &Value) -> bool {
-        if self.objlock.lock().unwrap().contains(key) {
+        let cold = self.cold_opt();
+        if cold.is_some_and(|c| c.objlock.lock().unwrap().contains(key)) {
             return true;
         }
         // 变量可能已由静态槽（ID）持有，按名字查找时要同时命中 fast.vals，
@@ -366,12 +394,14 @@ impl Val {
                 return true;
             }
         }
-        if self.obj.lock().unwrap().contains_key(key) {
-            self.obj
-                .lock()
-                .unwrap()
-                .insert(key.to_string(), val.clone());
-            return true;
+        if let Some(cold) = cold {
+            if cold.obj.lock().unwrap().contains_key(key) {
+                cold.obj
+                    .lock()
+                    .unwrap()
+                    .insert(key.to_string(), val.clone());
+                return true;
+            }
         }
         false
     }
@@ -386,11 +416,12 @@ impl Val {
             self.set_id(id, val);
             return;
         }
-        let locked = self.objlock.lock().unwrap().contains(key);
+        let cold = self.cold();
+        let locked = cold.objlock.lock().unwrap().contains(key);
         if locked {
             return;
         }
-        self.obj.lock().unwrap().insert(key.to_string(), val);
+        cold.obj.lock().unwrap().insert(key.to_string(), val);
     }
 
     /// GetRaw：以原始键读取。
@@ -421,12 +452,13 @@ impl Val {
             self.set_id(id, val);
             return;
         }
+        let cold = self.cold();
         let locked = {
-            let lock = self.objlock.lock().unwrap();
+            let lock = cold.objlock.lock().unwrap();
             lock.contains(key)
         };
         if !locked {
-            self.obj.lock().unwrap().insert(key.to_string(), val);
+            cold.obj.lock().unwrap().insert(key.to_string(), val);
         }
     }
 
@@ -462,7 +494,7 @@ impl Val {
     /// 读本帧键（不触发一次性消费、不查父帧），块级作用域优先。
     pub(super) fn read_local(&self, key: &str) -> Option<Value> {
         if self.has_scopes.load(Ordering::Relaxed) {
-            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            let scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
             for s in scopes.iter().rev() {
                 if let Some(v) = s.read_local(key) {
                     return Some(v);
@@ -480,13 +512,14 @@ impl Val {
                 return Some(v.clone());
             }
         }
-        self.obj.lock().unwrap().get(key).cloned()
+        let cold = self.cold_opt()?;
+        cold.obj.lock().unwrap().get(key).cloned()
     }
 
     /// 写键（不检查锁定，供 Add/SetObj 等既有语义使用）：写最近的已定义帧。
     pub(super) fn write_local_unchecked(&self, key: &str, val: Value) {
         if self.has_scopes.load(Ordering::Relaxed) {
-            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            let scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
             for s in scopes.iter().rev() {
                 if s.read_local_own(key).is_some() {
                     s.write_local_own(key, val);
@@ -507,7 +540,7 @@ impl Val {
             self.set_raw_id(id, val);
             return;
         }
-        self.obj.lock().unwrap().insert(key.to_string(), val);
+        self.cold().obj.lock().unwrap().insert(key.to_string(), val);
     }
 
 }

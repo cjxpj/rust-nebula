@@ -7,14 +7,17 @@ impl Val {
             let f = self.fast.lock().unwrap_or_else(|e| e.into_inner());
             f.vals.iter().map(|(&k, v)| (k, v.clone())).collect()
         };
-        let mut res = self.obj.lock().unwrap().clone();
+        let mut res = self
+            .cold_opt()
+            .map(|c| c.obj.lock().unwrap().clone())
+            .unwrap_or_default();
         for (id, v) in slots {
             if let Some(name) = name_of_id(id) {
                 res.insert(name, v);
             }
         }
         if self.has_scopes.load(Ordering::Relaxed) {
-            for s in self.scopes.lock().unwrap().iter() {
+            for s in self.cold().scopes.lock().unwrap().iter() {
                 res.extend(s.get_all());
             }
         }
@@ -78,7 +81,7 @@ impl Val {
     /// Has：不触发一次性消费；块级作用域优先。
     pub fn has(&self, key: &str) -> bool {
         if self.has_scopes.load(Ordering::Relaxed) {
-            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            let scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
             for s in scopes.iter().rev() {
                 if s.has(key) {
                     return true;
@@ -96,7 +99,8 @@ impl Val {
                 return true;
             }
         }
-        self.obj.lock().unwrap().contains_key(key)
+        self.cold_opt()
+            .is_some_and(|c| c.obj.lock().unwrap().contains_key(key))
     }
 
     /// 只读本帧自身的静态槽（不查块级作用域 / 外层帧），一次性变量按读取消费。
@@ -117,15 +121,16 @@ impl Val {
         if let Some(id) = lookup_id(key) {
             return self.get_own_id(id);
         }
+        let cold = self.cold_opt()?;
         {
-            let mut once = self.once.lock().unwrap();
+            let mut once = cold.once.lock().unwrap();
             if once.contains(key) {
                 once.remove(key);
                 drop(once);
-                return self.obj.lock().unwrap().remove(key);
+                return cold.obj.lock().unwrap().remove(key);
             }
         }
-        self.obj.lock().unwrap().get(key).cloned()
+        cold.obj.lock().unwrap().get(key).cloned()
     }
 
     /// SetOnce：写入一次性变量，读取一次后销毁。
@@ -137,8 +142,9 @@ impl Val {
             f.has_once = true;
             return;
         }
-        self.obj.lock().unwrap().insert(key.to_string(), val);
-        self.once.lock().unwrap().insert(key.to_string());
+        let cold = self.cold();
+        cold.obj.lock().unwrap().insert(key.to_string(), val);
+        cold.once.lock().unwrap().insert(key.to_string());
     }
 
     /// SetLock：设置锁定状态。
@@ -160,7 +166,7 @@ impl Val {
             }
             return;
         }
-        let mut lock = self.objlock.lock().unwrap();
+        let mut lock = self.cold().objlock.lock().unwrap();
         if val {
             lock.insert(key.to_string());
         } else {
@@ -175,7 +181,9 @@ impl Val {
             .unwrap_or_else(|e| e.into_inner())
             .vals
             .clear();
-        self.obj.lock().unwrap().clear();
+        if let Some(cold) = self.cold_opt() {
+            cold.obj.lock().unwrap().clear();
+        }
         for (k, v) in val {
             self.write_local_unchecked(&k, v);
         }
@@ -201,8 +209,10 @@ impl Val {
             .unwrap_or_else(|e| e.into_inner())
             .vals
             .clear();
-        self.obj.lock().unwrap().clear();
-        self.scopes.lock().unwrap().clear();
+        if let Some(cold) = self.cold_opt() {
+            cold.obj.lock().unwrap().clear();
+            cold.scopes.lock().unwrap().clear();
+        }
         self.has_scopes.store(false, Ordering::Relaxed);
     }
 
@@ -219,30 +229,43 @@ impl Val {
                 f.vals.shrink_to(16);
             }
         }
-        {
-            let mut obj = self.obj.lock().unwrap_or_else(|e| e.into_inner());
-            obj.clear();
-            if obj.capacity() > 64 {
-                obj.shrink_to(16);
+        if let Some(cold) = self.cold_opt() {
+            {
+                let mut obj = cold.obj.lock().unwrap_or_else(|e| e.into_inner());
+                obj.clear();
+                if obj.capacity() > 64 {
+                    obj.shrink_to(16);
+                }
             }
+            cold.objlock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            cold.once.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            *cold.class.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *cold.self_class.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *cold.class_name.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *cold.props.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            cold.statics
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            *cold.native.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *cold.assign_parent.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            cold.scopes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            *cold.modules.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            cold.public_vars
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
         }
-        self.objlock
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
-        self.once.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        *self.class.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.class_set.store(false, Ordering::Relaxed);
-        *self.self_class.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *self.class_name.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.accessor_depth.store(0, Ordering::Relaxed);
         *self.parent.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *self.native.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.scopes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
         self.has_scopes.store(false, Ordering::Relaxed);
-        *self.modules.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.has_modules.store(false, Ordering::Relaxed);
         self.module.store(false, Ordering::Relaxed);
         self.call_frame.store(false, Ordering::Relaxed);
@@ -250,7 +273,7 @@ impl Val {
 
     pub fn set_class(&self, class: Option<Arc<HashMap<String, Arc<Val>>>>) {
         let set = class.is_some();
-        *self.class.lock().unwrap() = class;
+        *self.cold().class.lock().unwrap() = class;
         self.class_set.store(set, Ordering::Relaxed);
     }
 
@@ -260,57 +283,60 @@ impl Val {
     }
 
     pub fn class_map(&self) -> Option<Arc<HashMap<String, Arc<Val>>>> {
-        self.class.lock().unwrap().clone()
+        self.cold_opt()?.class.lock().unwrap().clone()
     }
 
     /// 挂载一个外部原生对象（如画布）。生命周期随本 Val。
     pub fn set_native(&self, obj: Arc<dyn std::any::Any + Send + Sync>) {
-        *self.native.lock().unwrap() = Some(obj);
+        *self.cold().native.lock().unwrap() = Some(obj);
     }
 
     /// 取原生对象载荷（共享同一 Arc，不复制内容）。
     pub fn native_arc(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
-        self.native.lock().unwrap().clone()
+        self.cold_opt()?.native.lock().unwrap().clone()
     }
 
     /// 清空原生对象载荷：显式关闭句柄时释放底层连接 / 文件。
     pub fn clear_native(&self) {
-        *self.native.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Some(cold) = self.cold_opt() {
+            *cold.native.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
     }
 
     /// 设置当前方法所属实例（引擎内部使用；脚本不可写）。
     pub fn set_self_class(&self, c: Option<Arc<crate::runtime::core::model::ClassInstance>>) {
-        *self.self_class.lock().unwrap() = c;
+        *self.cold().self_class.lock().unwrap() = c;
     }
 
     /// 当前方法所属实例（自己）。
     pub fn self_class(&self) -> Option<Arc<crate::runtime::core::model::ClassInstance>> {
-        self.self_class.lock().unwrap().clone()
+        self.cold_opt()?.self_class.lock().unwrap().clone()
     }
 
     /// 设置所属类名（引擎内部使用；脚本不可写）。显式携带，避免靠 dic_funcs Arc 同一性反查类名。
     pub fn set_class_name(&self, name: Option<String>) {
-        *self.class_name.lock().unwrap() = name;
+        *self.cold().class_name.lock().unwrap() = name;
     }
 
     /// 所属类名。
     pub fn class_name(&self) -> Option<String> {
-        self.class_name.lock().unwrap().clone()
+        self.cold_opt()?.class_name.lock().unwrap().clone()
     }
 
     /// 设置属性访问器表（引擎内部使用；实例在构造时从类定义继承）。
     pub fn set_props(&self, props: Arc<HashMap<String, PropAccessor>>) {
-        *self.props.lock().unwrap() = Some(props);
+        *self.cold().props.lock().unwrap() = Some(props);
     }
 
     /// 属性访问器表。
     pub fn props(&self) -> Option<Arc<HashMap<String, PropAccessor>>> {
-        self.props.lock().unwrap().clone()
+        self.cold_opt()?.props.lock().unwrap().clone()
     }
 
     /// 单个属性的访问器。
     pub fn prop(&self, name: &str) -> Option<PropAccessor> {
-        let p = self.props.lock().unwrap();
+        let cold = self.cold_opt()?;
+        let p = cold.props.lock().unwrap();
         p.as_ref().and_then(|m| m.get(name).cloned())
     }
 
@@ -321,12 +347,14 @@ impl Val {
 
     /// 设置静态成员名集合（引擎内部使用）。
     pub fn set_statics(&self, names: Vec<String>) {
-        *self.statics.lock().unwrap() = names;
+        *self.cold().statics.lock().unwrap() = names;
     }
 
     /// 静态成员名集合。
     pub fn statics(&self) -> Vec<String> {
-        self.statics.lock().unwrap().clone()
+        self.cold_opt()
+            .map(|c| c.statics.lock().unwrap().clone())
+            .unwrap_or_default()
     }
 
     /// 进入属性访问器（防递归：读块/写块内部再读同一属性时直接取底层值）。
@@ -347,7 +375,7 @@ impl Val {
     /// 删除本帧键（槽 + 字符串表）；块级作用域有同名绑定时只删内层。
     pub fn remove_key(&self, key: &str) {
         if self.has_scopes.load(Ordering::Relaxed) {
-            let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+            let scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
             for s in scopes.iter().rev() {
                 if s.has_own(key) {
                     s.remove_key(key);
@@ -365,8 +393,10 @@ impl Val {
                 }
             }
         }
-        self.obj.lock().unwrap().remove(key);
-        self.once.lock().unwrap().remove(key);
+        if let Some(cold) = self.cold_opt() {
+            cold.obj.lock().unwrap().remove(key);
+            cold.once.lock().unwrap().remove(key);
+        }
     }
 
     /// Clone：深拷贝变量表（快照）。
@@ -383,23 +413,28 @@ impl Val {
             nf.has_locked = f.has_locked;
             nf.has_once = f.has_once;
         }
-        {
-            let obj = self.obj.lock().unwrap();
-            let mut n = nv.obj.lock().unwrap();
-            for (k, v) in obj.iter() {
-                n.insert(k.clone(), deep_copy(v));
+        if let Some(src) = self.cold_opt() {
+            let dst = nv.cold();
+            {
+                let obj = src.obj.lock().unwrap();
+                let mut n = dst.obj.lock().unwrap();
+                for (k, v) in obj.iter() {
+                    n.insert(k.clone(), deep_copy(v));
+                }
             }
+            *dst.objlock.lock().unwrap() = src.objlock.lock().unwrap().clone();
+            *dst.once.lock().unwrap() = src.once.lock().unwrap().clone();
+            *dst.class.lock().unwrap() = src.class.lock().unwrap().clone();
+            *dst.native.lock().unwrap() = src.native.lock().unwrap().clone();
+            *dst.class_name.lock().unwrap() = src.class_name.lock().unwrap().clone();
         }
-        *nv.objlock.lock().unwrap() = self.objlock.lock().unwrap().clone();
-        *nv.once.lock().unwrap() = self.once.lock().unwrap().clone();
-        *nv.class.lock().unwrap() = self.class.lock().unwrap().clone();
         nv.class_set.store(self.class_is_set(), Ordering::Relaxed);
-        *nv.native.lock().unwrap() = self.native.lock().unwrap().clone();
-        *nv.class_name.lock().unwrap() = self.class_name.lock().unwrap().clone();
         if self.has_scopes.load(Ordering::Relaxed) {
-            for s in self.scopes.lock().unwrap().iter() {
-                for (k, v) in s.get_all() {
-                    nv.set_raw(&k, deep_copy(&v));
+            if let Some(src) = self.cold_opt() {
+                for s in src.scopes.lock().unwrap().iter() {
+                    for (k, v) in s.get_all() {
+                        nv.set_raw(&k, deep_copy(&v));
+                    }
                 }
             }
         }
@@ -447,7 +482,8 @@ impl Val {
         if !self.has_scopes.load(Ordering::Relaxed) {
             return None;
         }
-        self.scopes
+        self.cold()
+            .scopes
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .last()
@@ -459,7 +495,7 @@ impl Val {
         if !self.has_scopes.load(Ordering::Relaxed) {
             return None;
         }
-        let scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+        let scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
         scopes.iter().rev().find(|s| s.has_own(key)).cloned()
     }
 
@@ -494,7 +530,7 @@ impl Val {
     /// 压入一个块级作用域并返回当前深度。
     pub fn push_scope(&self) -> usize {
         let frame = Val::arc();
-        let mut scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
         scopes.push(frame);
         let depth = scopes.len();
         self.has_scopes.store(true, Ordering::Relaxed);
@@ -503,7 +539,7 @@ impl Val {
 
     /// 弹出最内层块级作用域。
     pub fn pop_scope(&self) {
-        let mut scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
         scopes.pop();
         self.has_scopes.store(!scopes.is_empty(), Ordering::Relaxed);
     }
@@ -513,12 +549,19 @@ impl Val {
         if !self.has_scopes.load(Ordering::Relaxed) {
             return 0;
         }
-        self.scopes.lock().unwrap_or_else(|e| e.into_inner()).len()
+        self.cold()
+            .scopes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
     }
 
     /// 截断块级作用域到指定深度（break / 跳行 等跳转后复位）。
     pub fn truncate_scopes(&self, depth: usize) {
-        let mut scopes = self.scopes.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.has_scopes.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut scopes = self.cold().scopes.lock().unwrap_or_else(|e| e.into_inner());
         if scopes.len() > depth {
             scopes.truncate(depth);
         }
@@ -528,7 +571,7 @@ impl Val {
     /// 挂载「库名 → 库模块作用域」映射（根帧专用）：只用于 `%库名.变量%` 显式读取。
     pub fn set_modules(&self, mods: Vec<(String, Arc<Val>)>) {
         let on = !mods.is_empty();
-        *self.modules.lock().unwrap_or_else(|e| e.into_inner()) =
+        *self.cold().modules.lock().unwrap_or_else(|e| e.into_inner()) =
             if on { Some(Arc::new(mods)) } else { None };
         self.has_modules.store(on, Ordering::Relaxed);
     }
@@ -539,6 +582,7 @@ impl Val {
             return None;
         }
         let mods = self
+            .cold_opt()?
             .modules
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -590,12 +634,13 @@ impl Val {
 
     /// 设置赋值专用外层帧（None 时回退 parent；只保存弱引用）。
     pub fn set_assign_parent(&self, p: Option<Arc<Val>>) {
-        *self.assign_parent.lock().unwrap() = p.as_ref().map(Arc::downgrade);
+        *self.cold().assign_parent.lock().unwrap() = p.as_ref().map(Arc::downgrade);
     }
 
     /// 赋值专用外层帧；已释放时返回 `None`。
     pub fn assign_parent(&self) -> Option<Arc<Val>> {
-        self.assign_parent
+        self.cold_opt()?
+            .assign_parent
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
@@ -604,7 +649,9 @@ impl Val {
 
     /// 取赋值链上的下一帧。
     pub(super) fn next_assign_frame(&self) -> Option<Arc<Val>> {
-        let weak = self.assign_parent.lock().unwrap().clone();
+        let weak = self
+            .cold_opt()
+            .and_then(|c| c.assign_parent.lock().unwrap().clone());
         weak.and_then(|w| w.upgrade())
             .or_else(|| self.parent())
     }

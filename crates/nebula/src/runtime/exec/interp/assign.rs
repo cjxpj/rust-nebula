@@ -3,10 +3,15 @@ use super::*;
 /// 隐式赋值（按静态槽）：函数帧内优先本帧 / 块级作用域，可更新包级变量（库模块 / 实例根，
 /// 结构体常量除外）；非函数帧按最近定义处，未定义落模块根。
 pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
-    if crate::runtime::core::value::name_is(id, "_") {
+    if crate::runtime::core::value::id_is_underscore(id) {
         return;
     }
-    let name = crate::runtime::core::value::name_arc(id);
+    // 仅词库声明了 [JSON] 结构体时才需要名字做常量保护判断，否则不查全局 intern 表。
+    let name = if ctx.dic.json_names.is_empty() && ctx.dic.json_fields.is_empty() {
+        None
+    } else {
+        crate::runtime::core::value::name_arc(id)
+    };
     // 透明写入：已是指针变量且右值不是指针时，写入目标槽位而不是替换指针本身。
     if !matches!(val, Value::Ptr(_)) {
         if let Some(Value::Ptr(ptr)) = ctx.val.get_raw_id(id) {

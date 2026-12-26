@@ -208,7 +208,7 @@ pub(super) fn invoke_class_entry(
             )));
         }
     }
-    let funcv = Val::arc();
+    let funcv = pooled_val();
     funcv.set_call_frame(true);
     let module_name = entry
         .owner
@@ -247,7 +247,12 @@ pub(super) fn invoke_class_entry(
             )))
         }
     };
-    let child = ctx.child_owned(funcv, false, entry.owner.clone());
+    let child = PooledFrame::new(
+        ctx.dic.clone(),
+        ctx.val.root(),
+        funcv,
+        entry.owner.clone(),
+    );
     let _dbg_src = crate::toolkit::debug::enter_source(&entry.source_path);
     let _source = crate::runtime::dict::runner::enter_source_path(&entry.source_path);
     let _stack_frame = push_call_frame(&method_args[0], entry.source_path.as_ref(), ctx.line());
@@ -324,7 +329,7 @@ pub(super) fn run_script_ctor(
     } else {
         format!("new {}", extra.join(" "))
     };
-    let funcv = Val::arc();
+    let funcv = pooled_val();
     funcv.set_call_frame(true);
     let module_name = entry
         .owner
@@ -361,7 +366,12 @@ pub(super) fn run_script_ctor(
             ))
         }
     };
-    let child = ctx.child_owned(funcv, false, entry.owner.clone());
+    let child = PooledFrame::new(
+        ctx.dic.clone(),
+        ctx.val.root(),
+        funcv,
+        entry.owner.clone(),
+    );
     let _dbg_src = crate::toolkit::debug::enter_source(&entry.source_path);
     let _source = crate::runtime::dict::runner::enter_source_path(&entry.source_path);
     let _stack_frame = push_call_frame(class_name, entry.source_path.as_ref(), ctx.line());
@@ -616,7 +626,7 @@ pub(super) fn run_class_method(
         let cb_owner = cb_entry
             .and_then(|e| e.owner.clone())
             .or_else(|| ctx.owner.clone());
-        let funcv = Val::arc();
+        let funcv = pooled_val();
         funcv.set_call_frame(true);
         let module_name = cb_owner
             .as_deref()
@@ -633,7 +643,7 @@ pub(super) fn run_class_method(
         funcv.set("Class", Value::Class(class_data.clone()));
         funcv.set_self_class(Some(class_data.clone()));
         run_trigger_eval(ctx, &method_args.join(" "), &tstr, &funcv);
-        let child = ctx.child_owned(funcv, false, cb_owner);
+        let child = PooledFrame::new(ctx.dic.clone(), ctx.val.root(), funcv, cb_owner);
         let _stack_frame = push_call_frame(&trigger, "", ctx.line());
         let res = {
             let _dbg_frame = DebugFrameGuard::enter(&trigger);
