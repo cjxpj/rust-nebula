@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use nebula::extension::ext_host;
 use nebula::extension::extloader;
-use nebula::security::extsign::{file_sha256, sign_files, write_signature, KeyPair};
+use nebula::security::extsign::{file_sha256, sign_file, sign_files, write_signature, KeyPair};
 use nebula::builtins;
 use nebula::runtime::core::inputs::{Args, DicInputs};
 use nebula::runtime::core::model::SingleValue;
@@ -211,6 +211,12 @@ pub unsafe extern "C" fn ext_call(
 }
 "#;
 
+/// 合法的旁加载辅助库：只导出普通函数，不导出任何 `ext_*`。
+const HELPER_SOURCE: &str = r#"
+#[no_mangle]
+pub extern "C" fn helper_value() -> i32 { 1 }
+"#;
+
 /// 用 rustc 现场编译假扩展 DLL，避免提交二进制夹具。
 fn fake_dll() -> &'static Path {
     static DLL: OnceLock<PathBuf> = OnceLock::new();
@@ -241,6 +247,58 @@ fn fake_dll() -> &'static Path {
         dll
     })
     .as_path()
+}
+
+/// 用 rustc 现场编译一个没有 `ext_*` 导出的辅助库 DLL。
+fn helper_dll() -> &'static Path {
+    static DLL: OnceLock<PathBuf> = OnceLock::new();
+    DLL.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("nebula-ext-host-helper-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("helper.rs");
+        fs::write(&src, HELPER_SOURCE).unwrap();
+        let dll = dir.join("helper.dll");
+        let rustc = nebula::base::config::env_var("RUSTC", "rustc");
+        let output = Command::new(rustc)
+            .arg("--crate-type=cdylib")
+            .arg("-O")
+            .arg("--edition=2021")
+            .arg("-o")
+            .arg(&dll)
+            .arg(&src)
+            .output()
+            .expect("无法运行 rustc；测试需要 Rust 工具链");
+        assert!(
+            output.status.success(),
+            "编译辅助库失败：\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(dll.is_file(), "rustc 未生成 {}", dll.display());
+        dll
+    })
+    .as_path()
+}
+
+/// 宿主模式：同目录辅助库即使单独签名，也会被宿主识别为辅助库并跳过。
+#[test]
+fn host_skips_signed_helper_library() {
+    let _g = serial();
+    reset_env();
+    let f = fixture("host-helper");
+    install_signed(&f);
+    let helper = f.ext_dir.join("helper.dll");
+    fs::copy(helper_dll(), &helper).unwrap();
+    let helper_sig = sign_file(&helper, &f.key).unwrap();
+    write_signature(&helper, &helper_sig, true).unwrap();
+    enable_host(&f, 20_000, 1);
+
+    extloader::load_for_lib("宿主辅助", &f.lib_dir).expect("辅助库应被跳过而不是报错");
+    assert_eq!(call_registered("宿主辅助", "测试正常").unwrap(), "宿主正常");
+    assert!(builtins::get_func_owned("helper_value", Some("宿主辅助")).is_none());
+    extloader::close_lib("宿主辅助");
+    reset_env();
 }
 
 #[test]

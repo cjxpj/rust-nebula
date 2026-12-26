@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::ffi::{c_char, c_int, CStr, CString};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -31,11 +31,15 @@ pub(crate) trait NativeLib: Send + Sync {
     fn name(&self, index: i32) -> String;
     fn l(&self, index: i32) -> String;
     fn call(&mut self, name: &str, args: &[String]) -> Result<String>;
+    /// 显式加载路径是否只是同目录辅助库（宿主进程探测结果）。
+    fn is_helper(&self) -> bool {
+        false
+    }
 }
 
 pub struct Lib {
     name: String,
-    native: Mutex<Box<dyn NativeLib>>,
+    native: Mutex<Option<Box<dyn NativeLib>>>,
     funcs: Vec<FuncInfo>,
     call_mu: Mutex<()>,
 }
@@ -43,13 +47,22 @@ pub struct Lib {
 impl Lib {
     /// 调用扩展中的函数，返回其执行结果；对单个扩展串行加锁。
     fn call(&self, func_name: &str, args: Vec<String>) -> Result<String> {
-        let _guard = self.call_mu.lock().unwrap();
-        self.native.lock().unwrap().call(func_name, &args)
+        let _guard = self.call_mu.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.native.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.as_mut() {
+            Some(native) => native.call(func_name, &args),
+            None => Err(EngineError::new(format!("扩展 {} 已关闭", self.name))),
+        }
     }
 
-    /// 关闭扩展并释放动态库。
+    /// 关闭扩展并释放动态库：持调用锁等待在飞调用结束，再取走原生后端。
     fn close(&self) -> Result<()> {
-        self.native.lock().unwrap().close()
+        let _guard = self.call_mu.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.native.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.take() {
+            Some(mut native) => native.close(),
+            None => Ok(()),
+        }
     }
 }
 
@@ -73,7 +86,12 @@ pub fn load_for_lib(lib: &str, lib_dir: &Path) -> Result<()> {
     if libs().lock().unwrap().keys().any(|(owner, _)| owner == lib) {
         return Ok(());
     }
-    let names = scan_dir(&ext_dir)?;
+    // v2 旁签里列出的依赖文件是同目录辅助库，不当作扩展加载。
+    let deps = signed_dependency_names(&ext_dir);
+    let names: Vec<String> = scan_dir(&ext_dir)?
+        .into_iter()
+        .filter(|name| !deps.contains(name))
+        .collect();
     if names.is_empty() {
         return Ok(());
     }
@@ -88,7 +106,7 @@ pub fn load_for_lib(lib: &str, lib_dir: &Path) -> Result<()> {
     let mut func_names: HashSet<String> = HashSet::new();
     for name in names {
         match load(&ext_dir.join(&name), lib, lib_dir) {
-            Ok(ext) => {
+            Ok(Some(ext)) => {
                 for f in &ext.funcs {
                     if !func_names.insert(f.name.clone()) {
                         for (_, old) in loaded.drain(..) {
@@ -103,6 +121,7 @@ pub fn load_for_lib(lib: &str, lib_dir: &Path) -> Result<()> {
                 }
                 loaded.push((name, ext));
             }
+            Ok(None) => {}
             Err(e) => {
                 for (_, old) in loaded.drain(..) {
                     let _ = old.close();
@@ -121,6 +140,8 @@ pub fn load_for_lib(lib: &str, lib_dir: &Path) -> Result<()> {
 
 /// 关闭某个库的全部扩展，并注销其私有函数。
 pub fn close_lib(lib: &str) {
+    // 先注销私有函数：新调用立刻找不到入口，再串行等待在飞调用结束后关库。
+    crate::builtins::unregister_owner(lib);
     let list: Vec<Arc<Lib>> = {
         let mut guard = libs().lock().unwrap();
         let keys: Vec<(String, String)> = guard
@@ -135,7 +156,6 @@ pub fn close_lib(lib: &str) {
             log_error(&format!("关闭扩展 {} 失败：{}", ext.name, e));
         }
     }
-    crate::builtins::unregister_owner(lib);
 }
 
 /// 关闭全部扩展并释放动态库。程序退出时调用一次。
@@ -147,18 +167,19 @@ pub fn close_all() {
         guard.clear();
         (list, owners)
     };
+    for owner in owners {
+        crate::builtins::unregister_owner(&owner);
+    }
     for lib in list {
         if let Err(e) = lib.close() {
             log_error(&format!("关闭扩展 {} 失败：{}", lib.name, e));
         }
     }
-    for owner in owners {
-        crate::builtins::unregister_owner(&owner);
-    }
 }
 
 /// 加载指定扩展路径：目录走独立进程后端；文件默认走进程内后端，EXT_HOST 时走宿主进程。
-fn load(path: &Path, lib_name: &str, lib_dir: &Path) -> Result<Arc<Lib>> {
+/// 返回 `Ok(None)` 表示该文件是同目录辅助库（没有任何 `ext_*` 导出），不作为扩展注册。
+fn load(path: &Path, lib_name: &str, lib_dir: &Path) -> Result<Option<Arc<Lib>>> {
     let meta = std::fs::metadata(path)?;
     let mut native: Box<dyn NativeLib> = if meta.is_dir() {
         // plugin.json 后端本来就是独立进程，不进入 DLL 宿主分支。
@@ -177,11 +198,18 @@ fn load(path: &Path, lib_name: &str, lib_dir: &Path) -> Result<Arc<Lib>> {
             crate::security::extsign::seal_extension(path, &verified, &crate::security::extsign::seal_root())
                 .map_err(EngineError::new)?
         };
-        open_native(&load_path)?
+        match open_native_kind(&load_path)? {
+            Opened::NotExtension => return Ok(None),
+            Opened::Extension(n) => n,
+        }
     };
     if let Err(e) = native.init() {
         let _ = native.close();
         return Err(e);
+    }
+    if native.is_helper() {
+        let _ = native.close();
+        return Ok(None);
     }
     let cnt = native.count();
     if cnt < 0 {
@@ -199,12 +227,12 @@ fn load(path: &Path, lib_name: &str, lib_dir: &Path) -> Result<Arc<Lib>> {
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Ok(Arc::new(Lib {
+    Ok(Some(Arc::new(Lib {
         name,
-        native: Mutex::new(native),
+        native: Mutex::new(Some(native)),
         funcs,
         call_mu: Mutex::new(()),
-    }))
+    })))
 }
 
 /// 把某个扩展的全部函数注册为该库的私有函数。
@@ -259,6 +287,43 @@ fn is_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// 收集扩展目录里 v2 旁签声明、但自身没有旁签的依赖文件名：这些是辅助库，不按扩展加载。
+fn signed_dependency_names(dir: &Path) -> HashSet<String> {
+    let mut mains: HashSet<String> = HashSet::new();
+    let mut listed: HashSet<String> = HashSet::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return HashSet::new();
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(main) = name.strip_suffix(".sig") else {
+            continue;
+        };
+        if !is_ext_file(main) || !is_file(&dir.join(main)) {
+            continue;
+        }
+        mains.insert(main.to_string());
+        let Ok(text) = std::fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let Some(files) = v.get("files").and_then(|f| f.as_array()) else {
+            continue;
+        };
+        for f in files {
+            if let Some(path) = f.get("path").and_then(|p| p.as_str()) {
+                if is_ext_file(path) {
+                    listed.insert(path.to_string());
+                }
+            }
+        }
+    }
+    listed.retain(|name| !mains.contains(name));
+    listed
+}
+
 /// 判断是否为当前平台支持的扩展动态库文件。
 fn is_ext_file(name: &str) -> bool {
     let ext = Path::new(name)
@@ -267,6 +332,8 @@ fn is_ext_file(name: &str) -> bool {
         .unwrap_or_default();
     if cfg!(windows) {
         ext == "dll"
+    } else if cfg!(target_os = "macos") {
+        ext == "so" || ext == "dylib"
     } else {
         ext == "so"
     }
@@ -284,8 +351,14 @@ type ExtCall = unsafe extern "C" fn(
     *mut *const c_char,
 ) -> *const c_char;
 
+const EXT_SYMBOLS: [&str; 6] = [
+    "ext_init", "ext_close", "ext_count", "ext_name", "ext_l", "ext_call",
+];
+
 struct InProcLib {
     _lib: libloading::Library,
+    /// Unix 下预加载的同目录辅助库句柄：保持引用，避免主扩展依赖被提前卸载。
+    _helpers: Vec<libloading::Library>,
     ext_init: ExtInit,
     ext_close: ExtClose,
     ext_count: ExtCount,
@@ -314,33 +387,140 @@ fn redirect_native_stdout() {
 #[cfg(not(windows))]
 fn redirect_native_stdout() {}
 
-/// 加载动态库并解析固定导出符号。
-pub(crate) fn open_native(path: &Path) -> Result<Box<dyn NativeLib>> {
+/// 打开动态库后的分类：完整扩展，或同目录辅助库（没有任何 `ext_*` 导出）。
+pub(crate) enum Opened {
+    Extension(Box<dyn NativeLib>),
+    NotExtension,
+}
+
+/// 加载动态库、区分辅助库并解析固定导出符号。
+pub(crate) fn open_native_kind(path: &Path) -> Result<Opened> {
     redirect_native_stdout();
+    let helpers = preload_sibling_helpers(path);
+    let lib = unsafe { load_library(path) }.map_err(|e| load_failure(path, &e))?;
+    let present: Vec<bool> = EXT_SYMBOLS
+        .iter()
+        .map(|name| unsafe { has_symbol(&lib, name) })
+        .collect();
+    let found = present.iter().filter(|&&p| p).count();
+    if found == 0 {
+        // 没有任何 ext_* 导出：视为同目录依赖库，不作为扩展加载。
+        return Ok(Opened::NotExtension);
+    }
+    if found < EXT_SYMBOLS.len() {
+        let missing: Vec<&str> = EXT_SYMBOLS
+            .iter()
+            .zip(&present)
+            .filter(|(_, &p)| !p)
+            .map(|(name, _)| *name)
+            .collect();
+        return Err(EngineError::new(format!(
+            "找不到导出符号：{}",
+            missing.join("、")
+        )));
+    }
     unsafe {
-        let lib = libloading::Library::new(path)
-            .map_err(|e| EngineError::new(format!("加载 {} 失败：{}", path.display(), e)))?;
-        let ext_init: ExtInit = *lib.get(b"ext_init\0").map_err(sym_err)?;
-        let ext_close: ExtClose = *lib.get(b"ext_close\0").map_err(sym_err)?;
-        let ext_count: ExtCount = *lib.get(b"ext_count\0").map_err(sym_err)?;
-        let ext_name: ExtName = *lib.get(b"ext_name\0").map_err(sym_err)?;
-        let ext_l: ExtL = *lib.get(b"ext_l\0").map_err(sym_err)?;
-        let ext_call: ExtCall = *lib.get(b"ext_call\0").map_err(sym_err)?;
-        Ok(Box::new(InProcLib {
+        let ext_init: ExtInit = get_symbol(&lib, "ext_init")?;
+        let ext_close: ExtClose = get_symbol(&lib, "ext_close")?;
+        let ext_count: ExtCount = get_symbol(&lib, "ext_count")?;
+        let ext_name: ExtName = get_symbol(&lib, "ext_name")?;
+        let ext_l: ExtL = get_symbol(&lib, "ext_l")?;
+        let ext_call: ExtCall = get_symbol(&lib, "ext_call")?;
+        Ok(Opened::Extension(Box::new(InProcLib {
             _lib: lib,
+            _helpers: helpers,
             ext_init,
             ext_close,
             ext_count,
             ext_name,
             ext_l,
             ext_call,
-        }))
+        })))
     }
 }
 
-/// 导出符号缺失时的统一错误。
-fn sym_err(e: libloading::Error) -> EngineError {
-    EngineError::new(format!("找不到导出符号：{}", e))
+/// 打开动态库：Windows 用绝对路径 + `LOAD_WITH_ALTERED_SEARCH_PATH`，
+/// 让依赖库优先在同一扩展目录（原始目录或封存目录）查找。
+#[cfg(windows)]
+unsafe fn load_library(path: &Path) -> std::result::Result<libloading::Library, libloading::Error> {
+    use libloading::os::windows::{Library as OsLib, LOAD_WITH_ALTERED_SEARCH_PATH};
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    OsLib::load_with_flags(&abs, LOAD_WITH_ALTERED_SEARCH_PATH).map(Into::into)
+}
+
+#[cfg(not(windows))]
+unsafe fn load_library(path: &Path) -> std::result::Result<libloading::Library, libloading::Error> {
+    libloading::Library::new(path)
+}
+
+/// Unix 下加载扩展前把同目录辅助库以 `RTLD_GLOBAL` 预加载，
+/// 使主扩展的 `DT_NEEDED` 能按 SONAME 命中；失败静默忽略。
+#[cfg(unix)]
+fn preload_sibling_helpers(path: &Path) -> Vec<libloading::Library> {
+    use libloading::os::unix::{Library as OsLib, RTLD_GLOBAL, RTLD_LAZY, RTLD_LOCAL};
+    let mut keep = Vec::new();
+    let Some(dir) = path.parent() else {
+        return keep;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return keep;
+    };
+    let mut siblings: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p != path
+                && p.is_file()
+                && p.file_name()
+                    .map(|n| is_ext_file(&n.to_string_lossy()))
+                    .unwrap_or(false)
+        })
+        .collect();
+    siblings.sort();
+    for sib in siblings {
+        let Ok(probe) = (unsafe { OsLib::open(Some(sib.as_path()), RTLD_LAZY | RTLD_LOCAL) })
+        else {
+            continue;
+        };
+        let is_ext = unsafe { probe.get::<*const c_void>(b"ext_init\0").is_ok() };
+        if is_ext {
+            continue;
+        }
+        drop(probe);
+        if let Ok(global) = unsafe { OsLib::open(Some(sib.as_path()), RTLD_LAZY | RTLD_GLOBAL) } {
+            keep.push(global.into());
+        }
+    }
+    keep
+}
+
+#[cfg(not(unix))]
+fn preload_sibling_helpers(_path: &Path) -> Vec<libloading::Library> {
+    Vec::new()
+}
+
+/// 动态库加载失败时附带系统错误原因（Windows 的 GetLastError / Unix 的 dlerror）。
+fn load_failure(path: &Path, e: &libloading::Error) -> EngineError {
+    use std::error::Error as _;
+    let detail = match e.source() {
+        Some(src) => format!("{e}：{src}"),
+        None => e.to_string(),
+    };
+    EngineError::new(format!("加载 {} 失败：{}", path.display(), detail))
+}
+
+/// 判断动态库是否导出了指定符号。
+unsafe fn has_symbol(lib: &libloading::Library, name: &str) -> bool {
+    let key = format!("{name}\0");
+    lib.get::<*const c_void>(key.as_bytes()).is_ok()
+}
+
+/// 解析指定导出符号；缺失时返回带符号名的错误。
+unsafe fn get_symbol<T: Copy>(lib: &libloading::Library, name: &str) -> Result<T> {
+    let key = format!("{name}\0");
+    lib.get::<T>(key.as_bytes())
+        .map(|sym| *sym)
+        .map_err(|_| EngineError::new(format!("找不到导出符号：{name}")))
 }
 
 impl NativeLib for InProcLib {

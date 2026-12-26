@@ -74,6 +74,9 @@ struct Response {
     key_id: Option<String>,
     #[serde(default)]
     sha256: Option<String>,
+    /// 加载请求的目标没有 ext_* 导出，是同目录辅助库，不是扩展。
+    #[serde(default)]
+    not_ext: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -265,7 +268,7 @@ fn serve(port: u16, token: &str) -> std::result::Result<(), String> {
         };
         let keep = match req.op.as_str() {
             "load" => match load_extension(&req) {
-                Ok(l) => {
+                Ok(Some(l)) => {
                     resp.ok = true;
                     resp.pid = Some(std::process::id());
                     resp.funcs = Some(
@@ -282,6 +285,13 @@ fn serve(port: u16, token: &str) -> std::result::Result<(), String> {
                     resp.sha256 = Some(l.sha256.clone());
                     loaded = Some(l);
                     true
+                }
+                Ok(None) => {
+                    resp.ok = true;
+                    resp.pid = Some(std::process::id());
+                    resp.funcs = Some(Vec::new());
+                    resp.not_ext = true;
+                    false
                 }
                 Err(e) => {
                     resp.error = Some(e);
@@ -329,7 +339,7 @@ fn serve(port: u16, token: &str) -> std::result::Result<(), String> {
     }
 }
 
-fn load_extension(req: &Request) -> std::result::Result<Loaded, String> {
+fn load_extension(req: &Request) -> std::result::Result<Option<Loaded>, String> {
     let ext = req
         .ext
         .as_deref()
@@ -356,7 +366,12 @@ fn load_extension(req: &Request) -> std::result::Result<Loaded, String> {
     // 宿主侧再验一次：不信任父进程的校验结果，也不看 EXT_ALLOW_UNSIGNED。
     let verified = crate::security::extsign::verify_native_extension_strict(&ext, &lib_dir)?;
     let sealed = crate::security::extsign::seal_extension(&ext, &verified, &seal_root)?;
-    let mut native = crate::extension::extloader::open_native(&sealed).map_err(|e| e.to_string())?;
+    let mut native = match crate::extension::extloader::open_native_kind(&sealed)
+        .map_err(|e| e.to_string())?
+    {
+        crate::extension::extloader::Opened::NotExtension => return Ok(None),
+        crate::extension::extloader::Opened::Extension(n) => n,
+    };
     if let Err(e) = native.init() {
         let _ = native.close();
         return Err(e.to_string());
@@ -373,13 +388,13 @@ fn load_extension(req: &Request) -> std::result::Result<Loaded, String> {
             l: native.l(i),
         });
     }
-    Ok(Loaded {
+    Ok(Some(Loaded {
         native,
         funcs,
         sealed,
         key_id: verified.key_id,
         sha256: verified.sha256,
-    })
+    }))
 }
 
 fn connect_with_retry(port: u16) -> std::result::Result<TcpStream, String> {
@@ -527,6 +542,7 @@ pub struct HostNative {
     proc: Option<HostProc>,
     funcs: Vec<FuncInfo>,
     closed: bool,
+    is_helper: bool,
 }
 
 impl HostNative {
@@ -551,6 +567,7 @@ impl HostNative {
             proc: None,
             funcs: Vec::new(),
             closed: false,
+            is_helper: false,
         })
     }
 
@@ -696,6 +713,14 @@ impl HostNative {
                 proc.child.id()
             ));
         }
+        if resp.not_ext {
+            // 宿主探测到目标没有 ext_* 导出：它是同目录辅助库，不作为扩展。
+            proc.kill();
+            self.is_helper = true;
+            self.funcs.clear();
+            self.proc = None;
+            return Ok(());
+        }
         let funcs: Vec<FuncInfo> = match resp.funcs {
             Some(list) => list
                 .into_iter()
@@ -804,6 +829,10 @@ impl NativeLib for HostNative {
             .get(index.max(0) as usize)
             .map(|f| f.l.clone())
             .unwrap_or_default()
+    }
+
+    fn is_helper(&self) -> bool {
+        self.is_helper
     }
 
     fn call(&mut self, name: &str, args: &[String]) -> Result<String> {
