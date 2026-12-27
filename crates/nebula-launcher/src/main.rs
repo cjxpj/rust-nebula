@@ -354,8 +354,8 @@ fn run() -> Result<i32, String> {
                     host::run_start_dir(&startup_path.to_string_lossy())?;
                 }
 
-                // 启动词库执行完毕、数据目录就是工作目录：首次初始化生成全部默认文件，
-                // 已初始化则只校验，缺文件直接报错退出。
+                // 启动词库执行完毕、数据目录就是工作目录：补齐缺失的默认文件，
+                // 已存在的文件保持原样不覆盖。
                 nebula_launcher::defaults::load_defaults()
                     .map_err(|e| format!("默认文件校验失败：{e}"))?;
                 Ok(())

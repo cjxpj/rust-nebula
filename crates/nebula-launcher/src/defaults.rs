@@ -1,8 +1,8 @@
 //! 启动完成后的默认文件处理：只在启动词库执行完毕、数据目录确定之后运行。
 //!
 //! 规则：
-//! - 首次初始化（数据目录里还没有核心 `private/`）：一次性生成全部默认文件；
-//! - 已初始化：只校验模板文件是否齐全，缺任何一个直接报错，不补写、不覆盖。
+//! - 模板里的默认文件缺失（含首次初始化）就补齐并自动建父目录；
+//! - 数据目录里已存在的文件保持原样，不覆盖。
 
 use std::path::{Path, PathBuf};
 
@@ -27,7 +27,7 @@ impl DefaultsReport {
     }
 }
 
-/// 首次初始化时生成默认文件，已初始化时校验文件齐全（缺失即报错）。
+/// 生成缺失的默认文件（已存在的文件不覆盖）。
 pub fn load_defaults() -> Result<DefaultsReport, String> {
     let program = nebula::base::paths::program_dir_path();
     let source = default_template_dir(&program);
@@ -45,23 +45,9 @@ pub fn load_defaults_from(source: &Path, dest: &Path) -> Result<DefaultsReport, 
         source: source.to_string_lossy().into_owned(),
         ..DefaultsReport::default()
     };
-    // 数据目录可能在启动词库阶段就被日志 / 数据库 / 库索引写入创建，因此以核心目录
-    // `private/system` 判定是否首次初始化：没有才一键全部生成，已有则只校验。
-    if !dest.join("private").join("system").is_dir() {
-        std::fs::create_dir_all(dest)
-            .map_err(|e| format!("创建工作目录失败（{}）：{e}", dest.display()))?;
-        copy_missing(source, source, dest, &mut report)?;
-        return Ok(report);
-    }
-    let mut missing = Vec::new();
-    collect_missing(source, source, dest, &mut missing, &mut report)?;
-    if !missing.is_empty() {
-        return Err(format!(
-            "数据目录缺少默认文件（{}）：{}",
-            dest.display(),
-            missing.join("、")
-        ));
-    }
+    std::fs::create_dir_all(dest)
+        .map_err(|e| format!("创建工作目录失败（{}）：{e}", dest.display()))?;
+    copy_missing(source, source, dest, &mut report)?;
     Ok(report)
 }
 
@@ -123,45 +109,6 @@ fn copy_missing(
     Ok(())
 }
 
-/// 已初始化的数据目录：逐个模板文件检查是否齐全，缺的收集起来，不做任何写入。
-fn collect_missing(
-    root: &Path,
-    dir: &Path,
-    dest: &Path,
-    missing: &mut Vec<String>,
-    report: &mut DefaultsReport,
-) -> Result<(), String> {
-    let rd = std::fs::read_dir(dir)
-        .map_err(|e| format!("读取默认文件目录失败（{}）：{e}", dir.display()))?;
-    for e in rd {
-        let e = e.map_err(|e| e.to_string())?;
-        let from = e.path();
-        let md = std::fs::symlink_metadata(&from).map_err(|e| e.to_string())?;
-        if md.file_type().is_symlink() {
-            continue;
-        }
-        let rel = from
-            .strip_prefix(root)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_else(|_| e.file_name().to_string_lossy().into_owned());
-        let to = dest.join(&rel);
-        if md.is_dir() {
-            // 目录缺失时继续向下遍历，报出具体缺哪个文件。
-            collect_missing(root, &from, dest, missing, report)?;
-            continue;
-        }
-        if !md.is_file() {
-            continue;
-        }
-        if to.is_file() {
-            report.kept += 1;
-        } else {
-            missing.push(rel);
-        }
-    }
-    Ok(())
-}
-
 /// 默认模板目录（程序目录下的 `pkg/初始化/资源/默认`）。
 pub fn default_template_dir(program_dir: &Path) -> PathBuf {
     program_dir.join("pkg").join("初始化").join("资源").join("默认")
@@ -195,7 +142,7 @@ mod tests {
         src
     }
 
-    /// 首次初始化：核心目录不存在时一次性生成全部默认文件。
+    /// 首次初始化：数据目录不存在时一次性生成全部默认文件。
     #[test]
     fn creates_all_files_on_first_init() {
         let base = temp_dir("first");
@@ -211,21 +158,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 已初始化：缺文件直接报错，不生成、不覆盖已有文件。
+    /// 已初始化：缺失的默认文件补齐，已有文件保持原样不覆盖。
     #[test]
-    fn missing_files_after_init_is_error() {
+    fn missing_files_are_filled_without_overwrite() {
         let base = temp_dir("missing_files");
         let src = write_template(&base);
         let dest = base.join("Nebula");
         std::fs::create_dir_all(dest.join("private/system")).unwrap();
         std::fs::write(dest.join("private/system/router.n"), "用户路由\n").unwrap();
 
-        let err = load_defaults_from(&src, &dest).expect_err("缺文件应报错");
-        assert!(err.contains("public/index.wn"), "{err}");
+        let report = load_defaults_from(&src, &dest).expect("缺文件应补齐");
         assert!(
-            !dest.join("public/index.wn").exists(),
-            "缺文件不应被生成：{err}"
+            dest.join("public/index.wn").is_file(),
+            "缺失的默认文件应补齐"
         );
+        assert_eq!(report.copied, vec!["public/index.wn"], "{report:?}");
+        assert_eq!(report.kept, 1, "{report:?}");
         assert_eq!(
             std::fs::read_to_string(dest.join("private/system/router.n")).unwrap(),
             "用户路由\n",
@@ -235,7 +183,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 已初始化且文件齐全：只校验，不写入。
+    /// 已初始化且文件齐全：不重复写入。
     #[test]
     fn complete_dir_is_kept() {
         let base = temp_dir("complete");

@@ -251,7 +251,7 @@ mod tests {
             "\n[f]初始化\n$写文件 %库目录%/lib_init.txt 1$\n配:$读配置 private/system/config/演示.yaml 值 未读到$\n$写文件 %库目录%/config_seen.txt %配%$\n\n[广播函数]服务器启动 服务器\n$写文件 %库目录%/started.txt 1$\n",
         )
         .unwrap();
-        // 工作目录里已有核心 private/system（缺各库配置文件），默认文件只校验、不再补写。
+        // 工作目录里已有核心 private/system（缺各库配置文件），默认文件补齐缺失项、不覆盖已有文件。
         std::fs::create_dir_all(app.join("private/system")).unwrap();
         std::fs::write(app.join("private/system/router.n"), "用户路由\n").unwrap();
         let defaults = pkg.join("初始化/资源/默认");
@@ -322,35 +322,25 @@ mod tests {
             "start.n 的 `广播 $服务器启动` 应广播到引入库"
         );
 
-        // 已初始化但缺默认文件：直接报错，不生成、不覆盖。
-        let err = crate::defaults::load_defaults().expect_err("缺默认文件应报错");
-        assert!(err.contains("private/system/config/演示.yaml"), "{err}");
-        assert!(err.contains("public/index.wn"), "{err}");
-        assert!(
-            !app.join("private/system/config/演示.yaml").exists(),
-            "缺文件不应被生成：{err}"
-        );
-        assert!(
-            !app.join("public/index.wn").exists(),
-            "缺文件不应被生成：{err}"
-        );
+        // 已初始化但缺默认文件：补齐缺失文件，已有文件保持原样。
+        let report = crate::defaults::load_defaults().expect("缺默认文件应补齐");
+        assert!(app.join("private/system/config/演示.yaml").is_file());
+        assert!(app.join("public/index.wn").is_file());
         assert_eq!(
             std::fs::read_to_string(app.join("private/system/router.n")).unwrap(),
             "用户路由\n",
             "用户已有文件不应被覆盖"
         );
-
-        // 补全后再次校验：通过且保留用户内容。
-        std::fs::create_dir_all(app.join("public")).unwrap();
-        std::fs::create_dir_all(app.join("private/system/config")).unwrap();
-        std::fs::write(app.join("private/system/config/演示.yaml"), "值: 用户配置\n").unwrap();
-        std::fs::write(app.join("public/index.wn"), "用户首页\n").unwrap();
-        let report = crate::defaults::load_defaults().expect("默认文件校验失败");
         assert_eq!(
             report.working_dir,
             app.to_string_lossy(),
             "默认文件应落在启动器数据目录"
         );
+
+        // 再次检查：文件齐全，不重复写入也不覆盖用户内容。
+        std::fs::write(app.join("public/index.wn"), "用户首页\n").unwrap();
+        let report = crate::defaults::load_defaults().expect("默认文件校验失败");
+        assert!(report.copied.is_empty(), "{report:?}");
         assert_eq!(
             std::fs::read_to_string(app.join("public/index.wn")).unwrap(),
             "用户首页\n"

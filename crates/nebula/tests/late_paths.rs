@@ -201,7 +201,7 @@ fn register_route_accepts_function_value() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// `创建WS` 不再按默认路径自动释放内嵌会话词库：只登记路径，默认文件由启动器首次初始化时生成。
+/// `创建WS` 不再按默认路径自动释放内嵌会话词库：只登记路径，默认文件由启动器按模板补齐。
 #[test]
 fn create_ws_does_not_release_default_dic() {
     let _g = serial();

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-/// 默认模板必须齐全：启动器首次初始化数据目录时一次性生成这些文件。
+/// 默认模板必须齐全：启动器补齐数据目录缺失的默认文件时按这份模板写入。
 #[test]
 fn default_template_is_complete() {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../nebula-launcher/assets");
