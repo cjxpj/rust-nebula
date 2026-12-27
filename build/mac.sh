@@ -34,4 +34,4 @@ mkdir -p "$(dirname "$OUT")"
   --out "$OUT"
 chmod +x "$OUT"
 
-echo "输出：$(pwd)/$OUT（$(du -h "$OUT" | cut -f1)）"
+echo "输出：$(pwd)/${OUT}（$(du -h "$OUT" | cut -f1)）"
