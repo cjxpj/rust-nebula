@@ -68,7 +68,7 @@ class NebulaService : Service() {
     }
 
     override fun onDestroy() {
-        mHandler.removeCallbacks(mWakeLockRefresher)
+        mHandler.removeCallbacksAndMessages(null)
         releaseWakeLock()
         releaseSilentPlayer()
         super.onDestroy()
@@ -84,7 +84,7 @@ class NebulaService : Service() {
         mWakeLock?.let { if (it.isHeld) it.release() }
     }
 
-    // 循环播放无声音频，让系统把应用视为媒体播放中，降低后台被回收的概率。
+    // 循环播放玩家音量为 0 的极低幅度波形，避免系统判定为长时间零数据后暂停音频。
     private fun ensureSilentPlayer() {
         if (mSilentPlayer?.isPlaying == true) return
         releaseSilentPlayer()

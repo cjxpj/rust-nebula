@@ -185,6 +185,41 @@ class MainActivity : Activity() {
         return target.absolutePath
     }
 
+    // 从 pkg/初始化/资源/默认 补齐数据目录缺失的默认文件，不覆盖已有文件。
+    private fun ensureDefaults() {
+        val root = java.io.File(DIC_ROOT_DIR)
+        val source = java.io.File(root, "pkg/初始化/资源/默认")
+        if (!source.isDirectory) {
+            Log.w(TAG, "默认文件模板缺失：$source")
+            return
+        }
+        var copied = 0
+        fun copyMissing(from: java.io.File, to: java.io.File) {
+            val items = from.listFiles() ?: return
+            for (item in items) {
+                val target = java.io.File(to, item.name)
+                if (item.isDirectory) {
+                    if (!target.exists() && !target.mkdirs()) {
+                        throw java.io.IOException("无法创建目录: $target")
+                    }
+                    if (target.isDirectory) copyMissing(item, target)
+                } else if (item.isFile && !target.exists()) {
+                    target.parentFile?.mkdirs()
+                    item.inputStream().use { input ->
+                        target.outputStream().use { out -> input.copyTo(out) }
+                    }
+                    copied++
+                }
+            }
+        }
+        try {
+            copyMissing(source, root)
+            Log.i(TAG, "默认文件补齐完成：$copied 个")
+        } catch (e: Throwable) {
+            Log.w(TAG, "补齐默认文件失败", e)
+        }
+    }
+
     // ---------- 启动 ----------
 
     private fun startAndLoad() {
@@ -230,6 +265,8 @@ class MainActivity : Activity() {
             showError(if (boot.isBlank()) err else "$err\n\n启动词库输出：\n$boot")
             return
         }
+
+        ensureDefaults()
 
         if (!waitForHttpReady(30)) {
             showError("HTTP 服务启动超时")

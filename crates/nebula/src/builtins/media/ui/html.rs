@@ -74,7 +74,7 @@ pub(crate) fn render_head(st: &HtmlState) -> String {
     });
     if !has_viewport {
         sb.push_str(
-            "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
+            "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\">\n",
         );
     }
     let has_icon = st
@@ -161,8 +161,9 @@ pub(crate) const HTML_DEFAULT_STYLE: &str = r##":root{--nebula-primary:#4f46e5;-
 .nebula-theme-dark{--nebula-primary:#818cf8;--nebula-primary-dark:#6366f1;--nebula-bg:#0f172a;--nebula-surface:#1e293b;--nebula-text:#e2e8f0;--nebula-muted:#94a3b8;--nebula-border:#334155;--nebula-shadow:0 1px 2px rgba(0,0,0,.4),0 12px 32px -20px rgba(0,0,0,.8);--nebula-ring:0 0 0 3px rgba(129,140,248,.28);--nebula-hero-from:#4338ca;--nebula-hero-to:#6d28d9;--nebula-badge-bg:rgba(129,140,248,.16)}
 .nebula-theme-light{--nebula-primary:#4f46e5;--nebula-primary-dark:#4338ca;--nebula-bg:#f5f6fa;--nebula-surface:#ffffff;--nebula-text:#1f2937;--nebula-muted:#6b7280;--nebula-border:#e5e7eb}
 *{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 html,body{margin:0;padding:0}
-body{min-height:100vh;background:var(--nebula-bg);color:var(--nebula-text);font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.7;-webkit-font-smoothing:antialiased}
+body{min-height:100vh;min-height:100dvh;background:var(--nebula-bg);color:var(--nebula-text);font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.7;-webkit-font-smoothing:antialiased;overflow-wrap:break-word}
 h1,h2,h3,h4,h5,h6{margin:0 0 12px;font-weight:700;line-height:1.3;letter-spacing:-.01em}
 h1{font-size:32px}h2{font-size:26px}h3{font-size:21px}h4{font-size:18px}h5{font-size:16px}h6{font-size:14px;color:var(--nebula-muted)}
 p{margin:0 0 12px}
@@ -173,6 +174,8 @@ ul,ol{margin:0 0 12px;padding-left:22px}
 li{margin:4px 0}
 hr{margin:20px 0;border:0;border-top:1px solid var(--nebula-border)}
 img{max-width:100%;height:auto;border-radius:10px}
+video,canvas{max-width:100%;height:auto}
+pre{max-width:100%;overflow-x:auto}
 input,select,textarea{width:100%;padding:10px 12px;border:1px solid var(--nebula-border);border-radius:10px;background:var(--nebula-surface);color:var(--nebula-text);font:inherit;font-size:14px;transition:border-color .15s ease,box-shadow .15s ease}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--nebula-primary);box-shadow:var(--nebula-ring)}
 .nebula-page{min-height:100vh;display:flex;flex-direction:column}
@@ -186,6 +189,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--nebula-p
 .nebula-nav a:hover{color:var(--nebula-primary);text-decoration:none}
 .nebula-aside{flex:0 0 auto;width:240px}
 .nebula-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.nebula-row>*{min-width:0}
 .nebula-col{display:flex;flex-direction:column;gap:12px}
 .nebula-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
 .nebula-align-center{text-align:center;justify-content:center}
@@ -207,6 +211,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--nebula-p
 .nebula-fullscreen{width:100%;min-height:100vh;display:flex;flex-direction:column;padding:48px 20px}
 .nebula-center{width:100%;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:48px 20px;text-align:center}
 .nebula-center-card{width:100%;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:32px 20px}
+.nebula-page,.nebula-fullscreen,.nebula-center,.nebula-center-card{min-height:100dvh}
 .nebula-center-card>*{width:100%;max-width:420px;padding:32px;border:1px solid var(--nebula-border);border-radius:var(--nebula-radius);background:var(--nebula-surface);box-shadow:var(--nebula-shadow)}
 .nebula-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:9px 18px;border:1px solid var(--nebula-border);border-radius:10px;background:var(--nebula-surface);color:var(--nebula-text);font-size:14px;font-weight:600;line-height:1.4;text-decoration:none;cursor:pointer;transition:transform .15s ease,box-shadow .15s ease,background .15s ease,border-color .15s ease}
 .nebula-btn:hover{transform:translateY(-1px);box-shadow:var(--nebula-shadow);text-decoration:none}
@@ -253,5 +258,5 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--nebula-p
 .nebula-select{width:auto;min-width:140px}
 .nebula-progress{width:100%;height:12px;border-radius:999px;background:var(--nebula-border);overflow:hidden;margin:6px 0}
 .nebula-progress-bar{height:100%;background:var(--nebula-primary);border-radius:999px;transition:width .2s ease}
-@media (max-width:640px){.nebula-container{padding:20px 16px}.nebula-aside{width:100%}.nebula-row{flex-direction:column;align-items:stretch}.nebula-center,.nebula-fullscreen,.nebula-center-card{padding:32px 16px}.nebula-hero{padding:32px 20px}}
+@media (max-width:768px){html,body{max-width:100%;overflow-x:hidden}body{font-size:15px}h1{font-size:28px}h2{font-size:23px}h3{font-size:19px}h4{font-size:17px}.nebula-container{padding:20px 16px}.nebula-header{padding:12px 0}.nebula-footer{padding:16px 0}.nebula-aside{width:100%!important}.nebula-row{flex-direction:column;align-items:stretch}.nebula-row>*{min-width:0}.nebula-row [style*="min-height:0"]{flex-basis:auto!important;min-height:auto!important}[style*="width:"][style*="flex:0 0 auto"]{width:100%!important;max-width:100%}.nebula-center,.nebula-fullscreen,.nebula-center-card{padding:32px 16px;padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}.nebula-center-card>*{padding:24px 20px}.nebula-hero{padding:28px 20px}.nebula-hero h1{font-size:28px}.nebula-card{padding:16px}.nebula-grid{gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr))}.nebula-grid.nebula-align-center{grid-template-columns:1fr;padding:0 16px;margin-top:20px}.nebula-form{max-width:100%}.nebula-btn{padding:11px 18px;min-height:44px}.nebula-tab{padding:9px 14px}.nebula-option{padding:10px 12px}.nebula-select{width:100%;min-width:0}.nebula-checkbox{padding:6px 0}input,select,textarea{font-size:16px}.nebula-table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;white-space:nowrap}}
 "##;

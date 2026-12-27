@@ -6,10 +6,11 @@
 ## 现状
 
 - 启动页 `MainActivity`：申请「所有文件访问 / 通知」权限 → 后台线程 `Nebula.run`
-  启动引擎与 `127.0.0.1:8080` 服务 → 探测 HTTP 就绪 → 启动前台保活服务 →
+  启动引擎与 `127.0.0.1:8080` 服务 → 从 `pkg/初始化/资源/默认` 补齐数据目录缺失的
+  `private/`、`public/` 默认文件（不覆盖已有文件）→ 探测 HTTP 就绪 → 启动前台保活服务 →
   注入手机端 6 个宿主函数 → WebView 打开控制面板（默认 `/nebula`）。
 - 前台服务 `NebulaService`：常驻通知 + `PARTIAL_WAKE_LOCK`（每 9 分钟续期）+
-  循环播放无声音频（`res/raw/silence.wav`，音量 0），返回 `START_STICKY`。
+  循环播放极低幅度波形音频（`res/raw/silence.wav`，播放器音量 0，避免被系统判为长时间零数据而暂停），返回 `START_STICKY`。
 - WebView 已开启 JS / DOM Storage、禁用文件访问、允许本地 HTTP 明文；
   返回键先回退网页历史，再退到后台。
 - Rust 侧核心为 `crates/nebula`；对外 C ABI 也由 `crates/nebula` 提供

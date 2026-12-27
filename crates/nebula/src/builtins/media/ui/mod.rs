@@ -237,6 +237,19 @@ mod tests {
     }
 
     #[test]
+    fn window_html_mobile_adaptation() {
+        let out = run("\n[f]main\nH:$创建窗口$\n$H.获取$\n");
+        assert!(out.contains("viewport-fit=cover"), "{out}");
+        assert!(out.contains("@media (max-width:768px)"), "{out}");
+        assert!(out.contains("min-height:100dvh"), "{out}");
+        assert!(out.contains("flex-direction:column"), "{out}");
+        assert!(out.contains("[style*=\"width:\"][style*=\"flex:0 0 auto\"]"), "{out}");
+        assert!(out.contains("flex-basis:auto!important"), "{out}");
+        assert!(out.contains("font-size:16px"), "{out}");
+        assert!(out.contains("overflow-x:auto"), "{out}");
+    }
+
+    #[test]
     fn new_controls_html() {
         let out = run(
             "\n[f]main\nH:$创建窗口$\n$H.设置复选框 \"自动更新\" 自动更新 true %函数@切换%$\n$H.设置下拉框 引擎 MySQL %函数@选库% MySQL PostgreSQL$\n$H.设置进度条 60 100$\n$H.获取 片段$\n\n[函数]切换\nok\n\n[函数]选库\nok\n",

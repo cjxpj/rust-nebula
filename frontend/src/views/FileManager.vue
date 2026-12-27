@@ -76,6 +76,9 @@ function makePane(index) {
     pullStartY: null,
     pulling: false,
     pullScrollContainer: null,
+    navDir: '',
+    navAnim: '',
+    navKey: 0,
   }
 }
 
@@ -115,7 +118,13 @@ async function loadEntries(silent = false, index = activePane.value) {
     p.entries = data?.entries || []
     if (data?.root) rootName.value = data.root
     applyDicInfos(p.entries)
+    if (p.navDir) {
+      p.navAnim = p.navDir
+      p.navDir = ''
+      p.navKey++
+    }
   } catch (e) {
+    p.navDir = ''
     console.error('加载文件列表失败:', e)
     ElMessage.error('加载文件列表失败: ' + (e.message || '未知错误'))
   } finally {
@@ -199,6 +208,7 @@ function refreshBoth() {
 function goTo(index, path) {
   const p = panes[index]
   if (path === p.dir) return
+  p.navDir = path === '' || p.dir.startsWith(path + '/') ? 'back' : 'forward'
   p.dir = path
   localStorage.setItem(DIR_STORAGE_KEYS[index], path)
   loadEntries(false, index)
@@ -3086,46 +3096,52 @@ watch(hasMore, async (vals) => {
           <span v-else-if="p.pullState === 'ready'">释放刷新</span>
           <span v-else>下拉刷新</span>
         </div>
-        <template v-if="p.entries.length">
-          <div
-            v-for="e in p.entries.slice(0, p.visibleCount)"
-            :key="e.path"
-            class="file-row"
-            :class="{ 'is-selected': isSelected(i, e.path) }"
-            :style="rowStyle(i, e.path)"
-            @click="onRowClick($event, e, i)"
-            @contextmenu.prevent="onRowContextMenu($event, e, i)"
-            @mousedown="onRowMouseDown($event, e, i)"
-            @touchstart.passive="onRowTouchStart($event, e, i)"
-            @touchend="onRowTouchEnd"
-            @touchcancel="onRowTouchEnd"
-            @touchmove.passive="onRowTouchMove($event)"
-          >
-            <div class="file-icon">
-              <img v-if="!e.dir && (e.avatarSrc || e.coverSrc)" :src="e.avatarSrc || e.coverSrc" alt="" />
-              <ElIcon
-                v-else
-                :size="18"
-                :color="fileIconColor(e)"
-              >
-                <Folder v-if="e.dir" />
-                <Document v-else />
-              </ElIcon>
-            </div>
-            <div class="file-info">
-              <div class="file-name">
-                <ElIcon v-if="e.locked" class="file-lock-icon" title="已锁定"><Lock /></ElIcon>
-                {{ e.name }}
+        <div
+          :key="p.navKey"
+          class="file-panel-body"
+          :class="p.navAnim ? `nav-${p.navAnim}` : ''"
+        >
+          <template v-if="p.entries.length">
+            <div
+              v-for="e in p.entries.slice(0, p.visibleCount)"
+              :key="e.path"
+              class="file-row"
+              :class="{ 'is-selected': isSelected(i, e.path) }"
+              :style="rowStyle(i, e.path)"
+              @click="onRowClick($event, e, i)"
+              @contextmenu.prevent="onRowContextMenu($event, e, i)"
+              @mousedown="onRowMouseDown($event, e, i)"
+              @touchstart.passive="onRowTouchStart($event, e, i)"
+              @touchend="onRowTouchEnd"
+              @touchcancel="onRowTouchEnd"
+              @touchmove.passive="onRowTouchMove($event)"
+            >
+              <div class="file-icon">
+                <img v-if="!e.dir && (e.avatarSrc || e.coverSrc)" :src="e.avatarSrc || e.coverSrc" alt="" />
+                <ElIcon
+                  v-else
+                  :size="18"
+                  :color="fileIconColor(e)"
+                >
+                  <Folder v-if="e.dir" />
+                  <Document v-else />
+                </ElIcon>
               </div>
-              <div class="file-meta">
-                {{ formatTime(e.mtime) }}<span v-if="!e.dir">&nbsp;{{ formatSize(e.size) }}</span>
+              <div class="file-info">
+                <div class="file-name">
+                  <ElIcon v-if="e.locked" class="file-lock-icon" title="已锁定"><Lock /></ElIcon>
+                  {{ e.name }}
+                </div>
+                <div class="file-meta">
+                  {{ formatTime(e.mtime) }}<span v-if="!e.dir">&nbsp;{{ formatSize(e.size) }}</span>
+                </div>
               </div>
             </div>
+          </template>
+          <ElEmpty v-else-if="!p.loading" description="该目录为空" />
+          <div v-if="hasMore[i]" :ref="(el) => (loadMoreEls[i] = el)" class="load-more">
+            <ElButton size="small" text :loading="p.loading" @click="loadMore(i)">加载更多</ElButton>
           </div>
-        </template>
-        <ElEmpty v-else-if="!p.loading" description="该目录为空" />
-        <div v-if="hasMore[i]" :ref="(el) => (loadMoreEls[i] = el)" class="load-more">
-          <ElButton size="small" text :loading="p.loading" @click="loadMore(i)">加载更多</ElButton>
         </div>
       </div>
     </div>
@@ -4134,6 +4150,48 @@ watch(hasMore, async (vals) => {
   font-size: 13px;
   color: var(--el-text-color-secondary);
   transition: height 0.2s ease;
+}
+
+/* 手机端进入 / 返回目录时列表横向滑入 */
+.file-panel-body {
+  min-height: 100%;
+}
+
+.file-panel-body.nav-forward {
+  animation: fm-dir-forward 0.28s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.file-panel-body.nav-back {
+  animation: fm-dir-back 0.28s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+@keyframes fm-dir-forward {
+  from {
+    opacity: 0.2;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes fm-dir-back {
+  from {
+    opacity: 0.2;
+    transform: translateX(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-panel-body.nav-forward,
+  .file-panel-body.nav-back {
+    animation: none;
+  }
 }
 
 .load-more {
