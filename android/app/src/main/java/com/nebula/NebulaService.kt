@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -25,11 +27,13 @@ class NebulaService : Service() {
     }
 
     private var mWakeLock: PowerManager.WakeLock? = null
+    private var mSilentPlayer: MediaPlayer? = null
     private val mHandler = Handler(Looper.getMainLooper())
 
     private val mWakeLockRefresher = object : Runnable {
         override fun run() {
             acquireWakeLock()
+            ensureSilentPlayer()
             mHandler.postDelayed(this, WAKELOCK_REFRESH_MS)
         }
     }
@@ -42,6 +46,7 @@ class NebulaService : Service() {
             setReferenceCounted(false)
         }
         acquireWakeLock()
+        ensureSilentPlayer()
         mHandler.postDelayed(mWakeLockRefresher, WAKELOCK_REFRESH_MS)
     }
 
@@ -58,12 +63,14 @@ class NebulaService : Service() {
             .setOngoing(true)
             .build()
         startForeground(NOTIFICATION_ID, notification)
+        ensureSilentPlayer()
         return START_STICKY
     }
 
     override fun onDestroy() {
         mHandler.removeCallbacks(mWakeLockRefresher)
         releaseWakeLock()
+        releaseSilentPlayer()
         super.onDestroy()
     }
 
@@ -75,6 +82,45 @@ class NebulaService : Service() {
 
     private fun releaseWakeLock() {
         mWakeLock?.let { if (it.isHeld) it.release() }
+    }
+
+    // 循环播放无声音频，让系统把应用视为媒体播放中，降低后台被回收的概率。
+    private fun ensureSilentPlayer() {
+        if (mSilentPlayer?.isPlaying == true) return
+        releaseSilentPlayer()
+        try {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val player = MediaPlayer.create(this, R.raw.silence, attrs, 0) ?: return
+            player.isLooping = true
+            player.setVolume(0f, 0f)
+            player.setOnErrorListener { _, _, _ ->
+                releaseSilentPlayer()
+                mHandler.postDelayed({ ensureSilentPlayer() }, 3000L)
+                true
+            }
+            mSilentPlayer = player
+            player.start()
+        } catch (e: Throwable) {
+            releaseSilentPlayer()
+            Log.w(TAG, "无声音频播放启动失败", e)
+        }
+    }
+
+    private fun releaseSilentPlayer() {
+        mSilentPlayer?.let { player ->
+            try {
+                if (player.isPlaying) player.stop()
+            } catch (_: Throwable) {
+            }
+            try {
+                player.release()
+            } catch (_: Throwable) {
+            }
+        }
+        mSilentPlayer = null
     }
 
     private fun createNotificationChannel() {
