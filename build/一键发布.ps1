@@ -1,4 +1,4 @@
-﻿# 一键发布：升级版本号 → 提交推送 → 打 tag → 创建 GitHub Release → 触发 Linux / Windows 云端构建上传。
+﻿# 一键发布：升级版本号 → 提交推送 → 打 tag → 创建 GitHub Release → 触发 Linux / Windows / macOS 云端构建上传。
 # 用法：
 #   ./build/一键发布.ps1            补丁位 +1（如 0.12.4 -> 0.12.5）
 #   ./build/一键发布.ps1 0.13.0     升级到指定版本
@@ -62,12 +62,14 @@ Write-Step "创建 GitHub Release $tag"
 gh release create $tag --title $tag --generate-notes
 Assert-Ok "gh release create"
 
-# 工作流按 tag 检出构建，产物由 linux-release / windows-release 直接上传到该 Release。
+# 工作流按 tag 检出构建，产物由 linux-release / windows-release / macos-release 直接上传到该 Release。
 Write-Step "触发云端构建"
 gh workflow run linux-release.yml --ref $tag -f "tag=$tag"
 Assert-Ok "触发 linux-release.yml"
 gh workflow run windows-release.yml --ref $tag -f "tag=$tag"
 Assert-Ok "触发 windows-release.yml"
+gh workflow run macos-release.yml --ref $tag -f "tag=$tag"
+Assert-Ok "触发 macos-release.yml"
 
 Write-Step "完成"
 Write-Host "版本 $oldVersion -> $newVersion，已创建 Release $tag 并触发云端构建。" -ForegroundColor Green

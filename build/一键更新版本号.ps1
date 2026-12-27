@@ -65,7 +65,7 @@ Replace-InFile "wasm/Cargo.lock" '(\[\[package\]\]\r?\nname = "nebula"\r?\nversi
 Replace-InFile "android/app/build.gradle.kts" '(?m)^(\s*versionCode\s*=\s*)\d+' "`${1}$versionCode" "versionCode"
 Replace-InFile "android/app/build.gradle.kts" '(?m)^(\s*versionName\s*=\s*")[^"]+(")' "`${1}$Version`${2}" "versionName"
 
-foreach ($wf in @(".github/workflows/linux-release.yml", ".github/workflows/windows-release.yml")) {
+foreach ($wf in @(".github/workflows/linux-release.yml", ".github/workflows/windows-release.yml", ".github/workflows/macos-release.yml")) {
     if (-not (Test-Path (Join-Path $Root $wf))) { continue }
     $workflow = Read-Text $wf
     if ($workflow.Contains("v$oldVersion")) {
