@@ -24,6 +24,7 @@ pub(super) fn builtin_path_cap(name: &str) -> Cap {
         | "读文件_随机一行"
         | "读文件_行数"
         | "读文件行"
+        | "读文件范围"
         | "读文件MD5"
         | "读文件SHA256"
         | "读文件SHA512"

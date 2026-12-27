@@ -216,6 +216,15 @@ path=?
 binary:true
 size=?
 
+// 文件分块：大文件懒加载每次返回的字节区间与后续偏移，more 为真表示还有未加载内容。
+[JSON]文件分块
+path=?
+content=?
+size=?
+offset=?
+next=?
+more:false
+
 [JSON]图片内容
 path=?
 mime=?

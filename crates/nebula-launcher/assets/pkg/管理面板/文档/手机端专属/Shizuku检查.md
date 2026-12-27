@@ -8,9 +8,11 @@
 
 ```n
 s:$Shizuku检查$
-可用:$JSON解析 %s% available$
-已授权:$JSON解析 %s% granted$
-版本:$JSON解析 %s% version$
+如果:$JSON判断 %s%$
+    可用:$JSON解析 %s% available$
+    已授权:$JSON解析 %s% granted$
+    版本:$JSON解析 %s% version$
+如果尾
 ```
 
 返回字段：

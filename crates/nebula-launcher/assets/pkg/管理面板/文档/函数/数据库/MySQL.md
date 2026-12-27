@@ -18,8 +18,11 @@
 | `$连接.关闭$` | 无 | 否 | 布尔 | [查看](#连接对象方法) |
 
 ```n
-连接:$创建mysql app_user your-password db.example.com:3306$
-连接:$创建mysql app_user your-password 10.0.0.8:3306 verify-full /etc/ssl/mysql-ca.pem$
+// 需要可用的 MySQL 服务；连接失败可用 try 捕获
+try=错:
+    连接:$创建mysql app_user your-password db.example.com:3306$
+    连接:$创建mysql app_user your-password 10.0.0.8:3306 verify-full /etc/ssl/mysql-ca.pem$
+结束
 ```
 
 `$创建mysql$` 创建即连接（失败报「MySQL连接失败」），后续通过 `$对象.方法$` 操作。地址支持 `host` / `host:端口` / `[IPv6]:端口`，端口默认 3306。
@@ -29,7 +32,10 @@
 默认 `verify-full`：加密 + 校验证书链 + 主机名；自签证书用第 5 参根证书（PEM/DER）。`verify-ca` 跳过主机名匹配，不推荐；`disabled` 为明文，由词库在第 4 参显式写 `disabled` 决定。
 
 ```n
-连接:$创建mysql root devpass 127.0.0.1:3306 disabled$   // 仅开发环境
+// 仅开发环境
+try=错:
+    连接:$创建mysql root devpass 127.0.0.1:3306 disabled$
+结束
 ```
 
 ## 连接池（默认开启）
@@ -39,16 +45,22 @@
 ## 连接对象方法
 
 ```n
-$连接.PING$                                   // true / false
+// true / false
+$连接.PING$
 $连接.切换数据库 数据库名称$
 $连接.查询 "SELECT * FROM 表"$
 $连接.执行 "CREATE DATABASE 数据库名称"$
 $连接.执行 数据库名称 "INSERT INTO 表 (name, data) VALUES (?, ?)" 值1 值2$
 $连接.开始事务$ / $连接.提交事务$ / $连接.回滚事务$ / $连接.事务状态$
-$连接.写 表单 键 值$                          // 需先切换数据库
-$连接.读$ / $连接.读 表单$ / $连接.读 表单 键 默认值$
-$连接.删除文件 键$ / $连接.删除文件夹 键$
-$连接.关闭$                                   // true
+// 需先切换数据库
+$连接.写 kv 键 值$
+$连接.读$
+$连接.读 kv$
+$连接.读 kv 键 默认值$
+$连接.删除文件 键$
+$连接.删除文件夹 键$
+// true
+$连接.关闭$
 ```
 
 `$连接.查询$` 返回「列表的映射」（数字列统一为 `number` 数值），`$连接.执行$` 返回 `{"影响行数": 数值, "最后插入ID": 数值}`；SQL 出错抛出类型为 `数据库` 的错误，可用 `try` 捕获；数值绑定与读取统一十进制 `number`。

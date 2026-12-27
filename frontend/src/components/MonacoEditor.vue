@@ -56,6 +56,8 @@ const props = defineProps({
   // 传了文件路径就使用共享 model：同一文件在主编辑组和拆分窗格里打开时，
   // 两边指向同一个 ITextModel，输入 / 撤销 / 保存后状态天然同步
   modelPath: { type: String, default: '' },
+  // 大文件懒加载未加载完时只读预览，加载全部后恢复编辑
+  readOnly: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:modelValue', 'ready'])
 
@@ -115,6 +117,7 @@ onMounted(() => {
     scrollBeyondLastLine: false,
     fontSize: 13,
     wordWrap: 'off',
+    readOnly: props.readOnly,
     theme: themeName(),
   })
   tempModel = editor.getModel()
@@ -175,20 +178,57 @@ watch(
       const state = editor.saveViewState()
       if (state) viewStates.set(oldPath, state)
       releaseModel(oldPath)
+    } else if (path) {
+      // 从只读预览的临时 model 切到共享 model 时保留当前滚动位置
+      const state = editor.saveViewState()
+      if (state && !viewStates.has(path)) viewStates.set(path, state)
     }
-    if (!path) return
+    if (!path) {
+      if (oldPath) {
+        tempModel = monaco.editor.createModel(props.modelValue || '', props.language)
+        editor.setModel(tempModel)
+        editor.updateOptions({ readOnly: props.readOnly })
+      }
+      return
+    }
     attachSharedModel(path)
+    editor.updateOptions({ readOnly: props.readOnly })
   },
 )
 
 watch(
   () => props.modelValue,
   (val) => {
-    if (editor && val !== editor.getValue()) {
-      suppress = true
+    if (!editor) return
+    const model = editor.getModel()
+    if (!model) return
+    const current = model.getValue()
+    if (val === current) return
+    suppress = true
+    // 大文件懒加载分块追加：只往尾部增量写入，避免每次把整篇文本重新 setValue 导致卡顿
+    if (current && val.length > current.length && val.startsWith(current)) {
+      const end = model.getPositionAt(current.length)
+      model.pushEditOperations(
+        [],
+        [
+          {
+            range: new monaco.Range(end.lineNumber, end.column, end.lineNumber, end.column),
+            text: val.slice(current.length),
+          },
+        ],
+        () => null,
+      )
+    } else {
       editor.setValue(val)
-      suppress = false
     }
+    suppress = false
+  },
+)
+
+watch(
+  () => props.readOnly,
+  (readOnly) => {
+    editor?.updateOptions({ readOnly })
   },
 )
 

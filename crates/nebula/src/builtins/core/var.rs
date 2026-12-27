@@ -58,7 +58,7 @@ pub fn register() {
         Ok(get_global_var(&name).unwrap_or(Value::Str(String::new())))
     });
 
-    reg("存在变量", 1, false, |d| {
+    reg("存在变量", 2, false, |d| {
         if d.inputs.len_ok(&["2"]) {
             d.v.scope.set(&d.inputs.string(1), d.inputs.get_cloned(2));
             return Ok(Value::Bool(false));

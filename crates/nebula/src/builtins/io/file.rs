@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -99,6 +99,51 @@ fn collect_search(
         if deep && md.is_dir() {
             collect_search(&e.path(), &path, deep, matched, out);
         }
+    }
+}
+
+/// 读取字节区间：磁盘文件只读指定范围，缺失时回退内嵌内容切片；文本按 UTF-8 字符边界裁剪。
+fn read_range_bytes(path: &str, start: u64, len: usize) -> std::io::Result<Vec<u8>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let p = path_of(path);
+        if let Ok(mut f) = fs::File::open(&p) {
+            let size = f.metadata().map(|m| m.len()).unwrap_or(0);
+            if start >= size || len == 0 {
+                return Ok(Vec::new());
+            }
+            f.seek(SeekFrom::Start(start))?;
+            let want = (size - start).min(len as u64) as usize;
+            let mut buf = vec![0u8; want];
+            let mut filled = 0usize;
+            while filled < want {
+                match f.read(&mut buf[filled..])? {
+                    0 => break,
+                    n => filled += n,
+                }
+            }
+            buf.truncate(filled);
+            return Ok(trim_utf8_chunk(buf));
+        }
+    }
+    let data = read_bytes(path)?;
+    let start = start.min(data.len() as u64) as usize;
+    let end = start.saturating_add(len).min(data.len());
+    Ok(trim_utf8_chunk(data[start..end].to_vec()))
+}
+
+/// 文本块末尾若停在多字节字符中间，退回该字符开头；二进制原样返回。
+fn trim_utf8_chunk(mut buf: Vec<u8>) -> Vec<u8> {
+    if buf.is_empty() {
+        return buf;
+    }
+    match std::str::from_utf8(&buf) {
+        Ok(_) => buf,
+        Err(e) if e.error_len().is_none() && e.valid_up_to() > 0 => {
+            buf.truncate(e.valid_up_to());
+            buf
+        }
+        Err(_) => buf,
     }
 }
 
@@ -886,6 +931,17 @@ pub fn register() {
             }
             Err(_) => Ok(Value::Bytes(std::sync::Arc::new(Vec::new()))),
         }
+    });
+
+    // 读文件范围：从字节偏移处读取一段（按 UTF-8 字符边界裁剪），用于大文件分块懒加载。
+    reg("读文件范围", 3, false, |d| {
+        let path = input_path(d, &d.inputs.string(1));
+        let start = d.inputs.int_checked(2, 0, i64::MAX).map_err(err)? as u64;
+        let len = d.inputs.int_checked(3, 0, i64::MAX).map_err(err)? as usize;
+        crate::security::limits::check(len, "读取文件").map_err(|m| err(m))?;
+        let buf = read_range_bytes(&path, start, len)
+            .map_err(|e| err(format!("读文件范围失败：{}", e)))?;
+        Ok(Value::Bytes(std::sync::Arc::new(buf)))
     });
 
     reg("读文件_随机一行", 2, false, |d| {
@@ -1931,6 +1987,24 @@ mod copy_tests {
             .filter(|e| e.file_name().to_string_lossy().contains(".nebula-copy-"))
             .collect();
         assert!(leftovers.is_empty(), "成功后不应留下临时文件");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn range_read_keeps_utf8_boundary() {
+        let dir = std::env::temp_dir().join(format!("nebula-range-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("边界.txt");
+        fs::write(&file, "abc中def").unwrap();
+
+        // "abc中" 的 UTF-8 字节是 3 + 3；从 0 读 4 字节必须退到字符边界，不能切半个「中」
+        let first = read_range_bytes(file.to_str().unwrap(), 0, 4).unwrap();
+        assert_eq!(first, b"abc");
+        let second = read_range_bytes(file.to_str().unwrap(), first.len() as u64, 3).unwrap();
+        assert_eq!(String::from_utf8(second).unwrap(), "中");
+        let rest = read_range_bytes(file.to_str().unwrap(), 6, 16).unwrap();
+        assert_eq!(String::from_utf8(rest).unwrap(), "def");
         let _ = fs::remove_dir_all(&dir);
     }
 

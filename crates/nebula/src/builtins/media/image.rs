@@ -1269,7 +1269,12 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                 let fmt = s_at(d, 1).to_lowercase();
                 let g = cv.lock().unwrap();
                 if fmt == "gif" {
-                    let bytes = encode_gif(&g.frames).map_err(|_| err("null"))?;
+                    let frames = if g.frames.is_empty() {
+                        vec![(g.img.clone(), 10)]
+                    } else {
+                        g.frames.clone()
+                    };
+                    let bytes = encode_gif(&frames).map_err(|_| err("null"))?;
                     return Ok(Value::Bytes(Arc::new(bytes)));
                 }
                 let format = match fmt.as_str() {

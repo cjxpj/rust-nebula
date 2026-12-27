@@ -16,13 +16,20 @@
 ## 二、读取请求数据
 
 ```n
-名字:$get 名字 访客$              // 查询参数，默认值可省略
-数据:$post 名字 访客$             // 表单 / JSON 体字段
-全部:$get$                        // 省略键返回全部参数 JSON（$post$ 同）
-名字:%get.名字%                   // 查询参数，等价 $get 名字$
-数据:%post.名字%                  // 表单 / JSON 体字段，等价 $post 名字$
-路径:%访问数据.path%              // 整个请求 JSON，嵌套写 %访问数据.post.键%
-文件:%访问数据.postFile.file%     // 字段名 → 文件数组 {Name, Size, Data}
+// 查询参数，默认值可省略
+名字:$get 名字 访客$
+// 表单 / JSON 体字段
+数据:$post 名字 访客$
+// 省略键返回全部参数 JSON（$post$ 同）
+全部:$get$
+// 查询参数，等价 $get 名字$
+名字:%get.名字%
+// 表单 / JSON 体字段，等价 $post 名字$
+数据:%post.名字%
+// 整个请求 JSON，嵌套写 %访问数据.post.键%
+路径:%访问数据.path%
+// 字段名 → 文件数组 {Name, Size, Data}
+文件:%访问数据.postFile.file%
 ```
 
 `%访问数据%` 另有 `type` / `queryParams` / `headers` / `ip`（`IP` 等价） / `host`；`Data` 是 base64，同名字段多文件时配 `$JSON长度$` / `$遍历$`。
@@ -30,10 +37,14 @@
 ## 三、设置响应
 
 ```n
-$设置头部 Content-Type application/json;charset=UTF-8$    // 响应头
-$响应状态 404$                                           // 状态码，默认 200
-$设置头部 Location /home$                                // 跳转，需配 3xx
-$设置cookie 会话 %值% 3600 / false Lax false$            // [有效期秒] [路径] [HttpOnly] [SameSite] [Secure]
+// 响应头
+$设置头部 Content-Type application/json;charset=UTF-8$
+// 状态码，默认 200
+$响应状态 404$
+// 跳转，需配 3xx
+$设置头部 Location /home$
+// [有效期秒] [路径] [HttpOnly] [SameSite] [Secure]
+$设置cookie 会话 %值% 3600 / false Lax false$
 ```
 
 `$设置cookie$` 可多次调用（同名覆盖；0 为会话 Cookie，路径默认 `/`，HttpOnly 默认 true、SameSite 默认 Lax）；`%输出类型%` 不生效。

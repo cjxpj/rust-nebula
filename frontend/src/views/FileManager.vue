@@ -57,6 +57,10 @@ const DbBrowser = defineAsyncComponent(() => import('@/components/DbBrowser.vue'
 
 const DIR_STORAGE_KEYS = ['nebula_fm_pane0_dir', 'nebula_fm_pane1_dir']
 const PAGE_SIZE = 50
+// 编辑区懒加载：大文件按块读取，默认只加载第一块并只读预览，避免整文件读入造成卡顿或内存暴涨
+const EDIT_CHUNK_BYTES = 512 * 1024
+const LOAD_ALL_CONFIRM_BYTES = 8 * 1024 * 1024
+const AUTO_LOAD_REMAIN_PX = 160
 
 function makePane(index) {
   return {
@@ -975,6 +979,10 @@ const editSaving = ref(false)
 const editBinary = ref(false)
 const editLoadedContent = ref('')
 const editExternalChanged = ref(false)
+const editSize = ref(0)
+const editNext = ref(0)
+const editMore = ref(false)
+const editLoadingMore = ref(false)
 
 // 手机端已打开的文件标签：切换标签时把内容缓存回各自条目，避免丢改动
 const editTabs = ref([])
@@ -1012,19 +1020,50 @@ function detectLanguage(path) {
 
 const editLanguage = computed(() => detectLanguage(editPath.value))
 
+// 规整分块读取结果：offset / next 是字节偏移，more 为真表示文件还有未加载内容
+function normalizeChunkResult(data, fallbackSize = 0) {
+  const content = typeof data?.content === 'string' ? data.content : ''
+  const size = Number(data?.size)
+  const offset = Number(data?.offset)
+  const next = Number(data?.next)
+  return {
+    content,
+    binary: !!data?.binary,
+    size: Number.isFinite(size) ? size : fallbackSize,
+    offset: Number.isFinite(offset) ? offset : 0,
+    next: Number.isFinite(next) ? next : 0,
+    more: !!data?.more,
+  }
+}
+
 // raw=true 时跳过词库编译诊断，仅做原始读取，供外部变更比对使用（避免反复编译词库）
-async function readEditFile(path, raw = false) {
+// 传 range 时按字节分块读取（大文件懒加载），返回分块内容与偏移信息
+async function readEditFile(path, raw = false, range = null) {
+  if (range) {
+    const data = await apiPost({
+      type: 'file_read_chunk',
+      data: { path, offset: range.offset || 0, limit: range.limit || EDIT_CHUNK_BYTES },
+    })
+    return normalizeChunkResult(data)
+  }
   if (!raw && isDicFile(path)) {
     const data = await apiPost({ type: 'dic_get_content', data: { path } })
-    return { content: data?.content || '', binary: false }
+    const content = data?.content || ''
+    return { content, binary: false, size: content.length, offset: 0, next: content.length, more: false }
   }
   const data = await apiPost({ type: 'file_read', data: { path } })
-  return { content: data?.content || '', binary: !!data?.binary }
+  const content = typeof data?.content === 'string' ? data.content : ''
+  return { content, binary: !!data?.binary, size: Number(data?.size) || 0, offset: 0, next: 0, more: false }
 }
 
 // 当前编辑内容是否与磁盘内容不一致（有未保存改动）
 function isEditDirty() {
-  return !editLoading.value && !editBinary.value && editContent.value !== editLoadedContent.value
+  return (
+    !editLoading.value &&
+    !editBinary.value &&
+    !editMore.value &&
+    editContent.value !== editLoadedContent.value
+  )
 }
 
 function findEditTab(path) {
@@ -1033,7 +1072,7 @@ function findEditTab(path) {
 
 // 编辑区内容变化时写回当前标签缓存
 watch(
-  [editContent, editLoadedContent, editBinary, editExternalChanged, editLoading],
+  [editContent, editLoadedContent, editBinary, editExternalChanged, editLoading, editSize, editNext, editMore],
   () => {
     const tab = findEditTab(editPath.value)
     if (!tab) return
@@ -1042,11 +1081,15 @@ watch(
     tab.binary = editBinary.value
     tab.externalChanged = editExternalChanged.value
     tab.loading = editLoading.value
+    tab.size = editSize.value
+    tab.next = editNext.value
+    tab.more = editMore.value
   },
 )
 
 // 手机端输入时立即记录未保存草稿（不等组件更新周期）
 function onMobileEditorInput(content) {
+  if (editMore.value) return
   editContent.value = content
   const path = editPath.value
   if (!path || singleMode.value || editLoading.value || editBinary.value || !isDicFile(path)) return
@@ -1062,6 +1105,10 @@ function applyEditTab(tab, show = true) {
   editBinary.value = tab.binary
   editExternalChanged.value = tab.externalChanged
   editLoading.value = tab.loading
+  editSize.value = tab.size || 0
+  editNext.value = tab.next || 0
+  editMore.value = !!tab.more
+  editLoadingMore.value = !!tab.loadingMore
   if (show) editVisible.value = true
 }
 
@@ -1088,27 +1135,37 @@ async function openEditDialog(path) {
     binary: false,
     externalChanged: false,
     loading: true,
+    size: 0,
+    next: 0,
+    more: false,
+    loadingMore: false,
   }
   editTabs.value.push(tab)
   applyEditTab(tab)
   pushEditHistory()
   try {
-    const { content, binary } = await readEditFile(path)
+    const res = await readEditFile(path, false, { offset: 0, limit: EDIT_CHUNK_BYTES })
     const current = findEditTab(path)
     if (!current) return
-    const restored = binary ? content : applyFileDraft(path, content)
-    current.binary = binary
-    if (!binary) {
-      current.content = restored
-      current.loadedContent = content
+    current.binary = res.binary
+    current.size = res.size
+    current.next = res.next
+    current.more = res.more
+    if (!res.binary) {
+      // 大文件分块只读预览先不套本地草稿，全部加载完再决定是否恢复草稿
+      current.content = res.more ? res.content : applyFileDraft(path, res.content)
+      current.loadedContent = res.content
     }
     current.loading = false
     // 仍停留在该文件时同步编辑区；已切到别的标签就只更新缓存
     if (editPath.value === path) {
-      editBinary.value = binary
-      if (!binary) {
-        editContent.value = restored
-        editLoadedContent.value = content
+      editBinary.value = res.binary
+      editSize.value = res.size
+      editNext.value = res.next
+      editMore.value = res.more
+      if (!res.binary) {
+        editContent.value = current.content
+        editLoadedContent.value = res.content
       }
       editLoading.value = false
     }
@@ -1122,6 +1179,98 @@ async function openEditDialog(path) {
       else hideEditor()
     }
   }
+}
+
+// 分块懒加载：读取下一个分块并追加到标签末尾；标签被关闭或已重置时丢弃结果
+async function fetchNextChunk(tab) {
+  const path = tab.path
+  const offset = tab.next
+  const res = await readEditFile(path, false, { offset, limit: EDIT_CHUNK_BYTES })
+  if (tab.path !== path || tab.next !== offset) return false
+  if (!desktopTabs.value.includes(tab) && !editTabs.value.includes(tab)) return false
+  if (res.binary) {
+    tab.binary = true
+    tab.more = false
+    tab.size = res.size || tab.size
+    return false
+  }
+  tab.content += res.content
+  tab.loadedContent += res.content
+  tab.size = res.size
+  tab.next = res.next
+  tab.more = res.more
+  if (!tab.more) {
+    // 全部加载完后才恢复本地草稿，避免草稿和未加载的后半段拼错
+    tab.content = applyFileDraft(path, tab.loadedContent)
+  }
+  return true
+}
+
+// 手机端当前编辑文件同步回界面状态
+function syncMobileEditRefsFromTab(tab) {
+  if (!tab || editPath.value !== tab.path) return
+  editBinary.value = tab.binary
+  editSize.value = tab.size || 0
+  editNext.value = tab.next || 0
+  editMore.value = !!tab.more
+  editContent.value = tab.content
+  editLoadedContent.value = tab.loadedContent
+}
+
+// 手机端：加载下一段
+async function loadMoreCurrentEdit() {
+  const tab = findEditTab(editPath.value)
+  if (!tab || !tab.more || tab.loading || tab.loadingMore || tab.binary) return false
+  tab.loadingMore = true
+  editLoadingMore.value = true
+  try {
+    const ok = await fetchNextChunk(tab)
+    syncMobileEditRefsFromTab(tab)
+    return ok
+  } catch (e) {
+    console.error('加载文件分块失败:', e)
+    ElMessage.error('加载文件失败: ' + (e.message || '未知错误'))
+    return false
+  } finally {
+    tab.loadingMore = false
+    if (editPath.value === tab.path) editLoadingMore.value = false
+  }
+}
+
+// 手机端：加载全部（超过阈值先提示内存占用）
+async function loadAllCurrentEdit() {
+  const tab = findEditTab(editPath.value)
+  if (!tab) return false
+  if (!tab.more || tab.loading || tab.loadingMore || tab.binary) return !tab.more && !tab.binary
+  if (tab.size >= LOAD_ALL_CONFIRM_BYTES) {
+    try {
+      await ElMessageBox.confirm(
+        `文件大小 ${formatSize(tab.size)}，全部加载到编辑器会占用较多内存，确定继续吗？`,
+        '加载全部',
+        { confirmButtonText: '加载全部', cancelButtonText: '取消', type: 'warning' },
+      )
+    } catch (e) {
+      return false
+    }
+  }
+  tab.loadingMore = true
+  editLoadingMore.value = true
+  try {
+    while (tab.more && editTabs.value.includes(tab)) {
+      const ok = await fetchNextChunk(tab)
+      if (!ok) break
+    }
+  } catch (e) {
+    console.error('加载文件分块失败:', e)
+    ElMessage.error('加载文件失败: ' + (e.message || '未知错误'))
+  } finally {
+    tab.loadingMore = false
+    if (editPath.value === tab.path) {
+      editLoadingMore.value = false
+      syncMobileEditRefsFromTab(tab)
+    }
+  }
+  return !tab.more && !tab.binary
 }
 
 // ===== 手机端编辑页：返回关闭前检查未保存修改 =====
@@ -1239,6 +1388,7 @@ async function onEditPopState() {
 // 服务端推送内容变化后，按路径重读当前编辑文件；有未保存改动时只标记，不覆盖输入。
 async function reloadEditFromPush() {
   if (!props.active || !editVisible.value || editLoading.value || editSaving.value || editBinary.value) return
+  if (editMore.value) return
   const path = editPath.value
   try {
     const { content, binary } = await readEditFile(path, true)
@@ -1269,14 +1419,18 @@ async function reloadEditFromPush() {
 // 手动把外部的最新内容加载进编辑器（丢弃本地未保存改动）
 async function reloadEditFromDisk() {
   try {
-    const { content, binary } = await readEditFile(editPath.value)
-    if (binary) {
+    const res = await readEditFile(editPath.value, false, { offset: 0, limit: EDIT_CHUNK_BYTES })
+    if (res.binary) {
       editBinary.value = true
+      editMore.value = false
       editExternalChanged.value = false
       return
     }
-    editContent.value = content
-    editLoadedContent.value = content
+    editSize.value = res.size
+    editNext.value = res.next
+    editMore.value = res.more
+    editContent.value = res.content
+    editLoadedContent.value = res.content
     editExternalChanged.value = false
     clearFileDraft(editPath.value)
     ElMessage.success('已重新加载文件')
@@ -1293,6 +1447,10 @@ async function onEditCommand(cmd) {
 
 async function saveEdit() {
   if (editLoading.value || editBinary.value) return false
+  if (editMore.value) {
+    ElMessage.warning('大文件尚未加载完成，请先点击「加载全部」后再保存')
+    return false
+  }
   editSaving.value = true
   const saved = editContent.value
   try {
@@ -1430,6 +1588,10 @@ function onEditorReady(editor) {
       renderBreakpoints()
       if (pendingRevealLine) nextTick(() => applyPendingReveal())
     }),
+    editor.onDidScrollChange((e) => {
+      if (!e.scrollTopChanged && !e.scrollHeightChanged) return
+      maybeLoadMoreOnScroll(editor)
+    }),
   ]
   editor.addAction({
     id: 'fm.runFile',
@@ -1501,9 +1663,23 @@ async function runDicContent(path, content) {
   }
 }
 
+// 只读预览大文件滚动到接近底部时自动加载下一块
+function maybeLoadMoreOnScroll(editor) {
+  const tab = activeTab.value
+  if (!tab || !tab.more || tab.loadingMore || tab.loading) return
+  const layout = editor.getLayoutInfo()
+  if (editor.getScrollTop() + layout.height >= editor.getScrollHeight() - AUTO_LOAD_REMAIN_PX) {
+    loadMoreDesktopTab(tab)
+  }
+}
+
 // 手机端：运行当前编辑文件
 async function runCurrentFile() {
   if (!isDicFile(editPath.value)) return
+  if (editMore.value) {
+    const ok = await loadAllCurrentEdit()
+    if (!ok || editMore.value || editBinary.value) return
+  }
   const content = editContent.value
   const written = await runDicContent(editPath.value, content)
   if (written !== false) {
@@ -1521,6 +1697,10 @@ async function runDesktopTab(tab) {
     // 内容还没读完（在输出窗口按 F5 时源标签可能是刚被重新挂回来的）：读完后补跑
     tab.pendingRun = true
     return
+  }
+  if (tab.more) {
+    const ok = await loadAllDesktopTab(tab)
+    if (!ok || tab.more || tab.binary) return
   }
   const content = tab.content
   const written = await runDicContent(tab.path, content)
@@ -1595,8 +1775,11 @@ watch(runRequest, (req) => {
   if (req.path !== props.filePath) return
   handledRunSeq = req.seq
   req.done = true
+  if (!singleFileLoaded) openSingleFileIfNeeded()
   const tab = desktopTabs.value.find((t) => t.path === props.filePath)
-  if (tab) runDesktopTab(tab)
+  if (!tab) return
+  if (tab.loading) tab.pendingRun = true
+  else runDesktopTab(tab)
 })
 
 // ================= 电脑端：VSCode 风格标签页 + 编辑区 =================
@@ -1613,7 +1796,7 @@ watch(activeTabPath, (path) => {
   // 共享 model 可能已被另一个编辑器组改过（本标签之前没挂编辑器，内容没同步到），
   // 切回来先以 model 为准，否则会用旧内容把对面的编辑覆盖掉
   const tab = desktopTabs.value.find((t) => t.path === path)
-  if (tab && !tab.db && !tab.binary && !tab.image) {
+  if (tab && !tab.db && !tab.binary && !tab.image && !tab.more) {
     const live = peekModelText(path)
     if (live != null && live !== tab.content) tab.content = live
   }
@@ -1628,7 +1811,8 @@ function isTabDirty(tab) {
   if (!tab) return false
   // 数据库标签的改动在数据库浏览器内部（待保存的单元格），由 dirty-change 上报
   if (tab.db) return !!tab.dirty
-  if (tab.loading || tab.binary) return false
+  // 分块懒加载还没拉完时只读预览，不算未保存改动
+  if (tab.loading || tab.binary || tab.more) return false
   // 共享 model 时以 model 为准：同一文件开在另一个组里，本组缓存可能还没跟上
   const live = peekModelText(tab.path)
   if (live != null) return live !== tab.loadedContent
@@ -1731,6 +1915,16 @@ async function runDicCheck() {
     applyDicMarkers([])
     return
   }
+  // 分块懒加载期间内容不完整，不能拿半段源码做编译诊断
+  if (path === editPath.value && editVisible.value && editMore.value) {
+    applyDicMarkers([])
+    return
+  }
+  const tab = desktopTabs.value.find((t) => t.path === path)
+  if (tab?.more) {
+    applyDicMarkers([])
+    return
+  }
   const content = contentOfPath(path)
   if (content == null || content.length > DIC_CHECK_MAX_BYTES) return
   const seq = ++dicCheckSeq
@@ -1745,11 +1939,19 @@ async function runDicCheck() {
 
 // 编辑器右键菜单 / 手机端「更多」里的格式化入口
 function formatMobileEdit(content) {
+  if (editMore.value) {
+    ElMessage.info('大文件尚未加载完成，请先加载全部后再格式化')
+    return null
+  }
   return formatDic(editPath.value, content)
 }
 
 function formatActiveTab(content) {
   const tab = activeTab.value
+  if (tab?.more) {
+    ElMessage.info('大文件尚未加载完成，请先加载全部后再格式化')
+    return null
+  }
   return tab ? formatDic(tab.path, content) : null
 }
 
@@ -1810,6 +2012,10 @@ async function openDesktopTab(rawPath) {
       loading: true,
       saving: false,
       externalChanged: false,
+      size: 0,
+      next: 0,
+      more: false,
+      loadingMore: false,
     })
     tab = desktopTabs.value[0]
   }
@@ -1836,6 +2042,10 @@ async function openDesktopTab(rawPath) {
   tab.binary = false
   tab.db = isDb
   tab.dirty = false
+  tab.size = 0
+  tab.next = 0
+  tab.more = false
+  tab.loadingMore = false
   if (isDb) {
     // 数据库不读文件内容：交给内嵌的数据库浏览器，切标签只 v-show 隐藏
     tab.image = false
@@ -1863,15 +2073,24 @@ async function openDesktopTab(rawPath) {
       if (seq !== tabLoadSeq) return
       tab.imageSrc = `data:${data?.mime || 'application/octet-stream'};base64,${data?.data || ''}`
     } else {
-      const { content, binary } = await readEditFile(path)
+      const res = await readEditFile(path, false, { offset: 0, limit: EDIT_CHUNK_BYTES })
       if (seq !== tabLoadSeq) return
-      tab.binary = binary
-      if (!binary) {
-        // 共享 model 里已有内容（另一个编辑器组打开着，可能还有未保存改动）就以它为准，
-        // 磁盘读到的内容只当「已保存」基线，否则会把对面的编辑覆盖掉
-        const live = peekModelText(path)
-        tab.content = live != null && live !== '' ? live : applyFileDraft(path, content)
-        tab.loadedContent = content
+      tab.binary = res.binary
+      tab.size = res.size
+      tab.next = res.next
+      tab.more = res.more
+      if (!res.binary) {
+        if (res.more) {
+          // 大文件只读懒加载预览，先不套本地草稿，等全部加载完再恢复
+          tab.content = res.content
+          tab.loadedContent = res.content
+        } else {
+          // 共享 model 里已有内容（另一个编辑器组打开着，可能还有未保存改动）就以它为准，
+          // 磁盘读到的内容只当「已保存」基线，否则会把对面的编辑覆盖掉
+          const live = peekModelText(path)
+          tab.content = live != null && live !== '' ? live : applyFileDraft(path, res.content)
+          tab.loadedContent = res.content
+        }
       }
     }
   } catch (e) {
@@ -1895,6 +2114,51 @@ async function openDesktopTab(rawPath) {
   }
 }
 
+// 桌面端：加载下一段分块
+async function loadMoreDesktopTab(tab) {
+  if (!tab || !tab.more || tab.loadingMore || tab.loading || tab.binary) return false
+  tab.loadingMore = true
+  try {
+    return await fetchNextChunk(tab)
+  } catch (e) {
+    console.error('加载文件分块失败:', e)
+    ElMessage.error('加载文件失败: ' + (e.message || '未知错误'))
+    return false
+  } finally {
+    tab.loadingMore = false
+  }
+}
+
+// 桌面端：加载全部（超过阈值先提示内存占用）
+async function loadAllDesktopTab(tab) {
+  if (!tab) return false
+  if (!tab.more || tab.loadingMore || tab.loading || tab.binary) return !tab.more && !tab.binary
+  if (tab.size >= LOAD_ALL_CONFIRM_BYTES) {
+    try {
+      await ElMessageBox.confirm(
+        `文件大小 ${formatSize(tab.size)}，全部加载到编辑器会占用较多内存，确定继续吗？`,
+        '加载全部',
+        { confirmButtonText: '加载全部', cancelButtonText: '取消', type: 'warning' },
+      )
+    } catch (e) {
+      return false
+    }
+  }
+  tab.loadingMore = true
+  try {
+    while (tab.more && desktopTabs.value.includes(tab)) {
+      const ok = await fetchNextChunk(tab)
+      if (!ok) break
+    }
+  } catch (e) {
+    console.error('加载文件分块失败:', e)
+    ElMessage.error('加载文件失败: ' + (e.message || '未知错误'))
+  } finally {
+    tab.loadingMore = false
+  }
+  return !tab.more && !tab.binary
+}
+
 // 单文件编辑模式：把未保存状态同步给顶部标签栏
 watch(
   () => (singleMode.value ? isTabDirty(activeTab.value) : false),
@@ -1906,15 +2170,19 @@ watch(
 // 桌面端输入时立即记录未保存草稿（不等组件更新周期）
 function onDesktopEditorInput(content) {
   const tab = activeTab.value
-  if (!tab) return
+  if (!tab || tab.more) return
   tab.content = content
-  if (!isDicFile(tab.path) || tab.loading || tab.binary || tab.db || tab.image) return
+  if (!isDicFile(tab.path) || tab.loading || tab.binary || tab.db || tab.image || tab.more) return
   if (content === tab.loadedContent) clearFileDraft(tab.path)
   else saveFileDraft(tab.path, content)
 }
 
 async function saveDesktopTab(tab) {
   if (!tab || tab.loading || tab.binary || tab.saving) return
+  if (tab.more) {
+    ElMessage.warning('大文件尚未加载完成，请先点击「加载全部」后再保存')
+    return
+  }
   tab.saving = true
   // 抓一份「这次写到磁盘的内容」：await 期间用户可能在另一个组继续输入，
   // 直接回头读 tab.content 会把没落盘的改动当成已保存基线
@@ -1941,24 +2209,30 @@ async function saveDesktopTab(tab) {
   }
 }
 
-// 丢弃本地改动，用磁盘上的最新内容覆盖当前标签
+// 丢弃本地改动，用磁盘上的最新内容覆盖当前标签（大文件重新回到只读懒加载首块）
 async function reloadDesktopTab(tab) {
   if (!tab) return
   try {
-    const { content, binary } = await readEditFile(tab.path)
-    if (binary) {
-      tab.binary = true
+    const res = await readEditFile(tab.path, false, { offset: 0, limit: EDIT_CHUNK_BYTES })
+    tab.binary = res.binary
+    tab.size = res.size
+    tab.next = res.next
+    tab.more = res.more
+    tab.loadingMore = false
+    if (res.binary) {
       tab.externalChanged = false
       return
     }
-    tab.content = content
-    tab.loadedContent = content
+    tab.content = res.content
+    tab.loadedContent = res.content
     tab.externalChanged = false
     clearFileDraft(tab.path)
     // 共享 model 下这份内容会同步到另一个编辑器组，那边的基线也要跟着更新
-    window.dispatchEvent(
-      new CustomEvent(FILE_SAVED_EVENT, { detail: { path: tab.path, content } }),
-    )
+    if (!res.more) {
+      window.dispatchEvent(
+        new CustomEvent(FILE_SAVED_EVENT, { detail: { path: tab.path, content: res.content } }),
+      )
+    }
     ElMessage.success('已重新加载文件')
   } catch (e) {
     ElMessage.error('重新加载失败: ' + (e.message || '未知错误'))
@@ -1987,8 +2261,8 @@ async function closeDesktopTab(tab) {
 async function reloadDesktopTabFromPush(tab) {
   // 隐藏的文件标签（HomeView 用 v-show 常驻）不再访问磁盘
   if (!props.active) return
-  // 数据库 / 图片等标签有自己的实时刷新，不走文本重读
-  if (!tab || tab.db || tab.image || tab.loading || tab.saving || tab.binary) return
+  // 数据库 / 图片等标签有自己的实时刷新，不走文本重读；分块懒加载未完成时也不整文件重读
+  if (!tab || tab.db || tab.image || tab.loading || tab.saving || tab.binary || tab.more) return
   const path = tab.path
   try {
     const { content, binary } = await readEditFile(path, true)
@@ -2522,9 +2796,9 @@ function onFileSavedElsewhere(e) {
   if (!path) return
   // 只更新「磁盘基线」，不动 content：model 里可能已经有更新的一笔输入
   for (const t of desktopTabs.value) {
-    if (t.path === path) t.loadedContent = content
+    if (t.path === path && !t.more) t.loadedContent = content
   }
-  if (editPath.value === path) editLoadedContent.value = content
+  if (editPath.value === path && !editMore.value) editLoadedContent.value = content
 }
 
 // ===== 外部文件变化推送：内容变化按路径重载已打开的文件 =====
@@ -2578,9 +2852,22 @@ function onFilePush(msg) {
   if (modified.length) queuePushReload(modified)
 }
 
-// 切回可见标签时补上隐藏期间攒下的变化
+// 单文件模式：标签第一次激活时才读文件，恢复多个标签时不会把所有文件一次性读进内存
+let singleFileLoaded = false
+function openSingleFileIfNeeded() {
+  if (!singleMode.value || singleFileLoaded) return
+  singleFileLoaded = true
+  // 单文件编辑器模式兜底：数据库文件不能按文本读，落到数据库浏览器。
+  // （HomeView 的 openFile 已经分流，这里防的是旧工作区状态等旁路）
+  if (isDbOpenable(props.filePath)) openDbBrowser(dbMainPath(props.filePath))
+  else openDesktopTab(props.filePath)
+}
+
+// 切回可见标签时补加载内容，并补上隐藏期间攒下的变化
 watch(() => props.active, (active) => {
-  if (active && pushReloadPaths.size) queuePushReload([])
+  if (!active) return
+  if (singleMode.value) openSingleFileIfNeeded()
+  if (pushReloadPaths.size) queuePushReload([])
 })
 
 onMounted(() => {
@@ -2588,10 +2875,7 @@ onMounted(() => {
   offFilePush = onPush(onFilePush)
   window.addEventListener(FILE_SAVED_EVENT, onFileSavedElsewhere)
   if (singleMode.value) {
-    // 单文件编辑器模式兜底：数据库文件不能按文本读，落到数据库浏览器。
-    // （HomeView 的 openFile 已经分流，这里防的是旧工作区状态等旁路）
-    if (isDbOpenable(props.filePath)) openDbBrowser(dbMainPath(props.filePath))
-    else openDesktopTab(props.filePath)
+    if (props.active) openSingleFileIfNeeded()
   } else {
     loadEntries(false, 0)
     if (isMobile.value) loadEntries(false, 1)
@@ -2722,12 +3006,12 @@ watch(hasMore, async (vals) => {
               <ElButton :icon="MoreFilled" text title="更多" />
               <template #dropdown>
                 <ElDropdownMenu>
-                  <ElDropdownItem command="save" :disabled="editBinary || editLoading">
+                  <ElDropdownItem command="save" :disabled="editBinary || editLoading || editMore">
                     保存文件
                   </ElDropdownItem>
                   <ElDropdownItem
                     command="format"
-                    :disabled="editBinary || editLoading || !isDicFile(editPath)"
+                    :disabled="editBinary || editLoading || editMore || !isDicFile(editPath)"
                   >
                     格式化词库
                   </ElDropdownItem>
@@ -2868,6 +3152,23 @@ watch(hasMore, async (vals) => {
           <span>该文件已在外部被修改，当前编辑内容存在未保存改动。</span>
           <ElButton link type="primary" size="small" @click="reloadEditFromDisk">重新加载</ElButton>
         </ElAlert>
+        <ElAlert
+          v-else-if="editMore"
+          type="info"
+          :closable="false"
+          show-icon
+          class="edit-alert"
+        >
+          <div class="fm-lazy-bar">
+            <span class="fm-lazy-text">
+              文件较大（{{ formatSize(editSize) }}），已懒加载前 {{ formatSize(editNext) }}，加载全部后可编辑
+            </span>
+            <div class="fm-lazy-actions">
+              <ElButton size="small" :loading="editLoadingMore" @click="loadMoreCurrentEdit">加载下一段</ElButton>
+              <ElButton size="small" type="primary" :loading="editLoadingMore" @click="loadAllCurrentEdit">加载全部</ElButton>
+            </div>
+          </div>
+        </ElAlert>
         <div v-if="!editBinary" class="fm-edit-monaco">
           <MonacoEditor
             ref="mobileMonaco"
@@ -2875,6 +3176,7 @@ watch(hasMore, async (vals) => {
             :language="editLanguage"
             :save="saveEdit"
             :format="formatMobileEdit"
+            :read-only="editMore"
             @update:model-value="onMobileEditorInput"
           />
         </div>
@@ -2974,12 +3276,30 @@ watch(hasMore, async (vals) => {
                   <span>该文件已在外部被修改，当前编辑内容存在未保存改动。</span>
                   <ElButton link type="primary" size="small" @click="reloadDesktopTab(activeTab)">重新加载</ElButton>
                 </ElAlert>
+                <ElAlert
+                  v-else-if="activeTab.more"
+                  type="info"
+                  :closable="false"
+                  show-icon
+                  class="edit-alert fm-editor-alert"
+                >
+                  <div class="fm-lazy-bar">
+                    <span class="fm-lazy-text">
+                      文件较大（{{ formatSize(activeTab.size) }}），已懒加载前 {{ formatSize(activeTab.next) }}，加载全部后可编辑
+                    </span>
+                    <div class="fm-lazy-actions">
+                      <ElButton size="small" :loading="activeTab.loadingMore" @click="loadMoreDesktopTab(activeTab)">加载下一段</ElButton>
+                      <ElButton size="small" type="primary" :loading="activeTab.loadingMore" @click="loadAllDesktopTab(activeTab)">加载全部</ElButton>
+                    </div>
+                  </div>
+                </ElAlert>
                 <div v-if="!activeTab.binary" class="fm-editor-monaco">
                   <MonacoEditor
                     ref="monacoRef"
                     :model-value="activeTab.content"
                     :language="detectLanguage(activeTab.path)"
-                    :model-path="activeTab.path"
+                    :model-path="activeTab.more ? '' : activeTab.path"
+                    :read-only="activeTab.more"
                     :save="() => saveDesktopTab(activeTab)"
                     :format="formatActiveTab"
                     @update:model-value="onDesktopEditorInput"
@@ -3547,6 +3867,26 @@ watch(hasMore, async (vals) => {
 
 .fm-editor-alert {
   margin: 8px 8px 0;
+}
+
+.fm-lazy-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.fm-lazy-text {
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.fm-lazy-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .fm-editor-monaco {

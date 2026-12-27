@@ -38,6 +38,7 @@
 默认 Cookie 名 `nebula_session`（只能 ASCII），属性 `Path=/; HttpOnly; SameSite=Lax`，TLS 请求自动加 `Secure`。
 
 ```n
+
 [f]main
 $设置会话 nebula_session %用户% 86400$
 $设置头部 Location /home$
@@ -49,7 +50,10 @@ $响应状态 302$
 ### 1. 生成令牌
 
 ```n
-$CSRF令牌$
+// 只能在 HTTP 请求处理中调用；非请求上下文会报错，可用 try 捕获
+try=错:
+    $CSRF令牌$
+结束
 ```
 
 只能在 HTTP 请求处理中调用；首次生成随机令牌并写入签名 Cookie `__csrf`，同一请求内重复调用返回同一个值。
@@ -69,8 +73,11 @@ $CSRF令牌$
 ### 4. 表单示例
 
 ```n
+
 [f]main
-令牌:$CSRF令牌$
+try=错:
+    令牌:$CSRF令牌$
+结束
 ```
 
 ```text
@@ -100,6 +107,7 @@ $设置cookie 偏好 compact 0 / true Strict auto$
 默认同一 IP + 账号在 300 秒内失败 5 次后锁定 300 秒；非 HTTP 环境 IP 记为 `local`。
 
 ```n
+
 [f]main
 限制:$登录检查 %账号%$
 如果:%限制%!=

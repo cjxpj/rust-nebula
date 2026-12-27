@@ -23,9 +23,12 @@
 | `$写sqlite$` | 文件路径,键,值 | 是 | 无 | [查看](#快捷读写) |
 
 ```n
-连接:$打开sqlite database/data.db$              // 文件记得用 .db 后缀
-连接:$打开sqlite :内存:$                        // 文件为空或 :内存: 表示内存库
-连接:$打开数据库 "sqlite" "database/app.db"$    // 统一入口，返回同样的连接对象
+// 文件记得用 .db 后缀
+连接:$打开sqlite database/data.db$
+// 文件为空或 :内存: 表示内存库
+连接:$打开sqlite :内存:$
+// 统一入口，返回同样的连接对象
+连接:$打开数据库 "sqlite" "database/app.db"$
 连接:$打开数据库 "sqlite" :内存:$
 ```
 
@@ -34,15 +37,22 @@
 ## 连接对象方法
 
 ```n
-$连接.写 表单 键 值$
-$连接.读$ / $连接.读 表单$ / $连接.读 表单 键 默认值$
-$连接.查询 "SELECT name, email FROM users"$
+连接:$打开sqlite :内存:$
+$连接.写 kv 键 值$
+$连接.读$
+$连接.读 kv$
+$连接.读 kv 键 默认值$
 $连接.执行 "CREATE TABLE IF NOT EXISTS users (name TEXT NOT NULL, email TEXT NOT NULL UNIQUE)"$
 $连接.执行 "INSERT INTO users (name, email) VALUES (?, ?)" 甲 a@b.c$
-$连接.开始事务$ / $连接.提交事务$ / $连接.回滚事务$ / $连接.事务状态$
-$连接.保存点 sp1$ / $连接.回滚保存点 sp1$ / $连接.释放保存点 sp1$
-$连接.迁移 migrations$
-$连接.删除文件 键$ / $连接.删除文件夹 键$
+$连接.查询 "SELECT name, email FROM users"$
+$连接.开始事务$
+$连接.保存点 sp1$
+$连接.回滚保存点 sp1$
+$连接.释放保存点 sp1$
+$连接.提交事务$
+$连接.事务状态$
+$连接.删除文件 键$
+$连接.删除文件夹 键$
 $连接.关闭$
 ```
 
@@ -51,12 +61,19 @@ $连接.关闭$
 ## 参数
 
 ```n
-$连接.执行 "insert into log(kind, msg) values(?, ?)" 登录 成功$      // 位置参数
+连接:$打开sqlite :内存:$
+$连接.执行 "create table log(kind text, msg text)"$
+$连接.执行 "create table user(id integer, 名字 text, 分数 real)"$
+// 位置参数
+$连接.执行 "insert into log(kind, msg) values(?, ?)" 登录 成功$
 参:{"id":2,"名字":"乙"}
-$连接.查询 "select * from user where id = :id" %参%$                  // 命名参数
+// 命名参数
+$连接.查询 "select * from user where id = :id" %参%$
 参数:[3,"丙",2.5]
-$连接.执行 "insert into user(id,名字,分数) values(?,?,?)" %参数%$     // 位置数组
-$连接.执行 "insert into user(id,名字) values(?,?)" [4,"丁"]$          // 紧凑 JSON 文本
+// 位置数组
+$连接.执行 "insert into user(id,名字,分数) values(?,?,?)" %参数%$
+// 紧凑 JSON 文本
+$连接.执行 "insert into user(id,名字) values(?,?)" [4,"丁"]$
 ```
 
 单个列表按位置展开，单个映射按命名绑定；以 `[` / `{` 开头的文本按 JSON 解析。参数只支持空、布尔、数值、文本、字节（数值非有限时报错）；表名 / 列名不能占位，需自行做白名单。
@@ -64,6 +81,9 @@ $连接.执行 "insert into user(id,名字) values(?,?)" [4,"丁"]$          // 
 ## 事务
 
 ```n
+连接:$打开sqlite :内存:$
+$连接.执行 "CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY, balance INTEGER)"$
+$连接.执行 "INSERT INTO account(id, balance) VALUES(1, 500)"$
 $连接.开始事务$
 成功:false
 try=错:
@@ -82,6 +102,8 @@ try=错:
 也可以写事务块（正文用 `结束` 收尾，正常提交、报错或 `返回` 自动回滚）：
 
 ```n
+连接:$打开sqlite :内存:$
+$连接.执行 "CREATE TABLE IF NOT EXISTS t(名字 TEXT)"$
 事务: %连接%
     $连接.执行 "insert into t(名字) values(?)" 甲$
 结束
@@ -96,9 +118,12 @@ try=错:
 ## 保存点
 
 ```n
+连接:$打开sqlite :内存:$
+$连接.执行 "CREATE TABLE IF NOT EXISTS s(id INTEGER)"$
 $连接.开始事务$
 $连接.保存点 sp1$
-$连接.回滚保存点 sp1$       // 只撤销保存点之后的修改
+// 只撤销保存点之后的修改
+$连接.回滚保存点 sp1$
 $连接.释放保存点 sp1$
 $连接.提交事务$
 ```
@@ -108,7 +133,11 @@ $连接.提交事务$
 ## 迁移
 
 ```n
-应用:$连接.迁移 "migrations"$      // 返回本次实际执行的文件数
+连接:$打开sqlite :内存:$
+目录:$创建临时目录 迁移示例$
+$写文件 %目录%/001.sql "create table m(id integer)"$
+// 返回本次实际执行的文件数
+应用:$连接.迁移 %目录%$
 ```
 
 按文件名顺序执行目录内 `.sql`，已执行过的按校验和跳过，内容改动报「校验和不一致」。单文件上限 1 MiB、最多 1000 个；每个文件单独事务，失败回滚并停止。
@@ -128,6 +157,7 @@ $连接.提交事务$
 ## 错误
 
 ```n
+连接:$打开sqlite :内存:$
 try=错:
     $连接.查询 "select * from 不存在的表"$
 结束
@@ -141,7 +171,8 @@ try=错:
 
 ```n
 $读sqlite database/data.db 键 默认值$
-$读sqlite database/data.db$            // 全部键
+// 全部键
+$读sqlite database/data.db$
 $写sqlite database/data.db 键 值$
 ```
 

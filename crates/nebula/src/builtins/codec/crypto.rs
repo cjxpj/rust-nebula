@@ -746,7 +746,7 @@ pub fn register() {
         ))
     });
 
-    reg("Ed25519从Curve25519生成密钥", 1, false, |d| {
+    reg("Ed25519从Curve25519生成密钥", 2, false, |d| {
         if d.inputs.len() != 2 {
             return Err(err("参数数量错误"));
         }
