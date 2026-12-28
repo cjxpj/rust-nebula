@@ -3,6 +3,45 @@
 use crate::lang::syntax::valid_import_alias;
 use crate::lang::syntax::val_text_test;
 use std::collections::HashMap;
+
+/// 判断块头解析结果：关键字、初始化语句（可选）与条件文本。
+pub(crate) struct IfHeader<'a> {
+    pub kw: &'static str,
+    pub init: Option<&'a str>,
+    pub cond: &'a str,
+}
+
+/// 解析判断块头（`如果:条件` / `如果:赋值;条件` / `否则如果:条件`，兼容 `if:` / `elif:`）。
+///
+/// 只有首分支 `如果:` / `if:` 支持 `;` 初始化语句；返回的文本都是原字符串切片，可直接用于定位。
+pub(crate) fn parse_if_header(t: &str) -> Option<IfHeader<'_>> {
+    let t = t.trim();
+    let (kw, rest) = ["如果:", "if:", "否则如果:", "elif:"]
+        .iter()
+        .find_map(|kw| t.strip_prefix(kw).map(|rest| (*kw, rest)))?;
+    let rest = rest.trim();
+    if rest.is_empty() || rest.ends_with(':') {
+        return None;
+    }
+    if matches!(kw, "如果:" | "if:") {
+        if let Some((init, cond)) = crate::lang::syntax::split_if_init(rest) {
+            if cond.is_empty() || cond.ends_with(':') {
+                return None;
+            }
+            return Some(IfHeader {
+                kw,
+                init: Some(init),
+                cond,
+            });
+        }
+    }
+    Some(IfHeader {
+        kw,
+        init: None,
+        cond: rest,
+    })
+}
+
 /// 若该行开启文本框（""" / '''，可带变量名前缀），返回（定界符, 变量名）； 变量名为空表示无变量名的普通输出框。
 pub(crate) fn text_box_open(line: &str) -> Option<(&'static str, String)> {
     if line.starts_with("\"\"\"") {

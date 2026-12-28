@@ -6,9 +6,8 @@ $引入 @/数据结构$
 
 // 公开文档：面板配置 doc_public，缺省关闭（未配置过时为 false）。
 [函数]公开文档开
-原:$db_读 panel opui$
 开:false
-如果:$JSON判断 %原%$
+如果:原,ok=@面板设置:$db_读 panel opui$;%ok%
     值:%原.doc_public%
     如果:%值%==true
         开:true
@@ -18,9 +17,8 @@ $引入 @/数据结构$
 
 // 公开文档路径：面板配置 doc_path，缺省 /docs。
 [函数]文档路
-原:$db_读 panel opui$
 路:/docs
-如果:$JSON判断 %原%$
+如果:原,ok=@面板设置:$db_读 panel opui$;%ok%
     值:%原.doc_path%
     如果:%值%!=
         路:%值%
@@ -59,13 +57,12 @@ $引入 @/数据结构$
 
 // 取面板配置：has_password 取运行时口令，open/path/cors/doc_public/doc_path/format_on_save 存在 data.db 键值 panel/opui，autostart / background 取运行时真实状态。
 [函数]取面板配置
-原:$db_读 panel opui$
 开:true
 路:/nebula
 跨,公:false
 档:/docs
 格,隐:false
-如果:$JSON判断 %原%$
+如果:原,ok=@面板设置:$db_读 panel opui$;%ok%
     值:%原.open%
     如果:%值%!=
         开:%值%
@@ -107,13 +104,12 @@ $引入 @/数据结构$
 
 // 存面板配置：保留 open / path / cors / doc_public / doc_path / format_on_save / autostart / background；带 password 时先二次验证再改口令。
 [函数]存面板配置 请求数据=JSON
-原:$db_读 panel opui$
 开:true
 路:/nebula
 跨,公:false
 档:/docs
 格,后,隐:false
-如果:$JSON判断 %原%$
+如果:原,ok=@面板设置:$db_读 panel opui$;%ok%
     值:%原.open%
     如果:%值%==false
         开:false

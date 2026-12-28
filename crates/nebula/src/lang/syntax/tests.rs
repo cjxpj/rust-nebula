@@ -76,6 +76,31 @@ fn lex_assign_multi_value() {
 }
 
 #[test]
+fn lex_assign_comma_ok_type_assertion() {
+    let a = lex_assign("原,ok=JSON:$db_读 panel opui$").unwrap();
+    assert_eq!(a.op, AssignOp::Value);
+    assert_eq!(a.key, "原,ok");
+    assert_eq!(a.ty.as_deref(), Some("JSON"));
+    assert_eq!(a.value, "$db_读 panel opui$");
+    assert_eq!(a.decl, Decl::Let);
+    assert!(lex_assign("a,b,c=数值:1").is_none());
+    assert!(lex_assign("a, b=数值:1").is_none());
+}
+
+#[test]
+fn split_if_init_separates_statement_and_condition() {
+    let (init, cond) = split_if_init("原,ok=JSON:$db_读 panel opui$;%ok%").unwrap();
+    assert_eq!(init, "原,ok=JSON:$db_读 panel opui$");
+    assert_eq!(cond, "%ok%");
+    let (init, cond) = split_if_init("x:$计算 a;b$;%x%==1").unwrap();
+    assert_eq!(init, "x:$计算 a;b$");
+    assert_eq!(cond, "%x%==1");
+    assert!(split_if_init("%ok%").is_none());
+    assert!(split_if_init("x:$函数$;").is_none());
+    assert!(split_if_init("普通文本;%ok%").is_none());
+}
+
+#[test]
 fn lex_assign_rejects_non_assignment() {
     assert!(lex_assign("普通文本").is_none());
     assert!(lex_assign("$调用 参数$").is_none());

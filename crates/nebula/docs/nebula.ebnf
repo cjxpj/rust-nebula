@@ -74,13 +74,15 @@ import          = "$引入 " target "$"                     (* 默认：只绑�
 (* 算子按最长匹配："::" 优先于 ":"。 *)
 (* 声明关键字（`let` / `const`）只出现在行首、且关键字后必须跟一个空格。 *)
 (* 实例化写成赋值：`变量:new $类名 参数...$`。 *)
-assignment      = new_assignment | typed_assignment | [ decl_kw ] key assign_op value
+assignment      = new_assignment | typed_assignment | comma_ok_assertion
+                | [ decl_kw ] key assign_op value
                 | [ decl_kw ] key { "," key } ":" value ;
                   (* 多值赋值：右值整段 `$调用$` 按 JSON 数组解构，其余右值同值多赋 *)
 new_assignment  = [ decl_kw ] key ":new $" name { " " argument } "$" ;
 typed_assignment = [ decl_kw ] key "=" type ":" value ;
                   (* 带类型标注：`let 名=数值:1`；省略 `let` 时 `名=数值:1` 等价 `let`；
                      类型可用 `@结构体名` / `@[]结构体名` / `@结构体名[]` 引用 `[JSON]` 结构体 *)
+comma_ok_assertion = [ decl_kw ] key "," key "=" type ":" value ;
 decl_kw         = "let "                            (* 本帧 / 块级作用域变量（不写库模块） *)
                 | "const " ;                        (* 局部并锁定，之后同名赋值不再生效 *)
 (* 库作用域变量：`.变量:值` / 顶层与 [f]初始化 隐式赋值写库模块，默认私有（仅本库与子包可读写）。
@@ -127,10 +129,11 @@ block           = if_block
    叶子块（文本框 / 原样 JSON / 值链）用各自定界符，不写闭合行。
    `否则如果:` / `否则` 是同一判断块内的分支；匹配块的分支写 `如果是:值` / `否则`。 *)
 
-if_block = "如果:" [ condition ] LF { body_line }
+if_block = "如果:" [ if_init ] [ condition ] LF { body_line }
            { "否则如果:" condition LF { body_line } }
            [ "否则" LF { body_line } ]
            "如果尾" ;
+if_init  = assignment ";" ;
 
 match_block = "匹配:" value LF
               { ( "如果是:" value | "否则" ) LF { body_line } }

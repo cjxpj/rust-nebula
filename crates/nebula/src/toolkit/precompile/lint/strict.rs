@@ -278,8 +278,8 @@ fn bracket_spans(code: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// 全篇定义过的名字：赋值行左值、函数形参、`let` 声明。
-fn collect_defined_names<'a>(lines: &[Line<'a>]) -> HashSet<&'a str> {
+/// 全篇定义过的名字：赋值行左值、函数形参、`let` 声明与判断初始化里的赋值。
+fn collect_defined_names(lines: &[Line<'_>]) -> HashSet<String> {
     let mut set = HashSet::new();
     for line in lines {
         let code = line.code.trim();
@@ -290,7 +290,29 @@ fn collect_defined_names<'a>(lines: &[Line<'a>]) -> HashSet<&'a str> {
         if let Some(pos) = code.find(':') {
             let lhs = code[..pos].trim();
             if crate::runtime::core::value::is_plain_render_name(lhs) {
-                set.insert(lhs);
+                set.insert(lhs.to_string());
+            }
+        }
+        // 词法赋值（`名:…` / `let 名:…` / `目标,ok=类型:…`）：多值 / 逗号断言左值逐个计入。
+        if let Some(a) = crate::lang::syntax::lex_assign(code) {
+            for key in a.key.split(',') {
+                let key = key.trim().trim_start_matches('*');
+                if crate::runtime::core::value::is_plain_render_name(key) {
+                    set.insert(key.to_string());
+                }
+            }
+        }
+        // 判断初始化 `如果:赋值;条件`：初始化里声明的变量也计入。
+        if let Some(h) = crate::lang::parser::shared::parse_if_header(code) {
+            if let Some(init) = h.init {
+                if let Some(a) = crate::lang::syntax::lex_assign(init) {
+                    for key in a.key.split(',') {
+                        let key = key.trim().trim_start_matches('*');
+                        if crate::runtime::core::value::is_plain_render_name(key) {
+                            set.insert(key.to_string());
+                        }
+                    }
+                }
             }
         }
         let mut words = code.split_whitespace();
@@ -305,7 +327,7 @@ fn collect_defined_names<'a>(lines: &[Line<'a>]) -> HashSet<&'a str> {
             for p in &rest {
                 let p = p.split(['=', ':']).next().unwrap_or(p).trim();
                 if crate::runtime::core::value::is_plain_render_name(p) {
-                    set.insert(p);
+                    set.insert(p.to_string());
                 }
             }
         }
@@ -314,7 +336,7 @@ fn collect_defined_names<'a>(lines: &[Line<'a>]) -> HashSet<&'a str> {
             if pair[0] == "let" {
                 let name = pair[1].trim_end_matches(':');
                 if crate::runtime::core::value::is_plain_render_name(name) {
-                    set.insert(name);
+                    set.insert(name.to_string());
                 }
             }
         }

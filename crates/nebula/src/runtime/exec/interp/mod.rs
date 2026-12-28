@@ -996,6 +996,8 @@ use assign::put_var;
 #[allow(unused_imports)]
 use assign::put_var_typed;
 #[allow(unused_imports)]
+use assign::assign_assert;
+#[allow(unused_imports)]
 use assign::assign_multi;
 #[allow(unused_imports)]
 use assign::assign_same;

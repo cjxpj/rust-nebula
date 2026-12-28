@@ -95,7 +95,7 @@ fn base_type(name: &str) -> Option<Type> {
         "文本" | "字符串" | "text" | "string" | "Text" | "String" => Type::Text,
         "数值" | "数字" | "number" | "Number" => Type::Number,
         "整数" | "integer" => Type::Integer,
-        "布尔" | "bool" | "boolean" | "Bool" => Type::Bool,
+        "布尔" | "开关" | "bool" | "boolean" | "Bool" => Type::Bool,
         "字节" | "byte" | "bytes" | "Bytes" => Type::Bytes,
         "时间" | "time" | "Time" => Type::Time,
         "空" | "null" | "Null" => Type::Null,
@@ -583,7 +583,28 @@ fn check_value_mode(v: &Value, ty: &Type, strict: bool) -> Result<(), String> {
             {
                 Ok(())
             }
-            Value::Str(s) if !strict && matches!(s.trim(), "true" | "false" | "1" | "0") => Ok(()),
+            Value::Str(s)
+                if !strict
+                    && matches!(
+                        s.trim(),
+                        "true"
+                            | "false"
+                            | "1"
+                            | "0"
+                            | "开"
+                            | "关"
+                            | "开启"
+                            | "关闭"
+                            | "启用"
+                            | "禁用"
+                            | "是"
+                            | "否"
+                            | "真"
+                            | "假"
+                    ) =>
+            {
+                Ok(())
+            }
             _ => Err(mismatch(ty, v)),
         },
         Type::Bytes => match v {
@@ -1044,6 +1065,16 @@ mod tests {
         assert!(check_value_with(&Value::number(12), &Type::Number, true).is_ok());
         assert!(check_value_with(&s("true"), &Type::Bool, true).is_err());
         assert!(check_value_with(&Value::Bool(true), &Type::Bool, true).is_ok());
+        // 宽松档布尔文本也接受中文开关 / 是非 / 真假写法。
+        for word in ["开", "关", "开启", "关闭", "启用", "禁用", "是", "否", "真", "假"] {
+            assert!(check_value(&s(word), &Type::Bool).is_ok(), "{}", word);
+            assert!(check_value_with(&s(word), &Type::Bool, true).is_err(), "{}", word);
+        }
+        // `开关` 是 `布尔` 的同义类型名。
+        assert_eq!(parse_type("开关").unwrap(), Type::Bool);
+        assert!(check_value(&s("开启"), &parse_type("开关").unwrap()).is_ok());
+        assert!(check_value(&s("关闭"), &parse_type("开关").unwrap()).is_ok());
+        assert!(check_value(&s("abc"), &parse_type("开关").unwrap()).is_err());
         assert!(check_value_with(&s(""), &Type::Null, true).is_err());
         assert!(check_value_with(&s(""), &Type::Optional(Box::new(Type::Number)), true).is_err());
         assert!(check_value_with(&s(""), &Type::Optional(Box::new(Type::Number)), false).is_ok());

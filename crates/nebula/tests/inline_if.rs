@@ -153,6 +153,105 @@ fn explicit_condition_loop_without_indent() {
 }
 
 #[test]
+fn if_go_style_init_statement() {
+    let src = "\n[f]main\n如果:x:$计算 1+1$;%x%==2\n    命中\n否则\n    未中\n如果尾\n尾部\n";
+    assert_eq!(run_src(src), "命中尾部");
+}
+
+#[test]
+fn if_go_style_comma_ok_json_assertion() {
+    let src = "\n[函数]取原\n返回 {\"a\":1}\n\n[函数]取坏\n返回 不是JSON\n\n[f]main\n如果:原,ok=JSON:$取原$;%ok%\n    %原.a%\n否则\n    失败\n如果尾\n如果:原,ok=JSON:$取坏$;%ok%\n    不该\n否则\n    坏\n如果尾\n";
+    assert_eq!(run_src(src), "1坏");
+}
+
+#[test]
+fn if_go_style_example_db_read() {
+    let src = "\n[函数]取面板原 库 键\n返回 {\"doc_public\":true}\n\n[f]main\n如果:原,ok=JSON:$取面板原 panel opui$;%ok%\n    %原.doc_public%\n否则\n    否\n如果尾\n";
+    assert_eq!(run_src(src), "true");
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
+    assert!(
+        !warns.iter().any(|w| w.code == "NEB0015" || w.code == "NEB0019"),
+        "不应报未定义 / 未使用变量：{:?}",
+        warns.iter().map(|w| (&w.code, &w.text)).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn if_go_style_parser_checks_ignore_init_part() {
+    let clean = "\n[f]main\n如果:x:hello world;%x%==helloworld\n    尾\n如果尾\n";
+    let w = nebula::runtime::dict::runner::check_dic("t.n", clean).unwrap();
+    assert!(
+        !w.iter().any(|w| w.code == "NEB0043"),
+        "初始化部分的空格不应报条件空格：{:?}",
+        w.iter().map(|w| (&w.code, &w.text)).collect::<Vec<_>>()
+    );
+    let bad = "\n[f]main\n如果:x:hello;%x% == hello\n    尾\n如果尾\n";
+    let w = nebula::runtime::dict::runner::check_dic("t.n", bad).unwrap();
+    assert!(
+        w.iter().any(|w| w.code == "NEB0043"),
+        "条件部分的空格仍应报 NEB0043：{:?}",
+        w.iter().map(|w| (&w.code, &w.text)).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn if_go_style_parser_fixes_keep_init_prefix() {
+    nebula::init();
+    let src = "\n[f]main\n如果:x:1;$检查$==true\n    尾\n如果尾\n";
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
+    let w = warns
+        .iter()
+        .find(|w| w.code == "NEB0098")
+        .unwrap_or_else(|| panic!("应报 NEB0098：{:?}", warns.iter().map(|w| (&w.code, &w.text)).collect::<Vec<_>>()));
+    let fix = nebula::toolkit::precompile::fix::suggestion(w).expect("应可修正");
+    assert_eq!(fix.old, "如果:x:1;$检查$==true");
+    assert_eq!(fix.new, "如果:x:1;$检查$");
+
+    let src = "\n[f]main\n如果:x:1;[%x%==1]\n    尾\n如果尾\n";
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
+    let w = warns
+        .iter()
+        .find(|w| w.code == "NEB0099")
+        .unwrap_or_else(|| panic!("应报 NEB0099：{:?}", warns.iter().map(|w| (&w.code, &w.text)).collect::<Vec<_>>()));
+    let fix = nebula::toolkit::precompile::fix::suggestion(w).expect("应可修正");
+    assert_eq!(fix.old, "如果:x:1;[%x%==1]");
+    assert_eq!(fix.new, "如果:x:1;%x%==1");
+
+    // 带初始化的判断不参与嵌套判断合并 / 条件算术内联提示。
+    let nested = "\n[f]main\n如果:x:1;%x%==1\n    如果:y:2;%y%==2\n        尾\n    如果尾\n如果尾\n";
+    let w = nebula::runtime::dict::runner::check_dic("t.n", nested).unwrap();
+    assert!(!w.iter().any(|w| w.code == "NEB0110"), "{:?}", w.iter().map(|w| (&w.code, &w.text)).collect::<Vec<_>>());
+    let redundant = "\n[f]main\n差:[1+1]\n如果:差:2;%差%>0\n    尾\n如果尾\n";
+    let w = nebula::runtime::dict::runner::check_dic("t.n", redundant).unwrap();
+    assert!(!w.iter().any(|w| w.code == "NEB0120"), "{:?}", w.iter().map(|w| (&w.code, &w.text)).collect::<Vec<_>>());
+}
+
+#[test]
+fn strict_lint_knows_if_init_declarations() {
+    let src = "\n[f]main\n如果:原,ok=JSON:123;[%ok%==true]\n    尾\n如果尾\n";
+    let findings = nebula::toolkit::precompile::lint::lint_text_strict(src, false);
+    assert!(
+        !findings.iter().any(|f| f.code == "T3-018"),
+        "初始化里的声明应视为已定义：{:?}",
+        findings.iter().map(|f| (&f.code, &f.message)).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn comma_ok_assertion_standalone() {
+    let src = "\n[f]main\n原,ok=JSON:123\n%ok%\n";
+    assert_eq!(run_src(src), "true");
+    let src = "\n[f]main\n原,ok=JSON:不是\n%ok%|%原%|$是空文本 %原%$\n";
+    assert_eq!(run_src(src), "false||true");
+}
+
+#[test]
+fn comma_ok_assertion_struct() {
+    let src = "\n[JSON]面板设置\nopen=?\npath=?\n\n[JSON]项\n名=文本:无\n数=数值:0\n\n[f]main\n如果:原,ok=@面板设置:{\"open\":false,\"path\":\"/nebula\"};%ok%\n    A%原.open%\n否则\n    A否\n如果尾\n原,ok=@面板设置:{\"open\":false,\"多余\":1}\nB%ok%|%原%|\n原,ok=@面板设置:不是JSON\nC%ok%|%原%|\n原,ok=@项:{\"名\":\"a\",\"数\":\"abc\"}\nD%ok%|\n原,ok=@项:{\"名\":\"a\",\"数\":1}\nE%ok%\n";
+    assert_eq!(run_src(src), "AfalseBfalse||Cfalse||Dfalse|Etrue");
+}
+
+#[test]
 fn if_nested_blocks() {
     let src = "[f]main\na:1\n如果:%a%==1\n    外真\n    如果:\n        内真\n    否则\n        内否\n    如果尾\n    尾内\n否则\n    外否\n如果尾\n尾外\n";
     assert_eq!(run_src(src), "外真内真尾内尾外");

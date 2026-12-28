@@ -1187,7 +1187,8 @@ pub(crate) fn if_block_head(t: &str) -> Option<(&'static str, &str)> {
 /// 两个判断条件能否直接用 `&&` 合并：含 `||` / 按位符 / 方括号 / 括号 / 三目 / `$调用$` 时
 /// 优先级、求值路径或求值时机可能改变，保持原写法。
 pub(crate) fn mergeable_cond(cond: &str) -> bool {
-    !cond.is_empty() && !cond.contains(['|', '[', ']', '(', ')', '?', '$'])
+    // `;` 是初始化分隔符：初始化语句不能直接拼进 `&&` 条件。
+    !cond.is_empty() && !cond.contains(['|', '[', ']', '(', ')', '?', '$', ';'])
 }
 
 /// 匿名结构块紧跟无值 `返回`：`@{ … }` + `返回` 可以合并成 `返回 @{ … }`。

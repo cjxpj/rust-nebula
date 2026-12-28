@@ -9,8 +9,29 @@ use super::stmt::fold_arith;
 impl Compiler {
     /// 编译扁平 if 链（`如果:条件` … `否则如果:条件` … `否则` … `如果尾`）。
     pub(super) fn compile_inline_if(&mut self, nodes: &[Node], start: usize, cond: &str) -> usize {
+        // 初始化语句 `如果:赋值;条件`：先执行赋值，再按条件分支；声明式赋值把作用域限定在整个判断链内。
+        let (init_text, first_cond) = match crate::lang::syntax::split_if_init(cond) {
+            Some((init, rest)) => (Some(init), rest),
+            None => (None, cond),
+        };
+        let init_line = match &nodes[start] {
+            Node::Stmt(s) => s.line,
+            _ => 0,
+        };
+        let init_depth = self.scope_depth;
+        let mut init_scoped = false;
+        if let Some(init) = init_text {
+            let decl = crate::lang::syntax::lex_assign(init)
+                .map(|a| a.decl)
+                .unwrap_or(crate::lang::syntax::Decl::None);
+            if matches!(decl, crate::lang::syntax::Decl::Let | crate::lang::syntax::Decl::Const) {
+                self.scope_push();
+                init_scoped = true;
+            }
+            self.compile_stmt(init_line, init);
+        }
         let mut branches: Vec<(String, Vec<Node>)> = Vec::new();
-        let mut cur_cond = cond.to_string();
+        let mut cur_cond = first_cond.to_string();
         let mut cur_body: Vec<Node> = Vec::new();
         let mut i = start + 1;
         let mut end_index = nodes.len() - 1;
@@ -123,7 +144,11 @@ impl Compiler {
             }
             self.instrs[jf].arg = self.instrs.len() as i64;
         }
-        let end = self.instrs.len() as i64;
+        let end = if init_scoped {
+            self.scope_pop_to(init_depth)
+        } else {
+            self.instrs.len()
+        } as i64;
         for idx in if_end_jumps {
             self.instrs[idx].arg = end;
         }

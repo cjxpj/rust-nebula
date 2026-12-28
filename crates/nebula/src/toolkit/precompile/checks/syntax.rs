@@ -146,6 +146,27 @@ pub(crate) fn check_if_condition_spaces(
         else {
             return;
         };
+        // `如果:赋值;条件` 的初始化部分允许空格；只检查条件部分。
+        if head == "如果:" {
+            if let Some(h) = crate::lang::parser::shared::parse_if_header(t) {
+                if h.init.is_some() {
+                    let Some(rel) = first_space_outside_dollar(h.cond) else {
+                        return;
+                    };
+                    let offset = h.cond.as_ptr() as usize - raw.as_ptr() as usize;
+                    warnings.push(BuildWarning::new(
+                        crate::lang::diagnostic::code::IF_CONDITION_SPACE,
+                        "warning",
+                        dic_path,
+                        line_nums.get(i).copied().unwrap_or(0),
+                        crate::lang::diagnostic::column_at(raw, offset + rel),
+                        "`如果:` 的条件里不要写空格：空格会参与文本判断、变量名或表达式拆分；`$...$` 内的空格不受影响"
+                            .to_string(),
+                    ));
+                    return;
+                }
+            }
+        }
         let Some(rel) = first_space_outside_dollar(rest) else {
             return;
         };
@@ -1133,7 +1154,16 @@ pub(crate) fn check_redundant_assign_output(
 }
 
 /// 判断块头：返回（关键字, 条件文本）；只认 `如果:` / `否则如果:` / `条件循环:`。
+/// 带初始化语句的 `如果:赋值;条件` 不做条件替换提示，返回 None。
 fn cond_header_of(t: &str) -> Option<(&'static str, &str)> {
+    if let Some(h) = crate::lang::parser::shared::parse_if_header(t) {
+        if h.init.is_some() {
+            return None;
+        }
+        if matches!(h.kw, "如果:" | "否则如果:" | "if:" | "elif:") {
+            return Some((h.kw, h.cond));
+        }
+    }
     for kw in ["如果:", "否则如果:", "条件循环:"] {
         if let Some(rest) = t.strip_prefix(kw) {
             let cond = rest.trim();
@@ -1358,7 +1388,19 @@ pub(crate) fn check_true_compare(
         else {
             return;
         };
-        let Some(value) = rest.trim_end().strip_suffix("true") else {
+        // `如果:赋值;条件`：初始化前缀原样保留，只对条件部分做 `==true` 改写提示。
+        let (prefix, cond): (String, &str) = if head == "如果:" {
+            match crate::lang::syntax::split_if_init(rest.trim()) {
+                Some((_, cond)) => {
+                    let start = cond.as_ptr() as usize - rest.as_ptr() as usize;
+                    (format!("{head}{}", &rest[..start]), cond)
+                }
+                None => (head.to_string(), rest.trim_end()),
+            }
+        } else {
+            (head.to_string(), rest.trim_end())
+        };
+        let Some(value) = cond.strip_suffix("true") else {
             return;
         };
         let value = value.trim_end();
@@ -1377,16 +1419,16 @@ pub(crate) fn check_true_compare(
             (
                 crate::lang::diagnostic::code::NEGATED_TRUE_COMPARE,
                 format!(
-                    "`{head}{value}!=true` 可以写成 `{head}!{value}`：`$函数$` 的结果本来就是 `true` / `false`，\
-                     `!=true` 与单目 `!` 等价，直接写 `{head}!{value}` 即可，两条路径结果一致"
+                    "`{prefix}{value}!=true` 可以写成 `{prefix}!{value}`：`$函数$` 的结果本来就是 `true` / `false`，\
+                     `!=true` 与单目 `!` 等价，直接写 `{prefix}!{value}` 即可，两条路径结果一致"
                 ),
             )
         } else {
             (
                 crate::lang::diagnostic::code::REDUNDANT_TRUE_COMPARE,
                 format!(
-                    "`{head}{value}==true` 的 `==true` 是多余的：`$函数$` 的结果本来就是 `true` / `false`，\
-                     直接写 `{head}{value}` 即可，两条路径结果一致"
+                    "`{prefix}{value}==true` 的 `==true` 是多余的：`$函数$` 的结果本来就是 `true` / `false`，\
+                     直接写 `{prefix}{value}` 即可，两条路径结果一致"
                 ),
             )
         };
@@ -1427,7 +1469,18 @@ pub(crate) fn check_cond_bracket_group(
         else {
             return;
         };
-        let rest = tail.trim_start();
+        // `如果:赋值;条件`：初始化前缀原样保留，只检查条件部分的方括号。
+        let (prefix, rest): (String, &str) = if head == "如果:" {
+            match crate::lang::syntax::split_if_init(tail.trim()) {
+                Some((_, cond)) => {
+                    let start = cond.as_ptr() as usize - tail.as_ptr() as usize;
+                    (format!("{head}{}", &tail[..start]), cond)
+                }
+                None => (head.to_string(), tail.trim_start()),
+            }
+        } else {
+            (head.to_string(), tail.trim_start())
+        };
         if !rest.starts_with('[') {
             return;
         }
@@ -1451,7 +1504,7 @@ pub(crate) fn check_cond_bracket_group(
             return;
         }
         // 行首缩进 + 行内相对位置：`t` 是 raw 去掉首尾空白后的主体，`rest` 是它的后缀。
-        let bracket_at = (raw.len() - raw.trim_start().len()) + (t.len() - rest.len());
+        let bracket_at = rest.as_ptr() as usize - raw.as_ptr() as usize;
         warnings.push(BuildWarning::new(
             crate::lang::diagnostic::code::COND_BRACKET_GROUP,
             "warning",
@@ -1459,8 +1512,8 @@ pub(crate) fn check_cond_bracket_group(
             (idx + 1) as i64,
             crate::lang::diagnostic::column_at(raw, bracket_at),
             format!(
-                "`{head}[{inner}]` 的方括号不参与逻辑分组：整对 `[]` 会被先剥掉再按普通条件求值，\
-                 与 `{head}{inner}` 完全等价；直接去掉方括号即可"
+                "`{prefix}[{inner}]` 的方括号不参与逻辑分组：整对 `[]` 会被先剥掉再按普通条件求值，\
+                 与 `{prefix}{inner}` 完全等价；直接去掉方括号即可"
             ),
         ));
     });

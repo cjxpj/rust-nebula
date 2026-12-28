@@ -436,6 +436,10 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         // 多值赋值：右值整段 `$...$` 按 JSON 数组解构（a,b,c:$函数$）；
         // 其余右值（a,b,c:0）为同值多赋，右值只求值一次后写入每个变量。
         if vp.contains(',') {
+            if let Some(raw_ty) = typed {
+                assign_assert(ctx, decl, &vp, &vs, raw_ty);
+                return String::new();
+            }
             let call = vs.trim();
             if call.len() > 2 && call.starts_with('$') && call.ends_with('$') {
                 assign_multi(ctx, decl, &vp, &vs);

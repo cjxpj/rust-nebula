@@ -49,6 +49,7 @@ pub use assign::member_typed_assign;
 pub use assign::json_member_write_path;
 pub use assign::json_member_append_path;
 pub use assign::lex_assign;
+pub use assign::split_if_init;
 pub use assign::lex_dot_assign;
 pub use assign::lex_func_list_decl;
 #[allow(unused_imports)]

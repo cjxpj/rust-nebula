@@ -178,6 +178,21 @@ pub(crate) fn collect_var_scope(lines: &[String]) -> VarScope {
                 s.declare_param_rule(&param);
             }
         }
+        if let Some(rest) = t.strip_prefix("如果:") {
+            // 初始化语句 `如果:赋值;条件`：初始化里声明的变量计入作用域。
+            if let Some((init, _)) = crate::lang::syntax::split_if_init(rest.trim()) {
+                if let Some(a) = crate::lang::syntax::lex_assign(init) {
+                    if !a.key.is_empty() && !is_block_key(&a.key) {
+                        for key in a.key.split(',') {
+                            let key = key.trim().trim_start_matches('*');
+                            if !key.is_empty() {
+                                s.declare(key);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if let Some(a) = crate::lang::syntax::lex_assign(t) {
             if !a.key.is_empty() && !is_block_key(&a.key) {
                 for key in a.key.split(',') {

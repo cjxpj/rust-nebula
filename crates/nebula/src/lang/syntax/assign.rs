@@ -354,9 +354,26 @@ pub fn new_ctor_open(text: &str) -> Option<usize> {
 pub(super) fn split_typed_decl(decl: Decl, body: &str) -> Option<Assign> {
     let (key, rest) = crate::runtime::core::inputs::split_once_top_level(body, '=')?;
     let key = key.trim();
-    if key.is_empty() || scan_key_prefix_dyn(key, true) != key.len() {
+    if key.is_empty() {
         return None;
     }
+    // `目标,ok=类型:值`（逗号断言）：逗号两侧都必须是纯变量名，且只允许两个名字。
+    let comma_ok = if key.contains(',') {
+        let names: Vec<&str> = key.split(',').collect();
+        if names.len() != 2
+            || names.iter().any(|n| {
+                n.is_empty() || n.trim() != *n || scan_key_prefix_dyn(n, true) != n.len()
+            })
+        {
+            return None;
+        }
+        true
+    } else {
+        if scan_key_prefix_dyn(key, true) != key.len() {
+            return None;
+        }
+        false
+    };
     let (ty, value) = match crate::runtime::core::inputs::split_once_top_level(rest, ':') {
         Some((ty, value)) => (ty.trim(), value),
         // 省略关键字时只认带值的 `名=类型:值`，避免把 `名=类型` 这类文本行吞成赋值。
@@ -366,8 +383,9 @@ pub(super) fn split_typed_decl(decl: Decl, body: &str) -> Option<Assign> {
     if ty.is_empty() || !crate::lang::types::is_type_expr(ty) {
         return None;
     }
-    // 动态键名（`let AT%n%=数值:值`）不做类型检查。
-    let ty = crate::runtime::core::value::is_static_var_name(key).then(|| ty.to_string());
+    // 动态键名（`let AT%n%=数值:值`）不做类型检查；逗号断言的类型要保留给运行期判断。
+    let ty = (comma_ok || crate::runtime::core::value::is_static_var_name(key))
+        .then(|| ty.to_string());
     Some(Assign {
         key: key.to_string(),
         op: AssignOp::Value,
@@ -376,6 +394,61 @@ pub(super) fn split_typed_decl(decl: Decl, body: &str) -> Option<Assign> {
         ty,
         lib_scope: false,
     })
+}
+
+/// 拆分 `如果:` 头部的初始化语句与条件：`赋值;条件` → `Some((赋值, 条件))`。
+///
+/// 左侧必须是可识别的赋值语句；`;` 只在 `$...$` 调用与引号之外生效，条件为空时不拆分。
+pub fn split_if_init(cond: &str) -> Option<(&str, &str)> {
+    let bytes = cond.as_bytes();
+    let mut i = 0usize;
+    let mut in_dollar = false;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut semi = None;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if in_dollar {
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == b'$' {
+                in_dollar = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            b'$' => in_dollar = true,
+            b'"' | b'\'' => quote = Some(c),
+            b';' => {
+                semi = Some(i);
+                break;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let idx = semi?;
+    let init = cond[..idx].trim();
+    let rest = cond[idx + 1..].trim();
+    if init.is_empty() || rest.is_empty() {
+        return None;
+    }
+    lex_assign(init)?;
+    Some((init, rest))
 }
 
 /// 拆分赋值行；非赋值行算子为 `None`。

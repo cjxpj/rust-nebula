@@ -478,6 +478,61 @@ pub(super) fn set_instance_field(
     true
 }
 
+/// 逗号断言 `目标,ok=类型:值`：右值按普通赋值求值，符合类型时写入目标并令 ok 为 true；
+/// 不符合时不报错，目标写空文本、ok 为 false。
+pub(super) fn assign_assert(ctx: &ExecCtx, decl: Decl, keys: &str, value: &str, raw_ty: &str) {
+    let names: Vec<&str> = keys
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let (Some(&target), Some(&ok_name)) = (names.first(), names.get(1)) else {
+        return;
+    };
+    run_val_set(ctx, MEMBER_TEMP, value, Decl::None);
+    if ctx.stop() {
+        ctx.val.scope.remove_key(MEMBER_TEMP);
+        let module = ctx
+            .val
+            .scope
+            .nearest_module()
+            .unwrap_or_else(|| ctx.val.root());
+        module.remove_key(MEMBER_TEMP);
+        return;
+    }
+    let v = ctx
+        .val
+        .get(MEMBER_TEMP)
+        .unwrap_or_else(|| Value::Str(String::new()));
+    ctx.val.scope.remove_key(MEMBER_TEMP);
+    let module = ctx
+        .val
+        .scope
+        .nearest_module()
+        .unwrap_or_else(|| ctx.val.root());
+    module.remove_key(MEMBER_TEMP);
+    let ty = match parse_decl_type(ctx, raw_ty) {
+        Ok(t) => t,
+        Err(e) => {
+            handle_func_error(
+                ctx,
+                target,
+                &types::encode_error(&format!("变量「{}」类型标注无效：{}", target, e)),
+                false,
+            );
+            return;
+        }
+    };
+    if types::check_value(&v, &ty).is_ok() {
+        let bound = bind_decl_struct(ctx, raw_ty, &ty, v);
+        put_var(ctx, decl, target, bound);
+        put_var(ctx, decl, ok_name, Value::Bool(true));
+    } else {
+        put_var(ctx, decl, target, Value::Str(String::new()));
+        put_var(ctx, decl, ok_name, Value::Bool(false));
+    }
+}
+
 /// 多值解构 `a,b,c:$函数$`：函数返回 JSON 数组时按顺序写入各变量；缺项写空文本。
 pub(super) fn assign_multi(ctx: &ExecCtx, decl: Decl, keys: &str, call: &str) {
     let names: Vec<&str> = keys
