@@ -11,6 +11,8 @@ pub enum Type {
     Any,
     Text,
     Number,
+    /// 细化类型 `整数`：满足整数谓词的数值；`整数 → 数值` 是唯一隐式提升，反向需显式断言。
+    Integer,
     Bool,
     Bytes,
     Time,
@@ -27,6 +29,10 @@ pub enum Type {
     FuncList,
     /// 多值返回：逗号分隔的多个类型，返回值须是 JSON 数组并逐项校验。
     Tuple(Vec<Type>),
+    /// 结果值：`结果`（成功值任意）或 `结果<T>`（成功值须符合 T；失败侧固定为错误）。
+    Result(Box<Type>),
+    /// 结构化错误对象（`try=错:` 的绑定类型 / `ErrorValue`）。
+    Error,
     Optional(Box<Type>),
     Union(Vec<Type>),
     /// 泛型类型变量（函数头 `<T>` 声明）；未绑定前按任意类型处理。
@@ -40,6 +46,7 @@ impl Type {
             Type::Any => "任意".to_string(),
             Type::Text => "文本".to_string(),
             Type::Number => "数值".to_string(),
+            Type::Integer => "整数".to_string(),
             Type::Bool => "布尔".to_string(),
             Type::Bytes => "字节".to_string(),
             Type::Time => "时间".to_string(),
@@ -60,6 +67,14 @@ impl Type {
             Type::Json => "JSON".to_string(),
             Type::Enum => "枚举".to_string(),
             Type::FuncList => "函数列表".to_string(),
+            Type::Result(inner) => {
+                if matches!(inner.as_ref(), Type::Any) {
+                    "结果".to_string()
+                } else {
+                    format!("结果<{}>", inner.display())
+                }
+            }
+            Type::Error => "错误".to_string(),
             Type::Var(name) => name.clone(),
         }
     }
@@ -79,6 +94,7 @@ fn base_type(name: &str) -> Option<Type> {
         "任意" | "any" | "Any" => Type::Any,
         "文本" | "字符串" | "text" | "string" | "Text" | "String" => Type::Text,
         "数值" | "数字" | "number" | "Number" => Type::Number,
+        "整数" | "integer" => Type::Integer,
         "布尔" | "bool" | "boolean" | "Bool" => Type::Bool,
         "字节" | "byte" | "bytes" | "Bytes" => Type::Bytes,
         "时间" | "time" | "Time" => Type::Time,
@@ -90,6 +106,8 @@ fn base_type(name: &str) -> Option<Type> {
         "JSON" | "json" | "Json" | "任意JSON" | "任意json" => Type::Json,
         "枚举" | "enum" | "Enum" => Type::Enum,
         "函数列表" | "函数表" | "funclist" | "FuncList" => Type::FuncList,
+        "结果" | "result" | "Result" => Type::Result(Box::new(Type::Any)),
+        "错误" | "error" | "Error" => Type::Error,
         _ => return None,
     })
 }
@@ -173,6 +191,14 @@ pub fn parse_type_in(raw: &str, vars: &[String]) -> Result<Type, String> {
     }
     if s.starts_with('{') && s.ends_with('}') && s.len() >= 2 {
         return parse_record(&s[1..s.len() - 1], vars);
+    }
+    for prefix in ["结果<", "Result<", "result<"] {
+        if let Some(inner) = s.strip_prefix(prefix).and_then(|r| r.strip_suffix('>')) {
+            if inner.trim().is_empty() {
+                return Err("类型为空".to_string());
+            }
+            return Ok(Type::Result(Box::new(parse_type_in(inner, vars)?)));
+        }
     }
     if let Some(t) = base_type(s) {
         return Ok(t);
@@ -344,6 +370,13 @@ pub fn bind_value(value: &Value, ty: &Type, bindings: &mut HashMap<String, Type>
                 }
             }
         }
+        Type::Result(inner) => {
+            if let Value::Result(r) = value {
+                if r.ok {
+                    bind_value(&r.value, inner, bindings);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -364,6 +397,7 @@ pub fn substitute(ty: &Type, bindings: &HashMap<String, Type>) -> Type {
                 .collect(),
         ),
         Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| substitute(t, bindings)).collect()),
+        Type::Result(t) => Type::Result(Box::new(substitute(t, bindings))),
         Type::Optional(t) => Type::Optional(Box::new(substitute(t, bindings))),
         Type::Union(ts) => Type::Union(ts.iter().map(|t| substitute(t, bindings)).collect()),
         _ => ty.clone(),
@@ -407,12 +441,9 @@ pub fn value_type_name(v: &Value) -> &'static str {
         Value::Ptr(_) => "指针",
         Value::Time(_) => "时间",
         Value::Error(_) => "错误",
+        Value::Result(_) => "结果",
         Value::Task(_) => "任务",
     }
-}
-
-fn nullish(v: &Value) -> bool {
-    matches!(v, Value::Null) || matches!(v, Value::Str(s) if s.is_empty())
 }
 
 fn json_list(s: &str) -> Option<Vec<Value>> {
@@ -459,6 +490,7 @@ pub fn value_kind(v: &Value) -> &'static str {
         Value::Ptr(_) => "指针",
         Value::Time(_) => "时间",
         Value::Error(_) => "错误",
+        Value::Result(_) => "结果",
         Value::Task(_) => "任务",
     }
 }
@@ -484,12 +516,46 @@ pub fn type_of_value(v: &Value) -> Type {
                 .collect();
             Type::Record(fields)
         }
+        Value::Error(_) => Type::Error,
+        Value::Result(_) => Type::Result(Box::new(Type::Any)),
         _ => Type::Any,
     }
 }
 
 /// 检查一个值是否符合类型；错误信息带嵌套路径。
+///
+/// 默认按宽松档（兼容既有行为）；[crate::lang::strict::types_strict] 为真时按严格档
+/// 收紧隐式转换：`数值` / `布尔` / `空` / 容器不再接受文本，唯一保留的文本转换是 `JSON`。
 pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
+    check_value_mode(v, ty, crate::lang::strict::types_strict())
+}
+
+/// 按指定转换策略检查值（`strict` 为真时启用严格档）。
+pub fn check_value_with(v: &Value, ty: &Type, strict: bool) -> Result<(), String> {
+    check_value_mode(v, ty, strict)
+}
+
+/// 空值判断：宽松档接受 null 与空文本，严格档只认 null。
+fn null_ok(v: &Value, strict: bool) -> bool {
+    match v {
+        Value::Null => true,
+        Value::Str(s) if s.is_empty() => !strict,
+        _ => false,
+    }
+}
+
+/// 数值是否满足整数谓词。
+fn integer_number(n: &bigdecimal::BigDecimal) -> bool {
+    crate::runtime::core::value::number::is_integer(n)
+}
+
+/// 整数细化类型的宽松档文本接受：可解析的整数文本。
+fn integer_text(s: &str) -> bool {
+    crate::runtime::core::value::number::parse(s)
+        .is_some_and(|n| integer_number(&n))
+}
+
+fn check_value_mode(v: &Value, ty: &Type, strict: bool) -> Result<(), String> {
     match ty {
         Type::Any => Ok(()),
         Type::Text => match v {
@@ -498,18 +564,26 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
         },
         Type::Number => match v {
             Value::Number(_) => Ok(()),
-            Value::Str(s) if crate::runtime::core::value::number::parse(s).is_some() => Ok(()),
+            Value::Str(s) if !strict && crate::runtime::core::value::number::parse(s).is_some() => {
+                Ok(())
+            }
+            _ => Err(mismatch(ty, v)),
+        },
+        Type::Integer => match v {
+            Value::Number(n) if integer_number(n) => Ok(()),
+            Value::Str(s) if !strict && integer_text(s) => Ok(()),
             _ => Err(mismatch(ty, v)),
         },
         Type::Bool => match v {
             Value::Bool(_) => Ok(()),
             Value::Number(n)
-                if crate::runtime::core::value::number::is_zero(n)
-                    || crate::runtime::core::value::number::is_one(n) =>
+                if !strict
+                    && (crate::runtime::core::value::number::is_zero(n)
+                        || crate::runtime::core::value::number::is_one(n)) =>
             {
                 Ok(())
             }
-            Value::Str(s) if matches!(s.trim(), "true" | "false" | "1" | "0") => Ok(()),
+            Value::Str(s) if !strict && matches!(s.trim(), "true" | "false" | "1" | "0") => Ok(()),
             _ => Err(mismatch(ty, v)),
         },
         Type::Bytes => match v {
@@ -521,7 +595,7 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             _ => Err(mismatch(ty, v)),
         },
         Type::Null => {
-            if nullish(v) {
+            if null_ok(v, strict) {
                 Ok(())
             } else {
                 Err(mismatch(ty, v))
@@ -531,37 +605,38 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             let list: Option<Vec<Value>> = match v {
                 Value::List(l) => Some(l.snapshot()),
                 Value::Tuple(l) => Some((**l).clone()),
-                Value::Str(s) => json_list(s),
+                Value::Str(s) if !strict => json_list(s),
                 _ => None,
             };
             let Some(list) = list else {
                 return Err(mismatch(ty, v));
             };
             for (i, item) in list.iter().enumerate() {
-                check_value(item, inner).map_err(|e| format!("[{}] {}", i, e))?;
+                check_value_mode(item, inner, strict).map_err(|e| format!("[{}] {}", i, e))?;
             }
             Ok(())
         }
         Type::Map(k, val) => {
             let map: Option<indexmap::IndexMap<String, Value>> = match v {
                 Value::Map(m) => Some(m.snapshot()),
-                Value::Str(s) => json_map(s),
+                Value::Str(s) if !strict => json_map(s),
                 _ => None,
             };
             let Some(map) = map else {
                 return Err(mismatch(ty, v));
             };
             for (key, item) in map.iter() {
-                check_value(&Value::Str(key.clone()), k)
+                check_value_mode(&Value::Str(key.clone()), k, strict)
                     .map_err(|e| format!("键「{}」{}", key, e))?;
-                check_value(item, val).map_err(|e| format!("键「{}」{}", key, e))?;
+                check_value_mode(item, val, strict)
+                    .map_err(|e| format!("键「{}」{}", key, e))?;
             }
             Ok(())
         }
         Type::Record(fields) => {
             let map: Option<indexmap::IndexMap<String, Value>> = match v {
                 Value::Map(m) => Some(m.snapshot()),
-                Value::Str(s) => json_map(s),
+                Value::Str(s) if !strict => json_map(s),
                 _ => None,
             };
             let Some(map) = map else {
@@ -577,24 +652,23 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             }
             for (name, field_ty) in fields {
                 match map.get(name) {
-                    Some(item) => {
-                        check_value(item, field_ty).map_err(|e| format!("字段「{}」{}", name, e))?
-                    }
+                    Some(item) => check_value_mode(item, field_ty, strict)
+                        .map_err(|e| format!("字段「{}」{}", name, e))?,
                     None => {
                         if field_ty.allows_missing() {
                             continue;
                         }
-                        return Err(format!("字段「{}」缺少，期望 {}", name, field_ty.display()))
+                        return Err(format!("字段「{}」缺少，期望 {}", name, field_ty.display()));
                     }
                 }
             }
             Ok(())
         }
         Type::Optional(inner) => {
-            if nullish(v) {
+            if null_ok(v, strict) {
                 Ok(())
             } else {
-                check_value(v, inner)
+                check_value_mode(v, inner, strict)
             }
         }
         Type::Json => match v {
@@ -616,7 +690,7 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
         Type::Enum => {
             let map: Option<indexmap::IndexMap<String, Value>> = match v {
                 Value::Map(m) => Some(m.snapshot()),
-                Value::Str(s) => json_map(s),
+                Value::Str(s) if !strict => json_map(s),
                 _ => None,
             };
             let Some(map) = map else {
@@ -637,11 +711,25 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
                 Err(mismatch(ty, v))
             }
         }
+        Type::Result(inner) => match v {
+            Value::Result(r) => {
+                if !r.ok || matches!(inner.as_ref(), Type::Any) {
+                    Ok(())
+                } else {
+                    check_value_mode(&r.value, inner, strict).map_err(|e| format!("成功值{}", e))
+                }
+            }
+            _ => Err(mismatch(ty, v)),
+        },
+        Type::Error => match v {
+            Value::Error(_) => Ok(()),
+            _ => Err(mismatch(ty, v)),
+        },
         Type::Tuple(ts) => {
             let list: Option<Vec<Value>> = match v {
                 Value::List(l) => Some(l.snapshot()),
                 Value::Tuple(l) => Some((**l).clone()),
-                Value::Str(s) => json_list(s),
+                Value::Str(s) if !strict => json_list(s),
                 _ => None,
             };
             let Some(list) = list else {
@@ -649,9 +737,8 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             };
             for (i, item_ty) in ts.iter().enumerate() {
                 match list.get(i) {
-                    Some(item) => {
-                        check_value(item, item_ty).map_err(|e| format!("[{}] {}", i, e))?
-                    }
+                    Some(item) => check_value_mode(item, item_ty, strict)
+                        .map_err(|e| format!("[{}] {}", i, e))?,
                     None if item_ty.allows_missing() => {}
                     None => return Err(format!("[{}] 缺少，期望 {}", i, item_ty.display())),
                 }
@@ -659,11 +746,11 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
             Ok(())
         }
         Type::Union(ts) => {
-            if nullish(v) && ts.iter().any(Type::allows_missing) {
+            if null_ok(v, strict) && ts.iter().any(Type::allows_missing) {
                 return Ok(());
             }
             for t in ts {
-                if check_value(v, t).is_ok() {
+                if check_value_mode(v, t, strict).is_ok() {
                     return Ok(());
                 }
             }
@@ -672,6 +759,11 @@ pub fn check_value(v: &Value, ty: &Type) -> Result<(), String> {
         // 未绑定的泛型变量按任意类型处理；绑定后由调用方先替换再校验。
         Type::Var(_) => Ok(()),
     }
+}
+
+/// 严格档下结构化文本字段不再自动把数字 / 布尔转成文本（`[JSON]` 写入路径使用）。
+pub fn strict_text_field() -> bool {
+    crate::lang::strict::types_strict()
 }
 
 /// 按字符截断展示文本（用于错误信息里的实际返回值）。
@@ -918,10 +1010,51 @@ mod tests {
             Type::Record(_)
         ));
         assert!(parse_type("未知").is_err());
-        // 旧数值类型关键字已移除，不再作为别名接受。
-        for old in ["整数", "浮点", "小数", "十进制", "定点", "int", "float", "decimal"] {
+        // 整数是唯一的数值细化类型；其余旧数值关键字（小数 / 浮点 等）仍不接受。
+        assert_eq!(parse_type("整数").unwrap(), Type::Integer);
+        assert_eq!(parse_type("整数").unwrap().display(), "整数");
+        for old in ["浮点", "小数", "十进制", "定点", "int", "float", "decimal"] {
             assert!(parse_type(old).is_err(), "{old} 不应再被接受");
         }
+    }
+
+    /// `整数` 细化类型：只接受整数值；`整数 → 数值` 可直接通过，`数值 → 整数` 需显式断言。
+    #[test]
+    fn integer_refinement_checks_values() {
+        assert!(check_value(&Value::number(3), &Type::Integer).is_ok());
+        assert!(check_value(&Value::Str("3".into()), &Type::Integer).is_ok());
+        assert!(check_value(&Value::number(3.5), &Type::Integer).is_err());
+        assert!(check_value(&Value::Str("3.5".into()), &Type::Integer).is_err());
+        assert!(check_value(&Value::Str("abc".into()), &Type::Integer).is_err());
+        // 整数满足数值标注（唯一隐式提升）。
+        assert!(check_value(&Value::number(3), &Type::Number).is_ok());
+    }
+
+    /// 严格档：数值 / 布尔 / 空 / 容器不接受文本，JSON 保留文本解析白名单。
+    #[test]
+    fn strict_policy_tightens_implicit_conversions() {
+        let s = |t: &str| Value::Str(t.to_string());
+        // 宽松档保持现状。
+        assert!(check_value(&s("12"), &Type::Number).is_ok());
+        assert!(check_value(&s("true"), &Type::Bool).is_ok());
+        assert!(check_value(&s(""), &Type::Null).is_ok());
+        assert!(check_value(&s("[1,2]"), &Type::List(Box::new(Type::Number))).is_ok());
+        // 严格档收紧。
+        assert!(check_value_with(&s("12"), &Type::Number, true).is_err());
+        assert!(check_value_with(&Value::number(12), &Type::Number, true).is_ok());
+        assert!(check_value_with(&s("true"), &Type::Bool, true).is_err());
+        assert!(check_value_with(&Value::Bool(true), &Type::Bool, true).is_ok());
+        assert!(check_value_with(&s(""), &Type::Null, true).is_err());
+        assert!(check_value_with(&s(""), &Type::Optional(Box::new(Type::Number)), true).is_err());
+        assert!(check_value_with(&s(""), &Type::Optional(Box::new(Type::Number)), false).is_ok());
+        assert!(check_value_with(&Value::Null, &Type::Null, true).is_ok());
+        assert!(check_value_with(&s("[1,2]"), &Type::List(Box::new(Type::Number)), true).is_err());
+        assert!(check_value_with(&Value::number(3.5), &Type::Integer, true).is_err());
+        assert!(check_value_with(&Value::number(3), &Type::Integer, true).is_ok());
+        assert!(check_value_with(&s("3"), &Type::Integer, true).is_err());
+        // JSON 是唯一保留文本解析的白名单转换。
+        assert!(check_value_with(&s("{\"a\":1}"), &Type::Json, true).is_ok());
+        assert!(check_value_with(&s("abc"), &Type::Json, true).is_err());
     }
 
     #[test]

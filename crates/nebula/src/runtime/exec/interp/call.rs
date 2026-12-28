@@ -1,5 +1,11 @@
 use super::*;
 
+/// 允许用户函数同名的结果构造内置函数：`失败` / `成功` 在旧词库里常被用作业务函数名，
+/// 定义同名用户函数时优先调用用户函数，未定义时才落到内置构造器。
+fn shadowable_builtin(name: &str) -> bool {
+    matches!(name, "成功" | "失败")
+}
+
 pub enum FuncLookup {
     Found { entry: Arc<BuildDic>, name: String },
     ParamErr { name: String, rule: String },
@@ -101,7 +107,75 @@ pub fn funcs(ctx: &ExecCtx, args: &Args) -> Result<Value> {
 }
 
 /// 函数调用分发的内部实现；slots 为实参「单个 %变量%」的静态槽 ID（可为空）。
+///
+/// `$?函数 参数$` 与 `$!函数$` 对称：成功结果解包内部值，失败结果从当前函数提前返回。
 pub(super) fn funcs_impl(
+    ctx: &ExecCtx,
+    args: &Args,
+    slots: &[Option<u32>],
+    allow_spread: bool,
+    cache: Option<&crate::runtime::exec::inline_cache::InlineCache>,
+) -> Result<Value> {
+    let mut propagate = false;
+    let mut stripped_args: Option<Args> = None;
+    if let Some(Value::Str(first)) = args.list.first() {
+        if let Some(rest) = first.strip_prefix('?') {
+            propagate = true;
+            let mut list = args.list.clone();
+            list[0] = Value::Str(rest.to_string());
+            stripped_args = Some(Args { list });
+        }
+    }
+    let args = stripped_args.as_ref().unwrap_or(args);
+    let res = funcs_dispatch(ctx, args, slots, allow_spread, cache)?;
+    if !propagate {
+        return Ok(res);
+    }
+    propagate_result(ctx, res)
+}
+
+/// `$?函数$` 的结果处理：成功解包，失败登记提前返回；非结果值报类型错误。
+fn propagate_result(ctx: &ExecCtx, value: Value) -> Result<Value> {
+    // 被调过程已经通过异常通道报错并终止时，不再重复包装成类型错误。
+    if ctx.stop() {
+        return Ok(value);
+    }
+    if !super::in_result_fn() {
+        let enc = ErrorValue::new(
+            crate::runtime::core::value::error_kind::TYPE,
+            "? 只能出现在函数 / 方法 / 函数框内",
+        )
+        .encode();
+        return Ok(Value::Str(handle_func_error(ctx, "?", &enc, false)));
+    }
+    match value {
+        Value::Result(r) => {
+            if r.ok {
+                Ok(r.value.clone())
+            } else {
+                ctx.sys.set_ret_result(r.clone());
+                ctx.sys.halted.store(true, std::sync::atomic::Ordering::Relaxed);
+                ctx.set_stop(true);
+                Ok(Value::Str(String::new()))
+            }
+        }
+        other => {
+            let msg = format!(
+                "? 只能解包结果值，实际为 {}",
+                crate::lang::types::value_type_name(&other)
+            );
+            let enc = ErrorValue::new(
+                crate::runtime::core::value::error_kind::TYPE,
+                msg,
+            )
+            .encode();
+            Ok(Value::Str(handle_func_error(ctx, "?", &enc, false)))
+        }
+    }
+}
+
+/// 函数调用分发主体。
+fn funcs_dispatch(
     ctx: &ExecCtx,
     args: &Args,
     slots: &[Option<u32>],
@@ -117,7 +191,7 @@ pub(super) fn funcs_impl(
     // `$函数 ...%数组%$` / `...%文本%$`：数组元素或字符逐个展开成实参；展开后槽位对不上，按无槽重跑一次。
     if allow_spread && has_spread_args(args) {
         let expanded = expand_spread_args(ctx, args);
-        return funcs_impl(ctx, &expanded, &[], false, None);
+        return funcs_dispatch(ctx, &expanded, &[], false, None);
     }
     if ctx.sys.no_func.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(Value::Str(format!("${}$", args.string_list().join(" "))));
@@ -389,7 +463,7 @@ pub(super) fn funcs_impl(
                         capture_err,
                     )));
                 }
-                if funcs::has_func(name) {
+                if funcs::has_func(name) && !shadowable_builtin(name) {
                     return Ok(Value::Str(handle_func_error(
                         ctx,
                         name,
@@ -648,9 +722,15 @@ pub(super) fn funcs_impl(
                 let _stack_frame = push_call_frame(name, entry.source_path.as_ref(), ctx.line());
                 let res = {
                     let _dbg_frame = DebugFrameGuard::enter(name);
+                    let _result_fn = ResultFnGuard::enter();
                     dic_run_instrs_meta_boundary(&child, &cached.instrs, cached.skip_line)
                 };
                 if child.halted() {
+                    if let Some(enc) =
+                        result_return_type_error(&child.sys, fname, entry.ret_type.as_ref())
+                    {
+                        return Ok(Value::Str(handle_func_error(ctx, name, &enc, capture_err)));
+                    }
                     return Ok(take_call_result(
                         &child.sys,
                         res,
@@ -678,11 +758,9 @@ pub(super) fn funcs_impl(
                     }
                     return Ok(Value::Str(handle_func_error(ctx, name, &err_msg, false)));
                 }
-                if let Some(enc) = entry
-                    .ret_type
-                    .as_ref()
-                    .and_then(|ty| return_type_error_bind(fname, &res, ty, &type_bindings))
-                {
+                if let Some(enc) = entry.ret_type.as_ref().and_then(|ty| {
+                    check_return_bound(&child.sys, fname, &res, ty, &type_bindings)
+                }) {
                     return Ok(Value::Str(handle_func_error(ctx, name, &enc, capture_err)));
                 }
                 return Ok(bind_return_value(
@@ -809,7 +887,7 @@ pub(super) fn funcs_impl(
         di.raw = Some(args.clone());
         di.in_trigger = ctx.trigger;
         di.caller_p = ctx.caller_p.clone();
-        match (def.func)(&mut di) {
+        match crate::runtime::registry::invoke(&def, name, &mut di) {
             Ok(res) => return Ok(res),
             Err(e) => {
                 return Ok(Value::Str(handle_func_error(

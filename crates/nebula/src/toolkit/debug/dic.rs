@@ -475,6 +475,7 @@ pub fn value_text(v: &Value) -> String {
         Value::Bytes(b) => String::from_utf8_lossy(b).to_string(),
         Value::Time(t) => t.format("%Y-%m-%d %H:%M:%S").to_string(),
         Value::Error(e) => e.text(),
+        Value::Result(r) => r.text(),
         Value::List(items) => {
             let parts: Vec<String> = items.iter().map(|v| value_text(&v)).collect();
             parts.join(",")

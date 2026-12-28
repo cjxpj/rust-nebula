@@ -419,8 +419,12 @@ pub fn check(cap: Cap, resource: &str, func: &str) -> Result<()> {
 
 mod pattern;
 mod guard;
+mod catalog;
 mod scope;
 mod parse;
+pub use catalog::{
+    audit_expected_caps, audit_high_risk, audit_table_names, ensure_catalog, publish_catalog,
+};
 #[allow(unused_imports)]
 use pattern::MANIFEST_KEYS;
 #[allow(unused_imports)]

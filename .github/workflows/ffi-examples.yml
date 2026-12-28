@@ -1,0 +1,163 @@
+name: FFI Examples
+
+# 验证 C ABI 规范示例：c-minimal（C 编译器 + 动态库端到端冒烟）、
+# orchestration（Rust 宿主编排层）与 game-mod（headless 模组）。
+on:
+  push:
+    paths:
+      - 'crates/nebula/**'
+      - 'examples/ffi/**'
+      - '.github/workflows/ffi-examples.yml'
+  pull_request:
+    paths:
+      - 'crates/nebula/**'
+      - 'examples/ffi/**'
+      - '.github/workflows/ffi-examples.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  c-example:
+    name: c-minimal (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build nebula cdylib
+        run: cargo build -p nebula --lib
+
+      - name: Compile and run c-minimal (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          gcc -std=c11 -Wall -Wextra -I crates/nebula/include \
+            examples/ffi/c-minimal/main.c \
+            -L target/debug -lnebula -Wl,-rpath,"$PWD/target/debug" \
+            -o target/c-minimal
+          (cd examples/ffi/c-minimal && ../../../target/c-minimal script.n)
+
+      - name: Compile and run c-minimal (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          clang -std=c11 -Wall -Wextra -I crates/nebula/include \
+            examples/ffi/c-minimal/main.c \
+            -L target/debug -lnebula -Wl,-rpath,"$PWD/target/debug" \
+            -o target/c-minimal
+          (cd examples/ffi/c-minimal && ../../../target/c-minimal script.n)
+
+      - name: Setup MSVC developer prompt
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Compile and run c-minimal (Windows / MSVC)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $importLib = $null
+          foreach ($candidate in @('target\debug\nebula.dll.lib', 'target\debug\nebula.lib', 'target\debug\nebula.dll')) {
+            if (Test-Path $candidate) { $importLib = $candidate; break }
+          }
+          if (-not $importLib) { throw '未找到 nebula 动态库导入库' }
+          cl /std:c11 /W4 /I crates\nebula\include examples\ffi\c-minimal\main.c /Fe:target\c-minimal.exe /link $importLib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item target\debug\nebula.dll target\ -Force
+          Push-Location examples\ffi\c-minimal
+          try {
+            ..\..\..\target\c-minimal.exe script.n
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+
+  ffi-contract-tests:
+    name: FFI contract tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run FFI contract tests
+        run: cargo test -p nebula --lib api::sdk
+
+  orchestration-example:
+    name: orchestration (Rust host)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: examples/ffi/orchestration
+
+      - name: Run orchestration example
+        run: cargo run --manifest-path examples/ffi/orchestration/Cargo.toml
+
+  game-mod-example:
+    name: game-mod (headless)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: examples/ffi/game-mod
+
+      - name: Run game-mod headless test
+        run: cargo test --manifest-path examples/ffi/game-mod/Cargo.toml
+
+  python-binding-example:
+    name: python-minimal (ctypes binding)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build nebula cdylib
+        run: cargo build -p nebula --lib
+
+      - name: Run Python binding smoke test
+        run: python3 examples/ffi/python-minimal/run.py

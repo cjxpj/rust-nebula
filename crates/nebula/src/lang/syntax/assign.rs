@@ -297,6 +297,27 @@ pub(super) fn parse_new_assign_value(op: AssignOp, value: &str) -> Option<String
     Some(call.to_string())
 }
 
+/// 成员带类型赋值 `基.成员=类型:值`：返回（基, 成员, 类型文本, 值原文）。
+///
+/// 只接受纯标识符的 `基.成员` 与可解析的类型表达式；值可以是空串（只声明字段类型）。
+pub fn member_typed_assign(text: &str) -> Option<(&str, &str, &str, &str)> {
+    let (lhs, rest) = crate::runtime::core::inputs::split_once_top_level(text, '=')?;
+    let lhs = lhs.trim();
+    let (base, member) = lhs.split_once('.')?;
+    let base = base.trim();
+    let member = member.trim();
+    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_');
+    if !plain(base) || !plain(member) {
+        return None;
+    }
+    let (ty, value) = crate::runtime::core::inputs::split_once_top_level(rest, ':')?;
+    let ty = ty.trim();
+    if ty.is_empty() || !crate::lang::types::is_type_expr(ty) {
+        return None;
+    }
+    Some((base, member, ty, value))
+}
+
 /// `open` 处的 `$` 是否是 `key:new $类名 参数...$` 的构造段开头。
 pub fn is_new_ctor_open(text: &str, open: usize) -> bool {
     if text.as_bytes().get(open) != Some(&b'$') {

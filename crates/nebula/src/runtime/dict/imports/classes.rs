@@ -1,9 +1,13 @@
 use super::*;
 
+/// 进程级注入类表：只保留内置注入类（文件 / ZIP / 机器人 / 事件 等）与旧
+/// `register_injected_class` 的兼容注册；宿主会话的类存放在各自的 `HostSession` 里，
+/// 通过线程局部 `SCOPED_CLASSES` 覆盖层临时生效，不写这张表。
 pub(super) static INJECTED_CLASSES: LazyLock<Mutex<HashMap<String, HashMap<String, NasFunc>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// 注册一个引擎注入的原生类（类名 -> 方法表）。同名后者覆盖前者。
+/// 该全局注册对所有词库生效；宿主会话请用 `NebulaHostRegisterMethod`（会话级隔离）。
 pub fn register_injected_class(name: &str, methods: HashMap<String, NasFunc>) {
     INJECTED_CLASSES
         .lock()
@@ -21,6 +25,9 @@ impl Drop for ScopedClassesGuard {
 }
 
 /// 会话作用域内编译：注入类表 = 全局内置类 + 会话自己的类（同名覆盖）。panic 也会恢复。
+///
+/// 覆盖层是线程局部的：不同会话可在不同线程并发编译而互不干扰；同一线程嵌套会话
+/// 调用时按栈恢复外层作用域。会话类表由 `HostSession` 持有，不进入全局表。
 pub fn with_scoped_classes<R>(
     classes: std::sync::Arc<HashMap<String, HashMap<String, NasFunc>>>,
     f: impl FnOnce() -> R,

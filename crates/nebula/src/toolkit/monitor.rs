@@ -716,6 +716,16 @@ fn value_bytes(value: &Value, depth: usize, seen: &mut HashSet<usize>, cap: usiz
                 })
         }
         Value::Error(err) => err.text().len().saturating_add(32),
+        Value::Result(r) => {
+            let inner = value_bytes(&r.value, depth + 1, seen, cap);
+            if r.ok {
+                inner.saturating_add(32)
+            } else {
+                r.as_error()
+                    .map(|e| e.text().len().saturating_add(32))
+                    .unwrap_or(32)
+            }
+        }
         Value::Func(_) | Value::Ptr(_) | Value::Task(_) => 16,
     };
     size.min(cap)

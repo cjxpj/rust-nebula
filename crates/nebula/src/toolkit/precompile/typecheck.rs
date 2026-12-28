@@ -195,8 +195,170 @@ impl Checker<'_> {
             self.check_typed_decl(raw, line, class);
             self.check_calls(raw, line);
         }
+        self.check_binding_flow(e);
         self.check_struct_writes(e);
         self.check_returns(e);
+    }
+
+    /// 查找调用签名：同文件 / 平铺引入的裸名，或 `模块.函数` / `类名.方法` 的跨库成员签名。
+    fn sig_for(&self, name: &str) -> Option<Sig> {
+        match self.sigs.get(name) {
+            Some(Some(sig)) => Some(sig.clone()),
+            Some(None) => None,
+            None if name.contains('.') => member_sig(self.classes, name),
+            None => None,
+        }
+    }
+
+    /// T-G5 保守绑定类型表：类型化声明记录类型，后续可证明的字面量写入 / 实参 / 返回报 NEB0051。
+    fn check_binding_flow(&mut self, e: &Arc<BuildDic>) {
+        let mut types: HashMap<String, Type> = HashMap::new();
+        let spec = parse_param_spec(&e.param_rule);
+        for p in spec.names.iter().chain(spec.rest.iter()) {
+            let Some(raw) = p.ty.as_deref() else {
+                continue;
+            };
+            if let Ok(ty) = parse_type_in(raw, &e.type_params) {
+                if !has_type_var(&ty) {
+                    types.insert(p.name.clone(), ty);
+                }
+            }
+        }
+        let ret_ty = e.ret_type.clone();
+        for (i, raw) in e.text.iter().enumerate() {
+            let line = e.line_nums.get(i).copied().unwrap_or(e.trigger_line);
+            let t = raw.trim();
+            if t.is_empty() || t.starts_with("//") || t.starts_with("/*") {
+                continue;
+            }
+            let mut assign_key: Option<String> = None;
+            if let Some(a) = crate::lang::syntax::lex_assign(t) {
+                let key = a.key.trim();
+                if !a.key.contains(',')
+                    && plain_ident(key)
+                    && !key.starts_with(['*', '.'])
+                    && a.op != crate::lang::syntax::AssignOp::RawText
+                {
+                    assign_key = Some(key.to_string());
+                    if a.decl != crate::lang::syntax::Decl::None
+                        && a.op == crate::lang::syntax::AssignOp::Value
+                    {
+                        // 声明式写入：带类型标注记录声明类型；无标注 / `任意` 建立无约束新绑定。
+                        let declared = a.ty.as_deref().and_then(|raw_ty| {
+                            parse_type(raw_ty)
+                                .ok()
+                                .filter(|ty| !matches!(ty, Type::Any) && !has_type_var(ty))
+                        });
+                        match declared {
+                            Some(ty) => {
+                                types.insert(key.to_string(), ty);
+                            }
+                            None => {
+                                types.remove(key);
+                            }
+                        }
+                    } else if a.op == crate::lang::syntax::AssignOp::Value {
+                        // 隐式写入：已知类型绑定的静态字面量写入按声明类型校验。
+                        if let Some(ty) = types.get(key).cloned() {
+                            if let Some(text) = static_text(&a.value) {
+                                if let Err(err) = check_static(&text, &ty) {
+                                    self.warn(
+                                        code_for_error(&err),
+                                        line,
+                                        format!(
+                                            "变量「{}」类型标注不符：{}；实际值「{}」",
+                                            key,
+                                            err,
+                                            truncate(&text, 30)
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // 返回已知类型变量：返回类型与变量声明类型可证明不兼容时报告。
+            if let Some(rest) = t.strip_prefix("返回") {
+                if rest.chars().next().is_some_and(char::is_whitespace) {
+                    if let (Some(ty), Some(var)) = (&ret_ty, exact_var_ref(rest.trim())) {
+                        if let Some(var_ty) = types.get(var) {
+                            if let Some(reason) = provably_incompatible(ty, var_ty) {
+                                self.warn(
+                                    code::TYPE_MISMATCH,
+                                    line,
+                                    format!(
+                                        "函数「{}」返回类型不符：变量「{}」声明为 {}，函数返回 {}：{}",
+                                        e.trigger,
+                                        var,
+                                        var_ty.display(),
+                                        ty.display(),
+                                        reason
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            if !t.contains('$') {
+                continue;
+            }
+            for (start, end) in crate::runtime::exec::interp::func_spans(t) {
+                if start >= end || end > t.len() {
+                    continue;
+                }
+                let args = crate::runtime::exec::interp::split_with_escape(&t[start..end]);
+                let Some(name) = args.first().map(|s| s.trim()) else {
+                    continue;
+                };
+                if name.is_empty() || name.starts_with('!') || name.starts_with('@') {
+                    continue;
+                }
+                if name.contains(['%', '$']) || !dotted_plain(name) {
+                    continue;
+                }
+                let Some(sig) = self.sig_for(name) else {
+                    continue;
+                };
+                let assigned = assign_args(&sig.params, &args[1..]);
+                for (idx, p) in sig.params.names.iter().enumerate() {
+                    let Some(raw_ty) = p.ty.as_deref() else {
+                        continue;
+                    };
+                    let Ok(param_ty) = parse_type_in(raw_ty, &sig.type_params) else {
+                        continue;
+                    };
+                    let Some(arg) = assigned.get(idx).and_then(|a| a.as_deref()) else {
+                        continue;
+                    };
+                    let Some(var) = exact_var_ref(arg.trim()) else {
+                        continue;
+                    };
+                    if Some(var) == assign_key.as_deref() {
+                        continue;
+                    }
+                    let Some(var_ty) = types.get(var) else {
+                        continue;
+                    };
+                    if let Some(reason) = provably_incompatible(&param_ty, var_ty) {
+                        self.warn(
+                            code::TYPE_MISMATCH,
+                            line,
+                            format!(
+                                "调用「{}」参数「{}」类型不符：变量「{}」声明为 {}，参数期望 {}：{}",
+                                name,
+                                p.name,
+                                var,
+                                var_ty.display(),
+                                param_ty.display(),
+                                reason
+                            ),
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn check_typed_decl(&mut self, raw: &str, line: i64, _class: Option<&str>) {
@@ -248,10 +410,10 @@ impl Checker<'_> {
             return;
         };
         let name = name.trim();
-        if name.starts_with('!') || name.contains('.') || name.contains('%') {
+        if name.starts_with('!') || name.contains('%') || !dotted_plain(name) {
             return;
         }
-        let Some(Some(sig)) = self.sigs.get(name) else {
+        let Some(sig) = self.sig_for(name) else {
             return;
         };
         let Some(ret) = &sig.ret else {
@@ -325,10 +487,10 @@ impl Checker<'_> {
             if name.is_empty() || name.starts_with('!') || name.starts_with('@') {
                 continue;
             }
-            if name.contains('.') || name.contains('%') || name.contains('$') {
+            if name.contains(['%', '$']) || !dotted_plain(name) {
                 continue;
             }
-            let Some(sig) = self.sigs.get(name).and_then(|s| s.as_ref()).cloned() else {
+            let Some(sig) = self.sig_for(name) else {
                 continue;
             };
             self.check_sig(name, &sig, &args[1..], line);
@@ -882,6 +1044,46 @@ fn plain_ident(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
+/// 裸名 `函数` 或 `模块.函数` / `类名.方法` 形式的成员名。
+fn dotted_plain(name: &str) -> bool {
+    if plain_ident(name) {
+        return true;
+    }
+    match name.split_once('.') {
+        Some((a, b)) => plain_ident(a) && plain_ident(b),
+        None => false,
+    }
+}
+
+/// 类型表达式里是否含泛型变量（泛型函数签名不能直接当作具体类型参与静态判断）。
+fn has_type_var(ty: &Type) -> bool {
+    match ty {
+        Type::Var(_) => true,
+        Type::List(t) | Type::Optional(t) | Type::Result(t) => has_type_var(t),
+        Type::Map(k, v) => has_type_var(k) || has_type_var(v),
+        Type::Record(fields) => fields.iter().any(|(_, t)| has_type_var(t)),
+        Type::Tuple(ts) | Type::Union(ts) => ts.iter().any(has_type_var),
+        _ => false,
+    }
+}
+
+/// 跨库 / 类成员调用签名：`模块.函数` 解析引入库公开函数，`类名.方法` 解析类方法 / 静态方法。
+fn member_sig(classes: &HashMap<String, Arc<DicClass>>, name: &str) -> Option<Sig> {
+    let (owner, method) = name.split_once('.')?;
+    if owner.is_empty() || method.is_empty() {
+        return None;
+    }
+    let entry = crate::runtime::core::model::class_find_method(classes, owner, method)
+        .or_else(|| {
+            crate::runtime::core::model::class_find_static_method(classes, owner, method, None)
+        })?;
+    Some(Sig {
+        params: parse_param_spec(&entry.param_rule),
+        ret: entry.ret_type.clone(),
+        type_params: entry.type_params.clone(),
+    })
+}
+
 /// 读取开头的标识符片段。
 fn read_ident(s: &str) -> &str {
     let end = s
@@ -1159,6 +1361,18 @@ fn kind(ty: &Type) -> Kind {
         Type::Map(_, _) | Type::Record(_) | Type::Enum => Kind::Map,
         _ => Kind::None,
     }
+}
+
+/// T2 迁移审计：以严格转换策略编译词库，只返回严格档下会失败的类型诊断（不改变运行行为）。
+pub fn audit_strict_text(path: &str, text: &str) -> Vec<BuildWarning> {
+    let lines: Vec<String> = text.lines().map(|s| s.to_string()).collect();
+    let warnings = crate::lang::strict::with_types_strict(true, || {
+        crate::lang::parser::build_dic(path, &lines).warnings
+    });
+    warnings
+        .into_iter()
+        .filter(|w| matches!(w.code.as_str(), "NEB0051" | "NEB0053" | "NEB0054"))
+        .collect()
 }
 
 fn truncate(s: &str, max: usize) -> String {

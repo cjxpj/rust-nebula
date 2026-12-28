@@ -244,6 +244,8 @@ pub fn from_type(ty: &Type) -> Result<J, String> {
         Type::Any => Ok(J::Object(serde_json::Map::new())),
         Type::Text | Type::Bytes | Type::Time => Ok(typed("string")),
         Type::Number => Ok(typed("number")),
+        // 细化类型 `整数` 对应 JSON Schema 的 integer。
+        Type::Integer => Ok(typed("integer")),
         Type::Bool => Ok(typed("boolean")),
         Type::Null => Ok(typed("null")),
         Type::List(inner) => {
@@ -286,6 +288,38 @@ pub fn from_type(ty: &Type) -> Result<J, String> {
         }
         Type::Json => Ok(J::Object(serde_json::Map::new())),
         Type::FuncList => Ok(J::Object(serde_json::Map::new())),
+        Type::Error => Ok(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "类型": { "type": "string" },
+                "信息": { "type": "string" },
+                "位置": { "type": "string" },
+                "详情": { "type": "object" },
+                "原因": { "type": "object" }
+            },
+            "required": ["类型", "信息"]
+        })),
+        Type::Result(inner) => {
+            let mut ok_schema = match inner.as_ref() {
+                Type::Any => J::Object(serde_json::Map::new()),
+                other => from_type(other)?,
+            };
+            mark_nullable(&mut ok_schema);
+            let error_schema = serde_json::json!({ "type": "object" });
+            let mut map = serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "成功": { "type": "boolean" },
+                    "值": ok_schema,
+                    "错误": error_schema
+                },
+                "required": ["成功"]
+            });
+            if let J::Object(o) = &mut map {
+                o.insert("additionalProperties".to_string(), J::Bool(false));
+            }
+            Ok(map)
+        }
         Type::Enum => Ok(serde_json::json!({
             "type": "object",
             "properties": {

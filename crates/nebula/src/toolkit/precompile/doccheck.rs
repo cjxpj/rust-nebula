@@ -345,13 +345,14 @@ pub fn scan(paths: &[PathBuf]) -> Result<Report, String> {
         if index.contains_key(name) {
             continue;
         }
-        let alias_of = ALIASES
-            .iter()
-            .find(|(alias, _)| alias == name)
-            .map(|(_, canonical)| *canonical);
+        let meta = funcs::find_meta(name);
+        let alias_of = meta.as_ref().and_then(|m| m.alias_of);
         let kind = if alias_of.is_some() {
             MissingKind::Alias
-        } else if INTERNAL.contains(&name.as_str()) {
+        } else if meta
+            .as_ref()
+            .is_some_and(|m| matches!(&m.stability, crate::builtins::Stability::Internal))
+        {
             MissingKind::Internal
         } else {
             MissingKind::Missing
@@ -406,13 +407,20 @@ fn classify_extra(name: &str, lib_funcs: &BTreeSet<String>) -> ExtraKind {
         ExtraKind::Lib
     } else if ENGINE.contains(&name) {
         ExtraKind::Engine
-    } else if PLATFORM.contains(&name) {
+    } else if is_platform_only(name) {
         ExtraKind::Platform
     } else if PLACEHOLDER.contains(&name) {
         ExtraKind::Placeholder
     } else {
         ExtraKind::Extra
     }
+}
+
+/// 目录里标注为平台专属（如移动端宿主注入）的函数由平台白名单兜底。
+fn is_platform_only(name: &str) -> bool {
+    funcs::find_meta(name)
+        .map(|meta| meta.availability.iter().any(|a| a.is_platform()))
+        .unwrap_or(false)
 }
 
 /// 收集要扫描的 Markdown 文件。
@@ -817,88 +825,6 @@ fn bundled_lib_functions() -> BTreeSet<String> {
 // 白名单
 // ---------------------------------------------------------------------------
 
-/// 中英文别名：注册了、文档只写主名称。
-///
-/// `(别名, 主名称)`。主名称本身仍然要出现在文档里，否则会以主名称报「未文档化」。
-const ALIASES: &[(&str, &str)] = &[
-    ("SinDeg", "正弦度"),
-    ("CosDeg", "余弦度"),
-    ("TanDeg", "正切度"),
-    ("SinGon", "正弦百分度"),
-    ("CosGon", "余弦百分度"),
-    ("TanGon", "正切百分度"),
-    ("SinMil", "正弦密位"),
-    ("CosMil", "余弦密位"),
-    ("TanMil", "正切密位"),
-    ("abs", "绝对值"),
-    ("acos", "反余弦"),
-    ("asin", "反正弦"),
-    ("atan", "反正切"),
-    ("atan2", "反正切2"),
-    ("cbrt", "立方根"),
-    ("ceil", "向上取整"),
-    ("cos", "余弦"),
-    ("count", "计数"),
-    ("deg2rad", "角度转弧度"),
-    ("exp", "指数"),
-    ("expdist", "指数分布"),
-    ("floor", "向下取整"),
-    ("gon2rad", "百分度转弧度"),
-    ("ln", "自然对数"),
-    ("log", "自然对数"),
-    ("log10", "常用对数"),
-    ("log2", "二进制对数"),
-    ("mean", "平均值"),
-    ("median", "中位数"),
-    ("mil2rad", "密位转弧度"),
-    ("normal", "正态分布"),
-    ("pow", "幂运算"),
-    ("rad2deg", "弧度转角度"),
-    ("rad2gon", "弧度转百分度"),
-    ("rad2mil", "弧度转密位"),
-    ("randfloat", "随机小数"),
-    ("seed", "随机种子"),
-    ("sin", "正弦"),
-    ("sqrt", "平方根"),
-    ("stddev", "标准差"),
-    ("sum", "求和"),
-    ("tan", "正切"),
-    ("variance", "方差"),
-    ("IRR", "内部收益率"),
-    ("NPV", "净现值"),
-    ("HTML文本", "HTML解析"),
-    ("json解析", "JSON解析"),
-    ("随机种子", "设置随机种子"),
-];
-
-/// 未文档化的内部 / 历史函数基线。
-///
-/// 这些名字已注册但 `pkg/管理面板/文档/函数` 里没有按 `$函数...$` 形式记录。**只减不增**：
-/// 新增内置函数必须补文档；如果只是引擎内部辅助，不要注册成用户可见函数。
-const INTERNAL: &[&str] = &[
-    "STOP",
-    "判断",
-    "匹配数字",
-    "匹配整数",
-    "回调",
-    "执行PHP网页词库",
-    "执行PHP网页词库文件",
-    "执行网页词库",
-    "执行网页词库文件",
-    "抛出",
-    "报错",
-    "断言",
-    "机器人状态",
-    "机器人移除",
-    "注册机器人",
-    "程序目录",
-    "全局变量",
-    "继续执行",
-    "跳行",
-    "重启",
-    "重定向触发词",
-];
-
 /// 运行时注入 / 编译期指令：文档会写，桌面注册表里没有。
 const ENGINE: &[&str] = &[
     "函数列表",
@@ -908,16 +834,6 @@ const ENGINE: &[&str] = &[
     "获取上传字节",
     "获取上传文件",
     "设置日志输出",
-];
-
-/// 移动端 / 宿主平台专属函数：桌面构建不注册。
-const PLATFORM: &[&str] = &[
-    "Shizuku执行",
-    "Shizuku检查",
-    "发送通知",
-    "执行DEX",
-    "设备信息",
-    "设备电量",
 ];
 
 /// 文档占位符 / 语法示例，不是真正的函数名。

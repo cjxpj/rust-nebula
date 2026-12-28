@@ -45,6 +45,7 @@ pub use assign::Decl;
 pub use assign::Assign;
 #[allow(unused_imports)]
 use assign::split_decl;
+pub use assign::member_typed_assign;
 pub use assign::json_member_write_path;
 pub use assign::json_member_append_path;
 pub use assign::lex_assign;

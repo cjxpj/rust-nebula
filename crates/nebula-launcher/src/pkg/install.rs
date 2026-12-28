@@ -38,6 +38,8 @@ pub struct InstallOptions {
     pub allow_unsigned: bool,
     /// 本次安装额外信任的公钥文件（不会写入可信密钥库）。
     pub trust_key: Option<PathBuf>,
+    /// 冻结模式（`--locked`）：安装前校验清单与 `nebula.lock` 一致，不一致直接失败。
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -214,12 +216,31 @@ pub fn install(spec: &str, opts: &InstallOptions) -> Result<InstallResult, Strin
     if opts.root.as_os_str().is_empty() {
         return Err("缺少库根目录（--root）".to_string());
     }
+    if opts.locked {
+        let lock_dir = crate::pkg::lock::lock_dir_of(&opts.root);
+        crate::pkg::lock::ensure_consistent(&lock_dir, &opts.root)?;
+    }
     let mut txn = InstallTxn::new(&opts.root)?;
     let mut seen = HashSet::new();
     match install_with_deps(spec, opts, &mut seen, 0, &mut txn) {
         Ok(mut result) => {
             result.warnings = std::mem::take(&mut txn.warnings);
+            // 事务成功后写锁：记录本次落盘的库（含依赖）；写锁失败只提示，不回滚已成功的安装。
+            let names: Vec<String> = txn
+                .actions
+                .iter()
+                .filter_map(|a| match a {
+                    TxnAction::New(dest) => dest.file_name(),
+                    TxnAction::Replaced { dest, .. } => dest.file_name(),
+                })
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect();
             txn.commit();
+            if !names.is_empty() {
+                if let Err(e) = crate::pkg::lock::record_installed(&opts.root, &names) {
+                    eprintln!("写入 nebula.lock 失败：{e}");
+                }
+            }
             Ok(result)
         }
         Err(err) => {
@@ -609,6 +630,7 @@ fn remove_impl(root: &Path, name: &str, force: bool) -> Result<RemoveResult, Str
         return Err(format!("拒绝删除库根之外的路径：{}", target.display()));
     }
     remove_path(target)?;
+    let _ = crate::pkg::lock::record_removed(root, &p.name);
     Ok(RemoveResult {
         name: p.name,
         dir: p.dir,

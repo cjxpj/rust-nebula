@@ -120,6 +120,14 @@ pub mod code {
     pub const REDUNDANT_COND_ASSIGN: &str = "NEB0120";
     /// 修改了 const / pub const 声明的常量：初始化后不可再赋值或写入。
     pub const CONST_REASSIGN: &str = "NEB0121";
+    /// 调用了标记为实验性的内置函数：接口可能随时调整或移除。
+    pub const BUILTIN_EXPERIMENTAL_CALL: &str = "NEB0122";
+    /// 调用了已废弃的内置函数：请改用推荐替代项。
+    pub const BUILTIN_DEPRECATED_CALL: &str = "NEB0123";
+    /// 调用了返回 `结果` 的函数却丢弃结果值：没有处理失败分支。
+    pub const RESULT_DISCARDED: &str = "NEB0124";
+    /// `$?函数$` 出现在顶层词条或声明返回非 `结果` 类型的函数内。
+    pub const QUESTION_OUTSIDE_RESULT_FN: &str = "NEB0125";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -206,6 +214,10 @@ pub mod code {
         REDUNDANT_APPEND_ASSIGN,
         REDUNDANT_COND_ASSIGN,
         CONST_REASSIGN,
+        BUILTIN_EXPERIMENTAL_CALL,
+        BUILTIN_DEPRECATED_CALL,
+        RESULT_DISCARDED,
+        QUESTION_OUTSIDE_RESULT_FN,
     ];
 }
 
@@ -398,6 +410,10 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::REDUNDANT_APPEND_ASSIGN, severity: Severity::Warning, title: "赋值只用于追加", hint: "`项:{…}` / `项:[…]` 单行内联 JSON 值赋值后，下一行只用 `列+:%项%` 把它整体追加进数组时，可直接写 `列+:{…}` / `列+:[…]`，省掉中间变量。变量在本词条里前面已读过、追加之后还会被读取、两行缩进不同（追加可能在分支里）、右值含 `$` 调用 / `@` 结构体 / 值链 / 文本框、或值不是单行 JSON 对象 / 数组时不提示；结构体复制追加交给 NEB0109，不重复报。" },
     CodeInfo { code: code::REDUNDANT_COND_ASSIGN, severity: Severity::Warning, title: "赋值只用于条件", hint: "`差:[%今%-%刷%]` 这类方括号算术赋值后，下一行判断 `如果:%差%<120` 只读这一次时，可直接把算式写进条件 `如果:[%今%-%刷%]<120`，删掉中间变量。只认单行 `[…]` 算术表达式（不含 `$` 调用、不是单个变量引用）、下一行是同缩进的 `如果:` / `否则如果:` / `条件循环:` 且 `%变量%` 在条件里恰好读一次并参与比较；变量在本词条里前面写过 / 读过、条件之后还会被读取、声明在模块作用域（顶层 / `[f]初始化`）、条件只是裸 `%变量%` 判断时不提示。" },
     CodeInfo { code: code::CONST_REASSIGN, severity: Severity::Error, title: "修改了常量", hint: "`const 变量:值` / `pub const .变量:值` 声明的常量初始化后即锁定，之后普通赋值、复合赋值、重复声明、字段 / JSON 写入在运行期都会被忽略并保持原值；删掉对常量的写入，确实需要可变变量时把声明改为 `let 变量:值` 或 `pub .变量:值`。" },
+    CodeInfo { code: code::BUILTIN_EXPERIMENTAL_CALL, severity: Severity::Warning, title: "调用了实验性内置函数", hint: "该内置函数标记为实验性，接口可能随时调整或移除且不升适配号；生产代码请改用稳定替代项，或确认可接受变更风险。" },
+    CodeInfo { code: code::BUILTIN_DEPRECATED_CALL, severity: Severity::Warning, title: "调用了已废弃内置函数", hint: "该内置函数已标记废弃，请按提示改用推荐替代项；废弃函数至少保留一个次版本。" },
+    CodeInfo { code: code::RESULT_DISCARDED, severity: Severity::Warning, title: "丢弃了结果值", hint: "调用的函数返回 `结果`，失败分支不会触发 try；请读取 `%结果.成功%` / `%结果.错误%`，或用 `$?函数$` 把失败传播给当前函数，或显式 `$抛出 %结果.错误%$`。" },
+    CodeInfo { code: code::QUESTION_OUTSIDE_RESULT_FN, severity: Severity::Warning, title: "? 传播位置无效", hint: "`$?函数$` 只能写在返回类型为 `结果` / `结果<T>`（或未标注）的函数、方法、函数框内；顶层词条与声明返回 `文本` 等非结果类型的函数无法用 `?` 提前返回失败结果。" },
 ];
 
 /// 按诊断码查静态元信息。

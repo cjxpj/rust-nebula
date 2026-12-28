@@ -14,6 +14,62 @@ pub(super) fn injected() -> &'static Mutex<Vec<String>> {
     INJECTED.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+/// 宿主注入全局函数的能力声明（函数名 → 能力代码列表），同为进程级元数据。
+pub(super) fn injected_caps() -> &'static Mutex<HashMap<String, Vec<String>>> {
+    static CAPS: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+    CAPS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 解析能力声明 JSON：必须是字符串数组且元素非空。
+fn parse_caps_json(raw: &str) -> Option<Vec<String>> {
+    let list: Vec<String> = serde_json::from_str(raw).ok()?;
+    if list.iter().any(|c| c.trim().is_empty()) {
+        return None;
+    }
+    Some(list)
+}
+
+/// 为已注入的宿主全局函数声明所需能力（元数据，供宿主 / 沙箱策略放行判定）。
+///
+/// `caps_json` 是稳定能力代码数组（如 `["device.info"]`，与内置目录同一套词表）。
+/// 返回 JSON 信封；函数未注入或 JSON 非法时返回错误信封。引擎不代替宿主强制执行。
+#[no_mangle]
+pub extern "C" fn NebulaSetInjectFuncCaps(
+    name: *const c_char,
+    caps_json: *const c_char,
+) -> *mut c_char {
+    guard(|| {
+        let name = unsafe { cstr(name) };
+        if name.trim().is_empty() {
+            return err_env("设置注入函数能力失败：函数名为空");
+        }
+        let raw = unsafe { cstr(caps_json) };
+        let Some(caps) = parse_caps_json(&raw) else {
+            return err_env("设置注入函数能力失败：能力声明必须是字符串数组");
+        };
+        if !injected().lock().unwrap().iter().any(|n| n == &name) {
+            return err_env(format!("设置注入函数能力失败：函数尚未注入：{name}"));
+        }
+        injected_caps().lock().unwrap().insert(name, caps);
+        ok_env(serde_json::Value::Null)
+    })
+}
+
+/// 读取宿主注入函数声明的能力代码（JSON 信封，`data` 为字符串数组；未声明时为 `[]`）。
+#[no_mangle]
+pub extern "C" fn NebulaGetInjectFuncCaps(name: *const c_char) -> *mut c_char {
+    guard(|| {
+        let name = unsafe { cstr(name) };
+        let caps = injected_caps()
+            .lock()
+            .unwrap()
+            .get(&name)
+            .cloned()
+            .unwrap_or_default();
+        ok_env(serde_json::json!(caps))
+    })
+}
+
 /// 注入（或覆盖）一个由宿主实现的全局字典函数，实现体由 func 回调承载。
 #[no_mangle]
 pub extern "C" fn NebulaInjectFunc(
@@ -68,6 +124,7 @@ pub extern "C" fn NebulaRemoveFunc(name: *const c_char) -> *mut c_char {
             crate::builtins::unregister(&name);
         }
         injected().lock().unwrap().retain(|n| n != &name);
+        injected_caps().lock().unwrap().remove(&name);
         ok_env(serde_json::Value::Null)
     })
 }

@@ -3,10 +3,11 @@
 ## 通用约定
 
 - **释放**：返回的 `char*` 由本库分配，统一用 `NebulaFreeString` 释放；`NebulaHost*` 返回 `NULL` 表示失败 / 不存在。
-- **JSON 信封**：除 `NebulaHost*` 外，返回 `{"ok":true,"data":…}` 或 `{"ok":false,"error":"…"}`；`data` 的类型见各函数。
+- **JSON 信封**：除 `NebulaHost*` 外，返回 `{"ok":true,"data":…}` 或 `{"ok":false,"error":"…","error_info":{…}}`（`error_info` 对应 `ErrorValue`：类型 / 信息 / 位置 / 详情 / 堆栈 / 原因）；`data` 的类型见各函数。
 - **入参宽容**：字符串参数可传 `NULL`（按空串处理），非法 UTF-8 做有损替换。
 - **panic 隔离**：每个导出函数都在 `catch_unwind` 内，panic 转成 `{"ok":false,"error":"内部异常…"}`，不会跨 FFI 边界。
-- **并发**：全局表没有内部锁；同一 `NebulaHost*` 句柄要串行调用，`NebulaHostCompile` 与 `NebulaHostRun` 必须在同一线程。
+- **并发与线程**：全局表没有内部锁；同一 `NebulaHost*` 句柄由宿主串行调用，不同句柄可并发；`NebulaHostCompile` 与 `NebulaHostRun` 不再要求在创建线程上执行。宿主回调期间允许重入 `Run` / `Dispatch` / `CallFunc*` 与只读查询，同一会话的写操作（注册 / 注销方法、`Compile`、插件加载 / 卸载 / 重载）会被拒绝（返回 `-1`）以防数据竞争。
+- **版本握手**：`NebulaAbiInfo()` 返回引擎版本、适配版本、ABI 版本、宿主 ABI 版本、编译特性、平台与缓冲上限的 JSON；符号只增不改，删除 / 语义变化必须升 ABI 版本。完整规范见 `crates/nebula/docs/ffi.md`。
 
 ## 生命周期与版本
 
@@ -81,7 +82,7 @@ typedef char* (*NebulaHostFunc)(const char* name, const char* args_json);
 | `NebulaSetUserCores` | `char* NebulaSetUserCores(int cores, const char* uid)` | 下发账号并发上限（夹在 1–64），`data` 为 `null` |
 | `NebulaSetUserVip` | `char* NebulaSetUserVip(long long expire, const char* uid)` | 下发会员到期时间（unix 秒），`data` 为 `null` |
 | `NebulaAccountStats` | `char* NebulaAccountStats(void)` | `data` 为 `{uid:{"cores","active","percent","vipExpire"}}` |
-| `NebulaPollEvent` | `char* NebulaPollEvent(void)` | 取出一个事件文本，队列空时 `data` 为空串 |
+| `NebulaPollEvent` | `char* NebulaPollEvent(void)` | 已废弃：保留符号兼容旧宿主，队列恒空、`data` 为空串；事件统一走宿主会话的 `Dispatch` / 回调注册模型 |
 
 本 SDK 未链接机器人能力，`NebulaAccountStats` 的 `active` / `percent` 恒为 0，事件队列恒空。
 
@@ -111,7 +112,7 @@ void  NebulaHostDestroy(void *handle);
 - 方法回调收到 `args_json`（字符串数组，不含方法名）；实参按词库侧原值转字符串。
 - 注册时用 `NebulaHostRegisterMethodEx` 声明为函数的位次，实参里会变成 `\u0001nebula-func:<句柄>`；宿主保存句柄后用 `NebulaHostCallFunc` 回调。
 - 宿主方法返回 `\u0001nebula-obj:<类名>:<实例ID>` 时，引擎把它当作对象实例，词库侧可直接 `$对象.方法$`；实例 ID 会作为回调实参的第 0 项传入。
-- 回调返回写入 `out` 的字节数（含结尾 NUL），缓冲容量由 `outCap` 决定，超出会被截断；返回 `<= 0` 视为空串。
+- 回调返回写入 `out` 的字节数（含结尾 NUL），缓冲容量由 `outCap` 决定；超出时回调应返回所需字节数（`>= cap`）或 `-2`，引擎改为明确报错（错误信息含 `outCap` 与所需字节数），不再静默截断；返回 `<= 0` 视为空串（`-1` 保持旧语义）。
 
 ### 主词库
 
@@ -170,3 +171,10 @@ int main(void) {
     return 0;
 }
 ```
+
+## v11 结构化结果与多会话
+
+- 会话级注入类表实现多会话隔离：不同 `NebulaHostCreate` 会话注册同名类互不干扰，可并发使用；不再要求进程内只有一个活跃宿主会话。
+- 结构化执行结果：`NebulaHostRunPluginResult` / `NebulaHostDispatchPluginResult` 等返回 `{ok,status,output,error,error_info}`（`status` 为 `ok` / `error` / `invalid`），脚本未捕获错误可被宿主直接取得，无需解析字符串；`try` 捕获的错误仍视为成功。
+- 能力声明：`NebulaHostSetMethodCaps` / `NebulaHostGetMethodCaps`（会话级）与 `NebulaSetInjectFuncCaps` / `NebulaGetInjectFuncCaps`（进程级）声明宿主方法 / 注入函数所需能力，供宿主或沙箱策略决定是否放行；宿主回调属于宿主信任域。
+- 线程与重入、内存所有权矩阵、错误信封与兼容例外、生命周期与 `epoch`、平台交付约定全部以 [`docs/ffi.md`](../../../../../crates/nebula/docs/ffi.md) 为准。

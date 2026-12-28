@@ -1,0 +1,14 @@
+[package]
+name = "ffi-orchestration-example"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# 独立工作区：示例不进入主仓库 workspace，CI 用 --manifest-path 单独构建。
+[workspace]
+
+[dependencies]
+nebula = { path = "../../../crates/nebula" }
+# 与仓库根 Cargo.lock 保持一致：serde_json 1.0.152+ 把 from_string_unchecked 移进了
+# 内部 trait，nebula 当前按 1.0.151 的固有方法调用；独立工作区需显式钉住避免解析到新版。
+serde_json = "=1.0.151"

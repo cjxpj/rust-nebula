@@ -182,6 +182,7 @@ pub(super) fn run_type_method(
     let _stack_frame = push_call_frame(&method_args[0], entry.source_path.as_ref(), ctx.line());
     let res = {
         let _dbg_frame = DebugFrameGuard::enter(&method_args[0]);
+        let _result_fn = ResultFnGuard::enter();
         dic_run_instrs_boundary(&child, &entry.compiled_instrs(ctx.dic.fold_env()))
     };
     if child.stop() && !child.halted() {
@@ -200,11 +201,9 @@ pub(super) fn run_type_method(
         ));
     }
     if !child.stop() && !child.halted() {
-        if let Some(enc) = entry
-            .ret_type
-            .as_ref()
-            .and_then(|ty| return_type_error_bind(&method_args[0], &res, ty, &type_bindings))
-        {
+        if let Some(enc) = entry.ret_type.as_ref().and_then(|ty| {
+            check_return_bound(&child.sys, &method_args[0], &res, ty, &type_bindings)
+        }) {
             return Value::Str(handle_func_error(
                 ctx,
                 &method_args[0],
@@ -212,6 +211,10 @@ pub(super) fn run_type_method(
                 capture_err,
             ));
         }
+    }
+    if let Some(enc) = result_return_type_error(&child.sys, &method_args[0], entry.ret_type.as_ref())
+    {
+        return Value::Str(handle_func_error(ctx, &method_args[0], &enc, capture_err));
     }
     bind_return_value(
         take_call_result(

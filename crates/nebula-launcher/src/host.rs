@@ -75,14 +75,24 @@ pub fn create(cfg_json: &str) -> HostResult {
     if let Some(src) = pkg_src.as_deref() {
         synced = crate::pkg::sync_packages(src, &nebula::base::paths::pkg_root());
     }
+    // 补锁：只补缺失记录，不改已有条目；纯本地库项目不落锁。
+    let lock_filled = match crate::pkg::lock::ensure_lock(&nebula::base::paths::pkg_root()) {
+        Ok(changed) => changed,
+        Err(e) => {
+            eprintln!("补充 nebula.lock 失败：{e}");
+            false
+        }
+    };
 
     let engine = Engine::new(EngineConfig {
         log_dir,
         debug,
+        on_uncaught: None,
     });
     *state().lock().unwrap() = Some(HostState { engine });
     Ok(serde_json::json!({
         "syncedPackages": synced,
+        "lockFilled": lock_filled,
         "pkgRoot": nebula::base::paths::pkg_root().to_string_lossy(),
     }))
 }

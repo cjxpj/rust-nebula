@@ -68,6 +68,7 @@ pub extern "C" fn NebulaRun(cfg_json: *const std::os::raw::c_char) -> *mut std::
         let config = EngineConfig {
             log_dir: String::new(),
             debug: super::debug_flag().load(Ordering::SeqCst),
+            on_uncaught: None,
         };
         let mut engine = Box::new(Engine::new(config));
         if let Err(e) = engine.run() {

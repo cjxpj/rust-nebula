@@ -44,6 +44,7 @@ pub(super) fn try_block(
     let mut fin_out = String::new();
     let mut fin_error = false;
     let mut fin_halted = false;
+    let mut fin_ret_result = None;
     if !finally_lines.is_empty() {
         let fsub = ExecCtx {
             dic: ctx.dic.clone(),
@@ -58,6 +59,7 @@ pub(super) fn try_block(
         fsub.sys.in_try.store(ctx.in_try(), Ordering::Relaxed);
         fin_out = dic_run_line(&fsub, finally_lines, finally_line_nums);
         fin_halted = fsub.halted();
+        fin_ret_result = fsub.sys.take_ret_result();
         // 返回 是正常结束，不应被当成错误；清理块的报错则覆盖原错误。
         fin_error = fsub.stop() && !fin_halted;
     }
@@ -94,6 +96,9 @@ pub(super) fn try_block(
     // 清理块里的 返回 覆盖原有控制流。
     if fin_halted {
         merge_out(ctx, &out, &fin_out);
+        if let Some(r) = fin_ret_result {
+            ctx.sys.set_ret_result(r);
+        }
         ctx.sys.halted.store(true, Ordering::Relaxed);
         ctx.set_stop(true);
         return String::new();
@@ -101,6 +106,10 @@ pub(super) fn try_block(
 
     if sub.halted() {
         merge_out(ctx, &out, &fin_out);
+        // try 内的 `$?$` 提前返回不触发 catch，但把失败结果带出当前函数边界。
+        if let Some(r) = sub.sys.take_ret_result() {
+            ctx.sys.set_ret_result(r);
+        }
         ctx.sys.halted.store(true, Ordering::Relaxed);
         ctx.set_stop(true);
         return String::new();
@@ -109,6 +118,9 @@ pub(super) fn try_block(
         merge_out(ctx, &out, &fin_out);
         if !value_name.is_empty() {
             put_var_slot_str(ctx, &value_name, body_err);
+            ctx.val
+                .scope
+                .set_local_type(&value_name, Some(&crate::lang::types::Type::Error));
         }
         return String::new();
     }

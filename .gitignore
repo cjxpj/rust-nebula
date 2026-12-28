@@ -43,3 +43,8 @@ target*
 
 # 测试运行时在 tests/ 落盘的临时词库与标记文件（进程被中断时会残留）
 /crates/nebula/tests/__*
+
+# Python 示例运行期缓存与引擎运行数据（不入库）
+__pycache__/
+*.pyc
+/examples/ffi/python-minimal/private

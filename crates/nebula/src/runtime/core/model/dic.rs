@@ -71,6 +71,8 @@ pub struct BuildValue {
     pub sandbox_funcs: HashSet<String>,
     pub sandbox_allow: HashSet<String>,
     pub in_header: AtomicBool,
+    /// 严格类型转换策略是否对本词库生效（`//@严格类型` pragma / 清单 `[types] policy = "strict"`）。
+    pub strict_types: bool,
 
     pub(crate) func_index: std::sync::OnceLock<Arc<HashMap<String, Vec<Arc<BuildDic>>>>>,
     pub(crate) trigger_index: std::sync::OnceLock<Arc<TriggerIndex>>,
@@ -129,6 +131,7 @@ impl BuildValue {
             sandbox_funcs: HashSet::new(),
             sandbox_allow: HashSet::new(),
             in_header: AtomicBool::new(false),
+            strict_types: false,
             func_index: std::sync::OnceLock::new(),
             trigger_index: std::sync::OnceLock::new(),
             class_values: std::sync::OnceLock::new(),
@@ -191,6 +194,7 @@ impl BuildValue {
             sandbox_funcs: self.sandbox_funcs.clone(),
             sandbox_allow: self.sandbox_allow.clone(),
             in_header: AtomicBool::new(self.in_header.load(Ordering::Relaxed)),
+            strict_types: self.strict_types,
             func_index: std::sync::OnceLock::new(),
             trigger_index: std::sync::OnceLock::new(),
             class_values: std::sync::OnceLock::new(),
@@ -634,6 +638,8 @@ pub struct SysState {
     /// 最近一行表达式输出的结构化值（对象 / 列表 / 类实例）及其文本渲染；
     /// 函数输出只有这一行时按原值返回，避免跨函数退化成 JSON 文本。
     pub last_out_value: Mutex<Option<(String, Value)>>,
+    /// `$?函数$` 传播的失败结果：当前函数提前返回该结果值。
+    pub ret_result: Mutex<Option<Arc<crate::runtime::core::value::ResultValue>>>,
     /// 取消令牌；多个执行上下文可共享同一个令牌（异步 #: 会克隆）。
     pub cancel: Arc<AtomicBool>,
 }
@@ -648,6 +654,7 @@ impl SysState {
             ret_bytes: Mutex::new(None),
             last_out_bytes: Mutex::new(None),
             last_out_value: Mutex::new(None),
+            ret_result: Mutex::new(None),
             cancel: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -682,6 +689,38 @@ impl SysState {
         self.last_out_value.lock().unwrap().take()
     }
 
+    /// 读取最近一行表达式输出的结构化值（不取走），供返回类型校验使用。
+    pub fn peek_last_out_value(&self) -> Option<(String, Value)> {
+        self.last_out_value
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 登记 `$?函数$` 传播的失败结果。
+    pub fn set_ret_result(&self, value: Arc<crate::runtime::core::value::ResultValue>) {
+        *self
+            .ret_result
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(value);
+    }
+
+    /// 取走 `$?函数$` 传播的失败结果。
+    pub fn take_ret_result(&self) -> Option<Arc<crate::runtime::core::value::ResultValue>> {
+        self.ret_result
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
+    /// 是否已有传播中的失败结果（不取走）。
+    pub fn has_ret_result(&self) -> bool {
+        self.ret_result
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
     /// 复位以便复用（仅由函数帧池在确认无外部引用时调用）。
     pub fn reset_for_reuse(&mut self) {
         self.stop.store(false, Ordering::Relaxed);
@@ -691,6 +730,7 @@ impl SysState {
         *self.ret_bytes.lock().unwrap() = None;
         *self.last_out_bytes.lock().unwrap() = None;
         *self.last_out_value.lock().unwrap() = None;
+        *self.ret_result.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // 取消令牌可能被异步子任务共享，必须换新而不是原地清零，否则会抹掉子任务收到的取消信号。
         self.cancel = Arc::new(AtomicBool::new(false));
     }

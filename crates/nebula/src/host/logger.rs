@@ -516,6 +516,7 @@ pub fn value_kind(value: &crate::runtime::core::value::Value) -> &'static str {
         crate::runtime::core::value::Value::Ptr(_) => "指针",
         crate::runtime::core::value::Value::Time(_) => "时间",
         crate::runtime::core::value::Value::Error(_) => "错误",
+        crate::runtime::core::value::Value::Result(_) => "结果",
         crate::runtime::core::value::Value::Task(_) => "任务",
     }
 }

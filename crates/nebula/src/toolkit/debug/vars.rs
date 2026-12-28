@@ -468,6 +468,7 @@ fn type_name(value: &Value) -> &'static str {
         Value::Ptr(_) => "指针",
         Value::Time(_) => "时间",
         Value::Error(_) => "错误",
+        Value::Result(_) => "结果",
         Value::Task(_) => "任务",
     }
 }

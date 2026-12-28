@@ -819,9 +819,12 @@ fn json_path_value(v: &Val, vv: Option<&Val>, path: &str) -> Option<Value> {
     };
     let mut cur = match &value {
         Value::Str(s) => crate::runtime::core::value::convert::is_json_result(s)?,
-        Value::Map(_) | Value::List(_) | Value::Tuple(_) | Value::Error(_) | Value::Class(_) => {
-            value.clone()
-        }
+        Value::Map(_)
+        | Value::List(_)
+        | Value::Tuple(_)
+        | Value::Error(_)
+        | Value::Result(_)
+        | Value::Class(_) => value.clone(),
         _ => return None,
     };
     for key in keys {
@@ -830,10 +833,15 @@ fn json_path_value(v: &Val, vv: Option<&Val>, path: &str) -> Option<Value> {
             None => return Some(Value::Str(String::new())),
         }
     }
-    // 保留 JSON null / 字节 / 容器句柄的类型，嵌套对象与数组保持共享引用。
+    // 保留 JSON null / 字节 / 容器句柄 / 错误 / 结果的类型，嵌套对象与数组保持共享引用。
     if matches!(
         cur,
-        Value::Null | Value::Bytes(_) | Value::Map(_) | Value::List(_)
+        Value::Null
+            | Value::Bytes(_)
+            | Value::Map(_)
+            | Value::List(_)
+            | Value::Error(_)
+            | Value::Result(_)
     ) {
         return Some(cur);
     }
@@ -877,6 +885,7 @@ fn nav_json(v: &Value, key: &str) -> Option<Value> {
         Value::Class(c) => resolve(&c.local_value, None, key),
         Value::Str(s) => crate::runtime::core::value::convert::is_json_result(s).and_then(|v| nav_json(&v, key)),
         Value::Error(e) => e.field(key),
+        Value::Result(r) => r.field(key),
         _ => None,
     }
 }
@@ -895,6 +904,7 @@ fn go_type_name(v: &Value) -> String {
         Value::Ptr(_) => "*dto.PtrRef".to_string(),
         Value::Time(_) => "time.Time".to_string(),
         Value::Error(_) => "error".to_string(),
+        Value::Result(_) => "result".to_string(),
         Value::Task(_) => "task.Handle".to_string(),
     }
 }

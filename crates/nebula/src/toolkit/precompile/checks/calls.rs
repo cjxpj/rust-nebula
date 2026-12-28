@@ -540,6 +540,23 @@ pub(crate) fn check_too_many_args(
     });
 }
 
+/// 接口返回类型一致性（可证明的兼容判断）：实现类型可收窄为接口期望类型的子类型，
+/// `任意` 与 `JSON` 双向放行，`整数 → 数值` 是唯一隐式提升；其余要求完全一致。
+fn interface_ret_compatible(expected: &crate::lang::types::Type, actual: &crate::lang::types::Type) -> bool {
+    use crate::lang::types::Type;
+    if expected == actual {
+        return true;
+    }
+    match (expected, actual) {
+        (Type::Any, _) | (_, Type::Any) | (Type::Json, _) | (_, Type::Json) => true,
+        (Type::Optional(inner), other) => interface_ret_compatible(inner, other),
+        (Type::Union(ts), other) => ts.iter().any(|t| interface_ret_compatible(t, other)),
+        // 接口要数值时实现可返回更精确的整数（唯一隐式提升）。
+        (Type::Number, Type::Integer) => true,
+        _ => false,
+    }
+}
+
 /// 编译期校验 `[实现:类]接口`：方法存在、参数个数与返回类型一致。
 pub(crate) fn check_interface_impls(
     interfaces: &HashMap<String, InterfaceDecl>,
@@ -622,7 +639,7 @@ pub(crate) fn check_interface_impls(
                             ),
                         )),
                         Ok(expected_ty) => match &entry.ret_type {
-                            Some(actual_ty) if actual_ty == &expected_ty => {}
+                            Some(actual_ty) if interface_ret_compatible(&expected_ty, actual_ty) => {}
                             Some(actual_ty) => warnings.push(BuildWarning::new(
                                 crate::lang::diagnostic::code::INTERFACE_SIGNATURE_MISMATCH,
                                 "error",

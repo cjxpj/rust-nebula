@@ -189,7 +189,7 @@ fn struct_block_struct_with_nested_object() {
     let src = "
 [JSON]配置
 名=文本:默认
-内=文本:
+内=JSON:{}
 
 [f]main
 回:@配置{

@@ -189,6 +189,93 @@ impl Val {
         }
     }
 
+    /// 记录本帧某绑定的声明类型（T-G2）；`None` 表示清除约束（`任意` 逃生口 / 新无标注绑定）。
+    pub fn set_own_var_type(&self, key: &str, ty: Option<&crate::lang::types::Type>) {
+        let mut map = self
+            .cold()
+            .var_types
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match ty {
+            Some(t) if !matches!(t, crate::lang::types::Type::Any) => {
+                map.insert(key.to_string(), Arc::new(t.clone()));
+            }
+            _ => {
+                map.remove(key);
+            }
+        }
+    }
+
+    /// 本帧自身记录的绑定类型标注。
+    pub fn own_var_type(&self, key: &str) -> Option<Arc<crate::lang::types::Type>> {
+        let cold = self.cold_opt()?;
+        cold.var_types.lock().ok()?.get(key).cloned()
+    }
+
+    /// 按静态槽 ID 查本帧自身的绑定类型标注。
+    pub fn own_var_type_id(&self, id: u32) -> Option<Arc<crate::lang::types::Type>> {
+        let key = name_of_id(id)?;
+        self.own_var_type(&key)
+    }
+
+    /// 写入本帧的绑定类型标注（语义同 [Self::set_local]：有块级作用域时写最内层块）。
+    pub fn set_local_type(&self, key: &str, ty: Option<&crate::lang::types::Type>) {
+        if let Some(s) = self.innermost_scope() {
+            s.set_own_var_type(key, ty);
+            return;
+        }
+        self.set_own_var_type(key, ty);
+    }
+
+    /// 查找变量当前绑定的声明类型：块级作用域 → 本帧 → 赋值外层链（命中第一个持有该绑定的帧）。
+    ///
+    /// 阴影绑定时新绑定没有类型记录，直接返回 `None`（不再继承外层约束）。
+    pub fn binding_type(self: &Arc<Self>, key: &str) -> Option<Arc<crate::lang::types::Type>> {
+        if let Some(scope) = self.scope_owning(key) {
+            return scope.own_var_type(key);
+        }
+        if self.has_own(key) {
+            return self.own_var_type(key);
+        }
+        let mut cur = self.next_assign_frame();
+        let mut depth = 0usize;
+        while let Some(frame) = cur {
+            depth += 1;
+            if depth > 128 {
+                return None;
+            }
+            if let Some(scope) = frame.scope_owning(key) {
+                return scope.own_var_type(key);
+            }
+            if frame.has_own(key) {
+                return frame.own_var_type(key);
+            }
+            cur = frame.next_assign_frame();
+        }
+        None
+    }
+
+    /// 类实例字段 schema（`实例.字段=类型:值` 首次带类型写入时挂接）。
+    pub fn field_schema(&self) -> Option<Arc<crate::runtime::core::value::struct_schema::StructSchema>> {
+        self.cold_opt()?
+            .field_schema
+            .lock()
+            .ok()?
+            .clone()
+    }
+
+    /// 设置类实例字段 schema。
+    pub fn set_field_schema(
+        &self,
+        schema: Option<Arc<crate::runtime::core::value::struct_schema::StructSchema>>,
+    ) {
+        *self
+            .cold()
+            .field_schema
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = schema;
+    }
+
     /// Add：字符串追加（非字符串则覆盖）。
     pub fn add(&self, key: &str, val: Value) {
         let existing = self.read_local(key);
@@ -261,6 +348,14 @@ impl Val {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clear();
+            cold.var_types
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            *cold
+                .field_schema
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
         }
         self.class_set.store(false, Ordering::Relaxed);
         self.accessor_depth.store(0, Ordering::Relaxed);
@@ -427,6 +522,8 @@ impl Val {
             *dst.class.lock().unwrap() = src.class.lock().unwrap().clone();
             *dst.native.lock().unwrap() = src.native.lock().unwrap().clone();
             *dst.class_name.lock().unwrap() = src.class_name.lock().unwrap().clone();
+            *dst.var_types.lock().unwrap() = src.var_types.lock().unwrap().clone();
+            *dst.field_schema.lock().unwrap() = src.field_schema.lock().unwrap().clone();
         }
         nv.class_set.store(self.class_is_set(), Ordering::Relaxed);
         if self.has_scopes.load(Ordering::Relaxed) {

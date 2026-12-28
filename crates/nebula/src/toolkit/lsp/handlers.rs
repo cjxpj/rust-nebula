@@ -277,14 +277,29 @@ impl Server {
         }
 
         for (name, rule) in crate::builtins::list_funcs() {
+            let meta = crate::builtins::find_meta(&name);
+            if meta
+                .as_ref()
+                .is_some_and(super::lookup::builtin_hidden_from_completion)
+            {
+                continue;
+            }
             if prefix.is_empty() || name.starts_with(&prefix) {
+                let detail = match &meta {
+                    Some(meta) => super::lookup::builtin_completion_detail(meta, &rule),
+                    None => format!("内置函数 · 参数 {rule}"),
+                };
+                let documentation = match &meta {
+                    Some(meta) => super::lookup::builtin_hover_meta(meta, &rule),
+                    None => "内置函数".to_string(),
+                };
                 push_item(
                     &mut items,
                     &mut seen,
                     &name,
                     3,
-                    &format!("内置函数（参数 {rule}）"),
-                    "内置函数",
+                    &detail,
+                    &documentation,
                     2,
                 );
             }

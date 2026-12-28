@@ -141,6 +141,28 @@ pub(crate) struct ClassBuild {
     pub(crate) fn_map: HashMap<String, crate::runtime::core::model::NasFunc>,
 }
 
+/// 词库所在目录 / 程序根清单是否声明严格类型策略（`nebula.toml` `[types] policy = "strict"`）。
+fn manifest_strict_types(dic_path: &str) -> bool {
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    let p = std::path::Path::new(dic_path);
+    if let Some(parent) = p.parent() {
+        if !parent.as_os_str().is_empty() {
+            dirs.push(parent.to_path_buf());
+        }
+    }
+    dirs.push(crate::base::paths::app_dir_path());
+    dirs.push(crate::base::paths::program_dir_path());
+    if let Ok(cwd) = std::env::current_dir() {
+        dirs.push(cwd);
+    }
+    for d in dirs {
+        if crate::lang::strict::manifest_types_policy(&d) == Some(true) {
+            return true;
+        }
+    }
+    false
+}
+
 /// 编译词库源码为 BuildValue（发布模式：剥离 [测试] 词条）。
 pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
     let mut stack = ImportStack::new(&crate::base::paths::private_root_rel(dic_path));
@@ -247,6 +269,10 @@ pub(crate) fn build_dic_opts(
     stack: &mut ImportStack,
 ) -> BuildValue {
     let mut warnings: Vec<BuildWarning> = Vec::new();
+    // 严格类型转换策略（T2）：文件级 `//@严格类型` pragma 或项目 / 库清单策略任一命中即开启。
+    let mut strict_types = crate::lang::strict::source_has_strict_pragma(lines)
+        || manifest_strict_types(dic_path)
+        || crate::lang::strict::explicit_types_strict();
     // 直接加载库内文件（自启动库、路由词库、单文件检查）时也要比对库根适配版本。
     stack.check_library_adapter(dic_path, dic_path);
     // 枚举穷尽性检查在文件末尾做（此时枚举表完整），但要用**原始**源码行：
@@ -806,7 +832,15 @@ pub(crate) fn build_dic_opts(
 
         if runhead {
             if let Some((var_name, target)) = parse_import_line(tline) {
-                match stack.load_import(dic_path, &target, &f_header_name) {
+                // 选择性引入（`甲,乙:$引入 库名$`）：左侧含逗号按公开符号列表解析。
+                let select = crate::runtime::dict::imports::parse_selective_alias(&var_name);
+                // 去掉版本约束后的目标名，用于模块名 / 别名推断（约束本身交给加载器校验）。
+                let base_target = crate::runtime::dict::imports::strip_version_constraint(&target);
+                let loaded = match &select {
+                    Some(syms) => stack.load_import_selected(dic_path, &target, &f_header_name, syms),
+                    None => stack.load_import(dic_path, &target, &f_header_name),
+                };
+                match loaded {
                     Ok(li) => {
                         if li.is_file && !var_name.is_empty() {
                             warnings.push(BuildWarning::new(
@@ -821,11 +855,15 @@ pub(crate) fn build_dic_opts(
                         }
                         // 单段库名（目录库）按 `%库名.变量%` 显式读取模块变量。
                         if !li.is_file {
-                            if let Some(n) = crate::runtime::dict::imports::lib_target_name(&target) {
+                            if let Some(n) = crate::runtime::dict::imports::lib_target_name(&base_target) {
                                 imported_lib_targets.insert(n.clone(), n.clone());
-                                if !var_name.is_empty() && var_name != "*" && var_name != "_" {
+                                if !var_name.is_empty()
+                                    && var_name != "*"
+                                    && var_name != "_"
+                                    && select.is_none()
+                                {
                                     imported_lib_targets.insert(var_name.clone(), n.clone());
-                                } else if let Some(alias) = auto_import_alias(&target) {
+                                } else if let Some(alias) = auto_import_alias(&base_target) {
                                     imported_lib_targets.insert(alias, n.clone());
                                 }
                                 module_names.insert(n);
@@ -833,6 +871,8 @@ pub(crate) fn build_dic_opts(
                         }
                         // 被引入库自带的 `//@注入` 记录随加载传播到当前编译产物。
                         local_injections.extend(li.value.injections.iter().cloned());
+                        // 被引入库启用了严格类型策略时，本编译产物同样按严格档校验。
+                        strict_types = strict_types || li.value.strict_types;
                         // 枚举声明与引入方式无关：始终合并，供 $枚举$ 校验变体与载荷。
                         for (k, v) in li.value.enums.iter() {
                             enums.entry(k.clone()).or_insert_with(|| v.clone());
@@ -840,7 +880,7 @@ pub(crate) fn build_dic_opts(
                         // 装饰器收集的函数指针列表随引入合并。
                         crate::runtime::dict::imports::merge_deco_vars(&mut deco_vars, &li.value.deco_vars);
                         // `*:$引入 目标$`：平铺全部公开函数（等同 from 目标 import *），不绑定模块名。
-                        let star = var_name == "*";
+                        let star = var_name == "*" || select.is_some();
                         // 库内文件引入本库根下的子包：库内互调依赖裸名，保持全平铺。
                         let same_lib = !star
                             && crate::runtime::dict::imports::lib_root_of(dic_path)
@@ -852,7 +892,7 @@ pub(crate) fn build_dic_opts(
                         } else if !var_name.is_empty() {
                             Some(var_name.clone())
                         } else {
-                            auto_import_alias(&target).filter(|alias| {
+                            auto_import_alias(&base_target).filter(|alias| {
                                 !class_text.contains_key(alias)
                                     && !li.value.class.contains_key(alias)
                                     && !import_aliases.contains(alias)
@@ -974,7 +1014,7 @@ pub(crate) fn build_dic_opts(
                             // 私有目录里的本地库没有 owner，这里补上模块名，内部调用才认得自己的库。
                             let owner_name = bind_name
                                 .clone()
-                                .or_else(|| crate::runtime::dict::imports::lib_target_name(&target))
+                                .or_else(|| crate::runtime::dict::imports::lib_target_name(&base_target))
                                 .unwrap_or_default();
                             let module_owner: Arc<str> = Arc::from(owner_name.as_str());
                             for (k, v) in li.value.dic_funcs.iter() {
@@ -1870,15 +1910,18 @@ pub(crate) fn build_dic_opts(
 
     check_match_blocks(&raw_lines, &enums, dic_path, &mut warnings);
 
-    crate::toolkit::precompile::typecheck::check_build(
-        &chajian_text,
-        &dic_text,
-        &class,
-        &json_fields,
-        dic_path,
-        lines,
-        &mut warnings,
-    );
+    // 类型检查跟随本词库的类型策略（`//@严格类型` / 清单策略）：严格档下隐式转换按严格规则报告。
+    crate::lang::strict::with_types_strict(strict_types, || {
+        crate::toolkit::precompile::typecheck::check_build(
+            &chajian_text,
+            &dic_text,
+            &class,
+            &json_fields,
+            dic_path,
+            lines,
+            &mut warnings,
+        )
+    });
 
     let has_classes = !class.is_empty();
     let _ = crate::runtime::core::value::intern("_继承_");
@@ -1914,6 +1957,7 @@ pub(crate) fn build_dic_opts(
         sandbox_funcs: HashSet::new(),
         sandbox_allow: HashSet::new(),
         in_header: std::sync::atomic::AtomicBool::new(false),
+        strict_types,
         func_index: std::sync::OnceLock::new(),
         trigger_index: std::sync::OnceLock::new(),
         class_values: std::sync::OnceLock::new(),

@@ -61,6 +61,29 @@ mod load;
 mod cache;
 mod classes;
 mod resources;
+// 引入版本约束、项目清单与锁（P 线）：只读本地文件，不联网。
+mod version;
+mod lock;
+pub use version::strip_version_constraint;
+// 供 LSP 等工具链模块读取清单 / 锁（只读视图）。
+pub(crate) use lock::{parse_toml_manifest, read_manifest_info};
+pub(crate) use lock::{LockedPackage, ManifestInfo, ProjectLock};
+pub(crate) use version::VersionReq;
+#[allow(unused_imports)]
+use version::{parse_policy, split_target_constraint, VersionOp};
+#[allow(unused_imports)]
+use lock::{
+    looks_like_module, parse_ini_manifest, DepDecl, ProjectContext, INI_MANIFEST_FILE, LOCK_FILE,
+    TOML_MANIFEST_FILE,
+};
+#[allow(unused_imports)]
+use lock::project_context;
+#[allow(unused_imports)]
+use lock::importer_manifest;
+#[allow(unused_imports)]
+use resolve::ImportResolution;
+#[allow(unused_imports)]
+use resolve::resolve_import_target;
 #[allow(unused_imports)]
 use encrypt::DICT_KEY;
 pub use encrypt::set_dic_key;
@@ -167,6 +190,7 @@ pub use load::duplicate_function_warnings;
 pub use load::ImportStack;
 pub use load::LoadedImport;
 pub use load::import_into_build;
+pub use load::parse_selective_alias;
 #[allow(unused_imports)]
 use load::merge_import_value;
 #[allow(unused_imports)]

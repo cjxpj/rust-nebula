@@ -25,7 +25,7 @@ pub(super) fn take_out_bytes(sys: &SysState, res: &str) -> Option<Arc<Vec<u8>>> 
 pub(super) fn is_structured_out(v: &Value) -> bool {
     match v {
         Value::Map(_) => !crate::runtime::core::value::is_func_list(v),
-        Value::List(_) | Value::Class(_) => true,
+        Value::List(_) | Value::Class(_) | Value::Result(_) => true,
         _ => false,
     }
 }
@@ -97,6 +97,10 @@ pub(super) fn take_call_result(
     halted: bool,
     force_text: bool,
 ) -> Value {
+    // `$?函数$` 传播的失败结果优先返回（不转成文本）。
+    if let Some(r) = sys.take_ret_result() {
+        return Value::Result(r);
+    }
     if halted {
         if let Some(bytes) = take_explicit_bytes(sys) {
             return Value::Bytes(bytes);
@@ -329,6 +333,53 @@ pub(super) fn return_type_error_bind(
         .map(|e| crate::lang::types::encode_error(&e))
 }
 
+/// `?` 传播失败结果时校验函数声明的返回类型：只有 `结果` / 未标注才允许。
+pub(super) fn result_return_type_error(
+    sys: &SysState,
+    fname: &str,
+    ret: Option<&crate::lang::types::Type>,
+) -> Option<String> {
+    if !sys.has_ret_result() {
+        return None;
+    }
+    match ret {
+        None | Some(crate::lang::types::Type::Result(_)) | Some(crate::lang::types::Type::Var(_)) => {
+            None
+        }
+        Some(ty) => Some(crate::lang::types::encode_error(&format!(
+            "函数「{}」声明返回 {}，不能用 ? 返回失败结果",
+            fname,
+            ty.display()
+        ))),
+    }
+}
+
+/// 函数边界返回类型校验：末行结构化值（结果 / 对象 / 列表 / 类）按原值校验，否则按文本校验。
+pub(super) fn check_return_bound(
+    sys: &SysState,
+    fname: &str,
+    res: &str,
+    ty: &crate::lang::types::Type,
+    bindings: &crate::lang::types::TypeBindings,
+) -> Option<String> {
+    if let Some((rendered, value)) = sys.peek_last_out_value() {
+        if rendered == res
+            && is_structured_out(&value)
+            && !matches!(ty, crate::lang::types::Type::Text)
+        {
+            let expected = crate::lang::types::substitute(ty, bindings);
+            return match crate::lang::types::check_value(&value, &expected) {
+                Ok(()) => None,
+                Err(e) => Some(crate::lang::types::encode_error(&format!(
+                    "函数「{}」返回值不符：{}",
+                    fname, e
+                ))),
+            };
+        }
+    }
+    return_type_error_bind(fname, res, ty, bindings)
+}
+
 pub(super) fn handle_func_error(ctx: &ExecCtx, name: &str, err: &str, capture_err: bool) -> String {
     let ev = error_value_from_text(ctx, err);
     handle_error_value(ctx, name, ev, capture_err)
@@ -353,6 +404,9 @@ pub(super) fn handle_error_value(ctx: &ExecCtx, name: &str, ev: Arc<ErrorValue>,
     let caught = capture_err || ctx.in_try();
     ctx.val.scope.set("报错", Value::Error(ev.clone()));
     report_exception(ctx, &ev, &text, caught);
+    if !caught {
+        crate::host::engine::notify_uncaught(&ev);
+    }
     if capture_err {
         ctx.set_stop(false);
         return String::new();

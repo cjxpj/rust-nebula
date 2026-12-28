@@ -38,6 +38,7 @@ pub fn any_to_string(v: &Value) -> String {
         },
         Value::Task(_) => "[任务]".to_string(),
         Value::Error(e) => e.text(),
+        Value::Result(r) => r.text(),
         Value::Tuple(items) => tuple_text(items),
         _ => match serde_json::to_string(&value_to_json(v)) {
             Ok(s) => s,
@@ -144,6 +145,7 @@ fn value_to_json_at(v: &Value, depth: usize, container_depth: usize) -> serde_js
         }
         Value::Time(t) => J::String(t.to_rfc3339()),
         Value::Error(e) => e.to_json(),
+        Value::Result(r) => r.to_json(),
         Value::Class(c) => class_to_json(c, depth, container_depth),
         Value::Func(_) => J::Null,
         Value::Ptr(_) => J::Null,

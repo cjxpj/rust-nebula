@@ -5,7 +5,7 @@ use super::reg;
 use crate::runtime::num::count;
 use crate::runtime::core::model::{ExecCtx, SingleValue, SysState};
 use crate::runtime::core::value::convert::any_to_string;
-use crate::runtime::core::value::{DicVal, ErrorValue, Val, Value};
+use crate::runtime::core::value::{DicVal, ErrorValue, ResultValue, Val, Value};
 
 /// 空值判定集合。
 fn is_null_like(s: &str) -> bool {
@@ -136,6 +136,59 @@ pub fn register() {
         Some(Value::Error(e)) => Ok(Value::Str(e.chain_text())),
         Some(v) => Ok(Value::Str(any_to_string(v))),
         None => Ok(Value::Str(String::new())),
+    });
+
+    // $成功 值$：构造成功结果；`%结果.成功%` 为真，`%结果.值%` 取内部值。
+    reg("成功", 1, true, |d| {
+        let value = match d.inputs.get(2) {
+            Some(_) => Value::Str(d.inputs.string_after(1)),
+            None => match d.inputs.get(1) {
+                Some(v) => v.clone(),
+                None => Value::Str(String::new()),
+            },
+        };
+        Ok(Value::Result(ResultValue::ok(value)))
+    });
+
+    // $失败 %错%$ / $失败 类型 信息 [详情]$：构造失败结果，复用 ErrorValue 字段契约。
+    reg("失败", 3, true, |d| {
+        if let Some(Value::Error(e)) = d.inputs.get(1) {
+            return Ok(Value::Result(ResultValue::fail(e.clone())));
+        }
+        let a = d.inputs.string(1);
+        let b = d.inputs.string(2);
+        let (kind, msg) = if b.is_empty() {
+            ("运行时".to_string(), a)
+        } else {
+            (a, b)
+        };
+        let msg = if msg.is_empty() {
+            "失败".to_string()
+        } else {
+            msg
+        };
+        let mut err = ErrorValue::new(kind, msg);
+        if let Some(v) = d.inputs.get(3) {
+            let map = match v {
+                Value::Map(m) => Some(m.snapshot()),
+                Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s) {
+                    Ok(serde_json::Value::Object(o)) => {
+                        let mut m = indexmap::IndexMap::new();
+                        for (k, val) in o {
+                            m.insert(k, crate::runtime::core::value::convert::json_to_value(&val));
+                        }
+                        Some(m)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            match map {
+                Some(m) => err.details = m,
+                None => return Err(super::err("失败：详情必须是 JSON 对象")),
+            }
+        }
+        Ok(Value::Result(ResultValue::fail(std::sync::Arc::new(err))))
     });
 
     reg("跳行", 1, false, |_d| Ok(Value::Str(String::new())));

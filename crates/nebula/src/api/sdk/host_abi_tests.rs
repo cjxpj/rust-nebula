@@ -5,8 +5,8 @@ use crate::runtime::core::model::{BuildValue, SingleValue};
 use crate::runtime::core::value::DicVal;
 use std::sync::Mutex;
 
-/// 注入类表与全局变量都是进程级的，测试必须串行，否则互删。
-static HOST_SERIAL: Mutex<()> = Mutex::new(());
+/// 宿主会话本身已按句柄隔离；旧的全局注入表与 appDir 仍是进程级，涉及这些状态时测试串行。
+pub(super) static HOST_SERIAL: Mutex<()> = Mutex::new(());
 
 unsafe extern "C" fn echo(
     _user: *mut c_void,
@@ -20,7 +20,8 @@ unsafe extern "C" fn echo(
     let n = b.len().min(cap as usize - 1);
     std::ptr::copy_nonoverlapping(b.as_ptr(), out as *mut u8, n);
     *out.add(n) = 0;
-    n as c_longlong
+    // snprintf 式返回：返回完整所需长度，放不下时由引擎识别为显式溢出。
+    b.len() as c_longlong
 }
 
 #[test]
@@ -53,9 +54,9 @@ fn host_method_callback_roundtrip() {
     NebulaHostDestroy(h);
 }
 
-/// 回调结果缓冲可由 `cfg_json.outCap` 配置，超出末位截断而不是写越界。
+/// 回调结果缓冲可由 `cfg_json.outCap` 配置；超出上限返回显式溢出错误而不是静默截断。
 #[test]
-fn out_cap_comes_from_cfg_and_truncates() {
+fn out_cap_comes_from_cfg_and_overflow_is_explicit() {
     let _g = HOST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(host_out_cap("{}"), HOST_OUT_CAP);
     assert_eq!(host_out_cap("{\"outCap\":100}"), HOST_OUT_CAP_MIN, "低于下限应夹到 1 KiB");
@@ -79,9 +80,9 @@ fn out_cap_comes_from_cfg_and_truncates() {
         Args::from_strings(vec!["大".to_string(), "x".repeat(2000)]),
         Arc::new(SingleValue::new()),
     );
-    let out = f(&mut d).unwrap();
-    let s = crate::runtime::core::value::convert::any_to_string(&out);
-    assert_eq!(s.len(), 1023, "1024 字节缓冲应最多放 1023 字节结果");
+    let err = f(&mut d).expect_err("超出 outCap 应返回显式错误而不是静默截断");
+    assert!(err.message.contains("缓冲"), "{}", err.message);
+    assert!(err.message.contains("1024"), "{}", err.message);
     NebulaHostDestroy(h);
 }
 
@@ -118,7 +119,7 @@ unsafe extern "C" fn tagged(
     let n = b.len().min(cap as usize - 1);
     std::ptr::copy_nonoverlapping(b.as_ptr(), out as *mut u8, n);
     *out.add(n) = 0;
-    n as c_longlong
+    b.len() as c_longlong
 }
 
 fn run_of(h: *mut c_void) -> String {

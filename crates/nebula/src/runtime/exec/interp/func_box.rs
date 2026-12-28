@@ -131,7 +131,10 @@ pub(super) fn run_func_box(
     };
     let _dbg_frame = DebugFrameGuard::enter(frame_name);
     let _stack_frame = push_call_frame(frame_name, f.source_path.as_ref(), ctx.line());
-    let res = dic_run_instrs_boundary(&child, &f.compiled_instrs(ctx.dic.fold_env()));
+    let res = {
+        let _result_fn = ResultFnGuard::enter();
+        dic_run_instrs_boundary(&child, &f.compiled_instrs(ctx.dic.fold_env()))
+    };
     // 函数值体内的报错按普通函数调用的方式向调用方传播（`返回` 是正常收尾）。
     if child.stop() && !child.halted() {
         if let Some(Value::Error(e)) = child.val.scope.get("报错") {
@@ -143,11 +146,16 @@ pub(super) fn run_func_box(
         }
         return Value::Str(handle_func_error(ctx, fname, &msg, capture_err));
     }
-    if let Some(enc) = f
-        .ret_type
-        .as_ref()
-        .and_then(|ty| return_type_error_bind(fname, &res, ty, &type_bindings))
-    {
+    if !child.sys.has_ret_result() {
+        if let Some(enc) = f
+            .ret_type
+            .as_ref()
+            .and_then(|ty| check_return_bound(&child.sys, fname, &res, ty, &type_bindings))
+        {
+            return Value::Str(handle_func_error(ctx, fname, &enc, capture_err));
+        }
+    }
+    if let Some(enc) = result_return_type_error(&child.sys, fname, f.ret_type.as_ref()) {
         return Value::Str(handle_func_error(ctx, fname, &enc, capture_err));
     }
     bind_return_value(

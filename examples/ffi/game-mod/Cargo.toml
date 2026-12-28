@@ -1,0 +1,13 @@
+[package]
+name = "ffi-game-mod-example"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# 独立工作区：示例不进入主仓库 workspace，CI 用 --manifest-path 单独构建。
+[workspace]
+
+[dependencies]
+nebula = { path = "../../../crates/nebula" }
+# 与仓库根 Cargo.lock 保持一致（见 orchestration/Cargo.toml 的同名说明）。
+serde_json = "=1.0.151"

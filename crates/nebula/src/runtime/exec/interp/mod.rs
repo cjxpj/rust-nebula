@@ -44,6 +44,30 @@ use crate::runtime::exec::vm::{self, Runtime};
 // 根本无法返回可捕获的错误。
 thread_local! {
     static CALL_DEPTH: Cell<usize> = Cell::new(0);
+    /// 当前线程的函数 / 方法 / 函数框体执行深度：`$?函数$` 只允许在这些边界内传播失败。
+    static RESULT_FN_DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+/// `$?函数$` 所在的函数边界守卫：进入函数体执行时登记，离开自动回收。
+pub(crate) struct ResultFnGuard;
+
+impl ResultFnGuard {
+    /// 进入一个函数 / 方法 / 函数框体。
+    pub(crate) fn enter() -> Self {
+        RESULT_FN_DEPTH.with(|d| d.set(d.get() + 1));
+        ResultFnGuard
+    }
+}
+
+impl Drop for ResultFnGuard {
+    fn drop(&mut self) {
+        RESULT_FN_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
+/// 当前是否处在可承载 `?` 传播的函数 / 方法 / 函数框边界内。
+pub(crate) fn in_result_fn() -> bool {
+    RESULT_FN_DEPTH.with(|d| d.get() > 0)
 }
 
 /// 成员赋值 `.成员:右值` 求值用的临时变量名：右值先按普通赋值写进它，再整体回写成员。
@@ -901,6 +925,8 @@ use runs::error_value_from_text;
 use runs::depth_error_value;
 #[allow(unused_imports)]
 use runs::return_type_error_bind;
+use runs::check_return_bound;
+use runs::result_return_type_error;
 #[allow(unused_imports)]
 use runs::handle_func_error;
 #[allow(unused_imports)]

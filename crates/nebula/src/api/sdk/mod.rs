@@ -95,6 +95,7 @@ pub extern "C" fn NebulaClose() -> *mut c_char {
         for n in injected().lock().unwrap().drain(..) {
             crate::builtins::unregister(&n);
         }
+        injected_caps().lock().unwrap().clear();
         accts().lock().unwrap().clear();
         ev_queue().lock().unwrap().clear();
         app_dir().lock().unwrap().clear();
@@ -232,6 +233,8 @@ mod web;
 mod bridge;
 mod host_abi;
 mod events;
+mod abi;
+mod result;
 #[allow(unused_imports)]
 use account::DEFAULT_ACCOUNT_CORES;
 #[allow(unused_imports)]
@@ -271,8 +274,12 @@ use web::build_http_request;
 pub use bridge::NebulaHostFunc;
 #[allow(unused_imports)]
 use bridge::injected;
+#[allow(unused_imports)]
+use bridge::injected_caps;
 pub use bridge::NebulaInjectFunc;
 pub use bridge::NebulaRemoveFunc;
+pub use bridge::NebulaSetInjectFuncCaps;
+pub use bridge::NebulaGetInjectFuncCaps;
 #[allow(unused_imports)]
 use bridge::sdk_discovery;
 #[allow(unused_imports)]
@@ -293,6 +300,8 @@ use host_abi::HOST_OUT_CAP_MIN;
 #[allow(unused_imports)]
 use host_abi::HOST_OUT_CAP_MAX;
 #[allow(unused_imports)]
+use host_abi::HOST_CB_OVERFLOW;
+#[allow(unused_imports)]
 use host_abi::host_out_cap;
 #[allow(unused_imports)]
 use host_abi::HostPlugin;
@@ -309,9 +318,13 @@ use host_abi::OBJ_HANDLE_PREFIX;
 #[allow(unused_imports)]
 use host_abi::host_session;
 #[allow(unused_imports)]
+use host_abi::host_session_exclusive;
+#[allow(unused_imports)]
 use host_abi::invoke_host;
 #[allow(unused_imports)]
 use host_abi::take_reply;
+#[allow(unused_imports)]
+use host_abi::HostReply;
 #[allow(unused_imports)]
 use host_abi::FUNC_HANDLE_PREFIX;
 #[allow(unused_imports)]
@@ -325,6 +338,8 @@ pub use host_abi::NebulaHostRegisterMethodEx;
 pub use host_abi::NebulaHostCallFunc;
 pub use host_abi::NebulaHostCallFuncPlugin;
 pub use host_abi::NebulaHostUnregisterMethod;
+pub use host_abi::NebulaHostSetMethodCaps;
+pub use host_abi::NebulaHostGetMethodCaps;
 pub use events::NebulaHostCompile;
 #[allow(unused_imports)]
 use events::warnings_json;
@@ -353,7 +368,16 @@ pub use events::NebulaHostRunPlugin;
 pub use events::NebulaHostRunSection;
 pub use events::NebulaHostDispatchPlugin;
 pub use events::NebulaHostDispatchAll;
+pub use abi::NebulaAbiInfo;
+#[allow(unused_imports)]
+use abi::{NEBULA_ABI_VERSION, NEBULA_HOST_ABI_VERSION, SYMBOL_GENERATIONS};
+pub use result::NebulaHostRunResult;
+pub use result::NebulaHostDispatchResult;
+pub use result::NebulaHostRunPluginResult;
+pub use result::NebulaHostDispatchPluginResult;
 #[cfg(test)]
 mod host_abi_tests;
+#[cfg(test)]
+mod contract_tests;
 #[cfg(test)]
 mod tests;

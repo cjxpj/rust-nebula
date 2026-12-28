@@ -34,6 +34,20 @@ fn run_module_assign(
     ctx.val.scope.remove_key(MEMBER_TEMP);
     module.remove_key(MEMBER_TEMP);
     if !module.is_locked(&a.key) {
+        // 库作用域变量声明过类型时，后续写入按声明类型校验（T-G2）。
+        if let Some(ty) = module.own_var_type(&a.key) {
+            if !matches!(&*ty, crate::lang::types::Type::Any) {
+                if let Err(e) = crate::lang::types::check_value(&v, &ty) {
+                    handle_func_error(
+                        ctx,
+                        &a.key,
+                        &crate::lang::types::encode_error(&format!("变量「{}」{}", a.key, e)),
+                        false,
+                    );
+                    return false;
+                }
+            }
+        }
         module.set_raw(&a.key, v);
         if public {
             module.mark_public_var(&a.key);
@@ -58,6 +72,8 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         }
     }
     ctx.set_line(line);
+    // 本词库的严格类型转换状态（`//@严格类型` / 清单策略）同步到当前线程，供类型边界校验读取。
+    crate::lang::strict::set_file_types_strict(ctx.dic.strict_types);
 
     if ctx.stop() {
         return String::new();
@@ -176,6 +192,50 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         return String::new();
     }
 
+    // 类实例字段带类型赋值 `实例.字段=类型:值`（类方法内 `类名.字段=类型:值`）：
+    // 首次带类型写入挂接字段 schema，后续写入按 schema 校验并保持原值（T-G3）。
+    if let Some((base, member, ty_txt, rhs)) = crate::lang::syntax::member_typed_assign(text) {
+        let self_inst = ctx.val.scope.self_class();
+        let is_field = base == "字段";
+        let named = match ctx.val.get(base) {
+            Some(Value::Class(c)) => Some(c),
+            _ => None,
+        };
+        let is_self = base == crate::runtime::core::model::SELF
+            || (!is_field
+                && self_inst
+                    .as_ref()
+                    .map(|i| crate::runtime::core::model::instance_named(&ctx.dic.class, i, base))
+                    .unwrap_or(false));
+        let target = if is_field || is_self {
+            self_inst.clone()
+        } else {
+            named
+        };
+        if let Some(inst) = target {
+            let parsed = match super::assign::parse_decl_type(ctx, ty_txt) {
+                Ok(t) => t,
+                Err(e) => {
+                    handle_func_error(
+                        ctx,
+                        member,
+                        &crate::lang::types::encode_error(&format!(
+                            "字段「{}」类型标注无效：{}",
+                            member, e
+                        )),
+                        false,
+                    );
+                    return String::new();
+                }
+            };
+            let Some(v) = eval_member_assign(ctx, line, ":", rhs, None) else {
+                return String::new();
+            };
+            super::assign::set_instance_field(ctx, &inst, member, v, Some(&parsed));
+            return String::new();
+        }
+    }
+
     // 成员赋值：`字段.名:值` 在类内直写底层存储（不触发写块，防递归）；
     // `类名.名:值` 在类内写当前实例；`对象.名:值` 写该实例（有写块时触发写块）。
     if let Some(idx) = text.find(':') {
@@ -237,7 +297,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                             let Some(v) = eval_member_assign(ctx, line, op, rhs, seed()) else {
                                 return String::new();
                             };
-                            inst.local_value.set_field(member, v);
+                            super::assign::set_instance_field(ctx, &inst, member, v, None);
                             return String::new();
                         }
                         if let Some(acc) = inst.local_value.prop(member) {
@@ -248,7 +308,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                                 return String::new();
                             };
                             if inst.local_value.in_accessor() {
-                                inst.local_value.set_field(member, v);
+                                super::assign::set_instance_field(ctx, &inst, member, v, None);
                                 return String::new();
                             }
                             let vtxt = any_to_string(&v);
@@ -312,7 +372,9 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                     }
                 };
                 match owner {
-                    Some((inst, member)) => inst.local_value.set_field(&member, j2),
+                    Some((inst, member)) => {
+                        super::assign::set_instance_field(ctx, &inst, &member, j2, None);
+                    }
                     None => put_var(ctx, Decl::None, base, j2),
                 }
                 return String::new();
@@ -358,7 +420,9 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                     }
                 };
                 match owner {
-                    Some((inst, member)) => inst.local_value.set_field(&member, j2),
+                    Some((inst, member)) => {
+                        super::assign::set_instance_field(ctx, &inst, &member, j2, None);
+                    }
                     None => put_var(ctx, Decl::None, base, j2),
                 }
                 return String::new();
@@ -402,7 +466,8 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             return res;
         }
         if vs.is_empty() {
-            put_var(ctx, decl, &vp, Value::Str(String::new()));
+            // `let 名=类型:` 只声明不校验空值，但记录绑定类型（T-G2）；无类型标注保持旧语义。
+            super::assign::put_var_typed_decl_empty(ctx, decl, &vp, typed);
             return String::new();
         }
         if vs.contains(">>>") && is_json_result(&vs).is_none() {
@@ -580,6 +645,7 @@ pub(super) fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) -> A
         ret_bytes: Mutex::new(None),
         last_out_bytes: Mutex::new(None),
         last_out_value: Mutex::new(None),
+        ret_result: Mutex::new(None),
         cancel: token.clone(),
     });
     let module_name = ctx

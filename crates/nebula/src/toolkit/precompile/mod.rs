@@ -5,4 +5,5 @@ pub(crate) mod checks;
 pub mod doccheck;
 pub mod fix;
 pub mod lint;
+pub mod signatures;
 pub mod typecheck;

@@ -146,7 +146,7 @@ fn run_cli_subcommand() -> Option<i32> {
     /// `cli::run` 认识的全部子命令；增删子命令时两处必须同步。
     const VERBS: &[&str] = &[
         "fmt", "format", "fix", "lint", "doc", "test", "lsp", "dap", "ext-sign", "ext-verify",
-        "types", "ts-type", "repl", "run", "compile", "build",
+        "types", "ts-type", "stdlib", "repl", "run", "compile", "build",
     ];
     let args: Vec<String> = std::env::args().skip(1).collect();
     let first = args.first()?;

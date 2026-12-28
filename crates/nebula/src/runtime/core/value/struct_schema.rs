@@ -66,8 +66,10 @@ pub fn expects_text_only(ty: &Type) -> bool {
 }
 
 /// 写入文本字段时把数字 / 布尔转成文本，保持 `键:值` 原有文本写法。
+///
+/// 严格档（`//@严格类型` / 清单策略）下关闭该强转，文本字段只接受文本。
 pub fn coerce_text_leaf(leaf: Value, ty: &Type) -> Value {
-    if !expects_text_only(ty) {
+    if !expects_text_only(ty) || crate::lang::strict::types_strict() {
         return leaf;
     }
     match leaf {
@@ -116,8 +118,10 @@ pub fn bind_typed_value(value: Value, ty: &Type) -> Result<Value, String> {
         Type::List(inner) => {
             let mut v = value;
             if let Value::Str(s) = &v {
-                if let Some(parsed) = is_json_result(s) {
-                    v = parsed;
+                if !crate::lang::strict::types_strict() {
+                    if let Some(parsed) = is_json_result(s) {
+                        v = parsed;
+                    }
                 }
             }
             check_value(&v, ty)?;
@@ -137,8 +141,10 @@ pub fn bind_typed_value(value: Value, ty: &Type) -> Result<Value, String> {
         Type::Map(_, value_ty) if needs_bind(value_ty) => {
             let mut v = value;
             if let Value::Str(s) = &v {
-                if let Some(parsed) = is_json_result(s) {
-                    v = parsed;
+                if !crate::lang::strict::types_strict() {
+                    if let Some(parsed) = is_json_result(s) {
+                        v = parsed;
+                    }
                 }
             }
             check_value(&v, ty)?;
@@ -166,7 +172,7 @@ pub fn bind_typed_value(value: Value, ty: &Type) -> Result<Value, String> {
 pub fn bind_struct_named(value: Value, schema: Arc<StructSchema>) -> Result<Value, String> {
     let ty = Type::Record(schema.fields.clone());
     let v = match &value {
-        Value::Str(s) => match is_json_result(s) {
+        Value::Str(s) => match is_json_result(s).filter(|_| !crate::lang::strict::types_strict()) {
             Some(parsed) => parsed,
             None => {
                 check_value(&value, &ty)?;
@@ -197,7 +203,7 @@ fn bind_record(
     name: Option<&str>,
 ) -> Result<Value, String> {
     let v = match &value {
-        Value::Str(s) => match is_json_result(s) {
+        Value::Str(s) => match is_json_result(s).filter(|_| !crate::lang::strict::types_strict()) {
             Some(parsed) => parsed,
             None => {
                 check_value(&value, &Type::Record(fields.to_vec()))?;

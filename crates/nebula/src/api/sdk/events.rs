@@ -1,18 +1,24 @@
 use super::*;
 use std::os::raw::c_void;
 
-/// Compile a word-library text into the session (no plugin registry in this slice).
+/// 编译主词库到当前宿主会话（每次重新编译，不进编译缓存）。
+///
+/// 解析期通过线程局部作用域安装本会话的注入类表（含全局内置类，同名以会话为准），
+/// 退出自动恢复；因此可在会话创建线程之外的线程调用，只需保证同一句柄串行。
+/// 返回 1 表示编译流程完成；语法 / 语义问题看 [`NebulaHostDiagnostics`]。
 #[no_mangle]
 pub extern "C" fn NebulaHostCompile(
     h: *mut c_void,
     path: *const c_char,
     text: *const c_char,
 ) -> c_int {
-    let Some(session) = host_session(h) else { return -1 };
+    let Some(session) = host_session_exclusive(h) else {
+        return -1;
+    };
     let path = unsafe { cstr(path) };
     let text = unsafe { cstr(text) };
     // 会话作用域：解析期能看见本会话的类（加上全局内置类），结束后自动恢复。
-    let classes = Arc::new(session.classes.clone());
+    let classes = session.classes.clone();
     let dic = crate::runtime::dict::imports::with_scoped_classes(classes, || {
         Arc::new(NebulaDic::from_text(&path, &text))
     });
@@ -242,7 +248,7 @@ pub extern "C" fn NebulaHostEventTriggers(h: *mut c_void) -> *mut c_char {
 
 /// 在会话作用域里编译一段词库（宿主注入的类对它可见，且不会流到别的会话）。
 pub(super) fn compile_in_session(session: &HostSession, path: &str, text: &str) -> Arc<NebulaDic> {
-    let classes = Arc::new(session.classes.clone());
+    let classes = session.classes.clone();
     crate::runtime::dict::imports::with_scoped_classes(classes, || Arc::new(NebulaDic::from_text(path, text)))
 }
 
@@ -260,7 +266,7 @@ pub extern "C" fn NebulaHostLoadPlugin(
     path: *const c_char,
     text: *const c_char,
 ) -> c_int {
-    let Some(session) = host_session(h) else { return -1 };
+    let Some(session) = host_session_exclusive(h) else { return -1 };
     let id = unsafe { cstr(id) };
     let path = unsafe { cstr(path) };
     let text = unsafe { cstr(text) };
@@ -285,7 +291,7 @@ pub extern "C" fn NebulaHostReloadPlugin(
     id: *const c_char,
     text: *const c_char,
 ) -> c_int {
-    let Some(session) = host_session(h) else { return -1 };
+    let Some(session) = host_session_exclusive(h) else { return -1 };
     let id = unsafe { cstr(id) };
     let text = unsafe { cstr(text) };
     if id.is_empty() {
@@ -312,7 +318,7 @@ pub extern "C" fn NebulaHostEpoch(h: *mut c_void) -> c_longlong {
 /// 卸载一个插件。返回 `1` 成功，`-1` 表示句柄/`id` 为空或插件不存在。
 #[no_mangle]
 pub extern "C" fn NebulaHostUnloadPlugin(h: *mut c_void, id: *const c_char) -> c_int {
-    let Some(session) = host_session(h) else { return -1 };
+    let Some(session) = host_session_exclusive(h) else { return -1 };
     let id = unsafe { cstr(id) };
     if id.is_empty() {
         return -1;
@@ -461,9 +467,6 @@ pub extern "C" fn NebulaHostDispatchAll(
     event: *const c_char,
     payload_json: *const c_char,
 ) -> *mut c_char {
-    let Some(session) = host_session(h) else {
-        return std::ptr::null_mut();
-    };
     let event = unsafe { cstr(event) };
     if event.is_empty() {
         return std::ptr::null_mut();
@@ -473,17 +476,27 @@ pub extern "C" fn NebulaHostDispatchAll(
         return std::ptr::null_mut();
     }
 
-    let mut ids: Vec<String> = session.plugins.keys().cloned().collect();
-    ids.sort();
-    let host_vars = session.runtime_snapshot();
+    // 先把插件快照、宿主变量与代次取出来，分发期间不再持有会话引用：
+    // 回调里重入只读 / 运行类 API 时不会与外部 `&mut HostSession` 冲突。
+    let (mut plugins, host_vars, epoch) = {
+        let Some(session) = host_session(h) else {
+            return std::ptr::null_mut();
+        };
+        let list: Vec<(String, Arc<NebulaDic>)> = session
+            .plugins
+            .iter()
+            .map(|(id, p)| (id.clone(), p.dic.clone()))
+            .collect();
+        (list, session.runtime_snapshot(), session.epoch)
+    };
+    plugins.sort_by(|a, b| a.0.cmp(&b.0));
     let mut outputs: Vec<serde_json::Value> = Vec::new();
-    for id in ids {
-        let Some(plugin) = session.plugins.get(&id).cloned() else { continue };
+    for (id, dic) in plugins {
         // 订了才跑：不然每个事件都要在所有插件上建一次执行帧。
-        if !event_names(&plugin.dic).iter().any(|n| n == &event) {
+        if !event_names(&dic).iter().any(|n| n == &event) {
             continue;
         }
-        match dispatch_on(&plugin.dic, &event, &payload, host_vars.clone()) {
+        match dispatch_on(&dic, &event, &payload, host_vars.clone()) {
             Some(text) if !text.is_empty() => {
                 outputs.push(serde_json::json!({ "id": id, "text": text }));
             }
@@ -494,7 +507,7 @@ pub extern "C" fn NebulaHostDispatchAll(
 
     let out = serde_json::json!({
         "outputs": outputs,
-        "epoch": session.epoch,
+        "epoch": epoch,
     })
     .to_string();
     CString::new(out)

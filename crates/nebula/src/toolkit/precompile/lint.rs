@@ -134,6 +134,18 @@ pub const RULES: &[Rule] = &[
         help: "`[...]` 表达式引用了全篇未赋值、也未声明为函数参数的 `%变量%`：未定义变量会原样保留成字面量并被当成真值参与运算，可能让判断反向。先用 `变量:0` 兜底，或写 `%?变量%` 显式允许未定义。",
         severity: Severity::Warning,
     },
+    Rule {
+        code: crate::lang::diagnostic::code::BUILTIN_EXPERIMENTAL_CALL,
+        title: "调用了实验性内置函数",
+        help: "该内置函数标记为实验性，接口可能随时调整或移除且不升适配号；生产代码请改用稳定替代项。",
+        severity: Severity::Warning,
+    },
+    Rule {
+        code: crate::lang::diagnostic::code::BUILTIN_DEPRECATED_CALL,
+        title: "调用了已废弃内置函数",
+        help: "该内置函数已标记废弃，请按提示改用推荐替代项；废弃函数至少保留一个次版本。",
+        severity: Severity::Warning,
+    },
 ];
 
 /// 查找规则元数据。
@@ -199,6 +211,7 @@ pub fn lint_text(text: &str, _web: bool) -> Vec<Finding> {
     check_single_call_try(&lines, &mut out);
     check_one_shot_task(&lines, &mut out);
     check_repeated_if(&lines, &mut out);
+    check_result_rules(&lines, &mut out);
 
     out.retain(|f| {
         suppressions
@@ -324,7 +337,7 @@ fn parse_codes(rest: &str) -> (bool, HashSet<String>) {
     let mut codes = HashSet::new();
     for part in token.split(',') {
         let code = part.trim().to_ascii_uppercase();
-        if code.starts_with("T3-") {
+        if code.starts_with("T3-") || code.starts_with("NEB") {
             codes.insert(code);
         } else {
             // 不是规则编号时把整段当作原因，禁用该行全部规则。
@@ -332,6 +345,146 @@ fn parse_codes(rest: &str) -> (bool, HashSet<String>) {
         }
     }
     (false, codes)
+}
+
+/// 解析顶层函数词条头：返回 `(主名, 返回类型文本)`；非函数词条返回 None。
+fn parse_result_func_header(trimmed: &str) -> Option<(String, Option<String>)> {
+    let rest = trimmed.strip_prefix('[')?;
+    let (cat, after) = rest.split_once(']')?;
+    let is_fn = matches!(cat, "函数" | "公开函数" | "G" | "g") || cat.starts_with("函数:");
+    if !is_fn {
+        return None;
+    }
+    let body = after.trim_start();
+    let name_end = body
+        .find(|c: char| c.is_whitespace() || c == '<')
+        .unwrap_or(body.len());
+    let primary = body[..name_end]
+        .split('|')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let tail = &body[name_end..];
+    let ret = tail.split_once("=>").map(|(_, r)| r.trim().to_string());
+    Some((primary, ret))
+}
+
+/// 返回类型文本是否为 `结果` / `结果<T>`。
+fn is_result_return(ret: &str) -> bool {
+    let r = ret.trim();
+    for prefix in ["结果", "Result", "result"] {
+        if let Some(rest) = r.strip_prefix(prefix) {
+            let rest = rest.trim();
+            if rest.is_empty() || rest.starts_with('<') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 提取整行单次调用的函数名：`$函数 参数$` → `函数`。
+fn single_call_name(rest: &str) -> Option<String> {
+    let trimmed = rest.trim();
+    if trimmed.len() < 3 || !trimmed.starts_with('$') || !trimmed.ends_with('$') {
+        return None;
+    }
+    let inner = &trimmed[1..trimmed.len() - 1];
+    if inner.contains('$') {
+        return None;
+    }
+    let first = inner.split_whitespace().next().unwrap_or("");
+    let name = first.trim_start_matches(['!', '?']);
+    if name.is_empty() || name.contains('$') {
+        return None;
+    }
+    Some(name.to_string())
+}
+
+/// must-handle 检查：丢弃返回 `结果` 的函数结果、`$?函数$` 出现在非结果函数或顶层词条。
+fn check_result_rules(lines: &[Line<'_>], out: &mut Vec<Finding>) {
+    let mut result_fns: HashSet<String> = HashSet::new();
+    for line in lines {
+        if line.indent != 0 {
+            continue;
+        }
+        if let Some((name, ret)) = parse_result_func_header(line.code.trim()) {
+            if let Some(ret) = ret.as_deref() {
+                if is_result_return(ret) && !name.is_empty() {
+                    result_fns.insert(name);
+                }
+            }
+        }
+    }
+    let mut current_fn: Option<(String, Option<String>)> = None;
+    let mut box_depth = 0usize;
+    for line in lines {
+        let trimmed = line.code.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if line.indent == 0 && trimmed.starts_with('[') {
+            match parse_result_func_header(trimmed) {
+                Some((name, ret)) => current_fn = Some((name, ret)),
+                None => current_fn = None,
+            }
+        }
+        if trimmed.ends_with(":[函数]") || trimmed.ends_with("=[函数]") {
+            box_depth += 1;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("_:")
+            .or_else(|| trimmed.strip_prefix("_="))
+        {
+            if let Some(name) = single_call_name(rest) {
+                if result_fns.contains(&name) {
+                    add(
+                        out,
+                        line,
+                        crate::lang::diagnostic::code::RESULT_DISCARDED,
+                        0,
+                        &format!(
+                            "函数「{name}」返回 结果，这里丢弃了结果值；请检查 %结果.成功% / %结果.错误%，或用 `$?{name}$` 传播失败。"
+                        ),
+                    );
+                }
+            }
+        }
+        if trimmed.contains("$?") {
+            let allowed = if box_depth > 0 {
+                true
+            } else {
+                match &current_fn {
+                    None => false,
+                    Some((_, ret)) => match ret.as_deref() {
+                        None => true,
+                        Some(r) => is_result_return(r),
+                    },
+                }
+            };
+            if !allowed {
+                let pos = trimmed.find("$?").unwrap_or(0);
+                let message = match &current_fn {
+                    None => "`$?函数$` 出现在顶层词条：只能写在返回 结果 / 结果<T>（或未标注）的函数、方法、函数框内。".to_string(),
+                    Some((name, Some(ret))) => format!(
+                        "函数「{name}」声明返回「{ret}」，不能用 `$?函数$` 返回失败结果；改为返回 结果 或使用 try / $!函数$。"
+                    ),
+                    Some(_) => "`$?函数$` 位置无效。".to_string(),
+                };
+                add(
+                    out,
+                    line,
+                    crate::lang::diagnostic::code::QUESTION_OUTSIDE_RESULT_FN,
+                    pos,
+                    &message,
+                );
+            }
+        }
+        if trimmed == "结束" && box_depth > 0 {
+            box_depth -= 1;
+        }
+    }
 }
 
 fn check_line(line: &Line<'_>, out: &mut Vec<Finding>) {
@@ -348,6 +501,55 @@ fn check_line(line: &Line<'_>, out: &mut Vec<Finding>) {
     check_raw(trimmed, line, out);
     check_escape_hatch(trimmed, line, out);
     check_void_discard(trimmed, line, out);
+    check_builtin_stability(trimmed, line, out);
+}
+
+/// 调用 Experimental / Deprecated 内置函数时给出稳定性警告。
+fn check_builtin_stability(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
+    let mut seen = HashSet::new();
+    let mut base = 0usize;
+    while let Some(rel) = code[base..].find('$') {
+        let open = base + rel;
+        base = open + 1;
+        let after = &code[open + 1..];
+        // `$!函数$` 是捕获调用，函数名从 `!` 之后开始。
+        let name_start = if after.starts_with('!') { 1 } else { 0 };
+        let name: String = after[name_start..]
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if name.is_empty() || !seen.insert(name.clone()) {
+            continue;
+        }
+        let Some(meta) = crate::builtins::find_meta(&name) else {
+            continue;
+        };
+        match &meta.stability {
+            crate::builtins::Stability::Experimental => add(
+                out,
+                line,
+                crate::lang::diagnostic::code::BUILTIN_EXPERIMENTAL_CALL,
+                open,
+                &format!("「{name}」是实验性内置函数，接口可能随时调整或移除。"),
+            ),
+            crate::builtins::Stability::Deprecated { since, replacement } => {
+                let message = match replacement {
+                    Some(replacement) => format!(
+                        "「{name}」已废弃（自 {since}），请改用「{replacement}」。"
+                    ),
+                    None => format!("「{name}」已废弃（自 {since}）。"),
+                };
+                add(
+                    out,
+                    line,
+                    crate::lang::diagnostic::code::BUILTIN_DEPRECATED_CALL,
+                    open,
+                    &message,
+                );
+            }
+            _ => {}
+        }
+    }
 }
 
 /// `_:$写文件 ...$`：函数成功时没有返回值，`_:` 只是把空串再丢掉一次。
@@ -1251,5 +1453,36 @@ mod tests {
         let text = "$创建访问 http://127.0.0.1/private$\n";
         assert!(!codes(text).contains(&"T3-001"));
         assert!(!codes(text).contains(&"T3-002"));
+    }
+
+    /// 调用 Experimental / Deprecated 内置函数时给出对应诊断码。
+    #[test]
+    fn experimental_and_deprecated_builtins_are_flagged() {
+        let mk = |_d: &mut crate::runtime::core::inputs::DicInputs| {
+            Ok(crate::runtime::core::value::Value::Str(String::new()))
+        };
+        crate::builtins::with_scope(
+            crate::builtins::Scope::new(crate::builtins::BuiltinCategory::Core),
+            || {
+                crate::builtins::register("__测试_实验内置", 0, false, mk);
+                crate::builtins::register("__测试_废弃内置", 0, false, mk);
+            },
+        );
+        crate::builtins::reg_experimental("__测试_实验内置");
+        crate::builtins::reg_deprecated("__测试_废弃内置", "0.1", Some("__测试_实验内置"));
+        let found = lint_text(
+            "[f]main\n$__测试_实验内置$\n$__测试_废弃内置 1$\n",
+            false,
+        );
+        assert!(found.iter().any(|f| {
+            f.code == crate::lang::diagnostic::code::BUILTIN_EXPERIMENTAL_CALL
+        }));
+        let deprecated = found
+            .iter()
+            .find(|f| f.code == crate::lang::diagnostic::code::BUILTIN_DEPRECATED_CALL)
+            .expect("应提示已废弃");
+        assert!(deprecated.message.contains("__测试_实验内置"), "{}", deprecated.message);
+        crate::builtins::unregister("__测试_实验内置");
+        crate::builtins::unregister("__测试_废弃内置");
     }
 }

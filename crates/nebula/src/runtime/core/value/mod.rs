@@ -77,8 +77,98 @@ pub enum Value {
     Ptr(Arc<PtrRef>),
     Time(chrono::DateTime<chrono::Local>),
     Error(Arc<ErrorValue>),
+    /// 结果值：`$成功 值$` / `$失败 ...$` 构造，配合 `$?函数$` 传播。
+    Result(Arc<ResultValue>),
     /// 后台任务对象（`异步=变量:语句` 创建），按对象引用传递。
     Task(Arc<crate::runtime::state::task::TaskHandle>),
+}
+
+/// 结果值：`成功` 携带内部值，`失败` 携带结构化错误对象。
+#[derive(Clone, Debug)]
+pub struct ResultValue {
+    pub ok: bool,
+    pub value: Value,
+    pub error: Option<Arc<ErrorValue>>,
+}
+
+impl ResultValue {
+    /// 构造成功结果。
+    pub fn ok(value: Value) -> Arc<ResultValue> {
+        Arc::new(ResultValue {
+            ok: true,
+            value,
+            error: None,
+        })
+    }
+
+    /// 构造失败结果（错误类型按内建词表归一）。
+    pub fn fail(err: Arc<ErrorValue>) -> Arc<ResultValue> {
+        Arc::new(ResultValue {
+            ok: false,
+            value: Value::Null,
+            error: Some(err),
+        })
+    }
+
+    /// 失败结果取错误对象；成功结果返回 None。
+    pub fn as_error(&self) -> Option<Arc<ErrorValue>> {
+        if self.ok {
+            None
+        } else {
+            self.error.clone()
+        }
+    }
+
+    /// 文本展示：成功取内部值文本，失败取错误文本。
+    pub fn text(&self) -> String {
+        if self.ok {
+            crate::runtime::core::value::convert::any_to_string(&self.value)
+        } else {
+            self.error
+                .as_ref()
+                .map(|e| e.chain_text())
+                .unwrap_or_default()
+        }
+    }
+
+    /// 字段读取：`成功` / `值` / `错误` / `类型`；失败时访问 `值` 返回「类型」错误值。
+    pub fn field(&self, key: &str) -> Option<Value> {
+        match key {
+            "成功" => Some(Value::Bool(self.ok)),
+            "值" => Some(if self.ok {
+                self.value.clone()
+            } else {
+                Value::Error(Arc::new(ErrorValue::new(
+                    error_kind::TYPE,
+                    "失败结果没有值，请先检查 成功",
+                )))
+            }),
+            "错误" => Some(match &self.error {
+                Some(e) if !self.ok => Value::Error(e.clone()),
+                _ => Value::Null,
+            }),
+            "类型" => Some(Value::Str("结果".to_string())),
+            _ => None,
+        }
+    }
+
+    /// JSON 视图：`{"成功": bool, "值": ...}` 或 `{"成功": false, "错误": {...}}`。
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut o = serde_json::Map::new();
+        o.insert(
+            "成功".to_string(),
+            serde_json::Value::Bool(self.ok),
+        );
+        if self.ok {
+            o.insert(
+                "值".to_string(),
+                crate::runtime::core::value::convert::value_to_json(&self.value),
+            );
+        } else if let Some(e) = &self.error {
+            o.insert("错误".to_string(), e.to_json());
+        }
+        serde_json::Value::Object(o)
+    }
 }
 
 /// 错误调用栈里的一帧：函数名 + 来源文件 + 出错行（外层在前）。
@@ -154,7 +244,7 @@ const ERROR_MARK: &str = "\u{1}NEBERR\u{1}";
 impl ErrorValue {
     pub fn new(kind: impl Into<String>, message: impl Into<String>) -> ErrorValue {
         ErrorValue {
-            kind: kind.into(),
+            kind: error_kind::normalize(&kind.into()),
             message: message.into(),
             location: String::new(),
             details: IndexMap::new(),
@@ -190,7 +280,10 @@ impl ErrorValue {
     /// 面向用户的文本：运行时错误只显示信息，其它类型加「类型：」前缀。
     pub fn text(&self) -> String {
         let kind = self.kind.trim();
-        if kind.is_empty() || kind == "运行时" {
+        if kind.is_empty()
+            || kind == "运行时"
+            || (kind == error_kind::PERMISSION && self.message.starts_with("权限不足"))
+        {
             self.message.clone()
         } else {
             format!("{}：{}", kind, self.message)
@@ -457,6 +550,7 @@ impl Value {
                 serde_json::Value::Object(o)
             }
             Value::Error(e) => e.to_json(),
+            Value::Result(r) => r.to_json(),
             Value::Class(_) | Value::Func(_) => serde_json::Value::String("[对象]".to_string()),
             Value::Ptr(_) => serde_json::Value::String("[指针]".to_string()),
             Value::Task(_) => serde_json::Value::String("[任务]".to_string()),
@@ -613,6 +707,10 @@ struct ValCold {
     modules: Mutex<Option<Arc<Vec<(String, Arc<Val>)>>>>,
     /// 库模块里显式公开的变量名（`pub .变量` 声明）；默认私有。
     public_vars: Mutex<HashSet<String>>,
+    /// 绑定级类型标注：变量名 → 声明的类型（`let x=数值:1` 等）；后续写入按此校验。
+    var_types: Mutex<HashMap<String, Arc<crate::lang::types::Type>>>,
+    /// 类实例字段 schema（`实例.字段=类型:值` 首次带类型写入时挂接）。
+    field_schema: Mutex<Option<Arc<crate::runtime::core::value::struct_schema::StructSchema>>>,
 }
 
 impl ValCold {
@@ -631,6 +729,8 @@ impl ValCold {
             scopes: Mutex::new(Vec::new()),
             modules: Mutex::new(None),
             public_vars: Mutex::new(HashSet::new()),
+            var_types: Mutex::new(HashMap::new()),
+            field_schema: Mutex::new(None),
         }
     }
 }
@@ -803,6 +903,7 @@ impl DicVal {
 
 pub mod collection;
 pub mod convert;
+pub mod error_kind;
 pub mod number;
 pub mod struct_schema;
 mod interner;

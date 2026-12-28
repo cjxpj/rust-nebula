@@ -1,14 +1,62 @@
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::base::error::Result;
 use crate::net::http::types::RouteRegistry;
+use crate::runtime::core::value::ErrorValue;
 
-#[derive(Debug, Clone, Default)]
+/// 宿主层未捕获错误回调类型：只观察 / 上报，不改变返回值语义。
+pub type UncaughtErrorHandler = Arc<dyn Fn(&ErrorValue) + Send + Sync>;
+
+/// 引擎配置：宿主可注册未捕获错误回调（进程级保存，供各执行边界上报）。
+#[derive(Clone)]
 pub struct EngineConfig {
     pub log_dir: String,
     pub debug: bool,
+    /// 未捕获错误回调（词条 / 请求 / 回调 / 任务到达宿主边界仍未捕获时调用一次）。
+    pub on_uncaught: Option<UncaughtErrorHandler>,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        EngineConfig {
+            log_dir: String::new(),
+            debug: false,
+            on_uncaught: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for EngineConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EngineConfig")
+            .field("log_dir", &self.log_dir)
+            .field("debug", &self.debug)
+            .field("on_uncaught", &self.on_uncaught.is_some())
+            .finish()
+    }
+}
+
+/// 进程级未捕获错误回调槽：由 `Engine::new` 写入配置里的回调。
+static UNCAUGHT_HANDLER: OnceLock<Mutex<Option<UncaughtErrorHandler>>> = OnceLock::new();
+
+/// 登记宿主未捕获错误回调（`None` 清除）。
+pub fn set_uncaught_handler(handler: Option<UncaughtErrorHandler>) {
+    let slot = UNCAUGHT_HANDLER.get_or_init(|| Mutex::new(None));
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = handler;
+}
+
+/// 通知宿主一次未捕获错误；回调 panic 被隔离，不影响语言执行。
+pub fn notify_uncaught(ev: &ErrorValue) {
+    let handler = UNCAUGHT_HANDLER
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(h) = handler {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| h(ev)));
+    }
 }
 
 /// 引擎生命周期：准备运行环境与路由分派；库的引入与启动由 `start.n` 驱动。
@@ -24,6 +72,7 @@ impl Engine {
     /// 新建引擎并注册内置字典函数。
     pub fn new(config: EngineConfig) -> Engine {
         crate::init();
+        set_uncaught_handler(config.on_uncaught.clone());
         Engine {
             config,
             started: false,

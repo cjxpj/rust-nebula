@@ -213,10 +213,13 @@ fn sort_entries(entries: &mut [IndexEntry]) {
 
 /// 工作区是不是 Nebula 项目：只有项目才建索引、写 `.nebula/`。
 ///
-/// 判定只看磁盘上的项目标记，不扫描源码内容：`nebula.ini` / `nebula.lock` /
+/// 判定只看磁盘上的项目标记，不扫描源码内容：`nebula.toml` / `nebula.ini` / `nebula.lock` /
 /// 启动词库（`start.n` 或 `start/main.n`）/ 含库清单的 `pkg/`。
 pub(crate) fn is_nebula_project(root: &Path) -> bool {
-    if root.join("nebula.ini").is_file() || root.join("nebula.lock").is_file() {
+    if root.join("nebula.toml").is_file()
+        || root.join("nebula.ini").is_file()
+        || root.join("nebula.lock").is_file()
+    {
         return true;
     }
     if root.join("start.n").is_file() || root.join("start").join("main.n").is_file() {
@@ -229,14 +232,18 @@ pub(crate) fn is_nebula_project(root: &Path) -> bool {
     root.join("crates/nebula-launcher/assets/pkg").is_dir()
 }
 
-/// `pkg/` 下至少有一个库（子目录含 `nebula.ini` 或 `main.n`）。
+/// `pkg/` 下至少有一个库（子目录含 `nebula.ini` / `nebula.toml` 或 `main.n`）。
 fn pkg_has_library(pkg: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(pkg) else {
         return false;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() && (path.join("nebula.ini").is_file() || path.join("main.n").is_file()) {
+        if path.is_dir()
+            && (path.join("nebula.ini").is_file()
+                || path.join("nebula.toml").is_file()
+                || path.join("main.n").is_file())
+        {
             return true;
         }
     }
@@ -394,12 +401,12 @@ pub(crate) fn collect_dic_files(dir: &Path, out: &mut BTreeSet<PathBuf>, depth: 
     }
 }
 
-/// 当前文件的库根：向上找最近的 `nebula.ini`；没有则用文件目录。
+/// 当前文件的库根：向上找最近的 `nebula.toml` / `nebula.ini`；没有则用文件目录。
 pub(crate) fn lib_root_from(dir: &Path) -> PathBuf {
     let mut cur = Some(dir);
     let mut depth = 0;
     while let Some(d) = cur {
-        if d.join("nebula.ini").is_file() {
+        if d.join("nebula.toml").is_file() || d.join("nebula.ini").is_file() {
             return d.to_path_buf();
         }
         cur = d.parent();
@@ -484,7 +491,9 @@ fn add_import_dirs(file: &Path, pkgs: &[PathBuf], queue: &mut Vec<PathBuf>) {
 }
 
 fn resolve_target(dir: &Path, lib: &Path, target: &str, pkgs: &[PathBuf]) -> Option<PathBuf> {
-    let target = target.trim();
+    // 版本约束只影响运行时锁校验；解析本地目录时先去掉 `@约束`。
+    let stripped = crate::runtime::dict::imports::strip_version_constraint(target.trim());
+    let target = stripped.trim();
     if target.is_empty() {
         return None;
     }
@@ -506,6 +515,10 @@ fn resolve_target(dir: &Path, lib: &Path, target: &str, pkgs: &[PathBuf]) -> Opt
         return None;
     }
     if let Some(found) = resolve_extra_library_target(rel) {
+        return Some(found);
+    }
+    // 完整地址：经最近的 nebula.lock 映射到本地库目录。
+    if let Some(found) = resolve_locked_address(dir, rel, pkgs) {
         return Some(found);
     }
     let mut names = vec![rel.to_string()];
@@ -538,6 +551,115 @@ fn resolve_target(dir: &Path, lib: &Path, target: &str, pkgs: &[PathBuf]) -> Opt
     }
     let _ = dir;
     None
+}
+
+/// 完整地址引入：从文件目录向上找 `nebula.lock`，按 `address` 映射到本地库目录。
+fn resolve_locked_address(dir: &Path, rel: &str, pkgs: &[PathBuf]) -> Option<PathBuf> {
+    let first = rel.split('/').next().unwrap_or("");
+    if !first.contains('.') || first.contains(':') {
+        return None;
+    }
+    let mut cur = Some(dir);
+    let mut depth = 0;
+    while let Some(d) = cur {
+        for lock_path in [d.join("nebula.lock"), d.join("pkg").join("nebula.lock")] {
+            let Ok(text) = std::fs::read_to_string(&lock_path) else {
+                continue;
+            };
+            let Ok(lock) = crate::runtime::dict::imports::ProjectLock::parse(&text) else {
+                continue;
+            };
+            let Some((key, pkg)) = lock.find_by_address(rel) else {
+                continue;
+            };
+            let mut cands: Vec<PathBuf> = Vec::new();
+            if !pkg.path.trim().is_empty() {
+                if let Some(lock_dir) = lock_path.parent() {
+                    cands.push(lock_dir.join(pkg.path.trim()));
+                }
+            }
+            for base in pkgs {
+                cands.push(base.join(key.as_str()));
+            }
+            for c in cands {
+                if c.join("main.n").is_file() {
+                    return Some(c);
+                }
+            }
+        }
+        cur = d.parent();
+        depth += 1;
+        if depth > 8 {
+            break;
+        }
+    }
+    None
+}
+
+/// 读取项目根的 `nebula.toml` 与 `nebula.lock`，给出缺失依赖 / 版本不满足诊断（LSP 用）。
+#[allow(dead_code)]
+pub(crate) fn project_dependency_diagnostics(root: &Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let manifest_path = root.join("nebula.toml");
+    let Ok(text) = std::fs::read_to_string(&manifest_path) else {
+        return out;
+    };
+    let Ok(manifest) = crate::runtime::dict::imports::parse_toml_manifest(&text) else {
+        return out;
+    };
+    let lock_path = root.join("nebula.lock");
+    let lock = match std::fs::read_to_string(&lock_path) {
+        Ok(t) => match crate::runtime::dict::imports::ProjectLock::parse(&t) {
+            Ok(l) => Some(l),
+            Err(e) => {
+                out.push(format!("nebula.lock 无法解析：{e}；请运行 np lock"));
+                None
+            }
+        },
+        Err(_) => None,
+    };
+    for (name, decl) in &manifest.deps {
+        let requires_lock = decl
+            .address
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+            || decl
+                .path
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+        if !requires_lock {
+            continue;
+        }
+        let Some(lock) = lock.as_ref() else {
+            out.push(format!(
+                "依赖「{name}」缺少 nebula.lock：请运行 np lock 或 np install"
+            ));
+            continue;
+        };
+        let locked = lock.packages.get(name).or_else(|| {
+            decl.address
+                .as_deref()
+                .and_then(|a| lock.find_by_address(a).map(|(_, p)| p))
+        });
+        let Some(pkg) = locked else {
+            out.push(format!(
+                "依赖「{name}」未写入 nebula.lock：请运行 np install（或 np lock）"
+            ));
+            continue;
+        };
+        if let Ok(req) = crate::runtime::dict::imports::VersionReq::parse(&decl.version) {
+            if !req.matches(&pkg.version) {
+                out.push(format!(
+                    "依赖「{name}」要求 {}，锁中版本 {} 不满足：请运行 np update 或 np install",
+                    req.display(),
+                    pkg.version
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// 多根工作区 / 多工作目录：按库名在额外工作目录里解析 `$引入 库名[/子包]$`。
@@ -626,4 +748,65 @@ fn normalize(path: &Path) -> PathBuf {
 
 pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     normalize(a) == normalize(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nebula_lsp_index_{}_{}_{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 项目根识别：只有 `nebula.toml`（没有 ini / lock）也算 Nebula 项目。
+    #[test]
+    fn recognizes_project_by_toml_manifest() {
+        let dir = temp_dir("toml_root");
+        assert!(!is_nebula_project(&dir));
+        std::fs::write(dir.join("nebula.toml"), "[package]\nname = \"x\"\n").unwrap();
+        assert!(is_nebula_project(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 项目依赖诊断：缺少锁、版本不满足给出明确提示。
+    #[test]
+    fn reports_missing_lock_and_unsatisfied_versions() {
+        let dir = temp_dir("dep_diag");
+        std::fs::write(
+            dir.join("nebula.toml"),
+            "[package]\nname = \"订单\"\nversion = \"0.1.0\"\nkind = \"app\"\n\n[dependencies]\n\"工具\" = { version = \"^2.0\", address = \"github.com/acme/tools/工具\" }\n",
+        )
+        .unwrap();
+        let issues = project_dependency_diagnostics(&dir);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].contains("缺少 nebula.lock"), "{issues:?}");
+
+        std::fs::write(
+            dir.join("nebula.lock"),
+            "version = 1\n\n[packages.\"工具\"]\nversion = \"1.9.0\"\nsource = \"git\"\naddress = \"github.com/acme/tools/工具\"\nchecksum = \"sha256:x\"\ndependencies = []\npath = \"pkg/工具\"\n",
+        )
+        .unwrap();
+        let issues = project_dependency_diagnostics(&dir);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].contains("不满足"), "{issues:?}");
+
+        std::fs::write(
+            dir.join("nebula.lock"),
+            "version = 1\n\n[packages.\"工具\"]\nversion = \"2.1.0\"\nsource = \"git\"\naddress = \"github.com/acme/tools/工具\"\nchecksum = \"sha256:x\"\ndependencies = []\npath = \"pkg/工具\"\n",
+        )
+        .unwrap();
+        assert!(project_dependency_diagnostics(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

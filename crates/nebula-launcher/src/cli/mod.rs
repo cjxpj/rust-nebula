@@ -12,6 +12,7 @@ mod lint;
 mod repl;
 mod run;
 mod sign;
+mod stdlib;
 mod test;
 mod types;
 
@@ -35,6 +36,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         "ext-sign" => sign::cmd_ext_sign(&args[1..]),
         "ext-verify" => sign::cmd_ext_verify(&args[1..]),
         "types" | "ts-type" => types::cmd_types(&args[1..]),
+        "stdlib" => stdlib::cmd_stdlib(&args[1..]),
         "repl" => repl::cmd_repl(&args[1..]),
         "run" => run::cmd_run(&args[1..]),
         "compile" | "build" => compile::cmd_compile(&args[1..]),
@@ -50,7 +52,7 @@ fn print_help() {
     println!("Nebula 命令行工具");
     println!("用法：nebula fmt [--check] [--web] <文件或目录>...");
     println!("      nebula fix [--check] [--json] <文件或目录>...");
-    println!("      nebula lint [--json] [--n] [--wn] [--strict] [--deny CODE[,CODE]] [--max-warnings N] [--web] [文件或目录]...");
+    println!("      nebula lint [--json] [--n] [--wn] [--strict] [--strict-types] [--deny CODE[,CODE]] [--max-warnings N] [--web] [文件或目录]...");
     println!("      nebula doc [--check] [--json] [路径...]");
     println!("      nebula doc --index [--json] [路径...]");
     println!("      nebula test [--filter REGEX] [--timeout MS] [--retries N] [--jobs N] [--coverage] [--lcov FILE] [--min-coverage PCT] [--json] <文件或目录>...");
@@ -61,6 +63,7 @@ fn print_help() {
     );
     println!("      nebula ext-verify <扩展文件> [--root <库根>]");
     println!("      nebula types [--name 名称] '<类型表达式>'");
+    println!("      nebula stdlib [--json] [--md] [--category <分组>] [--check]");
     println!("      nebula repl [--history <文件>] [--no-history] [--sandbox]");
     println!("      nebula run <文件.n> [触发词]");
     println!("      nebula compile <应用目录> --out <exe> [--mode bytecode|interpreter] [--runner <exe>] [--dll <文件>] [--force] [--store] [--json]");
@@ -71,6 +74,7 @@ fn print_help() {
     println!("  --json         lint/test/doc 输出 JSON");
     println!("  --index        doc：输出函数名到文档文件/标题的映射");
     println!("  --strict       追加静默失效检查（JSON 写法写反、实参含逗号分号等）");
+    println!("  --strict-types 严格类型策略迁移审计：报告严格档下会因隐式转换失败的诊断点（只报告不改行为）");
     println!("  --deny CODE    把指定 lint 规则提升为错误（可重复，T3-001,T3-002）");
     println!("  --max-warnings N  lint 警告数超过 N 时退出码为 1");
     println!("                 lint 同时报告编译期 error / warning（NEB*，依赖解析类除外），error 计为错误");

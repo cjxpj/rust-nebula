@@ -270,8 +270,13 @@ impl Server {
             .into_iter()
             .find(|(n, _)| n == name)
         {
+            let meta = crate::builtins::find_meta(name);
             let display = format!("{}{}{}", "$", name, "$");
             let mut text = format!("**{display}**\n\n内置函数，参数规则：{rule}。");
+            if let Some(meta) = &meta {
+                text.push_str("\n\n");
+                text.push_str(&builtin_hover_meta(meta, &rule));
+            }
             if let Some(hint) = builtin_doc_hint(name) {
                 text.push_str("\n\n");
                 text.push_str(&hint);
@@ -281,4 +286,77 @@ impl Server {
         keyword_help(name).map(|help| format!("**{name}**\n\n{help}"))
     }
 
+}
+
+/// 补全条目详情：分组 · 参数规则 · 稳定性（废弃项附替代名，别名附主名称）。
+pub(super) fn builtin_completion_detail(meta: &crate::builtins::BuiltinMeta, rule: &str) -> String {
+    let mut out = format!(
+        "{} · 参数 {} · {}",
+        meta.category.label(),
+        rule,
+        meta.stability.label()
+    );
+    if let crate::builtins::Stability::Deprecated {
+        replacement: Some(replacement),
+        ..
+    } = &meta.stability
+    {
+        out.push_str(&format!("（替代：{replacement}）"));
+    }
+    if let Some(canonical) = meta.alias_of {
+        out.push_str(&format!("（别名→{canonical}）"));
+    }
+    out
+}
+
+/// 悬停说明：分组、稳定性、可用性、能力需求与别名信息。
+pub(super) fn builtin_hover_meta(meta: &crate::builtins::BuiltinMeta, rule: &str) -> String {
+    let mut lines = vec![format!(
+        "分组：{} · 参数规则：{rule} · 稳定性：{}",
+        meta.category.label(),
+        meta.stability.label()
+    )];
+    if let crate::builtins::Stability::Deprecated {
+        since, replacement,
+    } = &meta.stability
+    {
+        let mut line = format!("已废弃（自 {since}）");
+        if let Some(replacement) = replacement {
+            line.push_str(&format!("，替代：{replacement}"));
+        }
+        lines.push(line);
+    }
+    let availability: Vec<String> = meta.availability.iter().map(|a| a.label()).collect();
+    lines.push(format!("可用性：{}", availability.join(" / ")));
+    if meta.caps.is_empty() {
+        lines.push("能力需求：无（纯函数）".to_string());
+    } else {
+        let caps: Vec<String> = meta
+            .caps
+            .iter()
+            .map(|use_| {
+                let args = if use_.arg_indexes.is_empty() {
+                    "任意".to_string()
+                } else {
+                    use_.arg_indexes
+                        .iter()
+                        .map(|i| i.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                };
+                let suffix = if use_.net_resource { "（按网络地址）" } else { "" };
+                format!("{} 参数 {}{}", use_.cap, args, suffix)
+            })
+            .collect();
+        lines.push(format!("能力需求：{}", caps.join("；")));
+    }
+    if let Some(canonical) = meta.alias_of {
+        lines.push(format!("别名：主名称 {canonical}"));
+    }
+    lines.join("\n\n")
+}
+
+/// 补全是否应跳过该内置函数（Internal 不进补全）。
+pub(super) fn builtin_hidden_from_completion(meta: &crate::builtins::BuiltinMeta) -> bool {
+    matches!(&meta.stability, crate::builtins::Stability::Internal)
 }

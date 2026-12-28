@@ -25,6 +25,8 @@ struct LintOptions {
     only_n: bool,
     only_wn: bool,
     strict: bool,
+    /// 严格类型策略迁移审计：只报告严格档下会失败的隐式转换点，不改变运行行为。
+    strict_types: bool,
     deny: HashSet<String>,
     max_warnings: Option<usize>,
 }
@@ -51,6 +53,7 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
             "--n" => opts.only_n = true,
             "--wn" => opts.only_wn = true,
             "--strict" => opts.strict = true,
+            "--strict-types" => opts.strict_types = true,
             "--deny" => {
                 i += 1;
                 let Some(value) = args.get(i) else {
@@ -162,6 +165,9 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
                 }
             })
             .collect();
+        if opts.strict_types && !opts.web {
+            items.extend(strict_type_items(path, &text));
+        }
         items.extend(compile_items(path, &text, opts.web));
         items.sort_by(|a, b| {
             a.line
@@ -244,6 +250,38 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
         }
     }
     Ok(0)
+}
+
+/// 严格类型策略迁移审计：列出严格档下会因隐式转换失败的诊断点（不改变运行行为）。
+fn strict_type_items(path: &Path, text: &str) -> Vec<Item> {
+    let path_text = path.to_string_lossy().to_string();
+    let lines: Vec<&str> = text.lines().collect();
+    nebula::toolkit::precompile::typecheck::audit_strict_text(&path_text, text)
+        .into_iter()
+        .map(|w| {
+            let snippet = lines
+                .get(w.line.max(1) as usize - 1)
+                .map(|l| l.trim().to_string())
+                .unwrap_or_default();
+            let help = nebula::lang::diagnostic::info(&w.code)
+                .map(|c| c.hint.to_string())
+                .unwrap_or_default();
+            Item {
+                file: if w.file.is_empty() {
+                    path_text.clone()
+                } else {
+                    w.file
+                },
+                line: w.line,
+                column: w.column,
+                code: w.code,
+                severity: nebula::toolkit::precompile::lint::Severity::Warning,
+                message: format!("[严格类型审计] {}", w.text),
+                snippet,
+                help,
+            }
+        })
+        .collect()
 }
 
 /// 两条路径是否指向同一个文件（编译诊断可能给相对 / 绝对 / 规范化三种写法）。

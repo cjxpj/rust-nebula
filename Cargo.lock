@@ -2550,6 +2550,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sysinfo",
+ "toml 0.8.23",
  "ureq",
  "windows-registry",
  "windows-sys 0.61.2",

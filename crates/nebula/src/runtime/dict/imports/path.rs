@@ -61,7 +61,7 @@ pub fn lib_owner_from_path(path: &str) -> Option<String> {
         .or_else(|| owner_from_root(&crate::base::paths::cloud_pkg_root(), &abs))
 }
 
-/// 库根清单里声明的适配号：`适配版本 = N`。返回 (库根, 库名, 字段原文)。
+/// 库根清单里声明的适配号：`适配版本 = N` / `[engine] adapter = N`。返回 (库根, 库名, 字段原文)。
 /// 覆盖全局 pkg、cloud-pkg 与多根工作区里的本地库；不在库目录内返回 None。
 pub(super) fn lib_adapter_decl(entry: &str) -> Option<(String, String, String)> {
     let root = lib_root_of(entry)?;
@@ -71,11 +71,33 @@ pub(super) fn lib_adapter_decl(entry: &str) -> Option<(String, String, String)> 
         .filter(|s| !s.is_empty())?
         .to_string();
     let ini = path_join(&root, "nebula.ini");
-    let text = read_app_text(&ini)?;
+    if let Some(text) = read_app_text(&ini) {
+        for raw in text.lines() {
+            if let Some((k, v)) = raw.trim().split_once('=') {
+                if k.trim() == "适配版本" {
+                    let v = v.trim();
+                    if !v.is_empty() {
+                        return Some((root, owner, v.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    let toml = path_join(&root, "nebula.toml");
+    let text = read_app_text(&toml)?;
+    let mut in_engine = false;
     for raw in text.lines() {
-        if let Some((k, v)) = raw.trim().split_once('=') {
-            if k.trim() == "适配版本" {
-                let v = v.trim();
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            in_engine = line == "[engine]";
+            continue;
+        }
+        if !in_engine {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            if k.trim() == "adapter" {
+                let v = v.trim().trim_matches('"');
                 if !v.is_empty() {
                     return Some((root, owner, v.to_string()));
                 }

@@ -1,0 +1,9583 @@
+{
+  "engine_version": "0.12.6",
+  "adapter_version": 7,
+  "build_features": [
+    "standard",
+    "pinyin",
+    "dns",
+    "mongodb",
+    "redis",
+    "markdown",
+    "notify",
+    "mysql",
+    "sqlite",
+    "image",
+    "html",
+    "ui",
+    "http-client"
+  ],
+  "entries": [
+    {
+      "name": "AES_CBC加密",
+      "category": "codec",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "AES_CBC加密原始",
+      "category": "codec",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "AES_CBC解密",
+      "category": "codec",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "AES_CBC解密原始",
+      "category": "codec",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "AES_CTR加密",
+      "category": "codec",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "AES_CTR解密",
+      "category": "codec",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "AES_ECB加密原始",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "AES_ECB解密原始",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "AES_GCM加密",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "AES_GCM解密",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "B64写文件",
+      "category": "io",
+      "l": 3,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "B64编码",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "B64解码",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "CSRF令牌",
+      "category": "net",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "CSRF校验",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "CSRF校验请求",
+      "category": "net",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "ChaCha20_Poly1305加密",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "ChaCha20_Poly1305解密",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "CosDeg",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "余弦度"
+    },
+    {
+      "name": "CosGon",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "余弦百分度"
+    },
+    {
+      "name": "CosMil",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "余弦密位"
+    },
+    {
+      "name": "DNS解析",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:dns"
+      ],
+      "caps": [
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "Ed25519从Curve25519生成密钥",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "Ed25519从种子生成密钥",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "Ed25519公钥转换为Curve25519",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "Ed25519生成密钥",
+      "category": "codec",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "Ed25519私钥转换为Curve25519",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "Ed25519种子大小",
+      "category": "codec",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "Ed25519签名",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "Ed25519验证签名",
+      "category": "codec",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "GIF拆帧",
+      "category": "media",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:image"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "HMAC_SHA1",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "HMAC_SHA256",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "HMAC_SHA512",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "HTML文本",
+      "category": "system",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": "HTML解析"
+    },
+    {
+      "name": "HTML编码",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "HTML解析",
+      "category": "system",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "HTML解码",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "IRR",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "内部收益率"
+    },
+    {
+      "name": "JSON全部键",
+      "category": "data",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON删",
+      "category": "data",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON删值",
+      "category": "data",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON判断",
+      "category": "data",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON存在",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON拆分",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON查找文本",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON模式",
+      "category": "data",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON模糊查找文本",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON正则查找文本",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON美化",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON解析",
+      "category": "data",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON设置",
+      "category": "data",
+      "l": 3,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON设置文本",
+      "category": "data",
+      "l": 3,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON追加",
+      "category": "data",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON追加文本",
+      "category": "data",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON重名解析",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "JSON长度",
+      "category": "data",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "MC终端颜色",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "MD5编码",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "MD转HTML",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "MD转义",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "MIME类型",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "NPV",
+      "category": "math",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "净现值"
+    },
+    {
+      "name": "PHP",
+      "category": "system",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "proc.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "Python",
+      "category": "system",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "proc.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "RSA加密",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "RSA生成密钥",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "RSA解密",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "SHA256",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "SHA512",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "STOP",
+      "category": "core",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "Shizuku执行",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:android"
+      ],
+      "caps": [
+        {
+          "cap": "proc.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "Shizuku检查",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:android"
+      ],
+      "caps": [
+        {
+          "cap": "device.info",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "SinDeg",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "正弦度"
+    },
+    {
+      "name": "SinGon",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "正弦百分度"
+    },
+    {
+      "name": "SinMil",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "正弦密位"
+    },
+    {
+      "name": "TOML生成",
+      "category": "data",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "TOML解析",
+      "category": "data",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "TanDeg",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "正切度"
+    },
+    {
+      "name": "TanGon",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "正切百分度"
+    },
+    {
+      "name": "TanMil",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "正切密位"
+    },
+    {
+      "name": "URL编码",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "URL规范编码",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "URL解码",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "URL链接编码",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "URL链接解码",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "WS广播",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "WS连接",
+      "category": "net",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "package:官方HTTP"
+      ],
+      "caps": [
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "XML生成",
+      "category": "data",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "XML解析",
+      "category": "data",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "abs",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "绝对值"
+    },
+    {
+      "name": "acos",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "反余弦"
+    },
+    {
+      "name": "asin",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "反正弦"
+    },
+    {
+      "name": "atan",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "反正切"
+    },
+    {
+      "name": "atan2",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "反正切2"
+    },
+    {
+      "name": "cbrt",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "立方根"
+    },
+    {
+      "name": "ceil",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "向上取整"
+    },
+    {
+      "name": "cookie",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "cos",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "余弦"
+    },
+    {
+      "name": "count",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "计数"
+    },
+    {
+      "name": "deg2rad",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "角度转弧度"
+    },
+    {
+      "name": "exp",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "指数"
+    },
+    {
+      "name": "expdist",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "指数分布"
+    },
+    {
+      "name": "floor",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "向下取整"
+    },
+    {
+      "name": "get",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "gon2rad",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "百分度转弧度"
+    },
+    {
+      "name": "json校验",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "json模式",
+      "category": "data",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "json解析",
+      "category": "data",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "JSON解析"
+    },
+    {
+      "name": "ln",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "自然对数"
+    },
+    {
+      "name": "log",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "自然对数"
+    },
+    {
+      "name": "log10",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "常用对数"
+    },
+    {
+      "name": "log2",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "二进制对数"
+    },
+    {
+      "name": "mean",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "平均值"
+    },
+    {
+      "name": "median",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "中位数"
+    },
+    {
+      "name": "mil2rad",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "密位转弧度"
+    },
+    {
+      "name": "normal",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "正态分布"
+    },
+    {
+      "name": "post",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "pow",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "幂运算"
+    },
+    {
+      "name": "rad2deg",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "弧度转角度"
+    },
+    {
+      "name": "rad2gon",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "弧度转百分度"
+    },
+    {
+      "name": "rad2mil",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "弧度转密位"
+    },
+    {
+      "name": "randfloat",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "随机小数"
+    },
+    {
+      "name": "seed",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "随机种子"
+    },
+    {
+      "name": "sha1",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "sha256",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "sha512",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "sin",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "正弦"
+    },
+    {
+      "name": "sqrt",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "平方根"
+    },
+    {
+      "name": "stddev",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "标准差"
+    },
+    {
+      "name": "sum",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "求和"
+    },
+    {
+      "name": "tan",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "正切"
+    },
+    {
+      "name": "variance",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "方差"
+    },
+    {
+      "name": "下载文件",
+      "category": "io",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            2
+          ],
+          "net_resource": false
+        },
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "中位数",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "中文转拼音",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "临时写",
+      "category": "core",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "临时写文件",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "临时读",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "主机",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "二分查找",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "二维码矩阵",
+      "category": "media",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "二进制对数",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "令牌校验",
+      "category": "codec",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "令牌签发",
+      "category": "codec",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "令牌载荷",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "余弦",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "余弦密位",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "余弦度",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "余弦百分度",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "停止声音",
+      "category": "media",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "入队",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "全局变量",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "sys.config",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "全部解压",
+      "category": "io",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "关闭日志文件",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "关闭运行监听",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "内存上限",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "内存用量",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "内部收益率",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "写",
+      "category": "io",
+      "l": 3,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "写sqlite",
+      "category": "data",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "package:官方数据库"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "写图片",
+      "category": "media",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:image"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "写文件",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "写日志",
+      "category": "system",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "写配置",
+      "category": "data",
+      "l": 3,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "净现值",
+      "category": "math",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "出队",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "函数签名",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "分割",
+      "category": "text",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "分割匹配",
+      "category": "text",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "创建Shell终端",
+      "category": "system",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "proc.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "创建TCP服务",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "创建TCP连接",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "创建TLS连接",
+      "category": "net",
+      "l": 4,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "创建WS",
+      "category": "net",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "package:官方HTTP"
+      ],
+      "caps": [
+        {
+          "cap": "net.listen",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "创建mongodb",
+      "category": "data",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:mongodb",
+        "package:官方数据库"
+      ],
+      "caps": [
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "创建mysql",
+      "category": "data",
+      "l": 5,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "package:官方数据库"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            5
+          ],
+          "net_resource": false
+        },
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            3
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "创建redis",
+      "category": "data",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:redis",
+        "package:官方数据库"
+      ],
+      "caps": [
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "创建临时目录",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "创建原子",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "创建执行",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "创建文件夹",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "创建服务器",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "package:官方HTTP"
+      ],
+      "caps": [
+        {
+          "cap": "net.listen",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "创建画布",
+      "category": "media",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:image"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "创建窗口",
+      "category": "media",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:ui"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "创建终端",
+      "category": "system",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "proc.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "创建访问",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:http-client"
+      ],
+      "caps": [
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "创建通道",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "创建邮件",
+      "category": "net",
+      "l": 5,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "创建锁",
+      "category": "core",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "创建限流器",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "删配置节",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "删除会话",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "删除定时任务",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "task.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "删除文件",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.delete",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "删除文件夹",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.delete",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "判断",
+      "category": "core",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "判断值",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "判断空值",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "加密词库",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "加文件锁",
+      "category": "io",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "加载域名证书",
+      "category": "system",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            2,
+            3
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "加载证书",
+      "category": "system",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1,
+            2
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "动态口令",
+      "category": "codec",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "动态口令校验",
+      "category": "codec",
+      "l": 5,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "匹配数字",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "匹配整数",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "压缩包列表",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "去除右",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "去除左",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "去除左右",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "反余弦",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "反正切",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "反正切2",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "反正弦",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "发送通知",
+      "category": "system",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:android"
+      ],
+      "caps": [
+        {
+          "cap": "ui.notify",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "取中间",
+      "category": "text",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "取前字符",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "取后字符",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "取机器人状态",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "取消路由",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "package:官方HTTP"
+      ],
+      "caps": [
+        {
+          "cap": "net.listen",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "取自后台",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "取自启动",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "变量文本",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "向上取整",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "向下取整",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "启动进程",
+      "category": "system",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "proc.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "哈基米加密",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "哈基米解密",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "响应状态",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "四舍五入",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "回收库",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "回收站",
+      "category": "system",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "fs.delete",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "回调",
+      "category": "core",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "图片平均颜色",
+      "category": "media",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:image"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "图片最多颜色",
+      "category": "media",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:image"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "图片相似度",
+      "category": "media",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:image"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "域名解析",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:dns"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "堆创建",
+      "category": "core",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "堆压入",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "堆弹出",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "备份服务器",
+      "category": "io",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "复制粘贴",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1,
+            2
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "复数乘",
+      "category": "math",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "复数共轭",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "复数减",
+      "category": "math",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "复数加",
+      "category": "math",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "复数模",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "复数除",
+      "category": "math",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "外部词库",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "大写字母",
+      "category": "text",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "失败",
+      "category": "core",
+      "l": 3,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "字符切片",
+      "category": "text",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "字符拼接",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "字节截取",
+      "category": "codec",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "字节拼接",
+      "category": "codec",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "字节转整数",
+      "category": "codec",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "字节转文本",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "字节长度",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "存在变量",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "存在文件",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.meta",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "存在文件夹",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.meta",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "存在文件或文件夹",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.meta",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "定时任务列表",
+      "category": "core",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "task.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "密位转弧度",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "密码哈希",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "密码校验",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "小写字母",
+      "category": "text",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "屏幕列表",
+      "category": "media",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:ui"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "屏幕尺寸",
+      "category": "media",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:ui"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "工作日加减",
+      "category": "system",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "工作目录",
+      "category": "core",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "常用对数",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "幂运算",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "平均值",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "平方根",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "库已加载",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "库已启用",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "延迟",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "开启运行监听",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "开始Span",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "开始追踪",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "弧度转密位",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "弧度转百分度",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "弧度转角度",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "当前日期",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "当前时区",
+      "category": "text",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "当前时间",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "当前时间戳",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "当前租户",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "成功",
+      "category": "core",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "截取",
+      "category": "text",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "截取前",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "截取后",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "打印",
+      "category": "system",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "打开sqlite",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "package:官方数据库"
+      ],
+      "caps": [
+        {
+          "cap": "db.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "打开压缩文件",
+      "category": "io",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "打开数据库",
+      "category": "data",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "package:官方数据库"
+      ],
+      "caps": [
+        {
+          "cap": "db.read",
+          "arg_indexes": [
+            2
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "打开文件",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "打开浏览器",
+      "category": "system",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "ui.browser",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "执行DEX",
+      "category": "system",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:android"
+      ],
+      "caps": [
+        {
+          "cap": "proc.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "执行PHP网页词库",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "code.load",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "执行PHP网页词库文件",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "code.load",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "执行命令",
+      "category": "system",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "proc.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "执行网页词库",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "code.load",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "执行网页词库文件",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "code.load",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "执行词库函数",
+      "category": "net",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "code.load",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "执行词库文件",
+      "category": "io",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "code.load",
+          "arg_indexes": [
+            1,
+            3
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "抛出",
+      "category": "core",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "报错",
+      "category": "core",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "拦截输出",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "指数",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "指数分布",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "捕获输出",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "控制台日志",
+      "category": "system",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "搜索文件",
+      "category": "io",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "播放声音",
+      "category": "media",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数值精度",
+      "category": "math",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数字格式化",
+      "category": "text",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数字转中文",
+      "category": "text",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数字转中文单位",
+      "category": "text",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组不等于",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组中位数",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组乘",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组乘积",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组任意",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组余弦",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组元素数",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组全一",
+      "category": "math",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组全部",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组全零",
+      "category": "math",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组减",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组分位数",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组切片",
+      "category": "math",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组删除",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组加",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组协方差",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组单位阵",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组去重",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组双曲余弦",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组双曲正切",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组双曲正弦",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组反余弦",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组反正切",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组反正弦",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组反转",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组取",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组取余",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组取整",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组取负",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组变形",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组向上取整",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组向下取整",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组唯一值",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组四舍五入",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组堆叠",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组填充",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组外积",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组大于",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组大于等于",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组对数",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组对角",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组小于",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组小于等于",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组展平",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组幂",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组平均值",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组平方",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组平方根",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组归约",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组形状",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组打乱",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组拆分",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组拼接",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组指数",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组按轴拼接",
+      "category": "math",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组排序",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组排序By",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组排序索引",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组排序键",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组掩码",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组整除",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组文本",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组方差",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组映射",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组最大值",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组最大值下标",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组最小二乘",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组最小值",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组最小值下标",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组条件选择",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组极差",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组查找",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组标准差",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组正切",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组正弦",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组求和",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组点积",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组特征值",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组特征分解",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组直方图",
+      "category": "math",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组相关系数",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组矩阵乘",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组秩",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组符号",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组等于",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组等分",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组等差",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组累计乘积",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组累计和",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组绝对值",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组维度",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组自然对数",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组范数",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组行列式",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组裁剪",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组解方程",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组解析",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组转置",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组过滤",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组近似相等",
+      "category": "math",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组迹",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组追加",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组逆矩阵",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组逐元素最大",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组逐元素最小",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组逻辑与",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组逻辑异或",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组逻辑或",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组逻辑非",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组重复",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组除",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组随机",
+      "category": "math",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组随机均匀",
+      "category": "math",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组随机整数",
+      "category": "math",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组随机正态",
+      "category": "math",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组随机选择",
+      "category": "math",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "数组非零",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "整数转字节",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "整数转字节大端",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "文件列表",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.list",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "文件名",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "文件后缀",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "文件大小",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.meta",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "文件夹列表",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.list",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "文件夹大小",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.meta",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "文件属性",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.meta",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "文本差异",
+      "category": "text",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "文本转字节",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "文本长度",
+      "category": "text",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "断言",
+      "category": "core",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "断言抛错",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "断言报告",
+      "category": "core",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "断言覆盖率",
+      "category": "core",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "方差",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "日志",
+      "category": "system",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "日志级别",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "时区列表",
+      "category": "text",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "时区转换",
+      "category": "text",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "时间加减",
+      "category": "system",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "时间差",
+      "category": "system",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "时间戳加减",
+      "category": "system",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "时间戳转时间",
+      "category": "system",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "时间格式化",
+      "category": "system",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "时间比较",
+      "category": "system",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "时间解析",
+      "category": "system",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "时间转时间戳",
+      "category": "system",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "时间间隔",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "是否周末",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "是文本字节",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "是空",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "是空文本",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "替换",
+      "category": "text",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "最大N个",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "最小N个",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "月初",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "月末",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "有序插入",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "机器人状态",
+      "category": "net",
+      "l": 6,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "desktop",
+        "package:官方机器人总线"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "机器人移除",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "desktop",
+        "package:官方机器人总线"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "枚举",
+      "category": "core",
+      "l": 3,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "查找字",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "标准差",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "校验JSON",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "校验配置",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "格式化网页词库",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "格式化词库",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正切",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正切密位",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正切度",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正切百分度",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正则",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正则全部",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正则匹配",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正则命名",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正则替换",
+      "category": "text",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正则转义",
+      "category": "text",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正弦",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正弦密位",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正弦度",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正弦百分度",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "正态分布",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "比较最新版本号",
+      "category": "system",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "求和",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "注册WS",
+      "category": "system",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host",
+        "package:官方HTTP"
+      ],
+      "caps": [
+        {
+          "cap": "net.listen",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "注册机器人",
+      "category": "net",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "desktop",
+        "package:官方机器人总线"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "注册路由",
+      "category": "net",
+      "l": 5,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "package:官方HTTP"
+      ],
+      "caps": [
+        {
+          "cap": "net.listen",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "流式取前N",
+      "category": "core",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "流式归约",
+      "category": "core",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "流式映射",
+      "category": "core",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "流式过滤",
+      "category": "core",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "测试词库",
+      "category": "system",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "添加定时任务",
+      "category": "core",
+      "l": 6,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "task.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "清理临时目录",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.delete",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "清空控制台日志",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "清空运行监听",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "清除租户",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "父路径",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "环境变量",
+      "category": "system",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "登录失败",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "登录成功",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "登录检查",
+      "category": "net",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "百分度转弧度",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "监视目录",
+      "category": "io",
+      "l": 5,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:notify"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "目录条目",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "相对时间",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "相对路径",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "矩阵乘",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "矩阵减",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "矩阵加",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "矩阵行列式",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "矩阵转置",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "矩阵逆",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "租户密钥",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "租户目录",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "程序信息",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "程序参数",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "程序文件",
+      "category": "core",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "程序目录",
+      "category": "core",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "立方根",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "等待垂直同步",
+      "category": "media",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:ui"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "类型断言",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "类型检查",
+      "category": "core",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "系统状态",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "终止服务器",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "package:官方HTTP"
+      ],
+      "caps": [
+        {
+          "cap": "net.listen",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "结束Span",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "结束进程",
+      "category": "system",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "proc.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "结束追踪",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "绝对值",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "绝对路径",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "继续执行",
+      "category": "core",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "编码",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "编译词库",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "腾讯接口",
+      "category": "net",
+      "l": 7,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:http-client"
+      ],
+      "caps": [
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            3
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "自然对数",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "获取画笔颜色",
+      "category": "media",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:image"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "角度转弧度",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "解压",
+      "category": "io",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1,
+            2
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "解析命令行",
+      "category": "text",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "解析域名",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:dns"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "解码",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "计数",
+      "category": "math",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "计算",
+      "category": "math",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "设备信息",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:android"
+      ],
+      "caps": [
+        {
+          "cap": "device.info",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "设备电量",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:android"
+      ],
+      "caps": [
+        {
+          "cap": "device.info",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "设置Ngrok",
+      "category": "system",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "设置cookie",
+      "category": "net",
+      "l": 7,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "设置一键隔离",
+      "category": "system",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "sys.config",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "设置会话",
+      "category": "net",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "设置后台",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "sys.config",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "设置头部",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "设置客户端证书",
+      "category": "system",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "设置工作目录",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "设置数值精度",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "设置文件属性",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "设置日志文件",
+      "category": "system",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "设置日志格式",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "设置日志级别",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "设置租户",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "设置自启动",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "sys.config",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "设置随机种子",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "访问",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:http-client"
+      ],
+      "caps": [
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "访问POST",
+      "category": "net",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:http-client"
+      ],
+      "caps": [
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "访问上传",
+      "category": "net",
+      "l": 6,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:http-client"
+      ],
+      "caps": [
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "访问方法",
+      "category": "net",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:http-client"
+      ],
+      "caps": [
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            2
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "访问转发",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:http-client"
+      ],
+      "caps": [
+        {
+          "cap": "net.out",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": true
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "词库信息",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "词库规则检查",
+      "category": "system",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "读",
+      "category": "io",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读sqlite",
+      "category": "data",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "package:官方数据库"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "读写",
+      "category": "io",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读参数",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "读取会话",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "读图片",
+      "category": "media",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "feature:image"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读字节",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读文件",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读文件MD5",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读文件SHA256",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读文件SHA512",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读文件_行数",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读文件_随机一行",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读文件范围",
+      "category": "io",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读文件行",
+      "category": "io",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读配置",
+      "category": "data",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "读配置文本",
+      "category": "data",
+      "l": 4,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "调试会话",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "code.load",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "调试执行",
+      "category": "system",
+      "l": 7,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "code.load",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "路径合并",
+      "category": "io",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "路径后缀",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "路径文件名",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "路径目录",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "路径规范",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "跳行",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "轮换会话",
+      "category": "net",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "输入",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "输出文件",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "输出片段",
+      "category": "net",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "输出静态",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "运行监听数据",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "运行监听状态",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "进程信息",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "device.info",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "进程列表",
+      "category": "system",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "device.info",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "追加写文件",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "追加字节",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "追加文件",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": true,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "追踪编号",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "选择通道",
+      "category": "net",
+      "l": 1,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "配置值",
+      "category": "data",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "配置密钥",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "配置节",
+      "category": "data",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.read",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "释放文件锁",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "重启",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "重命名",
+      "category": "io",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [
+        {
+          "cap": "fs.write",
+          "arg_indexes": [
+            1,
+            2
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "重定向触发词",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "重载机器人",
+      "category": "net",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop",
+        "package:官方机器人总线"
+      ],
+      "caps": [
+        {
+          "cap": "state.shared",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "错误链",
+      "category": "core",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "长度",
+      "category": "text",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "队列创建",
+      "category": "core",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机令牌",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机大写字母",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机大写字母数字",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机大小字母",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机大小字母数字",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机字节",
+      "category": "codec",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机小写字母",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机小写字母数字",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机小数",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机数",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机数字",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机整数",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机文件名",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机文件夹名",
+      "category": "io",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机文本",
+      "category": "math",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "随机种子",
+      "category": "math",
+      "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": "设置随机种子"
+    },
+    {
+      "name": "音频转Silk",
+      "category": "system",
+      "l": 0,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "platform:host"
+      ],
+      "caps": [
+        {
+          "cap": "proc.spawn",
+          "arg_indexes": [
+            1
+          ],
+          "net_resource": false
+        }
+      ],
+      "alias_of": null
+    },
+    {
+      "name": "预编译检查",
+      "category": "system",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "desktop"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "首末之间",
+      "category": "text",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "高精度时间",
+      "category": "system",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    }
+  ]
+}

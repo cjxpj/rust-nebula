@@ -154,7 +154,8 @@ pub(super) fn infer_variables(text: &str) -> VarTypes {
             }
             names.insert(key.to_string());
             if let Some(ty) = a.ty.as_deref() {
-                merge_declared(&mut declared, key, ty);
+                // 类型标注即新的绑定声明：后声明的同名绑定覆盖先前类型（阴影 / 任意解除约束）。
+                declared.insert(key.to_string(), normalize_display_type(ty));
                 continue;
             }
             if multi {
@@ -219,23 +220,25 @@ pub(super) fn merge_declared(map: &mut HashMap<String, String>, name: &str, ty: 
     if name.is_empty() || raw.is_empty() {
         return;
     }
-    let normalized = if matches!(
-        crate::lang::types::parse_type(raw),
-        Ok(crate::lang::types::Type::Number)
-    ) {
-        "数值"
-    } else {
-        raw
-    };
-    let ty = normalized;
+    let ty = normalize_display_type(raw);
     match map.get(name) {
         None => {
-            map.insert(name.to_string(), ty.to_string());
+            map.insert(name.to_string(), ty);
         }
-        Some(old) if old == ty => {}
+        Some(old) if *old == ty => {}
         Some(_) => {
             map.insert(name.to_string(), "任意".to_string());
         }
+    }
+}
+
+/// 悬停显示用的类型名：数值别名的英文写法归一成 `数值`，其余保留原标注文本。
+pub(super) fn normalize_display_type(raw: &str) -> String {
+    let raw = raw.trim();
+    match crate::lang::types::parse_type(raw) {
+        Ok(crate::lang::types::Type::Number) => "数值".to_string(),
+        Ok(crate::lang::types::Type::Integer) => "整数".to_string(),
+        _ => raw.to_string(),
     }
 }
 

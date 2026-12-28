@@ -69,6 +69,8 @@ include_dir.workspace = true
 libloading.workspace = true
 # 面板「系统状态」页：CPU / 内存 / 磁盘实时指标。
 sysinfo = "0.32"
+# 项目清单 nebula.toml 与锁文件 nebula.lock 解析。
+toml.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # 启动时把内嵌原生库的完整路径写入当前用户环境变量 NEBULA_PATH（HKCU\Environment）。

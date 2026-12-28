@@ -189,6 +189,25 @@ pub struct ImportStack {
     pub(super) encrypted: bool,
     /// 已检查过适配号的库（库名），避免同一库被多处引入时刷屏。
     pub(super) checked_adapters: HashSet<String>,
+    /// 已提示过未声明依赖的（清单, 目标），避免同一引入方重复刷屏。
+    pub(super) undeclared_warned: HashSet<String>,
+}
+
+/// 解析选择性引入左侧符号列表：含逗号按公开符号列表解析，否则返回 None（保持别名语义）。
+pub fn parse_selective_alias(var_name: &str) -> Option<Vec<String>> {
+    if !var_name.contains(',') && !var_name.contains('，') {
+        return None;
+    }
+    let list: Vec<String> = var_name
+        .split([',', '，'])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if list.is_empty() {
+        None
+    } else {
+        Some(list)
+    }
 }
 
 pub struct LoadedImport {
@@ -220,6 +239,7 @@ impl ImportStack {
             private_rel,
             encrypted: false,
             checked_adapters: HashSet::new(),
+            undeclared_warned: HashSet::new(),
         }
     }
 
@@ -298,6 +318,28 @@ impl ImportStack {
         target: &str,
         f_header_name: &str,
     ) -> Result<LoadedImport> {
+        self.load_import_inner(dic_path, target, f_header_name, None)
+    }
+
+    /// 选择性引入（`甲,乙:$引入 库名$`）：只把列出的公开符号暴露给引入方。
+    pub fn load_import_selected(
+        &mut self,
+        dic_path: &str,
+        target: &str,
+        f_header_name: &str,
+        symbols: &[String],
+    ) -> Result<LoadedImport> {
+        self.load_import_inner(dic_path, target, f_header_name, Some(symbols))
+    }
+
+    /// 内部加载实现：`select` 为 Some 时按公开符号列表做选择性过滤。
+    fn load_import_inner(
+        &mut self,
+        dic_path: &str,
+        target: &str,
+        f_header_name: &str,
+        select: Option<&[String]>,
+    ) -> Result<LoadedImport> {
         let mut pkg = BuildValue::new();
 
         if let Err(e) = validate_import_target(target) {
@@ -314,44 +356,35 @@ impl ImportStack {
         let trimmed = target.trim();
 
         let mut files_to_load: Vec<String> = Vec::new();
-        let mut lib_name: Option<String> = None;
-        let mut lib_entry: Option<String> = None;
         let lib_root: String;
-        let resolved = if trimmed.starts_with("@/") {
-            resolve_at_import(dic_path, &self.private_rel, trimmed).map(|(_, entry)| (None, entry))
-        } else {
-            if trimmed.contains("://") {
-                Err(EngineError::new(format!(
-                    "不支持 URL 引入：{}；请先 install <来源> 安装到本地库",
-                    target
-                )))
-            } else {
-                resolve_pkg_library(trimmed).map(|(full, entry, is_pkg_lib)| {
-                    (is_pkg_lib.then_some(full), entry)
-                })
-            }
-        };
-        match resolved {
-            Ok((name, entry)) => {
-                if let Some(name) = name {
-                    lib_name = Some(name.clone());
-                    lib_entry = Some(entry.clone());
+        let (lib_name, lib_entry, resolution) =
+            match resolve_import_target(dic_path, &self.private_rel, trimmed) {
+                Ok(res) => {
+                    let lib_name = res.lib_name.clone().filter(|_| res.is_pkg_lib);
+                    let lib_entry = lib_name.as_ref().map(|_| res.entry.clone());
+                    (lib_name, lib_entry, Some(res))
                 }
-                lib_root = entry_parent(&entry);
-                self.check_library_adapter(&entry, dic_path);
-                files_to_load.push(entry);
-            }
-            Err(e) => {
-                self.add_error(crate::lang::diagnostic::code::IMPORT_ERROR, 0, &e.message);
-                return Ok(LoadedImport {
-                    is_dir: false,
-                    is_file: false,
-                    root: String::new(),
-                    value: pkg,
-                    instance_name: String::new(),
-                });
-            }
+                Err(msg) => {
+                    self.add_error(crate::lang::diagnostic::code::IMPORT_ERROR, 0, &msg);
+                    return Ok(LoadedImport {
+                        is_dir: false,
+                        is_file: false,
+                        root: String::new(),
+                        value: pkg,
+                        instance_name: String::new(),
+                    });
+                }
+            };
+        let entry = resolution
+            .as_ref()
+            .map(|r| r.entry.clone())
+            .unwrap_or_default();
+        lib_root = entry_parent(&entry);
+        self.check_library_adapter(&entry, dic_path);
+        if let Some(res) = resolution.as_ref() {
+            self.check_declared_dependency(dic_path, res);
         }
+        files_to_load.push(entry);
         // 词库包（库根或库内子包）按包语义并入同目录全部顶层 .n；
         // 只有入口是 main.n 时才整包合并：显式引入库根某个散装 .n 时只合并那一个文件。
         // `_` / `.` 开头的是独立执行入口（路由 / 面板 / 会话），不参与合并。
@@ -444,6 +477,18 @@ impl ImportStack {
                 record_imported_lib(&name, &import_target_abs(&entry).to_string_lossy());
             }
         }
+        if let Some(symbols) = select {
+            let owner = resolution
+                .as_ref()
+                .and_then(|r| r.lib_name.clone())
+                .unwrap_or_else(|| {
+                    resolution
+                        .as_ref()
+                        .map(|r| r.lookup.clone())
+                        .unwrap_or_default()
+                });
+            self.apply_selective_symbols(&mut pkg, symbols, &owner);
+        }
 
         Ok(LoadedImport {
             is_dir: false,
@@ -452,6 +497,137 @@ impl ImportStack {
             value: pkg,
             instance_name: String::new(),
         })
+    }
+
+    /// 依赖声明校验：带 `nebula.toml` 的清单要求显式声明直接依赖。
+    ///
+    /// 本地库未声明只给警告并放行（开发模式宽限 `pkg/` 下本地库）；
+    /// 远程 / 完整地址引入未声明直接报错，阻止隐式依赖传递。旧 `nebula.ini` 清单保持宽松不报。
+    fn check_declared_dependency(&mut self, dic_path: &str, res: &ImportResolution) {
+        let base = res.lookup.as_str();
+        if base.starts_with("@/") || base.contains("://") {
+            return;
+        }
+        let ctx = project_context();
+        let Some(manifest) = importer_manifest(dic_path, &ctx) else {
+            return;
+        };
+        // 同库子包（库内相对引入）不算跨库依赖。
+        let target_dir = import_target_abs(&res.entry);
+        let target_root = target_dir
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        if let Some(root) = lib_root_of(dic_path) {
+            let root_abs = normalize_abs(&import_target_abs(&root));
+            if normalize_abs(&target_root) == root_abs || is_within(&root_abs, &target_dir) {
+                return;
+            }
+        }
+        // 引擎 / 标准自带的内嵌库放行。
+        if let Some(name) = &res.lib_name {
+            if crate::runtime::dict::compiled::is_compiled_library(name) {
+                return;
+            }
+        }
+        let local = read_manifest_info(&target_root);
+        let lib_address = local
+            .as_ref()
+            .map(|m| m.address.trim().to_string())
+            .unwrap_or_default();
+        if manifest.declares(base, res.lib_name.as_deref(), &lib_address) {
+            return;
+        }
+        let key = res.lib_name.clone().unwrap_or_else(|| base.to_string());
+        let dedup_key = format!("{}|{}", manifest.name.trim(), key);
+        if !self.undeclared_warned.insert(dedup_key) {
+            return;
+        }
+        let owner = if manifest.name.trim().is_empty() {
+            "当前项目".to_string()
+        } else {
+            format!("项目/库「{}」", manifest.name.trim())
+        };
+        if looks_like_module(base) {
+            let msg = format!(
+                "{} 引入了未声明的远程依赖「{}」：请在 nebula.toml 的 [dependencies] 中声明（或运行 np add {}）",
+                owner, base, base
+            );
+            self.add_error(crate::lang::diagnostic::code::IMPORT_ERROR, 0, &msg);
+        } else {
+            let msg = format!(
+                "{} 引入了未在清单声明的依赖「{}」：请在 nebula.toml 的 [dependencies] 中声明（或运行 np add {}）",
+                owner, key, key
+            );
+            self.add_warning(crate::lang::diagnostic::code::IMPORT_WARNING, 0, &msg);
+        }
+    }
+
+    /// 选择性引入过滤：只保留点名的公开符号，其余公开符号降为库内私有。
+    fn apply_selective_symbols(&mut self, pkg: &mut BuildValue, symbols: &[String], owner: &str) {
+        let owner_arc: Arc<str> = Arc::from(owner);
+        let mut keep: Vec<Arc<BuildDic>> = Vec::new();
+        let mut hidden: Vec<Arc<BuildDic>> = Vec::new();
+        let mut found: HashSet<String> = HashSet::new();
+        if let Some(list) = pkg.dic_funcs.remove("公开函数") {
+            for e in list {
+                if symbols.iter().any(|s| s == &e.trigger) {
+                    found.insert(e.trigger.clone());
+                    let mut nd = (*e).clone();
+                    if nd.owner.is_none() {
+                        nd.owner = Some(owner_arc.clone());
+                    }
+                    keep.push(Arc::new(nd));
+                } else {
+                    let mut nd = (*e).clone();
+                    nd.private = true;
+                    if nd.owner.is_none() {
+                        nd.owner = Some(owner_arc.clone());
+                    }
+                    hidden.push(Arc::new(nd));
+                }
+            }
+        }
+        if !keep.is_empty() {
+            pkg.dic_funcs.insert("公开函数".to_string(), keep);
+        }
+        if !hidden.is_empty() {
+            let entry = pkg.dic_funcs.entry("函数".to_string()).or_default();
+            for h in hidden {
+                if !entry
+                    .iter()
+                    .any(|e| e.trigger == h.trigger && e.private)
+                {
+                    entry.push(h);
+                }
+            }
+        }
+        // 其余类别补齐 owner：库内函数互调按 owner 放行，但引入方不能裸名调用未点名符号。
+        for list in pkg.dic_funcs.values_mut() {
+            for e in list.iter_mut() {
+                if e.owner.is_none() {
+                    let mut nd = (**e).clone();
+                    nd.owner = Some(owner_arc.clone());
+                    *e = Arc::new(nd);
+                }
+            }
+        }
+        let missing: Vec<String> = symbols
+            .iter()
+            .filter(|s| !found.contains(s.as_str()))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            self.add_warning(
+                crate::lang::diagnostic::code::IMPORT_WARNING,
+                0,
+                &format!(
+                    "选择性引入「{}」找不到公开符号：{}",
+                    owner,
+                    missing.join("、")
+                ),
+            );
+        }
     }
 
     /// 读取并登记一个资源（//@资源 / //@一次性资源）： .n 自动编译并序列化为字节，否则按文本存入。
