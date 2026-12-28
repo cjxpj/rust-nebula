@@ -12,7 +12,7 @@ fn pkg_manager_functions_probe() {
     std::fs::create_dir_all(app.join("private")).unwrap();
     nebula::base::paths::set_app_dir_force(&app.to_string_lossy());
 
-    let ws = assets.join("pkg").join("管理面板").join("WS").join("main.n");
+    let ws = assets.join("pkg").join("管理面板").join("WS");
     let d = nebula::NebulaDic::from_file(&ws.to_string_lossy()).unwrap();
     nebula::runtime::dict::runner::dic_run(&d, "main");
     let dir_out = nebula::runtime::dict::runner::call_func(&d, "列目录", &[r#"{"path":"."}"#.to_string()]);
@@ -157,7 +157,7 @@ fn pkg_manager_functions_probe() {
     );
     let cd = nebula::NebulaDic::from_text("connect.n", &src);
     nebula::runtime::dict::runner::dic_run(&cd, "main");
-    let panel_main = assets.join("pkg").join("管理面板").join("main.n");
+    let panel_main = assets.join("pkg").join("管理面板");
     let pd = nebula::NebulaDic::from_file(&panel_main.to_string_lossy()).unwrap();
     nebula::runtime::dict::runner::dic_run(&pd, "main");
     nebula::runtime::dict::startup::boot_pkg_libraries();

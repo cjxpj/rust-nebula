@@ -214,7 +214,7 @@ fn in_process_extension_skips_helper_and_reports_errors() {
         Args::from_strings(vec!["回显语".to_string(), "x".to_string()]),
         SingleValue::arc(),
     );
-    let err = (echo.func)(&mut di).err().expect("关闭后应报错");
+    let err = (echo.func)(&mut di).expect_err("关闭后应报错");
     assert!(err.to_string().contains("已关闭"), "{err}");
     clear_unsigned();
     let _ = fs::remove_dir_all(&root);

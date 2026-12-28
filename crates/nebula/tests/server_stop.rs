@@ -40,10 +40,7 @@ fn probe(port: u16) -> bool {
     };
     let _ = sock.set_read_timeout(Some(Duration::from_millis(500)));
     let req = format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    if sock.write_all(req.as_bytes()).is_err() {
-        return false;
-    }
-    true
+    !sock.write_all(req.as_bytes()).is_err()
 }
 
 #[test]

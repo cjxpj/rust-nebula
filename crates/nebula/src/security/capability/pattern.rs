@@ -272,17 +272,11 @@ pub(super) fn net_resource(cap: Cap, func: &str, raw: &str) -> String {
         return target.host;
     }
     let scheme = target.scheme.clone().unwrap_or_else(|| match func {
-        "创建mysql" => "mysql".to_string(),
-        "创建redis" => "redis".to_string(),
-        "创建mongodb" | "打开数据库" => "mongodb".to_string(),
         "腾讯接口" => "https".to_string(),
         _ => "http".to_string(),
     });
     let port = target.port.unwrap_or(match scheme.as_str() {
         "https" | "wss" => 443,
-        "mysql" => 3306,
-        "mongodb" | "mongodb+srv" => 27017,
-        "redis" | "rediss" => 6379,
         _ => 80,
     });
     format!("{scheme}://{}:{port}", target.host)

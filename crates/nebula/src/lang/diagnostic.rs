@@ -130,6 +130,8 @@ pub mod code {
     pub const QUESTION_OUTSIDE_RESULT_FN: &str = "NEB0125";
     /// `$JSON存在 %对象% 键$` 判断顶层键存在性：条件里可直接写 `键 in %对象%`。
     pub const JSON_EXISTS_IN: &str = "NEB0126";
+    /// `let` 赋了值却从未被修改：推荐改用 `const` 赋值。
+    pub const LET_SHOULD_BE_CONST: &str = "NEB0127";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -221,6 +223,7 @@ pub mod code {
         RESULT_DISCARDED,
         QUESTION_OUTSIDE_RESULT_FN,
         JSON_EXISTS_IN,
+        LET_SHOULD_BE_CONST,
     ];
 }
 
@@ -418,6 +421,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::RESULT_DISCARDED, severity: Severity::Warning, title: "丢弃了结果值", hint: "调用的函数返回 `结果`，失败分支不会触发 try；请读取 `%结果.成功%` / `%结果.错误%`，或用 `$?函数$` 把失败传播给当前函数，或显式 `$抛出 %结果.错误%$`。" },
     CodeInfo { code: code::QUESTION_OUTSIDE_RESULT_FN, severity: Severity::Warning, title: "? 传播位置无效", hint: "`$?函数$` 只能写在返回类型为 `结果` / `结果<T>`（或未标注）的函数、方法、函数框内；顶层词条与声明返回 `文本` 等非结果类型的函数无法用 `?` 提前返回失败结果。" },
     CodeInfo { code: code::JSON_EXISTS_IN, severity: Severity::Warning, title: "`$JSON存在` 可改用 `in`", hint: "条件里判断对象的顶层键是否存在时可直接写 `键 in %对象%`（否定写 `!(键 in %对象%)`）；`$JSON存在 %对象% 键$` 后紧跟 `如果:%变量%==true`（或 `==false` / `!=true`）时也可合并成这一条条件，省掉中间变量。只提示字面单层键（字母、数字、下划线，不含 `.`）：`$JSON存在` 会把键按 `.` 拆成路径，路径判断仍保留 `$JSON存在 对象 键.路径$`。" },
+    CodeInfo { code: code::LET_SHOULD_BE_CONST, severity: Severity::Warning, title: "`let` 可改用 `const`", hint: "`let 变量:值` 赋值后在本词条内从未被再次赋值、复合赋值、写字段或 JSON 改写，说明绑定不需要可变：推荐改为 `const 变量:值`，初始化后即锁定，避免之后被误改。变量只声明为空（`let 变量:`）、位于顶层 / `[f]初始化`（库作用域可能被其它词条或库内其它文件改写）、文件含 `$执行词库$` 时不提示。" },
 ];
 
 /// 按诊断码查静态元信息。

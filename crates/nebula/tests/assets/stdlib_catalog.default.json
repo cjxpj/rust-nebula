@@ -780,6 +780,19 @@
       "alias_of": "净现值"
     },
     {
+      "name": "PBKDF2",
+      "category": "codec",
+      "l": 5,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
       "name": "PHP",
       "category": "system",
       "l": 0,
@@ -2141,8 +2154,7 @@
       "stability": "stable",
       "availability": [
         "desktop",
-        "feature:sqlite",
-        "package:官方数据库"
+        "feature:sqlite"
       ],
       "caps": [],
       "alias_of": null
@@ -2363,82 +2375,6 @@
       "caps": [
         {
           "cap": "net.listen",
-          "arg_indexes": [
-            1
-          ],
-          "net_resource": true
-        }
-      ],
-      "alias_of": null
-    },
-    {
-      "name": "创建mongodb",
-      "category": "data",
-      "l": 3,
-      "unlimited": false,
-      "void": false,
-      "stability": "stable",
-      "availability": [
-        "desktop",
-        "feature:mongodb",
-        "package:官方数据库"
-      ],
-      "caps": [
-        {
-          "cap": "net.out",
-          "arg_indexes": [
-            1
-          ],
-          "net_resource": true
-        }
-      ],
-      "alias_of": null
-    },
-    {
-      "name": "创建mysql",
-      "category": "data",
-      "l": 5,
-      "unlimited": false,
-      "void": false,
-      "stability": "stable",
-      "availability": [
-        "desktop",
-        "feature:mysql",
-        "package:官方数据库"
-      ],
-      "caps": [
-        {
-          "cap": "fs.read",
-          "arg_indexes": [
-            5
-          ],
-          "net_resource": false
-        },
-        {
-          "cap": "net.out",
-          "arg_indexes": [
-            3
-          ],
-          "net_resource": true
-        }
-      ],
-      "alias_of": null
-    },
-    {
-      "name": "创建redis",
-      "category": "data",
-      "l": 1,
-      "unlimited": false,
-      "void": false,
-      "stability": "stable",
-      "availability": [
-        "desktop",
-        "feature:redis",
-        "package:官方数据库"
-      ],
-      "caps": [
-        {
-          "cap": "net.out",
           "arg_indexes": [
             1
           ],
@@ -3550,6 +3486,19 @@
       "alias_of": null
     },
     {
+      "name": "字节转浮点",
+      "category": "codec",
+      "l": 3,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
       "name": "字节长度",
       "category": "codec",
       "l": 1,
@@ -4053,8 +4002,7 @@
       "stability": "stable",
       "availability": [
         "desktop",
-        "feature:sqlite",
-        "package:官方数据库"
+        "feature:sqlite"
       ],
       "caps": [
         {
@@ -4088,8 +4036,7 @@
       "void": false,
       "stability": "stable",
       "availability": [
-        "desktop",
-        "package:官方数据库"
+        "desktop"
       ],
       "caps": [
         {
@@ -7064,6 +7011,19 @@
       "alias_of": null
     },
     {
+      "name": "浮点转字节",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
       "name": "添加定时任务",
       "category": "core",
       "l": 6,
@@ -8235,8 +8195,7 @@
       "stability": "stable",
       "availability": [
         "desktop",
-        "feature:sqlite",
-        "package:官方数据库"
+        "feature:sqlite"
       ],
       "caps": [],
       "alias_of": null
@@ -9006,6 +8965,19 @@
           "net_resource": false
         }
       ],
+      "alias_of": null
+    },
+    {
+      "name": "重复字节",
+      "category": "codec",
+      "l": 2,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
       "alias_of": null
     },
     {

@@ -85,29 +85,6 @@ try=错:
     assert!(out.contains("执行已取消"), "{out}");
 }
 
-#[cfg(feature = "mysql")]
-#[test]
-fn pre_cancelled_mysql_connect_fails_without_network() {
-    let token = Arc::new(AtomicBool::new(true));
-    let started = Instant::now();
-    let out = {
-        let _guard = nebula::base::cancel::enter(token.clone());
-        run(
-            r#"[f]main
-try=错:
-    连接:$创建mysql "u" "p" "127.0.0.1:1" "" ""$
-结束
-信息=%错.信息%
-=%信息%"#,
-        )
-    };
-    let elapsed = started.elapsed();
-    assert!(out.contains("执行已取消"), "{out}");
-    // 127.0.0.1:1 上没有服务；如果检查点晚于建连，会看到连接失败而不是取消。
-    assert!(!out.contains("MySQL连接失败"), "{out}");
-    assert!(elapsed < Duration::from_secs(2), "elapsed {elapsed:?}");
-}
-
 #[test]
 fn long_sqlite_query_is_interrupted_promptly() {
     let token = Arc::new(AtomicBool::new(false));

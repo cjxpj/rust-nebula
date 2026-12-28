@@ -493,13 +493,13 @@ pub fn register() {
 
     reg("sha256", 1, false, |d| {
         use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(d.inputs.string(1).as_bytes());
+        let digest = Sha256::digest(&arg_bytes(d, 1));
         Ok(bytes_value(digest.to_vec()))
     });
 
     reg("sha512", 1, false, |d| {
         use sha2::{Digest, Sha512};
-        let digest = Sha512::digest(d.inputs.string(1).as_bytes());
+        let digest = Sha512::digest(&arg_bytes(d, 1));
         Ok(bytes_value(digest.to_vec()))
     });
 
@@ -549,7 +549,7 @@ pub fn register() {
 
     reg("sha1", 1, false, |d| {
         use sha1::{Digest, Sha1};
-        let digest = Sha1::digest(d.inputs.string(1).as_bytes());
+        let digest = Sha1::digest(&arg_bytes(d, 1));
         Ok(bytes_value(digest.to_vec()))
     });
 
@@ -578,6 +578,53 @@ pub fn register() {
             Hmac::<Sha512>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
         mac.update(&arg_bytes(d, 2));
         Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
+    });
+
+    // PBKDF2 密码派生：密码 / 盐 / 迭代次数 / 输出字节数 / 算法(sha1|sha256|sha512，默认 sha256)。
+    reg("PBKDF2", 5, false, |d| {
+        let password = arg_bytes(d, 1);
+        let salt = arg_bytes(d, 2);
+        let iterations = d.inputs.int_checked(3, 1, 10_000_000).map_err(err)? as u32;
+        let out_len = d.inputs.int_checked(4, 1, 256).map_err(err)? as usize;
+        let alg = d.inputs.string_default(5, "sha256").to_ascii_lowercase();
+        let derive = |hash_alg: &str| -> crate::base::error::Result<Vec<u8>> {
+            macro_rules! run {
+                ($hash:ty) => {{
+                    use hmac::{Hmac, Mac};
+                    let prf = |msg: &[u8]| -> Vec<u8> {
+                        let mut mac = Hmac::<$hash>::new_from_slice(&password)
+                            .expect("HMAC 接受任意长度密钥");
+                        mac.update(msg);
+                        mac.finalize().into_bytes().to_vec()
+                    };
+                    let hlen = <$hash as sha2::Digest>::output_size();
+                    let blocks = (out_len + hlen - 1) / hlen;
+                    let mut out = Vec::with_capacity(blocks * hlen);
+                    for block in 1..=blocks as u32 {
+                        let mut input = salt.clone();
+                        input.extend_from_slice(&block.to_be_bytes());
+                        let mut u = prf(&input);
+                        let mut t = u.clone();
+                        for _ in 1..iterations {
+                            u = prf(&u);
+                            for (a, b) in t.iter_mut().zip(u.iter()) {
+                                *a ^= *b;
+                            }
+                        }
+                        out.extend_from_slice(&t);
+                    }
+                    out.truncate(out_len);
+                    Ok(out)
+                }};
+            }
+            match hash_alg {
+                "sha1" => run!(sha1::Sha1),
+                "sha256" => run!(sha2::Sha256),
+                "sha512" => run!(sha2::Sha512),
+                other => Err(err(format!("PBKDF2：不支持的算法 {}", other))),
+            }
+        };
+        Ok(bytes_value(derive(&alg)?))
     });
 
     // 整数 → 小端字节（默认 8 字节，最多 8）。用于二进制尾部长度等。
@@ -650,6 +697,55 @@ pub fn register() {
             out.extend_from_slice(&arg_bytes(d, i));
         }
         Ok(bytes_value(out))
+    });
+
+    // 重复字节：把字节序列重复指定次数（零填充 / 包头预留）。
+    reg("重复字节", 2, false, |d| {
+        let pat = arg_bytes(d, 1);
+        let count = d.inputs.int_checked(2, 0, 1_048_576).map_err(err)? as usize;
+        let total = pat.len().saturating_mul(count);
+        if total > 64 * 1024 * 1024 {
+            return Err(err("重复字节：结果超过 64MB 上限"));
+        }
+        let mut out = Vec::with_capacity(total);
+        for _ in 0..count {
+            out.extend_from_slice(&pat);
+        }
+        Ok(bytes_value(out))
+    });
+
+    // 浮点转字节：默认 8 字节小端 IEEE754（与 `整数转字节` 对称），第二参传 true 用大端。
+    reg("浮点转字节", 2, false, |d| {
+        let f = match d.inputs.get(1) {
+            Some(Value::Number(n)) => crate::runtime::core::value::number::to_f64(n),
+            Some(Value::Str(s)) => s.trim().parse::<f64>().map_err(|_| err("浮点转字节：不是数值"))?,
+            _ => return Err(err("浮点转字节：需要数值")),
+        };
+        let big = d.inputs.get(2).is_some() && d.inputs.bool(2);
+        let bytes = if big { f.to_be_bytes() } else { f.to_le_bytes() };
+        Ok(bytes_value(bytes.to_vec()))
+    });
+
+    // 字节转浮点 字节 [起始] [大端]：默认从头取 8 字节、按大端解析（与 `字节转整数` 一致）。
+    reg("字节转浮点", 3, false, |d| {
+        let b = arg_bytes(d, 1);
+        let start = if d.inputs.get(2).is_some() {
+            d.inputs.usize_checked(2).map_err(err)?
+        } else {
+            0
+        };
+        let big = d.inputs.len() < 3 || d.inputs.bool(3);
+        if start + 8 > b.len() {
+            return Err(err("字节转浮点：字节不足 8 个"));
+        }
+        let mut arr = [0u8; 8];
+        arr.copy_from_slice(&b[start..start + 8]);
+        let f = if big {
+            f64::from_be_bytes(arr)
+        } else {
+            f64::from_le_bytes(arr)
+        };
+        Ok(Value::number(f))
     });
 
     reg("MD转义", 1, false, |d| {

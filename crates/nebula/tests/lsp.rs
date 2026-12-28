@@ -99,7 +99,7 @@ fn initialize_reports_capabilities_and_exit() {
     assert_eq!(caps["completionProvider"]["resolveProvider"], false);
     assert_eq!(caps["documentFormattingProvider"], true);
     assert_eq!(caps["codeActionProvider"], true);
-    assert_eq!(server.exit_requested(), false);
+    assert!(!server.exit_requested());
     let out = server.handle_json(json!({"jsonrpc": "2.0", "method": "exit"}));
     assert!(out.is_empty());
     assert!(server.exit_requested());

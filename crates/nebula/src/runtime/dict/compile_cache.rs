@@ -102,7 +102,7 @@ type DepSig = Option<(u64, Option<SystemTime>)>;
 /// （std 的 "time not implemented on this platform"）。缓存只需要「过了多久」，
 /// 所以统一抽象成秒级浮点：桌面端以首次取值为基准保持单调，wasm 端取 JS 的 `Date.now()`
 /// （系统时间被调整时可能不单调，对 TTL 这种粗粒度判断足够）。
-#[derive(Clone, Copy, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, PartialEq)]
 struct Ticks(f64);
 
 impl Ticks {
@@ -118,6 +118,12 @@ impl Ticks {
 
 // `Ticks::now()` 只产出有限值，`Eq` / `Ord` 是安全的；NaN 兜底成相等。
 impl Eq for Ticks {}
+
+impl PartialOrd for Ticks {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
 
 impl Ord for Ticks {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {

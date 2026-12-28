@@ -43,13 +43,15 @@ pub fn app_rel_path(path: &str) -> Option<String> {
         }
         return Some(format!("{}/{}", crate::base::paths::PACKAGE_DIR_NAME, rel));
     }
-    let cloud = normalize_abs(&crate::base::paths::cloud_pkg_root());
-    if is_within(&cloud, &abs) {
-        let rel = to_slash(&rel_from(&cloud, &abs).to_string_lossy());
-        if rel.is_empty() || rel == "." {
-            return None;
+    if let Some(cloud) = crate::base::paths::cloud_pkg_root() {
+        let cloud = normalize_abs(&cloud);
+        if is_within(&cloud, &abs) {
+            let rel = to_slash(&rel_from(&cloud, &abs).to_string_lossy());
+            if rel.is_empty() || rel == "." {
+                return None;
+            }
+            return Some(format!("{}/{}", crate::base::paths::CLOUD_PACKAGE_DIR_NAME, rel));
         }
-        return Some(format!("{}/{}", crate::base::paths::CLOUD_PACKAGE_DIR_NAME, rel));
     }
     None
 }
@@ -57,8 +59,10 @@ pub fn app_rel_path(path: &str) -> Option<String> {
 /// 从词库路径解析所属库名：`pkg/<库名>/...` 与源码树 `cloud-pkg/<库名>/...` 属于库，其它路径返回 None。
 pub fn lib_owner_from_path(path: &str) -> Option<String> {
     let abs = import_target_abs(path);
-    owner_from_root(&crate::base::paths::pkg_root(), &abs)
-        .or_else(|| owner_from_root(&crate::base::paths::cloud_pkg_root(), &abs))
+    owner_from_root(&crate::base::paths::pkg_root(), &abs).or_else(|| {
+        crate::base::paths::cloud_pkg_root()
+            .and_then(|cloud| owner_from_root(&cloud, &abs))
+    })
 }
 
 /// 库根清单里声明的适配号：`适配版本 = N` / `[engine] adapter = N`。返回 (库根, 库名, 字段原文)。
@@ -136,7 +140,7 @@ pub(super) fn owner_from_root(root: &Path, abs: &Path) -> Option<String> {
     }
     let rel = to_slash(&rel_from(&root, &abs).to_string_lossy());
     let first = rel.split('/').find(|s| !s.is_empty())?;
-    if root.join(first).join("main.n").is_file()
+    if is_package_dir(&to_slash(&root.join(first).to_string_lossy()))
         || crate::runtime::dict::compiled::is_compiled_library(first)
     {
         return Some(first.to_string());
@@ -270,12 +274,15 @@ pub fn ensure_within_private(rel_path: &str, private_rel: &str) -> Result<()> {
     };
     let root = normalize_abs(&abs_base.join(Path::new(&to_slash(&private_rel))));
     if !is_within(&root, &abs_target) {
-        for shared in [
+        let mut shared_dirs = vec![
             normalize_abs(&crate::base::paths::pkg_root()),
-            normalize_abs(&crate::base::paths::cloud_pkg_root()),
             normalize_abs(&abs_base.join(Path::new(crate::base::paths::LIB_DIR_NAME))),
             normalize_abs(&abs_base.join("start")),
-        ] {
+        ];
+        if let Some(cloud) = crate::base::paths::cloud_pkg_root() {
+            shared_dirs.push(normalize_abs(&cloud));
+        }
+        for shared in shared_dirs {
             if is_within(&shared, &abs_target) {
                 if path_has_reparse_point(&shared, &abs_target)? {
                     return Err(EngineError::new(format!(

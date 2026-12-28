@@ -98,10 +98,6 @@ fn net_resource_carries_scheme_and_default_port() {
         "api.example.com"
     );
     assert_eq!(
-        net_resource(Cap::NetOut, "创建mysql", "db.local"),
-        "mysql://db.local:3306"
-    );
-    assert_eq!(
         net_resource(Cap::NetListen, "创建服务器", "127.0.0.1:8080"),
         "tcp://127.0.0.1:8080"
     );

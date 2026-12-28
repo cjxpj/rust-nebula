@@ -116,11 +116,8 @@ fn global_variables_take_effect_immediately() {
     // 全局线程池容量实时调整。
     set_var("POOL_QUEUE_CAPACITY", "3");
     assert_eq!(nebula::runtime::state::pool::stats().queue_capacity, 3);
-    let cpus = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1);
     set_var("POOL_MAX_WORKERS", "1");
-    assert_eq!(nebula::runtime::state::pool::stats().workers, 1.min(cpus).max(1));
+    assert_eq!(nebula::runtime::state::pool::stats().workers, 1);
 
     // 清理全局变量，恢复默认配置。
     for name in [

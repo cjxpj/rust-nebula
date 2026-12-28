@@ -147,7 +147,7 @@ pub fn register_compiled_app(entry: &str, data: Arc<BuildValue>) {
     }
     for lib in &libs {
         register_compiled_library(lib);
-        paths.insert(format!("pkg/{}/main.n", lib));
+        paths.insert(format!("pkg/{lib}"));
     }
     for path in paths {
         register_compiled_dic(&path, data.clone());

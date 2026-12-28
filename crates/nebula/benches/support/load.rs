@@ -190,7 +190,7 @@ impl Sampler {
 
     pub fn push(&mut self, us: u32) {
         self.seen += 1;
-        if self.seen % self.stride != 0 {
+        if !self.seen.is_multiple_of(self.stride) {
             return;
         }
         self.values.push(us);

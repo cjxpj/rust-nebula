@@ -55,10 +55,10 @@ fn lib_init_runs_once_across_importers() {
     assert!(init_file.is_file(), "清空记录后应可再次初始化");
     assert!(header_file.is_file(), "清空记录后头部代码也应再次执行");
 
-    // 直接执行平铺库入口（机器人重载 / 沙箱回调）时，[f]初始化 与库首次引入是同一份，不应再跑。
+    // 直接执行平铺库包目录（机器人重载 / 沙箱回调）时，[f]初始化 与库首次引入是同一份，不应再跑。
     let _ = fs::remove_file(&init_file);
     let probe_entry = NebulaDic::from_file(
-        app.join("pkg/ProbeLib/main.n").to_string_lossy().as_ref(),
+        app.join("pkg/ProbeLib").to_string_lossy().as_ref(),
     )
     .unwrap();
     let _ = dic_run(&probe_entry, "取值");
@@ -69,7 +69,7 @@ fn lib_init_runs_once_across_importers() {
 
     let direct_imp = NebulaDic::from_text("di.n", "*:$引入 DirectLib$\n\n[f]main\n$取值$\n");
     assert_eq!(dic_run(&direct_imp, "main"), "0");
-    let direct_path = app.join("pkg/DirectLib/main.n");
+    let direct_path = app.join("pkg/DirectLib");
     let direct = NebulaDic::from_file(direct_path.to_string_lossy().as_ref()).unwrap();
     assert_eq!(dic_run(&direct, "加"), "1");
     assert_eq!(

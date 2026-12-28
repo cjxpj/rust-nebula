@@ -32,8 +32,8 @@ pub fn sync_packages(src: &Path, dst: &Path) -> Vec<String> {
         if name.starts_with('.') || name.starts_with('@') {
             continue;
         }
-        // 平铺库：<pkg>/<库名>/main.n
-        if !from.join("main.n").is_file() {
+        // 平铺库：<pkg>/<库名>/ 含顶层成员 .n
+        if !crate::pkg::package::is_package_dir(&from) {
             continue;
         }
         let Some(manifest) = read_manifest(&from) else {
@@ -150,7 +150,7 @@ pub fn stale_duplicate_dirs(pkg_root: &Path, keep_dir: &Path) -> Vec<PathBuf> {
         let Ok(md) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        if !md.is_dir() || !path.join("main.n").is_file() {
+        if !md.is_dir() || !crate::pkg::package::is_package_dir(&path) {
             continue;
         }
         let Some(manifest) = read_manifest(&path) else {
@@ -174,7 +174,7 @@ pub fn cleanup_duplicate_libs(pkg_root: &Path) -> Vec<String> {
         let Ok(md) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        if !md.is_dir() || !path.join("main.n").is_file() {
+        if !md.is_dir() || !crate::pkg::package::is_package_dir(&path) {
             continue;
         }
         let Some(manifest) = read_manifest(&path) else {
@@ -231,12 +231,11 @@ pub fn cleanup_duplicate_libs(pkg_root: &Path) -> Vec<String> {
                 removed.push(libs[j].folder.clone());
             }
         }
-        if best != i {
-            if remove_tree_force(&libs[i].path).is_ok() {
+        if best != i
+            && remove_tree_force(&libs[i].path).is_ok() {
                 keep[i] = false;
                 removed.push(libs[i].folder.clone());
             }
-        }
     }
     removed
 }

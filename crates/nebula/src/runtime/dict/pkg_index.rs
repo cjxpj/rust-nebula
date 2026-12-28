@@ -53,7 +53,9 @@ fn parse_ini(text: &str) -> HashMap<String, String> {
 
 /// 按本地库目录生成索引条目（库名 → 仓库地址与展示元信息）。
 pub fn local_entry(name: &str, lib_dir: &Path) -> Option<serde_json::Value> {
-    if name.trim().is_empty() || !lib_dir.join("main.n").is_file() {
+    if name.trim().is_empty()
+        || !crate::runtime::dict::imports::is_package_dir(&lib_dir.to_string_lossy())
+    {
         return None;
     }
     let text = fs::read_to_string(lib_dir.join("nebula.ini")).unwrap_or_default();

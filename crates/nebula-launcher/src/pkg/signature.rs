@@ -872,8 +872,7 @@ mod tests {
         fs::write(dir.join("main.n"), "被篡改").unwrap();
         let store = trust_store(&k);
         let err = verify_package(&dir, Some("1.0.0"), &store, None)
-            .err()
-            .expect("tamper must fail");
+            .expect_err("tamper must fail");
         assert!(err.contains("内容校验失败"), "{err}");
         let _ = fs::remove_dir_all(&base);
     }
@@ -891,8 +890,7 @@ mod tests {
         .unwrap();
         let store = trust_store(&k);
         let err = verify_package(&dir, Some("1.0.0"), &store, None)
-            .err()
-            .expect("tamper must fail");
+            .expect_err("tamper must fail");
         assert!(err.contains("清单校验失败"), "{err}");
         let _ = fs::remove_dir_all(&base);
     }
@@ -905,8 +903,7 @@ mod tests {
         k.sign_package(&dir).expect("sign");
         let empty = TrustStore::default();
         let err = verify_package(&dir, Some("1.0.0"), &empty, None)
-            .err()
-            .expect("unknown key must fail");
+            .expect_err("unknown key must fail");
         assert!(err.contains("未知发布者密钥"), "{err}");
         let explicit = k.trusted();
         assert!(verify_package(&dir, Some("1.0.0"), &empty, Some(&explicit)).is_ok());
@@ -921,8 +918,7 @@ mod tests {
         k.sign_package(&dir).expect("sign");
         let store = trust_store(&k);
         let err = verify_package(&dir, Some("2.0.0"), &store, None)
-            .err()
-            .expect("version must match");
+            .expect_err("version must match");
         assert!(err.contains("签名版本与清单不一致"), "{err}");
         let _ = fs::remove_dir_all(&base);
     }

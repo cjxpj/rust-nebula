@@ -53,8 +53,25 @@ fn push_lib_aliases(aliases: &mut Vec<(String, PathBuf)>, lib_dir: &Path) {
     }
 }
 
+/// 目录是否包含至少一个顶层成员 .n（目录即包，无入口文件）。
+fn dir_has_package_files(dir: &Path) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    rd.flatten().any(|e| {
+        let p = e.path();
+        if !p.is_file() {
+            return false;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        name.to_ascii_lowercase().ends_with(".n")
+            && !name.starts_with('.')
+            && !name.starts_with('_')
+    })
+}
+
 /// 设置额外工作目录并一次性建立库目录索引（多根工作区 / 多工作目录设置）。
-/// 每个目录可以是独立库目录（含 `main.n` 与 `nebula.ini`），或含 `pkg/<库名>/` 的根目录。
+/// 每个目录可以是独立库目录（含 `nebula.ini` 与成员 .n），或含 `pkg/<库名>/` 的根目录。
 pub fn set_extra_library_roots(roots: &[PathBuf]) {
     let mut seen: Vec<PathBuf> = Vec::new();
     let mut aliases: Vec<(String, PathBuf)> = Vec::new();
@@ -70,7 +87,7 @@ pub fn set_extra_library_roots(roots: &[PathBuf]) {
             continue;
         }
         seen.push(abs.clone());
-        if abs.join("main.n").is_file() && abs.join(PKG_MANIFEST_FILE).is_file() {
+        if dir_has_package_files(&abs) && abs.join(PKG_MANIFEST_FILE).is_file() {
             push_lib_aliases(&mut aliases, &abs);
         }
         let pkg = abs.join(PACKAGE_DIR_NAME);
@@ -80,7 +97,7 @@ pub fn set_extra_library_roots(roots: &[PathBuf]) {
                 .map(|e| e.path())
                 .filter(|p| {
                     p.is_dir()
-                        && p.join("main.n").is_file()
+                        && dir_has_package_files(p)
                         && p.join(PKG_MANIFEST_FILE).is_file()
                 })
                 .collect();
@@ -274,9 +291,14 @@ pub fn pkg_root() -> PathBuf {
     program_dir_path().join(PACKAGE_DIR_NAME)
 }
 
-/// 可选库源码根 <程序所在目录>/cloud-pkg：只在源码树 / 静态检查期存在，运行时没有该目录。
-pub fn cloud_pkg_root() -> PathBuf {
-    program_dir_path().join(CLOUD_PACKAGE_DIR_NAME)
+/// 源码树 `cloud-pkg/` 是否参与解析：只在 debug 构建启用，发布态一律走 `pkg/`。
+pub fn cloud_pkg_enabled() -> bool {
+    cfg!(debug_assertions)
+}
+
+/// 可选库源码根 <程序所在目录>/cloud-pkg：只在 debug 构建（源码树 / 静态检查）开放。
+pub fn cloud_pkg_root() -> Option<PathBuf> {
+    cloud_pkg_enabled().then(|| program_dir_path().join(CLOUD_PACKAGE_DIR_NAME))
 }
 
 /// 静态检查用程序目录：从文件目录向上找最近的库根目录（`pkg/` / `cloud-pkg/`），返回它的父目录。
@@ -309,12 +331,13 @@ pub fn lib_dir(name: &str) -> PathBuf {
         p.push(seg);
     }
     if !p.exists() {
-        let mut c = cloud_pkg_root();
-        for seg in name.split(['/', '\\']).filter(|s| !s.is_empty()) {
-            c.push(seg);
-        }
-        if c.exists() {
-            return c;
+        if let Some(mut c) = cloud_pkg_root() {
+            for seg in name.split(['/', '\\']).filter(|s| !s.is_empty()) {
+                c.push(seg);
+            }
+            if c.exists() {
+                return c;
+            }
         }
     }
     p
@@ -655,12 +678,13 @@ pub(crate) fn import_target_abs(rel_path: &str) -> PathBuf {
     if let Some(rest) = trimmed.strip_prefix(&pkg_prefix) {
         return normalize_abs(&crate::base::paths::pkg_root().join(rest));
     }
+    let cloud = crate::base::paths::program_dir_path().join(crate::base::paths::CLOUD_PACKAGE_DIR_NAME);
     let cloud_prefix = format!("{}/", crate::base::paths::CLOUD_PACKAGE_DIR_NAME);
     if trimmed == crate::base::paths::CLOUD_PACKAGE_DIR_NAME {
-        return normalize_abs(&crate::base::paths::cloud_pkg_root());
+        return normalize_abs(&cloud);
     }
     if let Some(rest) = trimmed.strip_prefix(&cloud_prefix) {
-        return normalize_abs(&crate::base::paths::cloud_pkg_root().join(rest));
+        return normalize_abs(&cloud.join(rest));
     }
     normalize_abs(&crate::base::paths::app_dir_path().join(rel_path))
 }

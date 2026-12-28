@@ -1,5 +1,5 @@
-//! 目录按词库包整体编译：main.n 与同目录全部顶层 .n 共享命名空间；
-//! 库根（有 nebula.ini）同样并入兄弟 .n，`.` / `_` 开头的文件保持独立执行入口。
+//! 目录按词库包整体编译：目录下全部顶层 .n 共享命名空间（目录即包，无固定入口文件）；
+//! `.` / `_` 开头的文件保持独立执行入口。
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -66,9 +66,9 @@ fn subpackage_merges_sibling_dics() {
         "子包目录应并入同目录全部顶层 .n 并执行各自头部"
     );
 
-    // 直接执行子包入口（WS / 路由词库路径）时同样按目录整体编译。
-    let entry = NebulaDic::from_file(lib.join("子包").join("main.n").to_string_lossy().as_ref())
-        .expect("子包入口应能加载");
+    // 直接执行子包目录（WS / 路由词库路径）时同样按目录整体编译。
+    let entry = NebulaDic::from_file(lib.join("子包").to_string_lossy().as_ref())
+        .expect("子包目录应能加载");
     assert_eq!(dic_run(&entry, "甲"), "来自 main");
     assert_eq!(dic_run(&entry, "乙"), "来自 兄弟 兄弟头");
     let out = dic_run(&entry, "丙");
@@ -104,6 +104,49 @@ fn package_merges_class_methods_across_files() {
     );
 }
 
+/// 目录即包：库与子包都不要求 main.n，全部顶层成员 .n 按文件名排序合并。
+#[test]
+fn library_without_main_n_merges_members_in_name_order() {
+    let _g = serial();
+    let base = temp_dir("nomain");
+    setup(&base);
+    let lib = base.join("pkg").join("无入口库");
+    let sub = lib.join("子包");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(lib.join("nebula.ini"), "名称 = 无入口库\n版本 = 1.0.0\n").unwrap();
+    std::fs::write(lib.join("b.n"), "\n[公开函数]乙\n乙来自 %靠前%\n").unwrap();
+    std::fs::write(
+        lib.join("a.n"),
+        "\n[f]初始化\n.靠前:甲\n\n[公开函数]甲\n甲\n",
+    )
+    .unwrap();
+    std::fs::write(sub.join("b.n"), "\n[公开函数]子乙\n后\n").unwrap();
+    std::fs::write(sub.join("a.n"), "\n[公开函数]子甲\n先\n").unwrap();
+    assert!(
+        nebula::runtime::dict::imports::is_package_dir(&lib.to_string_lossy()),
+        "无 main.n 的目录也应识别为库"
+    );
+
+    let d = NebulaDic::from_text(
+        "t.n",
+        "*:$引入 无入口库$\n子:$引入 无入口库/子包$\n\n[f]main\n$甲$|$乙$|$子.子甲$|$子.子乙$\n",
+    );
+    assert_eq!(
+        dic_run(&d, "main"),
+        "甲|乙来自 甲|先|后",
+        "库根与无 main.n 的子包都应按文件名顺序合并成员"
+    );
+
+    // 机器人回调 / 重载等按路径执行库时直接传包目录。
+    let direct = NebulaDic::from_file(lib.to_string_lossy().as_ref()).expect("库目录应能直接执行");
+    assert_eq!(dic_run(&direct, "甲"), "甲");
+    assert_eq!(dic_run(&direct, "乙"), "乙来自 甲");
+    let direct_sub =
+        NebulaDic::from_file(sub.to_string_lossy().as_ref()).expect("子包目录应能直接执行");
+    assert_eq!(dic_run(&direct_sub, "子甲"), "先");
+    assert_eq!(dic_run(&direct_sub, "子乙"), "后");
+}
+
 #[test]
 fn library_root_merges_siblings_and_skips_entry_files() {
     let _g = serial();
@@ -123,8 +166,8 @@ fn library_root_merges_siblings_and_skips_entry_files() {
         "库根应并入同目录全部顶层 .n"
     );
 
-    let entry = NebulaDic::from_file(lib.join("main.n").to_string_lossy().as_ref())
-        .expect("库入口应能加载");
+    let entry = NebulaDic::from_file(lib.to_string_lossy().as_ref())
+        .expect("库目录应能加载");
     assert_eq!(dic_run(&entry, "库入口"), "来自 main");
     assert_eq!(dic_run(&entry, "库回调"), "来自 独立入口");
     let out = dic_run(&entry, "库私密");

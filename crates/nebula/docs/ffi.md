@@ -56,7 +56,7 @@ char *NebulaAbiInfo(void); /* 返回 JSON 信封，用 NebulaFreeString 释放 *
 ```
 
 - `features` 按固定顺序列出当前构建启用的 Cargo 特性（`jit` / `full` / `standard` / `pinyin` /
-  `dns` / `mongodb` / `redis` / `markdown` / `notify` / `mysql` / `sqlite` / `image` / `html` /
+  `dns` / `markdown` / `notify` / `sqlite` / `image` / `html` /
   `ui` / `http-client` / `fuzz-support`）；未启用时为空数组。
 - `symbolGenerations` 列出已支持的符号代次；宿主据此判断旧年代符号是否可链接。
 

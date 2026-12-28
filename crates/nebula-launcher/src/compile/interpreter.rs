@@ -103,7 +103,7 @@ pub fn pack_bundle_file(
         return Err("至少需要 --pkg、--start 或 --dll".to_string());
     }
     let launcher_bytes = std::fs::read(launcher).map_err(|e| format!("读取启动器失败：{e}"))?;
-    if crate::compile::bytecode::tail_payload_len(&launcher_bytes, &crate::bundle::MAGIC).is_some() {
+    if crate::compile::bytecode::tail_payload_len(&launcher_bytes, crate::bundle::MAGIC).is_some() {
         return Err("该启动器已内嵌过运行库，请使用未打包的原始启动器".to_string());
     }
     let mut paths: Vec<(String, PathBuf)> = Vec::new();

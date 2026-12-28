@@ -18,14 +18,6 @@ pub const OFFICIAL_COMPAT: &[OfficialCompat] = &[
     OfficialCompat { builtin: "机器人状态", package: "官方机器人总线", replacement: "$机器人总线.状态$" },
     OfficialCompat { builtin: "注册机器人", package: "官方机器人总线", replacement: "$机器人总线.注册$" },
     OfficialCompat { builtin: "重载机器人", package: "官方机器人总线", replacement: "$机器人总线.重载$" },
-    // 官方数据库
-    OfficialCompat { builtin: "创建mongodb", package: "官方数据库", replacement: "$数据库.创建mongodb$" },
-    OfficialCompat { builtin: "创建mysql", package: "官方数据库", replacement: "$数据库.创建mysql$" },
-    OfficialCompat { builtin: "创建redis", package: "官方数据库", replacement: "$数据库.创建redis$" },
-    OfficialCompat { builtin: "打开sqlite", package: "官方数据库", replacement: "$数据库.打开sqlite$" },
-    OfficialCompat { builtin: "打开数据库", package: "官方数据库", replacement: "$数据库.打开$" },
-    OfficialCompat { builtin: "读sqlite", package: "官方数据库", replacement: "$数据库.读sqlite$" },
-    OfficialCompat { builtin: "写sqlite", package: "官方数据库", replacement: "$数据库.写sqlite$" },
     // 官方HTTP
     OfficialCompat { builtin: "取消路由", package: "官方HTTP", replacement: "$HTTP.取消路由$" },
     OfficialCompat { builtin: "终止服务器", package: "官方HTTP", replacement: "$HTTP.终止服务器$" },

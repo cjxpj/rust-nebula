@@ -17,14 +17,14 @@ pub fn import_library_runtime(name: &str) -> Result<()> {
     let Some(claim) = crate::runtime::dict::runner::acquire_for_import(name)? else {
         return Ok(());
     };
-    let entry = crate::base::paths::lib_dir(name).join("main.n");
-    if !entry.is_file() {
-        let msg = format!("库不存在或缺少 main.n：{name}");
+    let dir = crate::base::paths::lib_dir(name);
+    if !dir.is_dir() && !crate::runtime::dict::compiled::is_compiled_library(name) {
+        let msg = format!("库不存在或缺少词库文件（.n）：{name}");
         claim.fail(&msg);
         return Err(EngineError::new(msg));
     }
-    crate::runtime::dict::pkg_index::ensure_imported_library_indexed(name, &crate::base::paths::lib_dir(name));
-    let path = entry.to_string_lossy().into_owned();
+    crate::runtime::dict::pkg_index::ensure_imported_library_indexed(name, &dir);
+    let path = dir.to_string_lossy().replace('\\', "/");
     let dic = match crate::runtime::dict::runner::NebulaDic::from_file(&path) {
         Ok(d) => d,
         Err(e) => {
@@ -66,7 +66,7 @@ pub fn run_start(path: &Path) -> Result<String> {
 
 /// 显式执行启动文件夹（库形式启动）：目录下全部 .n 合并成一个启动词库后执行 `main`。
 ///
-/// 与 [run_start] 的单文件入口相对，这里走目录包合并——`main.n` 是主词库，
+/// 与 [run_start] 的单文件入口相对，这里走目录包合并——`start/main.n` 仍是应用启动入口，
 /// 其余 `.n` 自动并入同一命名空间，跨文件可直接调用函数、共享初始化 / 头部。
 pub fn run_start_dir(dir: &Path) -> Result<String> {
     let pkg = crate::runtime::dict::imports::build_dic_from_dir(dir)?;

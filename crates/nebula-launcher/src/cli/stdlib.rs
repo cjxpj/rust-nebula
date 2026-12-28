@@ -87,7 +87,7 @@ fn caps_text(meta: &BuiltinMeta) -> String {
 fn filtered(category: Option<BuiltinCategory>) -> Vec<BuiltinMeta> {
     catalog()
         .into_iter()
-        .filter(|meta| category.map_or(true, |c| meta.category == c))
+        .filter(|meta| category.is_none_or(|c| meta.category == c))
         .collect()
 }
 

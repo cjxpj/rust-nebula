@@ -68,7 +68,7 @@ pub(super) fn resolve_import_dir(target: &str, pkg_bases: &[PathBuf]) -> Option<
     for base in pkg_bases {
         for name in &names {
             let path = base.join(name);
-            if path.is_dir() && path.join("main.n").is_file() {
+            if crate::runtime::dict::imports::is_package_dir(&path.to_string_lossy()) {
                 return Some(path);
             }
         }

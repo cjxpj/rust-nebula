@@ -454,12 +454,12 @@ fn disk_cache_prunes_old_files_including_shards() {
     std::thread::sleep(Duration::from_millis(20));
 
     set_int_setting("DIC_CACHE_DISK_MAX_BYTES", "100");
-    imports::write_dic_cache_file(&cache_dir, "one.n", &vec![b'1'; 40]);
+    imports::write_dic_cache_file(&cache_dir, "one.n", &[b'1'; 40]);
     let p1 = PathBuf::from(imports::dic_cache_path(&cache_dir, "one.n"));
     assert!(p1.exists());
     assert!(old_shard.exists(), "未超限时不应删除旧分片");
     std::thread::sleep(Duration::from_millis(20));
-    imports::write_dic_cache_file(&cache_dir, "two.n", &vec![b'2'; 40]);
+    imports::write_dic_cache_file(&cache_dir, "two.n", &[b'2'; 40]);
     let p2 = PathBuf::from(imports::dic_cache_path(&cache_dir, "two.n"));
     assert!(!old_shard.exists(), "超限后应优先删除最旧的分片文件");
     assert!(p1.exists(), "较新的缓存清单应保留");

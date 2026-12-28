@@ -25,7 +25,6 @@ fn official_packages_grouping_is_stable() {
     let groups = official_packages();
     let names: Vec<&str> = groups.iter().map(|(p, _)| *p).collect();
     assert!(names.contains(&"官方HTTP"));
-    assert!(names.contains(&"官方数据库"));
     assert!(names.contains(&"官方机器人总线"));
     assert_eq!(official_compat_of("创建服务器").map(|c| c.package), Some("官方HTTP"));
     assert!(official_compat_of("不存在的入口").is_none());

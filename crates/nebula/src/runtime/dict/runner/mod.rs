@@ -223,12 +223,36 @@ impl NebulaDic {
         // 词条来源、库归属与相对引入都按它解析。
         let resolved = crate::runtime::dict::dic_paths::expand_at_path(path);
         let path = resolved.as_str();
-        // 字节码编译模式：已内嵌的入口 / 库入口直接取登记产物；其它外部源码词库不支持。
+        // 字节码编译模式：已内嵌的入口 / 库包直接取登记产物；其它外部源码词库不支持。
         if !keep_tests {
             if let Some(data) = crate::runtime::dict::compiled::lookup_compiled_dic(path) {
                 return Ok(NebulaDic::from_shared(path, data));
             }
             crate::runtime::dict::compiled::ensure_external_dic_allowed("从源码加载外部词库")?;
+        }
+        // 目录即包：目录路径按整包加载（合并全部成员 .n），文件路径按单文件加载。
+        if crate::runtime::dict::imports::package_dir_path(path).is_some() {
+            let abs = crate::runtime::dict::imports::abs_path_of(path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if !keep_tests {
+                if let Some(data) = crate::runtime::dict::compiled::lookup_compiled_dic(&abs) {
+                    return Ok(NebulaDic::from_shared(&abs, data));
+                }
+            }
+            if !keep_tests && !crate::runtime::dict::imports::scoped_classes_active() {
+                if let Some(dic) = reuse_cached_package(&abs) {
+                    return Ok(dic);
+                }
+            }
+            let hash = crate::runtime::dict::imports::package_hash(&abs)
+                .ok_or_else(|| EngineError::new(format!("目录缺少词库文件（.n）：{path}")))?;
+            if keep_tests {
+                let pkg = crate::runtime::dict::imports::build_package_from_dir(&abs)?;
+                return Ok(NebulaDic::from_build_value(&abs, pkg));
+            }
+            let data = build_package_cached(&abs, &hash, true, false);
+            return Ok(NebulaDic::from_shared(&abs, data));
         }
         // 热路径（路由 / 网页词库按请求加载）：文件指纹未变且内存缓存命中时直接复用，
         // 跳过全文读取、sha256 与词法分析。
@@ -240,23 +264,10 @@ impl NebulaDic {
         let bytes =
             std::fs::read(path).or_else(|e| crate::runtime::dict::imports::read_app_bytes(path).ok_or(e))?;
         let lines = split_lines(&bytes);
-        // 词库包的缓存指纹要覆盖同目录其余 .n，否则改动兄弟文件时内存 / 磁盘缓存不刷新。
-        let mut main_hash = crate::runtime::dict::imports::dic_hash_bytes(&bytes);
-        if let Some(extra) = crate::runtime::dict::imports::package_hash(path) {
-            main_hash = crate::runtime::dict::imports::dic_hash(&format!("{main_hash}{extra}"));
-        }
+        let main_hash = crate::runtime::dict::imports::dic_hash_bytes(&bytes);
         let allow_cache = lines.len() != 1 && !keep_tests;
-        // 词库包按目录编译时条目来源是绝对路径；dic.path 也用绝对路径，
-        // 广播查找（prefer_path）才能命中入口文件自己的词条。
-        let dic_path = if crate::runtime::dict::imports::package_main_dir(path).is_some() {
-            crate::runtime::dict::imports::abs_path_of(path)
-                .to_string_lossy()
-                .into_owned()
-        } else {
-            path.to_string()
-        };
         Ok(NebulaDic::from_lines_hashed(
-            &dic_path,
+            path,
             &lines,
             &main_hash,
             allow_cache,
@@ -355,9 +366,13 @@ pub use cache::init_dic_cache;
 #[allow(unused_imports)]
 use cache::build_dic_cached;
 #[allow(unused_imports)]
+use cache::build_package_cached;
+#[allow(unused_imports)]
 use cache::has_import_error;
 #[allow(unused_imports)]
 use cache::reuse_cached_file;
+#[allow(unused_imports)]
+use cache::reuse_cached_package;
 #[allow(unused_imports)]
 use init::InitSnapshot;
 #[allow(unused_imports)]

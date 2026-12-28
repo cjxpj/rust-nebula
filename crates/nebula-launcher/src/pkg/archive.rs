@@ -421,8 +421,7 @@ mod tests {
                 force: false,
             },
         )
-        .err()
-        .expect("输出不能位于源目录");
+        .expect_err("输出不能位于源目录");
         assert!(err.contains("不能位于源目录"), "{err}");
 
         let out = base.join("signed.zip");
@@ -462,8 +461,7 @@ mod tests {
                 force: false,
             },
         )
-        .err()
-        .expect("已存在必须拒绝");
+        .expect_err("已存在必须拒绝");
         assert!(err.contains("已存在"), "{err}");
         assert_eq!(fs::read(&out).unwrap(), b"old");
         let r = pack_dir(

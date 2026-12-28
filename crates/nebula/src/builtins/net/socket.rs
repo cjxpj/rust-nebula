@@ -1,10 +1,12 @@
 ﻿//! 通用套接字原语：阻塞 TCP / TLS 客户端与服务端监听，给词库实现二进制协议用。
 //!
-//! 客户端：`$创建TCP连接 主机 端口$` / `$创建TLS连接 主机 端口 SNI CA$` 返回套接字对象，
+//! 客户端：`$创建TCP连接 主机 端口$` / `$创建TLS连接 主机 端口 SNI CA [校验模式]$` 返回套接字对象，
+//! `$对象.升级TLS SNI CA [校验模式]$` 在已有 TCP 连接上原地握手（STARTTLS），
 //! `$对象.写 字节$`、`$对象.读 最大字节 超时毫秒$`、`$对象.读满 字节数 超时毫秒$`、
 //! `$对象.写行 文本$`（自动补 `\n`）、`$对象.读行 超时毫秒$`（读到 `\n` 为止，去掉行尾）、
 //! `$对象.写变量 变量名$`（取该变量的文本并补 `\n`，写含逗号的 JSON 用它）、
 //! `$对象.关闭$`、`$对象.已关闭$`。TLS 用调用方给的 CA 文件校验证书（ngrok 用私有根）。
+//! `读` / `读满` / `读行` / `读JSON` 共用同一份残留缓冲，可在同一条连接上混用（二进制帧 + 行文本）。
 //!
 //! 服务端：`$创建TCP服务 地址$` 返回服务对象，`%服务.端口%` 取实际监听端口（地址写 `0`
 //! 时由系统分配），`$服务.接受 超时毫秒$` 等到一个连接并返回同款套接字对象（超时返回空值），
@@ -60,16 +62,62 @@ impl Inner {
 struct SockState {
     inner: Option<Inner>,
     closed: bool,
-    /// `读行` 的残留缓冲：一次 read 可能读到半行，也可能读到多行。
+    /// 共享残留缓冲：`读` / `读满` / `读行` / `读JSON` 都先消费这里，再向底层读。
     buf: Vec<u8>,
 }
 
-/// `读行` 单次底层读取的结果；分开判定是为了先释放对 `inner` 的借用再改状态。
+/// 单次底层读取的结果；分开判定是为了先释放对 `inner` 的借用再改状态。
 enum ReadOut {
     Data(usize),
     Eof,
     Timeout,
     Fail(String),
+}
+
+/// 从底层读一次并追加到共享缓冲（最多 `max` 字节），统一处理 EOF / 超时 / 断连的状态迁移。
+fn fill_once(s: &mut SockState, max: usize, timeout: u64) -> Result<ReadOut, EngineError> {
+    if s.closed || s.inner.is_none() {
+        return Ok(ReadOut::Eof);
+    }
+    let mut chunk = vec![0u8; max.max(1)];
+    let outcome = {
+        let Some(inner) = s.inner.as_mut() else {
+            return Ok(ReadOut::Eof);
+        };
+        set_timeout(inner, timeout);
+        match inner.read(&mut chunk) {
+            Ok(0) => ReadOut::Eof,
+            Ok(n) => ReadOut::Data(n),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                ReadOut::Timeout
+            }
+            // 对端重置连接按 EOF 处理：行协议里这是正常收尾，不该让调用方崩。
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ConnectionReset
+                    || e.kind() == std::io::ErrorKind::ConnectionAborted =>
+            {
+                ReadOut::Eof
+            }
+            Err(e) => ReadOut::Fail(e.to_string()),
+        }
+    };
+    match &outcome {
+        ReadOut::Data(n) => s.buf.extend_from_slice(&chunk[..*n]),
+        ReadOut::Eof => {
+            s.closed = true;
+            s.inner = None;
+        }
+        ReadOut::Fail(msg) => {
+            s.closed = true;
+            s.inner = None;
+            return Err(EngineError::new(format!("套接字读取失败：{msg}")));
+        }
+        ReadOut::Timeout => {}
+    }
+    Ok(outcome)
 }
 
 /// 读到一行（去掉行尾 `\n` 或 `\r\n`）。`None` 表示连接结束或读超时无数据。
@@ -83,47 +131,9 @@ fn read_line_inner(s: &mut SockState, timeout: u64) -> Result<Option<String>, En
             }
             return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
         }
-        if s.closed {
-            return Ok(None);
-        }
-        let mut chunk = vec![0u8; 65536];
-        let outcome = {
-            let Some(inner) = s.inner.as_mut() else {
-                return Ok(None);
-            };
-            set_timeout(inner, timeout);
-            match inner.read(&mut chunk) {
-                Ok(0) => ReadOut::Eof,
-                Ok(n) => ReadOut::Data(n),
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut =>
-                {
-                    ReadOut::Timeout
-                }
-                // 对端重置连接按 EOF 处理：行协议里这是正常收尾，不该让调用方崩。
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::ConnectionReset
-                        || e.kind() == std::io::ErrorKind::ConnectionAborted =>
-                {
-                    ReadOut::Eof
-                }
-                Err(e) => ReadOut::Fail(e.to_string()),
-            }
-        };
-        match outcome {
-            ReadOut::Data(n) => s.buf.extend_from_slice(&chunk[..n]),
-            ReadOut::Eof => {
-                s.closed = true;
-                s.inner = None;
-                return Ok(None);
-            }
-            ReadOut::Timeout => return Ok(None),
-            ReadOut::Fail(msg) => {
-                s.closed = true;
-                s.inner = None;
-                return Err(EngineError::new(format!("套接字读取失败：{msg}")));
-            }
+        match fill_once(s, 65536, timeout)? {
+            ReadOut::Data(_) => continue,
+            _ => return Ok(None),
         }
     }
 }
@@ -154,35 +164,124 @@ fn connect_tcp(host: &str, port: u16) -> Result<TcpStream, EngineError> {
     )))
 }
 
-fn tls_config(ca_path: &str) -> Result<Arc<rustls::ClientConfig>, EngineError> {
-    let ca_path = ca_path.trim();
-    if ca_path.is_empty() {
-        return Err(EngineError::new("创建TLS连接：需要提供 CA 证书路径"));
-    }
-    let pem = std::fs::read(ca_path)
-        .map_err(|e| EngineError::new(format!("创建TLS连接：读取 CA 失败：{}", e)))?;
-    let mut roots = rustls::RootCertStore::empty();
-    let mut added = 0usize;
-    for cert in rustls_pemfile::certs(&mut &pem[..]) {
-        let cert =
-            cert.map_err(|e| EngineError::new(format!("创建TLS连接：解析 CA 失败：{}", e)))?;
-        roots
-            .add(cert)
-            .map_err(|e| EngineError::new(format!("创建TLS连接：CA 无效：{}", e)))?;
-        added += 1;
-    }
-    if added == 0 {
-        return Err(EngineError::new("创建TLS连接：CA 文件里没有证书"));
-    }
-    Ok(Arc::new(
-        rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
-    ))
+/// TLS 校验模式：verify-full（默认，校验证书链 + 主机名）或 verify-ca（只校验证书链）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TlsVerifyMode {
+    Full,
+    CaOnly,
 }
 
-fn open_tls(host: &str, port: u16, sni: &str, ca_path: &str) -> Result<Inner, EngineError> {
-    let config = tls_config(ca_path)?;
+fn parse_tls_verify_mode(raw: &str) -> Result<TlsVerifyMode, EngineError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "verify-full" | "verify_full" | "full" | "strict" => Ok(TlsVerifyMode::Full),
+        "verify-ca" | "verify_ca" | "ca" => Ok(TlsVerifyMode::CaOnly),
+        other => Err(EngineError::new(format!(
+            "未知的 TLS 校验模式：{}（支持 verify-full、verify-ca）",
+            other
+        ))),
+    }
+}
+
+/// verify-ca 校验器：验证证书链与有效期，不校验主机名。
+#[derive(Debug)]
+struct CaOnlyVerifier {
+    roots: Arc<rustls::RootCertStore>,
+    supported: rustls::crypto::WebPkiSupportedAlgorithms,
+}
+
+impl rustls::client::danger::ServerCertVerifier for CaOnlyVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &rustls::pki_types::CertificateDer<'_>,
+        intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        now: rustls::pki_types::UnixTime,
+    ) -> std::result::Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        let cert = rustls::server::ParsedCertificate::try_from(end_entity)?;
+        rustls::client::verify_server_cert_signed_by_trust_anchor(
+            &cert,
+            &self.roots,
+            intermediates,
+            now,
+            self.supported.all,
+        )?;
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.supported)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.supported)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.supported.supported_schemes()
+    }
+}
+
+fn tls_config(
+    ca_path: &str,
+    mode_raw: &str,
+) -> Result<Arc<rustls::ClientConfig>, EngineError> {
+    let mode = parse_tls_verify_mode(mode_raw)?;
+    let ca_path = ca_path.trim();
+    let mut roots = rustls::RootCertStore::empty();
+    if ca_path.is_empty() {
+        roots.roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    } else {
+        let pem = std::fs::read(ca_path)
+            .map_err(|e| EngineError::new(format!("创建TLS连接：读取 CA 失败：{}", e)))?;
+        let mut added = 0usize;
+        for cert in rustls_pemfile::certs(&mut &pem[..]) {
+            let cert =
+                cert.map_err(|e| EngineError::new(format!("创建TLS连接：解析 CA 失败：{}", e)))?;
+            roots
+                .add(cert)
+                .map_err(|e| EngineError::new(format!("创建TLS连接：CA 无效：{}", e)))?;
+            added += 1;
+        }
+        if added == 0 {
+            return Err(EngineError::new("创建TLS连接：CA 文件里没有证书"));
+        }
+    }
+    let roots = Arc::new(roots);
+    let config = match mode {
+        TlsVerifyMode::Full => rustls::ClientConfig::builder()
+            .with_root_certificates(Arc::clone(&roots))
+            .with_no_client_auth(),
+        TlsVerifyMode::CaOnly => {
+            let supported =
+                rustls::crypto::ring::default_provider().signature_verification_algorithms;
+            rustls::ClientConfig::builder()
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(CaOnlyVerifier { roots, supported }))
+                .with_no_client_auth()
+        }
+    };
+    Ok(Arc::new(config))
+}
+
+fn open_tls(
+    host: &str,
+    port: u16,
+    sni: &str,
+    ca_path: &str,
+    mode: &str,
+) -> Result<Inner, EngineError> {
+    let config = tls_config(ca_path, mode)?;
     let server = rustls::pki_types::ServerName::try_from(sni.to_string())
         .map_err(|e| EngineError::new(format!("创建TLS连接：SNI 无效：{}", e)))?;
     let conn = rustls::ClientConnection::new(config, server)
@@ -195,6 +294,27 @@ fn open_tls(host: &str, port: u16, sni: &str, ca_path: &str) -> Result<Inner, En
     stream
         .flush()
         .map_err(|e| EngineError::new(format!("创建TLS连接：握手失败：{}", e)))?;
+    Ok(Inner::Tls(Box::new(stream)))
+}
+
+/// 在已有 TCP 连接上就地完成 TLS 握手（STARTTLS 场景，如 MySQL）。
+fn upgrade_tls_stream(
+    tcp: TcpStream,
+    sni: &str,
+    ca_path: &str,
+    mode: &str,
+) -> Result<Inner, EngineError> {
+    let config = tls_config(ca_path, mode)?;
+    let server = rustls::pki_types::ServerName::try_from(sni.to_string())
+        .map_err(|e| EngineError::new(format!("升级TLS：SNI 无效：{}", e)))?;
+    let conn = rustls::ClientConnection::new(config, server)
+        .map_err(|e| EngineError::new(format!("升级TLS：{}", e)))?;
+    let _ = tcp.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = tcp.set_write_timeout(Some(Duration::from_secs(15)));
+    let mut stream = rustls::StreamOwned::new(conn, tcp);
+    stream
+        .flush()
+        .map_err(|e| EngineError::new(format!("升级TLS：握手失败：{}", e)))?;
     Ok(Inner::Tls(Box::new(stream)))
 }
 
@@ -255,36 +375,14 @@ fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
                     .map_err(EngineError::new)?
                     .unwrap_or(0) as u64;
                 let mut s = st.lock().unwrap();
-                if s.closed {
-                    return Ok(Value::Bytes(Arc::new(Vec::new())));
+                // 先消费共享缓冲；不够时只向底层补读一次（超时/断开就返回已有部分）。
+                if s.buf.len() < max {
+                    let remain = max - s.buf.len();
+                    let _ = fill_once(&mut s, remain, timeout)?;
                 }
-                let Some(inner) = s.inner.as_mut() else {
-                    return Ok(Value::Bytes(Arc::new(Vec::new())));
-                };
-                set_timeout(inner, timeout);
-                let mut buf = vec![0u8; max];
-                match inner.read(&mut buf) {
-                    Ok(0) => {
-                        s.closed = true;
-                        s.inner = None;
-                        Ok(Value::Bytes(Arc::new(Vec::new())))
-                    }
-                    Ok(n) => {
-                        buf.truncate(n);
-                        Ok(Value::Bytes(Arc::new(buf)))
-                    }
-                    Err(e)
-                        if e.kind() == std::io::ErrorKind::WouldBlock
-                            || e.kind() == std::io::ErrorKind::TimedOut =>
-                    {
-                        Ok(Value::Bytes(Arc::new(Vec::new())))
-                    }
-                    Err(e) => {
-                        s.closed = true;
-                        s.inner = None;
-                        Err(EngineError::new(format!("套接字读取失败：{}", e)))
-                    }
-                }
+                let n = max.min(s.buf.len());
+                let out: Vec<u8> = s.buf.drain(..n).collect();
+                Ok(Value::Bytes(Arc::new(out)))
             }),
         );
     }
@@ -303,39 +401,14 @@ fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
                     .map_err(EngineError::new)?
                     .unwrap_or(0) as u64;
                 let mut s = st.lock().unwrap();
-                let mut out: Vec<u8> = Vec::with_capacity(want);
-                if s.closed || s.inner.is_none() {
-                    return Ok(Value::Bytes(Arc::new(out)));
-                }
-                loop {
-                    if out.len() >= want {
-                        break;
-                    }
-                    let Some(inner) = s.inner.as_mut() else { break };
-                    set_timeout(inner, timeout);
-                    let mut buf = vec![0u8; (want - out.len()).min(65536)];
-                    match inner.read(&mut buf) {
-                        Ok(0) => {
-                            s.closed = true;
-                            s.inner = None;
-                            break;
-                        }
-                        Ok(n) => {
-                            out.extend_from_slice(&buf[..n]);
-                        }
-                        Err(e)
-                            if e.kind() == std::io::ErrorKind::WouldBlock
-                                || e.kind() == std::io::ErrorKind::TimedOut =>
-                        {
-                            break;
-                        }
-                        Err(e) => {
-                            s.closed = true;
-                            s.inner = None;
-                            return Err(EngineError::new(format!("套接字读取失败：{}", e)));
-                        }
+                while s.buf.len() < want {
+                    match fill_once(&mut s, 65536, timeout)? {
+                        ReadOut::Data(_) => continue,
+                        _ => break,
                     }
                 }
+                let n = want.min(s.buf.len());
+                let out: Vec<u8> = s.buf.drain(..n).collect();
                 Ok(Value::Bytes(Arc::new(out)))
             }),
         );
@@ -453,11 +526,55 @@ fn socket_class(state: Arc<Mutex<SockState>>) -> Value {
     {
         let st = state.clone();
         m.insert(
+            "升级TLS".to_string(),
+            // 在已有 TCP 连接上执行 TLS 握手：`升级TLS SNI CA [模式]`，CA 留空用内置根证书。
+            method(move |d| {
+                let sni = d.inputs.string(1).trim().to_string();
+                let ca = crate::builtins::expand_at_path(&d.inputs.string(2));
+                let mode = d.inputs.string_default(3, "");
+                if sni.is_empty() {
+                    return Err(EngineError::new("升级TLS：SNI 不能为空"));
+                }
+                let mut s = st.lock().unwrap();
+                if s.closed || s.inner.is_none() {
+                    return Err(EngineError::new("套接字已关闭"));
+                }
+                let inner = s.inner.take().expect("套接字已打开");
+                let tcp = match inner {
+                    Inner::Plain(tcp) => tcp,
+                    other => {
+                        s.inner = Some(other);
+                        return Err(EngineError::new("升级TLS：套接字已经是 TLS"));
+                    }
+                };
+                // 升级前不应有残留的缓冲数据；有则说明调用方读多了。
+                if !s.buf.is_empty() {
+                    s.inner = Some(Inner::Plain(tcp));
+                    return Err(EngineError::new("升级TLS：套接字缓冲区不为空"));
+                }
+                match upgrade_tls_stream(tcp, &sni, &ca, &mode) {
+                    Ok(tls) => {
+                        s.inner = Some(tls);
+                        Ok(Value::Str(String::new()))
+                    }
+                    Err(e) => {
+                        s.closed = true;
+                        Err(e)
+                    }
+                }
+            }),
+        );
+    }
+
+    {
+        let st = state.clone();
+        m.insert(
             "关闭".to_string(),
             method(move |_d| {
                 let mut s = st.lock().unwrap();
                 s.inner = None;
                 s.closed = true;
+                s.buf.clear();
                 Ok(Value::Str(String::new()))
             }),
         );
@@ -652,6 +769,7 @@ pub fn register() {
             .map_err(|e| EngineError::new(e))? as u16;
         let sni = d.inputs.string(3).trim().to_string();
         let ca = crate::builtins::expand_at_path(&d.inputs.string(4));
+        let mode = d.inputs.string_default(5, "");
         let sni = if sni.is_empty() { host.clone() } else { sni };
         if host.is_empty() {
             return Err(EngineError::new("创建TLS连接：主机不能为空"));
@@ -659,7 +777,7 @@ pub fn register() {
         if crate::security::sandbox::active() {
             crate::security::sandbox::guard_net_arg(&host)?;
         }
-        let inner = open_tls(&host, port, &sni, &ca)?;
+        let inner = open_tls(&host, port, &sni, &ca, &mode)?;
         let state = Arc::new(Mutex::new(SockState {
             inner: Some(inner),
             closed: false,

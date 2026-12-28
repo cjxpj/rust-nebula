@@ -43,15 +43,11 @@ fuzz-support = []
 # 可选重依赖：默认关闭，发布预设 `standard` 显式开启（见 build/ 发布脚本）。
 pinyin = ["dep:pinyin"]
 dns = ["dep:hickory-resolver"]
-mongodb = ["dep:mongodb"]
-redis = ["dep:redis"]
 # Markdown 转 HTML（comrak）：面板/静态站 .md 路由在关闭时降级为纯文本。
 markdown = ["dep:comrak"]
 # 目录监视（notify）：面板在关闭时跳过监视分支。
 notify = ["dep:notify"]
-# MySQL（mysql）：db.rs 已按后端拆分，关闭时返回明确的不支持错误。
-mysql = ["dep:mysql"]
-# SQLite（rusqlite 内嵌 SQLite）：db.rs 的 SQLite 后端、连接池与全局数据库。
+# SQLite（rusqlite 内嵌 SQLite）：引擎唯一内置数据库后端，提供 db.rs 的 SQLite 连接、连接池与全局数据库。
 sqlite = ["dep:rusqlite"]
 # 图片 / 画布（image + ab_glyph）：图片编解码、画布类、类型方法「转PNG/转JPG/转ICO」与图表/绘图库。
 image = ["dep:image", "dep:ab_glyph"]
@@ -65,11 +61,8 @@ http-client = ["dep:ureq"]
 standard = [
     "pinyin",
     "dns",
-    "mongodb",
-    "redis",
     "markdown",
     "notify",
-    "mysql",
     "sqlite",
     "image",
     "html",
@@ -155,14 +148,8 @@ http = "1"
 bytes = "1"
 # HTTP 客户端（内置函数 `net` / 下载文件 / 网络图片）
 ureq = { version = "2", default-features = false, features = ["json", "tls"], optional = true }
-# SQLite（全局数据库 + `db` 内置函数）与 MySQL
+# SQLite（全局数据库 + `db` 内置函数，引擎唯一内置数据库）
 rusqlite = { version = "0.43", features = ["bundled"], optional = true }
-# MongoDB（`创建mongodb` / `打开数据库 "mongodb"`）：同步 API 内部自带 tokio 运行时，
-# 内置函数保持同步；TLS 用纯 Rust 的 rustls，与项目其它网络能力一致。
-mongodb = { version = "3.2", default-features = false, features = ["sync", "rustls-tls", "dns-resolver", "compat-3-0-0"], optional = true }
-# Redis（`创建redis` / `打开数据库 "redis"`）：同步连接保持内置函数同步；
-# 关闭建连后的 CLIENT SETINFO 探测（兼容旧服务端）；TLS 同样走纯 Rust rustls。
-redis = { version = "0.32", default-features = false, features = ["acl", "streams", "geospatial", "script", "keep-alive", "disable-client-setinfo", "tls-rustls-webpki-roots"], optional = true }
 # 原生扩展加载（`.dll`/`.so`）
 libloading = "0.8"
 # Android 内置资源包解压（zstd 单归档）；只有 `full` 特性需要，见上方 features。
@@ -177,6 +164,8 @@ hickory-resolver = { version = "0.26", optional = true }
 comrak = { version = "0.56", optional = true }
 # 通用套接字原语（词库实现二进制协议）：TLS 客户端 + PEM CA 解析。
 rustls-pemfile = "2"
+# TLS 内置根证书（创建TLS连接 / 套接字升级TLS 未提供 CA 时使用）。
+webpki-roots = "0.26"
 # 目录监视（`监视目录` + 句柄的 `停止`）：Windows ReadDirectoryChangesW、Linux inotify、macOS FSEvents。
 notify = { version = "8", optional = true }
 
@@ -189,14 +178,9 @@ notify = { version = "8", optional = true }
 tungstenite = { version = "0.24", features = ["native-tls"] }
 # 邮件 SMTP STARTTLS / 465 隐式 TLS
 native-tls = "0.2"
-# MySQL：桌面走系统 TLS（schannel / Security），无 OpenSSL 依赖。
-mysql = { version = "28", default-features = false, features = ["minimal", "native-tls"], optional = true }
 
 [target.'cfg(all(not(target_arch = "wasm32"), any(target_os = "linux", target_os = "android")))'.dependencies]
 tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
-# Linux / Android 系统无 OpenSSL（Android 交叉编译也不便提供），MySQL 改用纯 Rust 的 rustls。
-mysql = { version = "28", default-features = false, features = ["minimal", "rustls-tls-ring"], optional = true }
-webpki-roots = "0.26"
 
 # 仅 wasm 目标：`rand`/`uuid` 在 `wasm32-unknown-unknown` 上需要 JS 后端提供随机源。
 [dev-dependencies]

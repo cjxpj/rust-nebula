@@ -45,7 +45,6 @@ pub(super) fn builtin_path_cap(name: &str) -> Option<Cap> {
         | "加载证书"
         | "加载域名证书"
         | "设置客户端证书"
-        | "创建mysql"
         | "程序信息"
         | "输出静态" => Cap::FsRead,
         "写" | "写文件" | "读写" | "追加字节" | "输出文件" | "写图片" | "写配置" | "配置密钥"
@@ -175,17 +174,6 @@ pub fn guard_builtin(name: &str, inputs: &crate::runtime::core::inputs::Args) ->
     if caps.len() == 1 && caps[0].cap == Cap::StateShared.code() && caps[0].arg_indexes.is_empty() {
         return Err(denial_error(Cap::StateShared, "任意", name));
     }
-    let mongo_uri = crate::security::sandbox::mongo_open_uri(name, inputs);
-    let redis_addr = crate::security::sandbox::redis_open_addr(name, inputs);
-    let mongo_or_redis = mongo_uri
-        .as_deref()
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false)
-        || redis_addr
-            .as_deref()
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-    let mut net_declared = false;
     for use_ in caps {
         let Some(cap) = Cap::parse(use_.cap) else {
             return Err(EngineError::new(format!(
@@ -194,7 +182,6 @@ pub fn guard_builtin(name: &str, inputs: &crate::runtime::core::inputs::Args) ->
             )));
         };
         if matches!(cap, Cap::NetOut | Cap::NetListen) {
-            net_declared = true;
             let Some(&idx) = use_.arg_indexes.first() else {
                 continue;
             };
@@ -214,10 +201,7 @@ pub fn guard_builtin(name: &str, inputs: &crate::runtime::core::inputs::Args) ->
             continue;
         }
         if is_path_cap(cap) {
-            // MongoDB / Redis 的「路径」参数实际是连接地址，交给后面的网络校验。
-            if mongo_or_redis {
-                continue;
-            }
+            // 仅 SQLite 内存库跳过路径校验。
             for &idx in use_.arg_indexes {
                 // `@/` 按当前词库资源根展开后再做能力校验。
                 let expanded = crate::builtins::expand_at_path(&inputs.string(idx as usize));
@@ -246,28 +230,6 @@ pub fn guard_builtin(name: &str, inputs: &crate::runtime::core::inputs::Args) ->
             raw
         };
         check(cap, &resource, name)?;
-    }
-    if mongo_or_redis && !net_declared {
-        if let Some(raw) = mongo_uri.as_deref() {
-            let raw = raw.trim();
-            if !raw.is_empty() {
-                check(Cap::NetOut, &net_resource(Cap::NetOut, name, raw), name)?;
-            }
-        } else if let Some(raw) = redis_addr.as_deref() {
-            let raw = raw.trim();
-            if !raw.is_empty() {
-                let net_func = if name == "打开数据库" {
-                    "创建redis"
-                } else {
-                    name
-                };
-                check(
-                    Cap::NetOut,
-                    &net_resource(Cap::NetOut, net_func, raw),
-                    name,
-                )?;
-            }
-        }
     }
     Ok(())
 }

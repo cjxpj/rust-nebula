@@ -684,7 +684,9 @@ fn collect_lockable_dirs(
                 continue;
             };
             let dir = lock_dir.join(path);
-            if dir.join("main.n").is_file() && !dirs.iter().any(|d| normalize_path(d) == normalize_path(&dir)) {
+            if crate::pkg::package::is_package_dir(&dir)
+                && !dirs.iter().any(|d| normalize_path(d) == normalize_path(&dir))
+            {
                 dirs.push(dir);
             }
         }
@@ -770,7 +772,7 @@ pub fn verify_project(lock_dir: &Path, pkg_root: &Path) -> Result<VerifyReport, 
         } else {
             lock_dir.join(p.path.trim().replace('\\', "/"))
         };
-        if !dir.join("main.n").is_file() {
+        if !crate::pkg::package::is_package_dir(&dir) {
             report.issues.push(format!(
                 "已锁定「{name}」但未安装：{}；请运行 np install",
                 dir.display()

@@ -11,19 +11,15 @@ pub(super) fn init_cache() -> &'static Mutex<HashMap<String, InitSnapshot>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 路径是否为平铺库入口（`pkg/<库名>/main.n`）：是则返回库名。
-/// 子包入口（如 `pkg/管理面板/配置/main.n`）返回 None：它们是库内模块，随会话词库按需重新初始化。
+/// 路径是否为平铺库包目录（`pkg/<库名>`）：是则返回库名。
+/// 子包目录（如 `pkg/管理面板/配置`）或库内文件返回 None：它们是库内模块，随会话词库按需重新初始化。
 pub(super) fn flat_lib_entry(path: &str) -> Option<String> {
-    let p = std::path::Path::new(path);
-    if p.file_name()?.to_string_lossy() != "main.n" {
-        return None;
-    }
     let lib = crate::runtime::dict::imports::lib_owner_from_path(path)?;
-    if p.parent()?.file_name()?.to_string_lossy() == lib {
-        Some(lib)
-    } else {
-        None
-    }
+    let lib_abs = crate::runtime::dict::imports::import_target_abs(
+        &crate::base::paths::lib_dir(&lib).to_string_lossy(),
+    );
+    let path_abs = crate::runtime::dict::imports::import_target_abs(path);
+    (path_abs == lib_abs).then_some(lib)
 }
 
 /// 库的模块作用域（进程级单例）。

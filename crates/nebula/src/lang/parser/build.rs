@@ -23,7 +23,7 @@ use crate::toolkit::precompile::checks::{
     check_func_header_params, check_if_condition_spaces, check_import_outside_header,
     check_interface_impls, check_json_exists_in, check_json_member_shortcut,
     check_json_read_shortcut,
-    check_const_reassign, check_lib_var_decls, check_loop_count_required, check_match_blocks,
+    check_const_reassign, check_let_should_be_const, check_lib_var_decls, check_loop_count_required, check_match_blocks,
     check_member_after_struct_block, check_nested_if_merge,
     check_output_before_return, check_private_lib_var_reads, check_redundant_alias_assign,
     check_redundant_append_assign, check_redundant_assign_output, check_redundant_cond_assign,
@@ -140,6 +140,37 @@ pub(crate) fn rewrite_broadcast_line(line: &str) -> String {
 pub(crate) struct ClassBuild {
     pub(crate) funcs: HashMap<String, Vec<Arc<BuildDic>>>,
     pub(crate) fn_map: HashMap<String, crate::runtime::core::model::NasFunc>,
+}
+
+/// 合并引入库的类定义：同名类保留先引入的方法，仅补齐 `静态函数`（`//@注册 类.方法`）里缺失的入口，
+/// 让多个库可以各自向同一类命名空间（如 `数据库.创建mysql` / `数据库.创建mongodb`）注册入口。
+fn merge_class_build(
+    class_text: &mut HashMap<String, ClassBuild>,
+    name: &str,
+    funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
+    fn_map: &HashMap<String, crate::runtime::core::model::NasFunc>,
+) {
+    match class_text.get_mut(name) {
+        Some(existing) => {
+            if let Some(incoming) = funcs.get("静态函数") {
+                let list = existing.funcs.entry("静态函数".to_string()).or_default();
+                for item in incoming {
+                    if !list.iter().any(|e| e.trigger == item.trigger) {
+                        list.push(item.clone());
+                    }
+                }
+            }
+        }
+        None => {
+            class_text.insert(
+                name.to_string(),
+                ClassBuild {
+                    funcs: funcs.clone(),
+                    fn_map: fn_map.clone(),
+                },
+            );
+        }
+    }
 }
 
 /// 词库所在目录 / 程序根清单是否声明严格类型策略（`nebula.toml` `[types] policy = "strict"`）。
@@ -933,10 +964,7 @@ pub(crate) fn build_dic_opts(
                                 }
                             }
                             for (k, c) in li.value.class.iter() {
-                                class_text.entry(k.clone()).or_insert_with(|| ClassBuild {
-                                    funcs: (*c.dic_funcs).clone(),
-                                    fn_map: (*c.fn_map).clone(),
-                                });
+                                merge_class_build(&mut class_text, k, &c.dic_funcs, &c.fn_map);
                             }
                             warnings.extend(li.value.warnings.iter().cloned());
                         } else if flatten_all {
@@ -953,10 +981,7 @@ pub(crate) fn build_dic_opts(
                                 }
                             }
                             for (k, c) in li.value.class.iter() {
-                                class_text.entry(k.clone()).or_insert_with(|| ClassBuild {
-                                    funcs: (*c.dic_funcs).clone(),
-                                    fn_map: (*c.fn_map).clone(),
-                                });
+                                merge_class_build(&mut class_text, k, &c.dic_funcs, &c.fn_map);
                             }
                             // 完整库的头部不并入引入方，[公开JSON] 常量单独并入，供 `@名称` 跨库复制。
                             if li.value.is_lib {
@@ -1034,10 +1059,7 @@ pub(crate) fn build_dic_opts(
                                 }
                             }
                             for (k, c) in li.value.class.iter() {
-                                class_text.entry(k.clone()).or_insert_with(|| ClassBuild {
-                                    funcs: (*c.dic_funcs).clone(),
-                                    fn_map: (*c.fn_map).clone(),
-                                });
+                                merge_class_build(&mut class_text, k, &c.dic_funcs, &c.fn_map);
                             }
                             if let Some(alias) = bind_name {
                                 let mut funcs: HashMap<String, Vec<Arc<BuildDic>>> = HashMap::new();
@@ -1751,6 +1773,7 @@ pub(crate) fn build_dic_opts(
     let var_scope = collect_var_scope(lines);
     check_lib_var_decls(&raw_lines, dic_path, &mut warnings);
     check_const_reassign(&raw_lines, dic_path, &mut warnings);
+    check_let_should_be_const(&raw_lines, dic_path, &mut warnings);
     if !in_library && !is_websocket_session_path(dic_path) {
         check_undefined_vars(lines, &var_scope, &module_names, dic_path, &mut warnings);
     }

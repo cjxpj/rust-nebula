@@ -29,17 +29,7 @@ pub(super) fn read_dic_file_content(file_path: &str) -> Result<DicFileContent> {
     })
 }
 
-/// 目录引入的入口文件：只认 main.n。
-pub(super) fn dir_entry_file(dir: &str) -> Option<String> {
-    let p = path_join(dir, "main.n");
-    if app_file_exists(&p) {
-        Some(p)
-    } else {
-        None
-    }
-}
-
-/// 库入口文件所属的库根目录（`pkg/库名/main.n` → `pkg/库名`）。
+/// 库根目录的父目录（`pkg/库名/...` → 上一级）。
 pub(super) fn entry_parent(entry: &str) -> String {
     entry
         .rsplit_once(['/', '\\'])
@@ -47,41 +37,8 @@ pub(super) fn entry_parent(entry: &str) -> String {
         .unwrap_or_default()
 }
 
-/// 目录是否为库根：存在入口 main.n。
-pub(super) fn lib_dir_here(dir: &str) -> bool {
-    app_file_exists(&path_join(dir, "main.n"))
-}
-
-/// 文件是否为包入口 main.n。
-pub(super) fn file_name_is_main(path: &str) -> bool {
-    path.rsplit_once(['/', '\\'])
-        .map(|(_, n)| n.eq_ignore_ascii_case("main.n"))
-        .unwrap_or(false)
-}
-
-/// 目录是否按「词库包」整体编译：含 main.n，且是库根（有 nebula.ini）或库内子包目录（无 nebula.ini）。
-/// 库根与子包都按包语义合并同目录全部顶层 .n；`_` / `.` 开头的文件是独立执行入口，不参与合并。
-pub fn is_package_dir(dir: &str) -> bool {
-    let base = dir.rsplit(['/', '\\']).next().unwrap_or(dir);
-    let parent = entry_parent(dir);
-    let is_lib_root = |d: &str| {
-        app_file_exists(&path_join(d, "nebula.ini")) || app_file_exists(&path_join(d, "nebula.toml"))
-    };
-    let under_library = !parent.is_empty() && is_lib_root(&parent);
-    // 库内 `_` / `.` 开头目录（如 `_测试`）是私有辅助，不作子包；pkg 根下名为 `_xxx` 的库仍正常识别。
-    if base.starts_with('.') || (base.starts_with('_') && under_library) {
-        return false;
-    }
-    if !lib_dir_here(dir) {
-        return false;
-    }
-    if is_lib_root(dir) {
-        return true;
-    }
-    under_library
-}
-
-/// 包目录下参与合并的顶层 .n：跳过 `.` / `_` 开头的文件，main.n 排最前。
+/// 目录下参与包合并的顶层成员 .n：跳过 `.` / `_` 开头的文件，按文件名排序。
+/// 目录即包：没有固定的入口文件，`main.n` 只是普通成员。
 pub(crate) fn package_entry_files(dir: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let Ok(rd) = fs::read_dir(import_target_abs(dir)) else {
@@ -102,25 +59,59 @@ pub(crate) fn package_entry_files(dir: &str) -> Vec<String> {
         names.push(name);
     }
     names.sort_by(|a, b| {
-        let am = a.eq_ignore_ascii_case("main.n");
-        let bm = b.eq_ignore_ascii_case("main.n");
-        bm.cmp(&am)
-            .then_with(|| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()))
+        a.to_ascii_lowercase()
+            .cmp(&b.to_ascii_lowercase())
+            .then_with(|| a.cmp(b))
     });
     names.into_iter().map(|n| path_join(dir, &n)).collect()
 }
 
-/// 给定入口文件是 main.n 且所在目录为词库包时，返回该目录；否则 None。
-pub fn package_main_dir(path: &str) -> Option<String> {
-    let dir = entry_parent(path);
-    let name = path
-        .rsplit_once(['/', '\\'])
-        .map(|(_, n)| n)
-        .unwrap_or(path);
-    if !name.eq_ignore_ascii_case("main.n") || !is_package_dir(&dir) {
+/// 目录是否包含至少一个顶层包成员 .n。
+pub(super) fn has_package_files(dir: &str) -> bool {
+    !package_entry_files(dir).is_empty()
+}
+
+/// 目录可作为包目标时返回目录路径本身（目录即包，无 main.n 入口）。
+pub(super) fn package_dir_entry(dir: &str) -> Option<String> {
+    let dir = to_slash(dir);
+    let dir = dir.trim_end_matches('/').to_string();
+    if dir.is_empty() || !import_target_abs(&dir).is_dir() || !has_package_files(&dir) {
         return None;
     }
     Some(dir)
+}
+
+/// 传入路径是目录（词库包）时返回该目录路径；否则 None。
+pub fn package_dir_path(path: &str) -> Option<String> {
+    let p = to_slash(path);
+    import_target_abs(&p).is_dir().then_some(p)
+}
+
+/// 目录是否为库根：含至少一个包成员 .n（目录即包）。
+pub(super) fn lib_dir_here(dir: &str) -> bool {
+    has_package_files(dir)
+}
+
+/// 目录是否按「词库包」整体编译：不以 `.` / `_` 开头，且含至少一个顶层成员 .n。
+/// 库根与子包同级判定，不再依赖 main.n；`_` / `.` 开头的文件是独立执行入口，不参与合并。
+pub fn is_package_dir(dir: &str) -> bool {
+    let trimmed = to_slash(dir);
+    let trimmed = trimmed.trim_end_matches('/');
+    let base = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    if base.is_empty() || base.starts_with('.') {
+        return false;
+    }
+    // 库内 `_` / `.` 开头目录（如 `_测试`）是私有辅助，不作子包；pkg 根下名为 `_xxx` 的库仍正常识别。
+    if base.starts_with('_') {
+        let parent = entry_parent(trimmed);
+        let parent_is_lib = !parent.is_empty()
+            && (app_file_exists(&path_join(&parent, "nebula.ini"))
+                || app_file_exists(&path_join(&parent, "nebula.toml")));
+        if parent_is_lib {
+            return false;
+        }
+    }
+    has_package_files(trimmed)
 }
 
 /// 词库包指纹的目录签名记忆：成员文件名 / 大小 / 修改时间都不变时复用上次结果。
@@ -128,9 +119,13 @@ pub(super) static PACKAGE_HASH_MEMO: LazyLock<
     Mutex<HashMap<String, (Vec<(String, u64, Option<std::time::SystemTime>)>, String)>>,
 > = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// 词库包的内容指纹：main.n 与同目录其余顶层 .n 的哈希拼接，供编译缓存判定过期。
-pub fn package_hash(path: &str) -> Option<String> {
-    let dir = package_main_dir(path)?;
+/// 词库包的内容指纹：包目录下全部顶层成员 .n 的哈希拼接，供编译缓存判定过期。
+pub fn package_hash(dir: &str) -> Option<String> {
+    let dir = to_slash(dir);
+    let dir = dir.trim_end_matches('/').to_string();
+    if !is_package_dir(&dir) {
+        return None;
+    }
     let files = package_entry_files(&dir);
     // 先取成员签名：文件都没动时直接复用整包指纹，避免逐文件读盘哈希。
     let mut sig = Vec::with_capacity(files.len());
@@ -148,6 +143,8 @@ pub fn package_hash(path: &str) -> Option<String> {
     }
     let mut acc = String::new();
     for f in &files {
+        acc.push_str(f);
+        acc.push('|');
         acc.push_str(&memoized_file_hash(f)?.0);
         acc.push('|');
     }
@@ -160,23 +157,23 @@ pub fn package_hash(path: &str) -> Option<String> {
     Some(hash)
 }
 
-/// 把 main.n 所在目录按词库包整体编译（包语义）。
-pub fn build_package_from_main(main_path: &str) -> Result<BuildValue> {
-    let dir = import_target_abs(&entry_parent(main_path));
-    build_dic_from_dir(&dir)
+/// 把包目录按词库包整体编译（包语义：目录下全部顶层成员 .n 合并）。
+pub fn build_package_from_dir(dir: &str) -> Result<BuildValue> {
+    build_package_dir(&import_target_abs(dir))
 }
 
 /// 当前词库文件所属库根（虚拟路径，如 `pkg/管理面板` / `cloud-pkg/管理面板`）；
-/// 文件不在含 main.n 的库里时返回 None。`@/` 引入与路径读写都以它为基准。
+/// 文件不在库目录里时返回 None。`@/` 引入与路径读写都以它为基准。
 pub(crate) fn lib_root_of(dic_path: &str) -> Option<String> {
     let abs = normalize_abs(&import_target_abs(dic_path));
-    for (root, dir_name) in [
-        (crate::base::paths::pkg_root(), crate::base::paths::PACKAGE_DIR_NAME),
-        (
-            crate::base::paths::cloud_pkg_root(),
-            crate::base::paths::CLOUD_PACKAGE_DIR_NAME,
-        ),
-    ] {
+    let mut roots = vec![(
+        crate::base::paths::pkg_root(),
+        crate::base::paths::PACKAGE_DIR_NAME,
+    )];
+    if let Some(cloud) = crate::base::paths::cloud_pkg_root() {
+        roots.push((cloud, crate::base::paths::CLOUD_PACKAGE_DIR_NAME));
+    }
+    for (root, dir_name) in roots {
         let Some(owner) = owner_from_root(&root, &abs) else {
             continue;
         };
@@ -185,15 +182,19 @@ pub(crate) fn lib_root_of(dic_path: &str) -> Option<String> {
             return Some(cand);
         }
     }
-    // 独立库目录（多根工作区里的单独库仓库）：向上找同时含 nebula.ini 与 main.n 的目录。
+    // 独立库目录（多根工作区里的单独库仓库）：向上找同时含清单与成员 .n 的目录。
     for extra in crate::base::paths::extra_library_roots() {
         if !is_within(&extra, &abs) {
             continue;
         }
-        let mut cur = abs.parent().map(|p| p.to_path_buf());
+        let mut cur = if abs.is_dir() {
+            Some(abs.clone())
+        } else {
+            abs.parent().map(|p| p.to_path_buf())
+        };
         while let Some(d) = cur {
             if (d.join("nebula.ini").is_file() || d.join("nebula.toml").is_file())
-                && d.join("main.n").is_file()
+                && has_package_files(&to_slash(&d.to_string_lossy()))
             {
                 return Some(to_slash(&normalize_abs(&d).to_string_lossy()));
             }
@@ -233,12 +234,12 @@ pub(crate) fn lib_target_name(target: &str) -> Option<String> {
 }
 
 /// 解析 `@/` 引入目标：相对当前词库所属库根（不在库内时相对当前词库目录），
-/// 目标必须是含 main.n 的子库目录。
+/// 目标必须是含成员 .n 的子库目录。返回 (目录/文件路径, 是否整包)。
 pub(super) fn resolve_at_import(
     dic_path: &str,
     private_rel: &str,
     target: &str,
-) -> Result<(String, String)> {
+) -> Result<(String, bool)> {
     let rest = target
         .trim()
         .strip_prefix("@/")
@@ -255,29 +256,29 @@ pub(super) fn resolve_at_import(
     } else {
         resolve_import_path(dic_path, rest, private_rel)
     };
-    if let Some(entry) = dir_entry_file(&base) {
-        return Ok((base, entry));
+    if let Some(dir) = package_dir_entry(&base) {
+        return Ok((dir, true));
     }
-    // 库根散装词库（如 `@/公共` → `<库根>/公共.n`）：库内显式引入同一份命名空间。
+    // 库根散装词库（如 `@/公共` → `<库根>/公共.n`）：库内显式引入单个文件。
     let file = format!("{base}.n");
     if app_file_exists(&file) {
-        return Ok((entry_parent(&file), file));
+        return Ok((file, false));
     }
     if import_target_abs(&base).is_dir() {
         return Err(EngineError::new(format!(
-            "目录引入缺少入口词库（main.n）：{}",
+            "目录缺少词库文件（.n）：{}",
             target
         )));
     }
     Err(EngineError::new(format!(
-        "库不存在（@/ 相对当前库根，须为含 main.n 的目录）：{}",
+        "库不存在（@/ 相对当前库根，须为含 .n 的目录）：{}",
         target
     )))
 }
 
 /// 解析普通引入目标：只在 `<程序目录>/pkg/` 下按平铺库解析（静态检查期回退 `cloud-pkg/`）。
-/// 返回 (库名/路径, 入口文件, 是否全局 pkg 库)。
-pub(super) fn resolve_pkg_library(target: &str) -> Result<(String, String, bool)> {
+/// 返回 (库名/路径, 目标目录或文件, 是否全局 pkg 库, 是否整包)。
+pub(super) fn resolve_pkg_library(target: &str) -> Result<(String, String, bool, bool)> {
     let t = to_slash(target.trim());
     let t = t.trim_start_matches("./").trim_matches('/');
     if t.is_empty() {
@@ -293,14 +294,15 @@ pub(super) fn resolve_pkg_library(target: &str) -> Result<(String, String, bool)
     if segs.is_empty() {
         return Err(EngineError::new(format!("引入目标为空：{}", target)));
     }
-    for (prefix, is_pkg) in [
-        (crate::base::paths::PACKAGE_DIR_NAME, true),
-        (crate::base::paths::CLOUD_PACKAGE_DIR_NAME, false),
-    ] {
+    let mut prefixes = vec![(crate::base::paths::PACKAGE_DIR_NAME, true)];
+    if crate::base::paths::cloud_pkg_enabled() {
+        prefixes.push((crate::base::paths::CLOUD_PACKAGE_DIR_NAME, false));
+    }
+    for (prefix, is_pkg) in prefixes {
         let base = path_join(prefix, t);
         if segs.len() == 1 {
             if import_target_abs(&base).is_dir() {
-                return match dir_entry_file(&base) {
+                return match package_dir_entry(&base) {
                     Some(entry) => {
                         if is_pkg {
                             crate::runtime::dict::pkg_index::ensure_imported_library_indexed(
@@ -308,10 +310,10 @@ pub(super) fn resolve_pkg_library(target: &str) -> Result<(String, String, bool)
                                 &crate::base::paths::lib_dir(&t),
                             );
                         }
-                        Ok((t.to_string(), entry, is_pkg))
+                        Ok((t.to_string(), entry, is_pkg, true))
                     }
                     None => Err(EngineError::new(format!(
-                        "库缺少入口词库（main.n）：{}",
+                        "库缺少词库文件（.n）：{}",
                         target
                     ))),
                 };
@@ -321,50 +323,44 @@ pub(super) fn resolve_pkg_library(target: &str) -> Result<(String, String, bool)
             if !lib_dir_here(&path_join(prefix, segs[0])) {
                 continue;
             }
-            if let Some(entry) = dir_entry_file(&base) {
+            if let Some(entry) = package_dir_entry(&base) {
                 if is_pkg {
                     crate::runtime::dict::pkg_index::ensure_imported_library_indexed(
                         segs[0],
                         &crate::base::paths::lib_dir(segs[0]),
                     );
                 }
-                return Ok((t.to_string(), entry, false));
+                return Ok((t.to_string(), entry, false, true));
             }
-            return Err(EngineError::new(format!(
-                "目录引入缺少入口词库（main.n）：{}",
-                target
-            )));
+            if import_target_abs(&base).is_dir() {
+                return Err(EngineError::new(format!(
+                    "目录缺少词库文件（.n）：{}",
+                    target
+                )));
+            }
         }
     }
     // 多根工作区 / 多工作目录：额外工作目录里登记的独立库（已按名称缓存，不反复扫描）。
     if let Some(lib_dir) = crate::base::paths::extra_library_dir(segs[0]) {
         let rel = segs[1..].join("/");
-        if rel.is_empty() {
-            if lib_dir.join("main.n").is_file() {
-                let entry = lib_dir.join("main.n");
-                return Ok((
-                    t.to_string(),
-                    to_slash(&normalize_abs(&entry).to_string_lossy()),
-                    true,
-                ));
-            }
+        let base = if rel.is_empty() {
+            lib_dir.clone()
         } else {
-            let entry = lib_dir.join(&rel).join("main.n");
-            if entry.is_file() {
-                return Ok((
-                    t.to_string(),
-                    to_slash(&normalize_abs(&entry).to_string_lossy()),
-                    false,
-                ));
-            }
+            lib_dir.join(&rel)
+        };
+        let base_text = to_slash(&normalize_abs(&base).to_string_lossy());
+        if let Some(entry) = package_dir_entry(&base_text) {
+            return Ok((t.to_string(), entry, rel.is_empty(), true));
+        }
+        if !rel.is_empty() && base.is_dir() {
             return Err(EngineError::new(format!(
-                "目录引入缺少入口词库（main.n）：{}",
+                "目录缺少词库文件（.n）：{}",
                 target
             )));
         }
     }
     Err(EngineError::new(format!(
-        "库不存在（库必须是 pkg/ 下含 main.n 的目录；只写「库名」）：{}",
+        "库不存在（库必须是 pkg/ 下含 .n 的目录；只写「库名」）：{}",
         target
     )))
 }
@@ -373,8 +369,10 @@ pub(super) fn resolve_pkg_library(target: &str) -> Result<(String, String, bool)
 pub(super) struct ImportResolution {
     /// 用于绑定 / 诊断的逻辑目标（去掉版本约束后的原文）。
     pub lookup: String,
-    /// 入口文件路径（虚拟 `pkg/...` 或绝对路径）。
+    /// 目标路径：整包时是包目录，否则是单个词库文件（虚拟 `pkg/...` 或绝对路径）。
     pub entry: String,
+    /// 目标是否为目录包（库根或子包）：是则加载全部成员 .n。
+    pub is_package: bool,
     /// 是否 pkg 下的整库引入（需要登记 imported_libs 与 owner）。
     pub is_pkg_lib: bool,
     /// 整库引入时的本地库名（目录名）。
@@ -386,10 +384,11 @@ pub(super) struct ImportResolution {
 /// 把本地路径转成引擎虚拟引入路径：pkg / cloud-pkg 下转 `pkg/...` / `cloud-pkg/...`，否则保留绝对路径。
 fn to_import_path(p: &Path) -> String {
     let abs = normalize_abs(p);
-    for (root, prefix) in [
-        (normalize_abs(&crate::base::paths::pkg_root()), "pkg"),
-        (normalize_abs(&crate::base::paths::cloud_pkg_root()), "cloud-pkg"),
-    ] {
+    let mut roots = vec![(normalize_abs(&crate::base::paths::pkg_root()), "pkg")];
+    if let Some(cloud) = crate::base::paths::cloud_pkg_root() {
+        roots.push((normalize_abs(&cloud), "cloud-pkg"));
+    }
+    for (root, prefix) in roots {
         if is_within(&root, &abs) {
             let rel = to_slash(&rel_from(&root, &abs).to_string_lossy());
             if rel.is_empty() || rel == "." {
@@ -401,34 +400,38 @@ fn to_import_path(p: &Path) -> String {
     to_slash(&abs.to_string_lossy())
 }
 
-/// 入口文件所在的本地目录（绝对路径）。
+/// 目标对应的本地库目录（绝对路径）：包目录直接取目录，单文件取所在目录。
 fn lib_dir_abs_of_entry(entry: &str) -> PathBuf {
     let abs = import_target_abs(entry);
+    if abs.is_dir() {
+        return abs;
+    }
     abs.parent().map(Path::to_path_buf).unwrap_or_default()
 }
 
-/// 在本地库目录里按可选子路径定位入口 main.n；返回（入口路径, 是否整库）。
-fn entry_in_lib(dir: &Path, rest: &str, lookup: &str) -> std::result::Result<(String, bool), String> {
+/// 本地目录是否是词库包目录（含成员 .n）。
+fn local_package_dir(dir: &Path) -> Option<String> {
+    let text = to_slash(&dir.to_string_lossy());
+    package_dir_entry(&text)
+}
+
+/// 在本地库目录里按可选子路径定位包目录；返回（包目录路径, 是否整库, 是否整包）。
+fn entry_in_lib(
+    dir: &Path,
+    rest: &str,
+    lookup: &str,
+) -> std::result::Result<(String, bool, bool), String> {
     let base = if rest.trim().is_empty() {
         dir.to_path_buf()
     } else {
         dir.join(rest.trim_matches(['/', '\\']))
     };
-    let main = base.join("main.n");
-    if main.is_file() {
-        let virtual_dir = to_import_path(&base);
-        let entry = if virtual_dir == "pkg" || virtual_dir == "cloud-pkg" {
-            main.to_string_lossy().replace('\\', "/")
-        } else if Path::new(&virtual_dir).is_absolute() {
-            main.to_string_lossy().replace('\\', "/")
-        } else {
-            format!("{}/main.n", virtual_dir)
-        };
-        return Ok((entry, rest.trim().is_empty()));
+    if local_package_dir(&base).is_some() {
+        return Ok((to_import_path(&base), rest.trim().is_empty(), true));
     }
     if base.is_dir() {
         return Err(format!(
-            "目录引入缺少入口词库（main.n）：{}（目录：{}）",
+            "目录缺少词库文件（.n）：{}（目录：{}）",
             lookup,
             base.display()
         ));
@@ -516,8 +519,10 @@ fn resolve_project_dep(base: &str, ctx: &ProjectContext) -> std::result::Result<
         return Ok(None);
     }
     for dir in &candidates {
-        if dir.join("main.n").is_file() || (!rest.is_empty() && dir.join(&rest).join("main.n").is_file()) {
-            let (entry, whole) = entry_in_lib(dir, &rest, base)?;
+        if local_package_dir(dir).is_some()
+            || (!rest.is_empty() && local_package_dir(&dir.join(&rest)).is_some())
+        {
+            let (entry, whole, is_package) = entry_in_lib(dir, &rest, base)?;
             let lib_name = whole.then(|| {
                 dir.file_name()
                     .map(|s| s.to_string_lossy().into_owned())
@@ -526,6 +531,7 @@ fn resolve_project_dep(base: &str, ctx: &ProjectContext) -> std::result::Result<
             return Ok(Some(ImportResolution {
                 lookup: base.to_string(),
                 entry,
+                is_package,
                 is_pkg_lib: whole,
                 lib_name,
                 constraint: None,
@@ -574,8 +580,8 @@ fn resolve_full_address(
         }
     }
     for dir in &candidates {
-        if dir.join("main.n").is_file() {
-            let (entry, whole) = entry_in_lib(dir, "", base)?;
+        if local_package_dir(dir).is_some() {
+            let (entry, whole, is_package) = entry_in_lib(dir, "", base)?;
             let lib_name = whole.then(|| {
                 dir.file_name()
                     .map(|s| s.to_string_lossy().into_owned())
@@ -584,6 +590,7 @@ fn resolve_full_address(
             return Ok(ImportResolution {
                 lookup: base.to_string(),
                 entry,
+                is_package,
                 is_pkg_lib: whole,
                 lib_name,
                 constraint: None,
@@ -591,7 +598,7 @@ fn resolve_full_address(
         }
     }
     Err(format!(
-        "库不存在：nebula.lock 将地址「{}」映射到本地库「{}」，但本地未找到 main.n（候选：{}）；请运行 np install 安装",
+        "库不存在：nebula.lock 将地址「{}」映射到本地库「{}」，但本地未找到词库文件（.n）（候选：{}）；请运行 np install 安装",
         base,
         key,
         candidates
@@ -677,10 +684,12 @@ pub(super) fn resolve_import_target(
 ) -> std::result::Result<ImportResolution, String> {
     let (base, constraint) = split_target_constraint(raw_target);
     if base.starts_with("@/") {
-        let (_, entry) = resolve_at_import(dic_path, private_rel, &base).map_err(|e| e.message)?;
+        let (entry, is_package) =
+            resolve_at_import(dic_path, private_rel, &base).map_err(|e| e.message)?;
         return Ok(ImportResolution {
             lookup: base,
             entry,
+            is_package,
             is_pkg_lib: false,
             lib_name: None,
             constraint: None,
@@ -708,11 +717,12 @@ pub(super) fn resolve_import_target(
     }
     // 运行目录自带的本地库（pkg / cloud-pkg / 额外工作目录）。
     match resolve_pkg_library(&base) {
-        Ok((full, entry, is_pkg_lib)) => {
+        Ok((full, entry, is_pkg_lib, is_package)) => {
             let lib_name = is_pkg_lib.then(|| full.clone());
             let mut res = ImportResolution {
                 lookup: full,
                 entry,
+                is_package,
                 is_pkg_lib,
                 lib_name,
                 constraint: None,

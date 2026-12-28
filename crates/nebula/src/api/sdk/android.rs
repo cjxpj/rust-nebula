@@ -101,7 +101,9 @@ pub extern "C" fn NebulaRun(cfg_json: *const std::os::raw::c_char) -> *mut std::
             "boot": boot_out.chars().take(600).collect::<String>(),
             "progDir": crate::base::paths::program_dir(),
             "appDir": crate::base::paths::app_dir(),
-            "pkgExists": std::path::Path::new(&app_dir).join("pkg/管理面板/main.n").is_file()
+            "pkgExists": crate::runtime::dict::imports::is_package_dir(
+                &std::path::Path::new(&app_dir).join("pkg/管理面板").to_string_lossy()
+            )
         }));
         STARTED.store(true, Ordering::SeqCst);
         if let Ok(mut g) = RUNTIME_INFO.lock() {

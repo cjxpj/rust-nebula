@@ -379,30 +379,20 @@ impl ImportStack {
             .as_ref()
             .map(|r| r.entry.clone())
             .unwrap_or_default();
-        lib_root = entry_parent(&entry);
+        let is_package = resolution.as_ref().map(|r| r.is_package).unwrap_or(false);
+        lib_root = if is_package { entry.clone() } else { entry_parent(&entry) };
         self.check_library_adapter(&entry, dic_path);
         if let Some(res) = resolution.as_ref() {
             self.check_declared_dependency(dic_path, res);
         }
-        files_to_load.push(entry);
-        // 词库包（库根或库内子包）按包语义并入同目录全部顶层 .n；
-        // 只有入口是 main.n 时才整包合并：显式引入库根某个散装 .n 时只合并那一个文件。
+        // 目录即包：库根与子包都加载目录下全部顶层成员 .n，不再依赖 main.n 入口；
         // `_` / `.` 开头的是独立执行入口（路由 / 面板 / 会话），不参与合并。
-        {
-            let dir = entry_parent(&files_to_load[0]);
-            if file_name_is_main(&files_to_load[0]) && is_package_dir(&dir) {
-                let entry = files_to_load[0].clone();
-                for f in package_entry_files(&dir) {
-                    if f != entry && !files_to_load.contains(&f) {
-                        files_to_load.push(f);
-                    }
-                }
-            }
+        let package_merge = is_package;
+        if is_package {
+            files_to_load = package_entry_files(&entry);
+        } else {
+            files_to_load.push(entry);
         }
-        let package_merge = files_to_load
-            .first()
-            .map(|f| file_name_is_main(f) && is_package_dir(&entry_parent(f)))
-            .unwrap_or(false);
         if files_to_load.len() > MAX_IMPORT_FILE_COUNT {
             self.add_warning(
                 crate::lang::diagnostic::code::IMPORT_WARNING,
@@ -514,10 +504,14 @@ impl ImportStack {
         };
         // 同库子包（库内相对引入）不算跨库依赖。
         let target_dir = import_target_abs(&res.entry);
-        let target_root = target_dir
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
+        let target_root = if res.is_package {
+            target_dir.clone()
+        } else {
+            target_dir
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default()
+        };
         if let Some(root) = lib_root_of(dic_path) {
             let root_abs = normalize_abs(&import_target_abs(&root));
             if normalize_abs(&target_root) == root_abs || is_within(&root_abs, &target_dir) {
@@ -762,8 +756,8 @@ pub(super) fn merge_import_value_opts(
         if !class.fn_map.is_empty() && class.dic_funcs.is_empty() {
             continue;
         }
-        if merge_classes {
-            if let Some(existing) = pkg.class.get(name) {
+        if let Some(existing) = pkg.class.get(name) {
+            if merge_classes {
                 let mut funcs = (*existing.dic_funcs).clone();
                 for (k, list) in class.dic_funcs.iter() {
                     let entry = funcs.entry(k.clone()).or_default();
@@ -786,11 +780,28 @@ pub(super) fn merge_import_value_opts(
                         fn_map: Arc::new(fn_map),
                     }),
                 );
-                for (k, f) in class.fn_map.iter() {
-                    pkg.my_func.entry(k.clone()).or_insert_with(|| f.clone());
+            } else if let Some(incoming) = class.dic_funcs.get("静态函数") {
+                // 跨库同名类保留先引入的方法，仅补齐 `静态函数`（`//@注册 类.方法`）里缺失的入口。
+                let mut funcs = (*existing.dic_funcs).clone();
+                let entry = funcs.entry("静态函数".to_string()).or_default();
+                for item in incoming {
+                    if !entry.iter().any(|e| e.trigger == item.trigger) {
+                        entry.push(item.clone());
+                    }
                 }
-                continue;
+                pkg.class.insert(
+                    name.clone(),
+                    Arc::new(DicClass {
+                        local_value: existing.local_value.clone(),
+                        dic_funcs: Arc::new(funcs),
+                        fn_map: existing.fn_map.clone(),
+                    }),
+                );
             }
+            for (k, f) in class.fn_map.iter() {
+                pkg.my_func.entry(k.clone()).or_insert_with(|| f.clone());
+            }
+            continue;
         }
         pkg.class
             .entry(name.clone())
@@ -877,24 +888,47 @@ pub fn build_dic_from_dir(dir: &Path) -> Result<BuildValue> {
         }
     }
     files.sort();
+    let mut pkg = build_merged_dir_package(&files, "启动词库", "")?;
+    pkg.dir = main.to_string_lossy().into_owned();
+    Ok(pkg)
+}
 
+/// 把词库包目录下的全部成员 .n 合并成单个包（目录即包，无入口文件）。
+pub(crate) fn build_package_dir(dir: &Path) -> Result<BuildValue> {
+    let dir_text = to_slash(&dir.to_string_lossy());
+    let files: Vec<PathBuf> = package_entry_files(&dir_text)
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .collect();
+    if files.is_empty() {
+        return Err(EngineError::new(format!(
+            "目录缺少词库文件（.n）：{}",
+            dir.display()
+        )));
+    }
+    let mut pkg = build_merged_dir_package(&files, "词库", &dir_text)?;
+    pkg.dir = dir_text;
+    Ok(pkg)
+}
+
+/// 按文件名顺序编译并合并一组词库文件（目录包共用实现）。
+fn build_merged_dir_package(
+    files: &[PathBuf],
+    label: &str,
+    dir_field: &str,
+) -> Result<BuildValue> {
     let mut pkg = BuildValue::new();
     let mut stack = ImportStack::new(&crate::base::paths::private_root_rel(""));
-    let mut main_path = String::new();
     let mut file_warnings: Vec<BuildWarning> = Vec::new();
     for path in files {
-        let content = fs::read(&path)
-            .map_err(|e| EngineError::new(format!("读取启动词库失败 {}：{}", path.display(), e)))?;
+        let content = fs::read(path)
+            .map_err(|e| EngineError::new(format!("读取{label}失败 {}：{}", path.display(), e)))?;
         let file_path = path.to_string_lossy().into_owned();
         let lines = crate::base::util::split_lines(&content);
-        let z = crate::lang::parser::build_dic_with_stack(&file_path, &lines, &mut stack);
-        if path
-            .file_name()
-            .map(|s| s.to_string_lossy().to_ascii_lowercase() == "main.n")
-            .unwrap_or(false)
-        {
-            main_path = file_path.clone();
-        }
+        let mut z = crate::lang::parser::build_dic_with_stack(&file_path, &lines, &mut stack);
+        // 目录包直接执行时需要保留各文件的正文触发词（`$引入` 合并仍只带函数，不泄漏触发词）。
+        pkg.dic.extend(std::mem::take(&mut z.dic));
         stack.deps.insert(file_path, dic_hash_bytes(&content));
         file_warnings.extend(z.warnings.iter().cloned());
         merge_package_value(&mut pkg, z, "");
@@ -914,7 +948,7 @@ pub fn build_dic_from_dir(dir: &Path) -> Result<BuildValue> {
     w.retain(|x| seen.insert((x.code.clone(), x.file.clone(), x.line, x.text.clone())));
     pkg.warnings = w;
     pkg.deps = stack.deps.clone();
-    pkg.dir = main_path;
+    pkg.dir = dir_field.to_string();
     // 包合并时 merge_import_value 会跳过原生类快照，最后由整包统一补一次注入类
     // （`new $事件$` / `new $面板$` 等），否则包内文件构造注入类会报「非Class」。
     merge_injected_classes(&mut pkg.class);

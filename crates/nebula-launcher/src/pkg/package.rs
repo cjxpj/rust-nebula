@@ -2,6 +2,11 @@ use std::path::{Path, PathBuf};
 
 use crate::pkg::manifest::{read_manifest, Manifest};
 
+/// 目录是否为词库包：含至少一个顶层成员 .n（目录即包，无固定入口文件）。
+pub fn is_package_dir(dir: &Path) -> bool {
+    nebula::runtime::dict::imports::is_package_dir(&dir.to_string_lossy())
+}
+
 /// 一个已安装的库（磁盘上的目录库）。
 #[derive(Debug, Clone)]
 pub struct Package {
@@ -12,8 +17,6 @@ pub struct Package {
     pub short: String,
     /// 库目录。
     pub dir: PathBuf,
-    /// 入口文件 `main.n`。
-    pub entry: PathBuf,
     pub manifest: Manifest,
     pub files: usize,
     pub size: u64,
@@ -32,7 +35,6 @@ impl Package {
             "desc": self.manifest.desc,
             "icon": self.manifest.icon,
             "dir": self.dir.to_string_lossy(),
-            "entry": self.entry.to_string_lossy(),
             "count": self.files,
             "size": self.size,
             "dependencies": self.manifest.dependencies,
@@ -41,7 +43,7 @@ impl Package {
     }
 }
 
-/// 扫描库根下的全部库：只认顶层含 `main.n` 的目录。其它目录（含 `@` 开头）与散落 `.n` 一律忽略。
+/// 扫描库根下的全部库：只认顶层含成员 .n 的目录。其它目录（含 `@` 开头）与散落 `.n` 一律忽略。
 pub fn scan(root: &Path) -> Vec<Package> {
     let mut out: Vec<Package> = Vec::new();
     let Ok(rd) = std::fs::read_dir(root) else {
@@ -63,7 +65,7 @@ pub fn scan(root: &Path) -> Vec<Package> {
             // `@` 保留给引擎语法，不作库目录。
             continue;
         }
-        if path.join("main.n").is_file() {
+        if is_package_dir(&path) {
             push_dir_package(&mut out, &path, &name);
         }
     }
@@ -82,7 +84,6 @@ fn push_dir_package(out: &mut Vec<Package>, dir: &Path, name: &str) {
         author: manifest.author.clone(),
         short: name.to_string(),
         dir: dir.to_path_buf(),
-        entry: dir.join("main.n"),
         manifest,
         files,
         size,
@@ -200,6 +201,24 @@ mod tests {
 
         let json = list_json(&pkg);
         assert_eq!(json["count"], 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 目录即包：只有普通 `.n` 成员、没有 main.n 的目录也识别为库。
+    #[test]
+    fn scans_library_without_main_n() {
+        let base = temp_dir("nomain");
+        let pkg = base.join("pkg");
+        std::fs::create_dir_all(pkg.join("无入口库")).unwrap();
+        std::fs::write(pkg.join("无入口库").join("工具.n"), "\n[公开函数]问候\n你好\n").unwrap();
+        // 只有 `_` 开头成员的文件不算库。
+        std::fs::create_dir_all(pkg.join("仅私有")).unwrap();
+        std::fs::write(pkg.join("仅私有").join("_隐藏.n"), "\n[f]main\n").unwrap();
+        std::fs::create_dir_all(pkg.join("空目录")).unwrap();
+
+        let all = scan(&pkg);
+        let names: Vec<&str> = all.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["无入口库"]);
         let _ = std::fs::remove_dir_all(&base);
     }
 

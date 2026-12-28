@@ -152,7 +152,7 @@ pub fn prepare_startup(
             return Err(format!("启动前库依赖扫描超过上限（{MAX_SCAN_LIBS}）"));
         }
         let lib_dir = pkg_root.join(&lib);
-        if lib_dir.join("main.n").is_file() {
+        if crate::pkg::package::is_package_dir(&lib_dir) {
             if index::ensure_local_entry(&mut index, &lib, &lib_dir) {
                 report.indexed.push(lib.clone());
                 dirty = true;
@@ -173,7 +173,7 @@ pub fn prepare_startup(
             && (stale
                 || entry
                     .as_ref()
-                    .map_or(true, |e| e.address.trim().is_empty()))
+                    .is_none_or(|e| e.address.trim().is_empty()))
         {
             remote_tried = true;
             if refresh_remote(&mut index, data_root) {

@@ -139,7 +139,7 @@ fn lowering_actually_engages() {
     assert!(
         cenv.class_methods
             .get("演示")
-            .map_or(false, |s| s.contains("回显")),
+            .is_some_and(|s| s.contains("回显")),
         "类对象方法名应进入折叠环境"
     );
     let owned7: Vec<String> = vec!["$.演示 回显 [1+2]$".to_string()];

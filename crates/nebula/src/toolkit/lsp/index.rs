@@ -232,7 +232,7 @@ pub(crate) fn is_nebula_project(root: &Path) -> bool {
     root.join("crates/nebula-launcher/assets/pkg").is_dir()
 }
 
-/// `pkg/` 下至少有一个库（子目录含 `nebula.ini` / `nebula.toml` 或 `main.n`）。
+/// `pkg/` 下至少有一个库（含清单或成员 .n 的目录）。
 fn pkg_has_library(pkg: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(pkg) else {
         return false;
@@ -242,7 +242,7 @@ fn pkg_has_library(pkg: &Path) -> bool {
         if path.is_dir()
             && (path.join("nebula.ini").is_file()
                 || path.join("nebula.toml").is_file()
-                || path.join("main.n").is_file())
+                || crate::runtime::dict::imports::is_package_dir(&path.to_string_lossy()))
         {
             return true;
         }
@@ -504,7 +504,7 @@ fn resolve_target(dir: &Path, lib: &Path, target: &str, pkgs: &[PathBuf]) -> Opt
             return None;
         }
         let path = lib.join(rest);
-        if path.is_dir() && path.join("main.n").is_file() {
+        if crate::runtime::dict::imports::is_package_dir(&path.to_string_lossy()) {
             return Some(path);
         }
         let file = lib.join(format!("{rest}.n"));
@@ -533,7 +533,7 @@ fn resolve_target(dir: &Path, lib: &Path, target: &str, pkgs: &[PathBuf]) -> Opt
             if path.is_file() {
                 return Some(path);
             }
-            if !path.is_dir() || !path.join("main.n").is_file() {
+            if !crate::runtime::dict::imports::is_package_dir(&path.to_string_lossy()) {
                 continue;
             }
             let first = name.split('/').find(|s| !s.is_empty()).unwrap_or(name);
@@ -542,7 +542,9 @@ fn resolve_target(dir: &Path, lib: &Path, target: &str, pkgs: &[PathBuf]) -> Opt
                 if !path.join(crate::base::paths::PKG_MANIFEST_FILE).is_file() {
                     continue;
                 }
-            } else if !base.join(first).join("main.n").is_file() {
+            } else if !crate::runtime::dict::imports::is_package_dir(
+                &base.join(first).to_string_lossy(),
+            ) {
                 // 多段路径的第一段必须也是库，避免普通目录被误当子包。
                 continue;
             }
@@ -582,7 +584,7 @@ fn resolve_locked_address(dir: &Path, rel: &str, pkgs: &[PathBuf]) -> Option<Pat
                 cands.push(base.join(key.as_str()));
             }
             for c in cands {
-                if c.join("main.n").is_file() {
+                if crate::runtime::dict::imports::is_package_dir(&c.to_string_lossy()) {
                     return Some(c);
                 }
             }
@@ -674,14 +676,11 @@ pub(crate) fn resolve_extra_library_target(target: &str) -> Option<PathBuf> {
     let lib_dir = crate::base::paths::extra_library_dir(first)?;
     let rest: Vec<&str> = segs.collect();
     if rest.is_empty() {
-        return lib_dir.join("main.n").is_file().then_some(lib_dir);
+        return crate::runtime::dict::imports::is_package_dir(&lib_dir.to_string_lossy())
+            .then_some(lib_dir);
     }
     let path = lib_dir.join(rest.join("/"));
-    if path.join("main.n").is_file() {
-        Some(path)
-    } else {
-        None
-    }
+    crate::runtime::dict::imports::is_package_dir(&path.to_string_lossy()).then_some(path)
 }
 
 /// 单个文件是否仍与索引记录一致（增量校验用，只 stat 一个文件）。

@@ -61,15 +61,16 @@ fn path_join_keeps_unix_root() {
     assert_eq!(path_join("pkg/管理面板", "main.n"), "pkg/管理面板/main.n");
 }
 
-/// 绝对路径下的库内子包必须按词库包合并（Linux 的 `/` 根不能丢）。
+/// 绝对路径下的库内子包必须按词库包合并（Linux 的 `/` 根不能丢），且不依赖 main.n 入口。
 #[test]
 fn absolute_subpackage_is_package_dir() {
     let dir = std::env::temp_dir().join(format!("nebula-pkg-abs-{}", std::process::id()));
     let lib = dir.join("库");
     let sub = lib.join("WS");
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&sub).unwrap();
     std::fs::write(lib.join("nebula.ini"), "名称 = 库\n").unwrap();
-    std::fs::write(sub.join("main.n"), "\n[f]main\n").unwrap();
+    std::fs::write(sub.join("入口.n"), "\n[f]main\n").unwrap();
     std::fs::write(sub.join("兄弟.n"), "\n[函数]兄弟\n1\n").unwrap();
 
     let sub_text = sub.to_string_lossy().into_owned();
@@ -77,10 +78,10 @@ fn absolute_subpackage_is_package_dir() {
         is_package_dir(&sub_text),
         "绝对路径的库内子包必须按词库包合并"
     );
-    assert!(
-        package_main_dir(&sub.join("main.n").to_string_lossy()).is_some(),
-        "main.n 必须识别为词库包入口"
-    );
+    let files = package_entry_files(&sub_text);
+    assert_eq!(files.len(), 2, "子包目录下全部成员 .n 都并入包：{files:?}");
+    assert!(files.iter().all(|f| !f.ends_with("main.n")));
+    assert!(crate::runtime::dict::imports::package_dir_path(&sub_text).is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

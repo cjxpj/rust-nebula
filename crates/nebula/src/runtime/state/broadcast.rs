@@ -269,9 +269,8 @@ pub fn register_from_dic(dic: &NebulaDic) -> usize {
                     .or_else(|| {
                         Some(
                             crate::base::paths::lib_dir(lib)
-                                .join("main.n")
                                 .to_string_lossy()
-                                .into_owned(),
+                                .replace('\\', "/"),
                         )
                     }),
                 None => Some(dic.path.clone()),

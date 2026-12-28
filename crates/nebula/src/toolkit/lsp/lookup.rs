@@ -210,7 +210,7 @@ impl Server {
                 let dir_buf = dir.to_path_buf();
                 for base in [&lib, &dir_buf] {
                     let path = base.join(rest);
-                    if path.join("main.n").is_file() {
+                    if crate::runtime::dict::imports::is_package_dir(&path.to_string_lossy()) {
                         push_unique_dir(&mut out, path);
                         break;
                     }

@@ -1,8 +1,5 @@
 #![allow(unused_imports)]
-#![cfg_attr(
-    not(any(feature = "sqlite", feature = "mysql")),
-    allow(dead_code)
-)]
+#![cfg_attr(not(feature = "sqlite"), allow(dead_code))]
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -10,8 +7,6 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-#[cfg(feature = "mysql")]
-use mysql::prelude::Queryable;
 use indexmap::IndexMap;
 use regex::Regex;
 #[cfg(feature = "sqlite")]
@@ -34,13 +29,8 @@ use crate::runtime::core::value::{ErrorValue, Val, Value};
 mod sqlite;
 #[cfg(feature = "sqlite")]
 use sqlite::*;
-#[cfg(feature = "mysql")]
-#[path = "db/mysql.rs"]
-mod mysql_backend;
-#[cfg(feature = "mysql")]
-use mysql_backend::*;
 
-/// 数据库句柄：一个句柄对应一条 SQLite 或 MySQL 连接。
+/// 数据库句柄：一个句柄对应一条 SQLite 连接。
 ///
 /// 句柄表只保存 Weak 引用；强引用挂在返回给脚本的对象上，对象丢弃即归还连接。
 /// 查询时先升级 Weak 再释放表锁，同一句柄的并发由会话锁串行化，不同句柄之间互不阻塞。
@@ -48,11 +38,6 @@ pub(crate) struct DbHandle {
     id: i64,
     #[cfg(feature = "sqlite")]
     sqlite: Option<SqliteTarget>,
-    #[cfg(feature = "mysql")]
-    mysql: Option<SessionLock<MysqlState>>,
-    /// 该句柄占用的 MySQL 池键（不含密码明文）；非 MySQL 句柄为 None。
-    #[cfg(feature = "mysql")]
-    mysql_key: Option<String>,
 }
 
 
@@ -65,10 +50,6 @@ impl DbHandle {
                 session: SessionLock::new(session),
                 pool,
             }),
-            #[cfg(feature = "mysql")]
-            mysql: None,
-            #[cfg(feature = "mysql")]
-            mysql_key: None,
         }
     }
 
@@ -76,23 +57,6 @@ impl DbHandle {
     #[cfg(feature = "sqlite")]
     fn direct(conn: Connection) -> DbHandle {
         DbHandle::sqlite(SqliteSession::direct(conn), None)
-    }
-
-    #[cfg(feature = "mysql")]
-    fn mysql(state: MysqlState, key: String) -> DbHandle {
-        DbHandle {
-            id: next_handle_id(),
-            #[cfg(feature = "sqlite")]
-            sqlite: None,
-            mysql: Some(SessionLock::new(state)),
-            mysql_key: Some(key),
-        }
-    }
-
-    /// 该句柄占用的 MySQL 池键（不是 MySQL 句柄时为 None）。
-    #[cfg(feature = "mysql")]
-    fn mysql_pool_key(&self) -> Option<&str> {
-        self.mysql_key.as_deref()
     }
 
     /// 该句柄占用的连接池键（:内存: 为 None）。
@@ -181,7 +145,7 @@ fn cancel_check() -> Result<()> {
 }
 
 
-/// 从参数值解析数据库句柄 id：只接受 打开sqlite/创建mysql 返回的对象。
+/// 从参数值解析数据库句柄 id：只接受 打开sqlite 返回的对象。
 fn db_handle_id(v: &Value) -> Option<i64> {
     match v {
         Value::Class(c) => {
@@ -249,17 +213,6 @@ fn pool_key_in_use(key: &crate::data::db_pool::PoolKey) -> bool {
         .any(|h| h.pool_key().as_ref() == Some(key))
 }
 
-/// 该 MySQL 池键是否还有其它活着的句柄。
-#[cfg(feature = "mysql")]
-fn mysql_key_in_use(key: &str) -> bool {
-    handles()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .values()
-        .filter_map(Weak::upgrade)
-        .any(|h| h.mysql_pool_key() == Some(key))
-}
-
 /// SQLite 池键类型（未启用 sqlite 时占位为空类型）。
 #[cfg(feature = "sqlite")]
 type SqlitePoolKey = crate::data::db_pool::PoolKey;
@@ -267,7 +220,7 @@ type SqlitePoolKey = crate::data::db_pool::PoolKey;
 type SqlitePoolKey = ();
 
 /// 句柄对象归还连接后，清掉对应库已无人使用的空闲连接。
-fn close_unused_pools(sqlite: Option<SqlitePoolKey>, mysql: Option<String>) {
+fn close_unused_pools(sqlite: Option<SqlitePoolKey>) {
     #[cfg(feature = "sqlite")]
     if let Some(key) = sqlite {
         if !pool_key_in_use(&key) {
@@ -276,14 +229,6 @@ fn close_unused_pools(sqlite: Option<SqlitePoolKey>, mysql: Option<String>) {
     }
     #[cfg(not(feature = "sqlite"))]
     let _ = sqlite;
-    #[cfg(feature = "mysql")]
-    if let Some(key) = mysql {
-        if !mysql_key_in_use(&key) {
-            crate::data::mysql_pool::close_idle_for(&key);
-        }
-    }
-    #[cfg(not(feature = "mysql"))]
-    let _ = mysql;
 }
 
 /// 关闭全部数据库连接（停机钩子调用）：清空句柄表并关闭池中的空闲连接，返回句柄数。
@@ -300,8 +245,6 @@ pub(crate) fn close_all() -> usize {
     drop(drained);
     #[cfg(feature = "sqlite")]
     let _ = crate::data::db_pool::close_all_idle();
-    #[cfg(feature = "mysql")]
-    let _ = crate::data::mysql_pool::close_all_idle();
     count
 }
 
@@ -346,19 +289,14 @@ fn db_method_close(d: &mut DicInputs, id: i64) -> Result<Value> {
         let sqlite = handle.pool_key();
         #[cfg(not(feature = "sqlite"))]
         let sqlite: Option<SqlitePoolKey> = None;
-        #[cfg(feature = "mysql")]
-        let mysql = handle.mysql_key.clone();
-        #[cfg(not(feature = "mysql"))]
-        let mysql: Option<String> = None;
-        let keys = (sqlite, mysql);
         inst.local_value.clear_native();
         // 显式丢弃对象持有的强引用：连接归还池后再清理空闲连接。
         drop(handle);
         drop(inst);
-        Some(keys)
+        Some(sqlite)
     });
-    if let Some((sqlite, mysql)) = keys {
-        close_unused_pools(sqlite, mysql);
+    if let Some(sqlite) = keys {
+        close_unused_pools(sqlite);
     }
     Ok(Value::Bool(removed))
 }
@@ -398,7 +336,6 @@ fn database_error(msg: impl Into<String>) -> crate::base::error::EngineError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DbKind {
     Sqlite,
-    Mysql,
 }
 
 #[derive(Debug, Clone)]
@@ -642,7 +579,6 @@ fn db_kind(v: &Value) -> std::result::Result<DbKind, String> {
         .ok_or_else(|| "数据库句柄无效".to_string())?;
     match any_to_string(&raw).to_ascii_lowercase().as_str() {
         "sqlite" => Ok(DbKind::Sqlite),
-        "mysql" => Ok(DbKind::Mysql),
         other => Err(format!("未知的数据库类型：{other}")),
     }
 }
@@ -662,19 +598,6 @@ fn begin_transaction(id: i64, kind: DbKind) -> Result<Value> {
         }),
         #[cfg(not(feature = "sqlite"))]
         DbKind::Sqlite => Err(database_error("当前构建未启用 sqlite 支持")),
-        #[cfg(feature = "mysql")]
-        DbKind::Mysql => with_mysql(id, |st| {
-            if st.in_tx {
-                return Err(database_error("事务已开启"));
-            }
-            st.conn
-                .query_drop("START TRANSACTION")
-                .map_err(|e| database_error(format!("开始事务失败：{e}")))?;
-            st.in_tx = true;
-            Ok(Value::Bool(true))
-        }),
-        #[cfg(not(feature = "mysql"))]
-        DbKind::Mysql => Err(database_error("当前构建未启用 mysql 支持")),
     }
 }
 
@@ -688,19 +611,6 @@ fn commit_transaction(id: i64, kind: DbKind) -> Result<Value> {
         }),
         #[cfg(not(feature = "sqlite"))]
         DbKind::Sqlite => Err(database_error("当前构建未启用 sqlite 支持")),
-        #[cfg(feature = "mysql")]
-        DbKind::Mysql => with_mysql(id, |st| {
-            if !st.in_tx {
-                return Err(database_error("没有活动事务"));
-            }
-            st.conn
-                .query_drop("COMMIT")
-                .map_err(|e| database_error(format!("提交事务失败：{e}")))?;
-            st.in_tx = false;
-            Ok(Value::Bool(true))
-        }),
-        #[cfg(not(feature = "mysql"))]
-        DbKind::Mysql => Err(database_error("当前构建未启用 mysql 支持")),
     }
 }
 
@@ -714,19 +624,6 @@ fn rollback_transaction(id: i64, kind: DbKind) -> Result<Value> {
         }),
         #[cfg(not(feature = "sqlite"))]
         DbKind::Sqlite => Err(database_error("当前构建未启用 sqlite 支持")),
-        #[cfg(feature = "mysql")]
-        DbKind::Mysql => with_mysql(id, |st| {
-            if !st.in_tx {
-                return Err(database_error("没有活动事务"));
-            }
-            st.conn
-                .query_drop("ROLLBACK")
-                .map_err(|e| database_error(format!("回滚事务失败：{e}")))?;
-            st.in_tx = false;
-            Ok(Value::Bool(true))
-        }),
-        #[cfg(not(feature = "mysql"))]
-        DbKind::Mysql => Err(database_error("当前构建未启用 mysql 支持")),
     }
 }
 
@@ -762,10 +659,6 @@ fn transaction_state(id: i64, kind: DbKind) -> Result<Value> {
         DbKind::Sqlite => with_sqlite_session(id, |s| Ok(Value::Bool(s.in_tx()))),
         #[cfg(not(feature = "sqlite"))]
         DbKind::Sqlite => Err(database_error("当前构建未启用 sqlite 支持")),
-        #[cfg(feature = "mysql")]
-        DbKind::Mysql => with_mysql(id, |st| Ok(Value::Bool(st.in_tx))),
-        #[cfg(not(feature = "mysql"))]
-        DbKind::Mysql => Err(database_error("当前构建未启用 mysql 支持")),
     }
 }
 
@@ -825,18 +718,6 @@ fn savepoint(id: i64, kind: DbKind, name: &str, op: SavepointOp) -> Result<Value
         }),
         #[cfg(not(feature = "sqlite"))]
         DbKind::Sqlite => Err(database_error("当前构建未启用 sqlite 支持")),
-        #[cfg(feature = "mysql")]
-        DbKind::Mysql => with_mysql(id, |st| {
-            if !st.in_tx {
-                return Err(database_error("没有活动事务"));
-            }
-            st.conn
-                .query_drop(&sql)
-                .map_err(|e| database_error(format!("{}失败：{e}", op.action())))?;
-            Ok(Value::Bool(true))
-        }),
-        #[cfg(not(feature = "mysql"))]
-        DbKind::Mysql => Err(database_error("当前构建未启用 mysql 支持")),
     }
 }
 
@@ -918,22 +799,15 @@ fn load_migrations(d: &DicInputs, raw: &str) -> Result<Vec<MigrationFile>> {
 }
 
 
-/// `打开数据库` 支持的后端列表（按已启用的 feature 拼接，用于错误提示）。
+/// `打开数据库` 支持的后端列表（引擎内置仅 SQLite）。
 fn supported_db_kinds() -> String {
-    #[allow(unused_mut)]
-    let mut kinds: Vec<&str> = Vec::new();
     #[cfg(feature = "sqlite")]
-    kinds.push("sqlite");
-    #[cfg(feature = "mysql")]
-    kinds.push("mysql");
-    #[cfg(feature = "mongodb")]
-    kinds.push("mongodb");
-    #[cfg(feature = "redis")]
-    kinds.push("redis");
-    if kinds.is_empty() {
+    {
+        "sqlite".to_string()
+    }
+    #[cfg(not(feature = "sqlite"))]
+    {
         "（当前构建未启用数据库后端）".to_string()
-    } else {
-        kinds.join("、")
     }
 }
 
@@ -959,28 +833,6 @@ pub fn register() {
                     "当前构建未启用 sqlite 支持（需启用 feature = \"sqlite\"）",
                 ))
             }
-        } else if kind == "mongodb" || kind == "mongo" {
-            #[cfg(feature = "mongodb")]
-            {
-                super::mongo::open(&raw, "", &fail)
-            }
-            #[cfg(not(feature = "mongodb"))]
-            {
-                Err(database_error(format!(
-                    "当前构建未启用 mongodb 支持（需启用 feature = \"mongodb\"）：{kind}"
-                )))
-            }
-        } else if kind == "redis" {
-            #[cfg(feature = "redis")]
-            {
-                super::redis::open(&raw, "", "", &fail)
-            }
-            #[cfg(not(feature = "redis"))]
-            {
-                Err(database_error(
-                    "当前构建未启用 redis 支持（需启用 feature = \"redis\"）",
-                ))
-            }
         } else {
             Err(database_error(format!(
                 "不支持的数据库类型：{kind}（当前支持 {}）",
@@ -988,9 +840,6 @@ pub fn register() {
             )))
         }
     });
-
-    #[cfg(feature = "mysql")]
-    register_mysql();
 }
 
 

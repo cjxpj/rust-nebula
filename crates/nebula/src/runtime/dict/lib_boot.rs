@@ -100,7 +100,7 @@ fn auto_start_libs() -> Vec<String> {
     };
     for entry in read_dir.flatten() {
         let dir = entry.path();
-        if !dir.is_dir() || !dir.join("main.n").is_file() {
+        if !crate::runtime::dict::imports::is_package_dir(&dir.to_string_lossy()) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -146,7 +146,7 @@ pub fn lib_enabled(name: &str) -> bool {
         return false;
     }
     let dir = crate::base::paths::lib_dir(name);
-    if !dir.join("main.n").is_file() {
+    if !crate::runtime::dict::imports::is_package_dir(&dir.to_string_lossy()) {
         return false;
     }
     if autostart_unsupported(&dir) {
@@ -167,7 +167,7 @@ pub fn lib_enabled(name: &str) -> bool {
 
 fn ensure_panel_first() {
     let panel = crate::base::paths::pkg_root().join(PANEL_LIB);
-    if !panel.join("main.n").is_file() {
+    if !crate::runtime::dict::imports::is_package_dir(&panel.to_string_lossy()) {
         return;
     }
     if let Err(e) = crate::runtime::dict::startup::import_library_runtime(PANEL_LIB) {

@@ -54,7 +54,7 @@ fn library_import_falls_back_to_package_dir() {
     assert_eq!(
         dic_run(&d, "main"),
         "来自 main|来自 lib",
-        "裸名应取库目录，并以 main.n 为入口"
+        "裸名应取库目录（目录即包，无固定入口文件）"
     );
     let d = NebulaDic::from_text("t.n", "*:$引入 MyLib.n$\n\n[f]main\n$问好$\n");
     assert_eq!(
@@ -100,10 +100,11 @@ fn library_import_falls_back_to_package_dir() {
     let ws = nebula::runtime::dict::runner::check_dic("t.n", "*:$引入 OnlyIndex$\n\n[f]main\n$索引$\n")
         .expect("应能编译");
     assert!(
-        ws.iter()
-            .any(|w| w.level == "error" && w.text.contains("缺少入口词库")),
-        "只有 index.n 应报缺少入口：{ws:?}"
+        ws.iter().all(|w| w.level != "error"),
+        "没有 main.n 的目录也是库：{ws:?}"
     );
+    let d = NebulaDic::from_text("t.n", "*:$引入 OnlyIndex$\n\n[f]main\n$索引$\n");
+    assert_eq!(dic_run(&d, "main"), "来自 index", "任意名称的 .n 都是包成员");
 
     let libdir = dir.join("lib");
     fs::create_dir_all(&libdir).unwrap();
@@ -156,13 +157,14 @@ fn library_import_falls_back_to_package_dir() {
 
     let bare = pkg.join("Bare");
     fs::create_dir_all(&bare).unwrap();
-    fs::write(bare.join("x.n"), "\n[公开函数]x\nx\n").unwrap();
+    fs::write(bare.join("x.n"), "\n[公开函数]x\n来自 bare\n").unwrap();
     let ws = nebula::runtime::dict::runner::check_dic("t.n", "*:$引入 Bare$\n\n[f]main\nok\n").expect("应能编译");
     assert!(
-        ws.iter()
-            .any(|w| w.level == "error" && w.text.contains("缺少入口词库")),
-        "应有「缺少入口词库」诊断：{ws:?}"
+        ws.iter().all(|w| w.level != "error"),
+        "无 main.n 的目录库应正常加载：{ws:?}"
     );
+    let d = NebulaDic::from_text("t.n", "*:$引入 Bare$\n\n[f]main\n$x$\n");
+    assert_eq!(dic_run(&d, "main"), "来自 bare");
 
     let botx = pkg.join("BotX");
     fs::create_dir_all(&botx).unwrap();
@@ -194,8 +196,8 @@ fn library_import_falls_back_to_package_dir() {
     assert!(
         nebula::runtime::dict::imports::imported_libs()
             .iter()
-            .any(|(n, e)| n == "BotX" && e.replace('\\', "/").ends_with("/pkg/BotX/main.n")),
-        "应记录已引入的库：{:?}",
+            .any(|(n, e)| n == "BotX" && e.replace('\\', "/").ends_with("/pkg/BotX")),
+        "应记录已引入的库（包目录）：{:?}",
         nebula::runtime::dict::imports::imported_libs()
     );
 

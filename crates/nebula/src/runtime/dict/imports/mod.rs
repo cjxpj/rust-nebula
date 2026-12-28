@@ -41,8 +41,8 @@ pub const PRIVATE_DIR_NAME: &str = "private";
 /// 词库缓存格式版本；缓存字段结构变化后递增（26 → 27 包目录合并，27 → 28 移除成员类型，
 /// 28 → 29 `json_fields` 改为保存完整字段类型文本，29 → 30 结构体字段元数据按库隔离，
 /// 30 → 31 构建告警新增同名函数重复定义，31 → 32 编译产物新增结构体名集合 `json_names`，
-/// 35 → 36 磁盘缓存改为库清单 + 词条字节码分片）。
-pub const DIC_CACHE_VERSION: i64 = 36;
+/// 35 → 36 磁盘缓存改为库清单 + 词条字节码分片，36 → 37 目录即包、缓存键改为包目录）。
+pub const DIC_CACHE_VERSION: i64 = 37;
 
 // 宿主会话的注入类覆盖层（线程局部）。
 //
@@ -153,20 +153,20 @@ use resolve::DicFileContent;
 #[allow(unused_imports)]
 use resolve::read_dic_file_content;
 #[allow(unused_imports)]
-use resolve::dir_entry_file;
-#[allow(unused_imports)]
 use resolve::entry_parent;
 #[allow(unused_imports)]
-use resolve::lib_dir_here;
+use resolve::has_package_files;
 #[allow(unused_imports)]
-use resolve::file_name_is_main;
+use resolve::lib_dir_here;
 pub use resolve::is_package_dir;
+pub use resolve::package_dir_path;
 pub(crate) use resolve::package_entry_files;
-pub use resolve::package_main_dir;
 #[allow(unused_imports)]
 use resolve::PACKAGE_HASH_MEMO;
 pub use resolve::package_hash;
-pub use resolve::build_package_from_main;
+pub use resolve::build_package_from_dir;
+#[allow(unused_imports)]
+use load::build_package_dir;
 pub(crate) use resolve::lib_root_of;
 pub(crate) use resolve::lib_target_name;
 #[allow(unused_imports)]

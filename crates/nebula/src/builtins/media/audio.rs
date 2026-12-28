@@ -211,10 +211,10 @@ mod platform {
     }
 
     pub(super) fn play(path: &str, volume: i32) -> Result<()> {
-        let vol = format!("{}", (volume as f32 * 128.0 / 100.0).round() as i32);
         #[cfg(target_os = "macos")]
         {
-            if spawn("afplay", &["-v", "{VOLUME}"], path, vol.parse().unwrap_or(1)) {
+            let vol = (volume as f32 * 128.0 / 100.0).round() as i32;
+            if spawn("afplay", &["-v", "{VOLUME}"], path, vol) {
                 return Ok(());
             }
         }

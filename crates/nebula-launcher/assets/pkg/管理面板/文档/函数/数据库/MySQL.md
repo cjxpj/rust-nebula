@@ -1,8 +1,10 @@
 # MySQL
 
+> 由 `MySQL` 库提供（引擎内置仅保留 SQLite）。使用前先 `$引入 MySQL$`，入口为 `$数据库.创建mysql$`。
+
 | 函数名 | 可传参数 | 是否会报错 | 返回类型 | 详细介绍 |
 | --- | --- | --- | --- | --- |
-| `$创建mysql$` | 账号,密码,地址,TLS模式（可选）,根证书（可选） | 是 | 连接对象 | 无 |
+| `$数据库.创建mysql$` | 账号,密码,地址,TLS模式（可选）,根证书（可选） | 是 | 连接对象 | 无 |
 | `$连接.PING$` | 无 | 否 | 布尔 | [查看](#连接对象方法) |
 | `$连接.切换数据库$` | 数据库名称 | 是 | 无 | [查看](#连接对象方法) |
 | `$连接.查询$` | SQL,参数…（可选） | 是 | JSON | [查看](#连接对象方法) |
@@ -20,12 +22,12 @@
 ```n
 // 需要可用的 MySQL 服务；连接失败可用 try 捕获
 try=错:
-    连接:$创建mysql app_user your-password db.example.com:3306$
-    连接:$创建mysql app_user your-password 10.0.0.8:3306 verify-full /etc/ssl/mysql-ca.pem$
+    连接:$数据库.创建mysql app_user your-password db.example.com:3306$
+    连接:$数据库.创建mysql app_user your-password 10.0.0.8:3306 verify-full /etc/ssl/mysql-ca.pem$
 结束
 ```
 
-`$创建mysql$` 创建即连接（失败报「MySQL连接失败」），后续通过 `$对象.方法$` 操作。地址支持 `host` / `host:端口` / `[IPv6]:端口`，端口默认 3306。
+`$数据库.创建mysql$` 创建即连接（失败报「MySQL连接失败」），后续通过 `$对象.方法$` 操作。地址支持 `host` / `host:端口` / `[IPv6]:端口`，端口默认 3306。
 
 ## TLS（默认开启）
 
@@ -34,7 +36,7 @@ try=错:
 ```n
 // 仅开发环境
 try=错:
-    连接:$创建mysql root devpass 127.0.0.1:3306 disabled$
+    连接:$数据库.创建mysql root devpass 127.0.0.1:3306 disabled$
 结束
 ```
 
@@ -65,4 +67,4 @@ $连接.关闭$
 
 `$连接.查询$` 返回「列表的映射」（数字列统一为 `number` 数值），`$连接.执行$` 返回 `{"影响行数": 数值, "最后插入ID": 数值}`；SQL 出错抛出类型为 `数据库` 的错误，可用 `try` 捕获；数值绑定与读取统一十进制 `number`。
 
-参数绑定、事务块与错误分类和 SQLite 相同，见 [SQLite](SQLite.md)；MySQL 可用全限定表名 `app.user`。`$打开数据库$` 只用于 SQLite / [MongoDB](MongoDB.md) / [Redis](Redis.md)，连接对象的 `迁移` 方法只支持 SQLite。
+参数绑定、事务块与错误分类和 SQLite 相同，见 [SQLite](SQLite.md)；MySQL 可用全限定表名 `app.user`。连接对象的 `迁移` 方法只支持 SQLite。

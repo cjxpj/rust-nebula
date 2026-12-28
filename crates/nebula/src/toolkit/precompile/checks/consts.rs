@@ -1,10 +1,10 @@
-//! 预编译检测：const / pub const 变量修改检查（NEB0121）。
+//! 预编译检测：const / pub const 变量修改检查（NEB0121）与 `let` 可改 `const` 建议（NEB0127）。
 
 use crate::lang::parser::shared::code_lines;
 use crate::runtime::core::model::BuildWarning;
 use std::collections::{HashMap, HashSet};
 
-use super::{data_block_open, entry_params, is_block_key, DataBlock};
+use super::{data_block_open, entry_params, is_block_key, line_writes_var, DataBlock};
 
 /// 常量检查用的有效代码行（跳过注释、文本框、JSON 正文与数据块正文）。
 struct ConstLine {
@@ -303,6 +303,138 @@ pub(crate) fn check_const_reassign(
     }
 }
 
+/// 一行是否会修改指定变量：赋值、复合赋值、字段 / JSON 写入、循环或 try 绑定、条件初始化等。
+fn line_modifies_var(t: &str, name: &str) -> bool {
+    if let Some(a) = crate::lang::syntax::lex_assign(t) {
+        for key in a.key.split(',') {
+            if key.trim().trim_start_matches('*') == name {
+                return true;
+            }
+        }
+    }
+    if let Some((base, ..)) = crate::lang::syntax::json_member_write_path(t) {
+        if base.trim() == name {
+            return true;
+        }
+    }
+    if let Some((base, ..)) = crate::lang::syntax::json_member_append_path(t) {
+        if base.trim() == name {
+            return true;
+        }
+    }
+    if let Some((base, ..)) = crate::lang::syntax::member_typed_assign(t) {
+        if base.trim() == name {
+            return true;
+        }
+    }
+    for call in [
+        "$JSON设置 %",
+        "$JSON设置文本 %",
+        "$JSON追加 %",
+        "$JSON追加文本 %",
+        "$JSON删 %",
+        "$JSON删值 %",
+    ] {
+        if let Some(rest) = t.split_once(call).map(|(_, rest)| rest) {
+            if let Some(end) = rest.find('%') {
+                let base = rest[..end]
+                    .split(['.', '['])
+                    .next()
+                    .unwrap_or_default()
+                    .trim();
+                if base == name {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Some(rest) = t.strip_prefix("如果:") {
+        if let Some((init, _)) = crate::lang::syntax::split_if_init(rest.trim()) {
+            if line_modifies_var(init, name) {
+                return true;
+            }
+        }
+    }
+    line_writes_var(t, name)
+}
+
+/// `let` 赋了值却从未被修改：推荐改用 `const` 赋值（NEB0127）。
+pub(crate) fn check_let_should_be_const(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    if lines.iter().any(|l| {
+        let t = l.trim();
+        t.contains("$执行词库") || t.contains("$执行词库文件")
+    }) {
+        return;
+    }
+    struct PendingLet {
+        name: String,
+        line: usize,
+        modified: bool,
+    }
+    let scanned = scan_const_lines(lines);
+    let mut pending: Vec<PendingLet> = Vec::new();
+    let mut current_entry = usize::MAX;
+    let flush = |pending: &mut Vec<PendingLet>, warnings: &mut Vec<BuildWarning>| {
+        for d in pending.drain(..) {
+            if d.modified {
+                continue;
+            }
+            let raw = lines.get(d.line).map(String::as_str).unwrap_or("");
+            warnings.push(BuildWarning::new(
+                crate::lang::diagnostic::code::LET_SHOULD_BE_CONST,
+                "warning",
+                dic_path,
+                (d.line + 1) as i64,
+                crate::lang::diagnostic::indent_column(raw),
+                format!(
+                    "`let` 变量「{}」赋值后从未被修改：推荐改用 `const` 赋值（`const {}:值`），初始化后即锁定，避免被误改",
+                    d.name, d.name
+                ),
+            ));
+        }
+    };
+    for cl in &scanned {
+        if cl.entry != current_entry {
+            flush(&mut pending, warnings);
+            current_entry = cl.entry;
+        }
+        // 顶层与 `[f]初始化` 的 `let` 写库作用域，可能被同库其它词条 / 文件改写，不做建议。
+        if cl.module {
+            continue;
+        }
+        if let Some(a) = crate::lang::syntax::lex_assign(&cl.text) {
+            if a.decl == crate::lang::syntax::Decl::Let {
+                let keys = const_write_keys(&a.key);
+                for key in &keys {
+                    for d in pending.iter_mut().filter(|d| d.name == *key) {
+                        d.modified = true;
+                    }
+                }
+                if a.op == crate::lang::syntax::AssignOp::Value && !a.value.trim().is_empty() {
+                    for key in keys {
+                        pending.push(PendingLet {
+                            name: key,
+                            line: cl.idx,
+                            modified: false,
+                        });
+                    }
+                }
+                continue;
+            }
+        }
+        for d in pending.iter_mut() {
+            if !d.modified && line_modifies_var(&cl.text, &d.name) {
+                d.modified = true;
+            }
+        }
+    }
+    flush(&mut pending, warnings);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,5 +510,77 @@ mod tests {
             .collect();
         assert_eq!(hits.len(), 1, "只应报块内局部常量的修改：{:?}", hits);
         assert!(hits[0].text.contains("内"), "{}", hits[0].text);
+    }
+
+    /// `let` 赋了值却从未被修改：推荐改用 `const`（warning）。
+    #[test]
+    fn let_never_modified_suggests_const() {
+        let src = "\n[f]入口\nlet 只读:1\nlet 只读文本:%只读%\n%只读%%只读文本%\n";
+        let w = build(src);
+        let hits: Vec<&BuildWarning> = w
+            .iter()
+            .filter(|x| x.code == crate::lang::diagnostic::code::LET_SHOULD_BE_CONST)
+            .collect();
+        assert_eq!(hits.len(), 2, "两个只读 let 都应提示：{:?}", hits);
+        assert!(hits.iter().all(|w| w.level == "warning"), "{:?}", hits);
+        assert!(hits[0].text.contains("只读"), "{}", hits[0].text);
+    }
+
+    /// 被再次赋值 / 复合赋值 / 写字段 / JSON 改写 / 循环或 try 绑定 / 条件初始化改写的 `let` 不提示；
+    /// 空声明、`const`、顶层与 `[f]初始化`、含 `$执行词库$` 的文件也不提示。
+    #[test]
+    fn let_never_modified_skips_modified_and_module_scope() {
+        let src = concat!(
+            "\nlet 顶层只读:1\n",
+            "[f]初始化\n",
+            "let 模块只读:1\n\n",
+            "[函数]各种修改\n",
+            "let 重赋:1\n",
+            "重赋:2\n",
+            "let 复合:1\n",
+            "复合+:1\n",
+            "let 字段:初始\n",
+            "字段.键:值\n",
+            "let JSON改写:初始\n",
+            "$JSON设置 %JSON改写% 键 值$\n",
+            "let JSON删除:初始\n",
+            "$JSON删 %JSON删除% 键$\n",
+            "let 循环绑定:1\n",
+            "遍历:循环绑定,项=%数据%\n",
+            "结束\n",
+            "let 捕获:1\n",
+            "try=捕获:\n",
+            "结束\n",
+            "let 条件初始化:1\n",
+            "如果:条件初始化:2;%条件初始化%==2\n",
+            "    条件初始化\n",
+            "如果尾\n",
+            "let 空声明:\n",
+            "空声明:1\n",
+            "const 常量:1\n",
+            "%顶层只读%%模块只读%%重赋%%复合%%字段%%JSON改写%%JSON删除%%循环绑定%%捕获%%条件初始化%%空声明%%常量%\n",
+            "[函数]另一词条改同名\n",
+            "let 独立:1\n",
+            "%独立%\n",
+            "[函数]其它词条\n",
+            "独立:2\n",
+        );
+        let w = build(src);
+        let hits: Vec<&BuildWarning> = w
+            .iter()
+            .filter(|x| x.code == crate::lang::diagnostic::code::LET_SHOULD_BE_CONST)
+            .collect();
+        assert_eq!(hits.len(), 1, "只应提示「独立」：{:?}", hits);
+        assert!(hits[0].text.contains("独立"), "{}", hits[0].text);
+
+        crate::init();
+        let exec = "\n[f]入口\nlet 子库改写:1\n$执行词库 子.n$\n";
+        let w = build(exec);
+        assert!(
+            !w.iter()
+                .any(|x| x.code == crate::lang::diagnostic::code::LET_SHOULD_BE_CONST),
+            "{:?}",
+            w
+        );
     }
 }

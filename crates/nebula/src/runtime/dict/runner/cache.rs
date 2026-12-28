@@ -128,19 +128,52 @@ pub(super) fn build_dic_cached(
     keep_tests: bool,
 ) -> Arc<BuildValue> {
     init_dic_cache();
-
     let norm_path = crate::runtime::dict::imports::import_file_path(path, &crate::base::paths::private_root_rel(path));
-    let package_main = crate::runtime::dict::imports::package_main_dir(path).is_some();
-    let build = || {
-        let mut v = if keep_tests {
+    let cache_dir = crate::runtime::dict::imports::dic_cache_dir_for(path);
+    cached_build(&norm_path, main_hash, &cache_dir, allow_cache, keep_tests, || {
+        if keep_tests {
             crate::lang::parser::build_dic_with_tests(path, lines)
-        } else if package_main {
-            // main.n 所在目录是词库包：按包语义并入同目录全部顶层 .n。
-            crate::runtime::dict::imports::build_package_from_main(path).unwrap_or_else(|_| build_dic(path, lines))
         } else {
             build_dic(path, lines)
-        };
-        v.deps.insert(norm_path.clone(), main_hash.to_string());
+        }
+    })
+}
+
+/// 按目录包编译并接入分层缓存（目录即包：合并全部成员 .n）。
+pub(super) fn build_package_cached(
+    dir: &str,
+    main_hash: &str,
+    allow_cache: bool,
+    keep_tests: bool,
+) -> Arc<BuildValue> {
+    init_dic_cache();
+    let norm_path = package_cache_key(dir);
+    let cache_dir = crate::runtime::dict::imports::dic_cache_dir_for(dir);
+    cached_build(&norm_path, main_hash, &cache_dir, allow_cache, keep_tests, || {
+        crate::runtime::dict::imports::build_package_from_dir(dir)
+            .unwrap_or_else(|_| BuildValue::new())
+    })
+}
+
+/// 包目录的缓存键：归一为虚拟路径（`pkg/库名`），与 `import_file_path` 的文件键区分。
+fn package_cache_key(dir: &str) -> String {
+    let abs = crate::runtime::dict::imports::abs_path_of(dir);
+    let text = abs.to_string_lossy().replace('\\', "/");
+    crate::runtime::dict::imports::app_rel_path(&text).unwrap_or(text)
+}
+
+/// 分层编译缓存公共实现：构建闭包在缓存未命中时执行。
+fn cached_build(
+    norm_path: &str,
+    main_hash: &str,
+    cache_dir: &str,
+    allow_cache: bool,
+    keep_tests: bool,
+    build: impl Fn() -> BuildValue,
+) -> Arc<BuildValue> {
+    let build = || {
+        let mut v = build();
+        v.deps.insert(norm_path.to_string(), main_hash.to_string());
         v
     };
 
@@ -151,25 +184,24 @@ pub(super) fn build_dic_cached(
         return Arc::new(build());
     }
 
-    let cache_dir = crate::runtime::dict::imports::dic_cache_dir_for(path);
     let cache_active =
         crate::runtime::dict::compile_cache::memory_enabled() || disk_cache_enabled();
     let key = format!("{norm_path}\u{1}{main_hash}");
 
     loop {
-        if let Some(v) = crate::runtime::dict::compile_cache::lookup(&norm_path, main_hash) {
+        if let Some(v) = crate::runtime::dict::compile_cache::lookup(norm_path, main_hash) {
             return v;
         }
         if disk_cache_enabled() {
             if let Some(v) =
-                crate::runtime::dict::imports::load_dic_cache(&cache_dir, &norm_path, main_hash)
+                crate::runtime::dict::imports::load_dic_cache(cache_dir, norm_path, main_hash)
             {
                 crate::runtime::dict::compile_cache::record_disk_hit();
                 let data = Arc::new(v);
                 crate::runtime::dict::compile_cache::insert(
-                    &norm_path,
+                    norm_path,
                     main_hash,
-                    &cache_dir,
+                    cache_dir,
                     data.clone(),
                     true,
                 );
@@ -188,19 +220,19 @@ pub(super) fn build_dic_cached(
         };
 
         // 成为主编译者后再次确认缓存（等待期间可能已有结果）。
-        if let Some(v) = crate::runtime::dict::compile_cache::lookup(&norm_path, main_hash) {
+        if let Some(v) = crate::runtime::dict::compile_cache::lookup(norm_path, main_hash) {
             return v;
         }
         if disk_cache_enabled() {
             if let Some(v) =
-                crate::runtime::dict::imports::load_dic_cache(&cache_dir, &norm_path, main_hash)
+                crate::runtime::dict::imports::load_dic_cache(cache_dir, norm_path, main_hash)
             {
                 crate::runtime::dict::compile_cache::record_disk_hit();
                 let data = Arc::new(v);
                 crate::runtime::dict::compile_cache::insert(
-                    &norm_path,
+                    norm_path,
                     main_hash,
-                    &cache_dir,
+                    cache_dir,
                     data.clone(),
                     true,
                 );
@@ -211,14 +243,14 @@ pub(super) fn build_dic_cached(
         let data = Arc::new(build());
         if has_import_error(&data) {
             // 引入目标缺失/损坏的结果既不复用也不落盘：补装库后同样的源码必须重新诊断。
-            crate::runtime::dict::compile_cache::remove(&norm_path, main_hash);
-            crate::runtime::dict::imports::remove_dic_cache(&cache_dir, &norm_path);
+            crate::runtime::dict::compile_cache::remove(norm_path, main_hash);
+            crate::runtime::dict::imports::remove_dic_cache(cache_dir, norm_path);
             return data;
         }
         crate::runtime::dict::compile_cache::insert(
-            &norm_path,
+            norm_path,
             main_hash,
-            &cache_dir,
+            cache_dir,
             data.clone(),
             false,
         );
@@ -249,20 +281,18 @@ pub(super) fn reuse_cached_file(path: &str) -> Option<NebulaDic> {
         return None;
     }
     init_dic_cache();
-    let mut main_hash = file_hash;
-    if let Some(extra) = crate::runtime::dict::imports::package_hash(path) {
-        main_hash = crate::runtime::dict::imports::dic_hash(&format!("{main_hash}{extra}"));
-    }
-    let dic_path = if crate::runtime::dict::imports::package_main_dir(path).is_some() {
-        crate::runtime::dict::imports::abs_path_of(path)
-            .to_string_lossy()
-            .into_owned()
-    } else {
-        path.to_string()
-    };
     // 缓存键与 build_dic_cached 保持完全一致，否则永远命不中。
     let norm_path =
-        crate::runtime::dict::imports::import_file_path(&dic_path, &crate::base::paths::private_root_rel(&dic_path));
-    let data = crate::runtime::dict::compile_cache::lookup(&norm_path, &main_hash)?;
-    Some(NebulaDic::from_shared(&dic_path, data))
+        crate::runtime::dict::imports::import_file_path(path, &crate::base::paths::private_root_rel(path));
+    let data = crate::runtime::dict::compile_cache::lookup(&norm_path, &file_hash)?;
+    Some(NebulaDic::from_shared(path, data))
+}
+
+/// 词库包内容指纹未变且编译缓存命中时直接复用产物。
+pub(super) fn reuse_cached_package(dir: &str) -> Option<NebulaDic> {
+    let hash = crate::runtime::dict::imports::package_hash(dir)?;
+    init_dic_cache();
+    let norm_path = package_cache_key(dir);
+    let data = crate::runtime::dict::compile_cache::lookup(&norm_path, &hash)?;
+    Some(NebulaDic::from_shared(dir, data))
 }

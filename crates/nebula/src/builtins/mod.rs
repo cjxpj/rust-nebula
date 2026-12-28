@@ -68,10 +68,6 @@ pub use g_net::channel;
 pub use g_net::bot;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_data::db;
-#[cfg(all(feature = "mongodb", not(target_arch = "wasm32")))]
-pub use g_data::mongo;
-#[cfg(all(feature = "redis", not(target_arch = "wasm32")))]
-pub use g_data::redis;
 pub use g_data::config;
 pub use g_data::json;
 pub use g_data::xml;
@@ -220,20 +216,6 @@ pub fn register_all() {
         );
         with_scope(Scope::new(BuiltinCategory::Net).desktop(), server::register);
         with_scope(Scope::new(BuiltinCategory::Data).desktop(), db::register);
-        #[cfg(feature = "mongodb")]
-        with_scope(
-            Scope::new(BuiltinCategory::Data)
-                .desktop()
-                .feature("mongodb"),
-            mongo::register,
-        );
-        #[cfg(feature = "redis")]
-        with_scope(
-            Scope::new(BuiltinCategory::Data)
-                .desktop()
-                .feature("redis"),
-            redis::register,
-        );
         with_scope(Scope::new(BuiltinCategory::System).desktop(), debugrun::register);
         with_scope(
             Scope::new(BuiltinCategory::System).desktop(),

@@ -275,9 +275,7 @@ fn encoded_representation_keeps_conditional_and_range_semantics() {
     assert_eq!(header(&headers, "content-encoding"), None);
 
     // Range 针对实际发送的 br 字节，Content-Range 的总长也是 br 长度。
-    let req = format!(
-        "GET /app.js HTTP/1.1\r\nHost: x\r\nAccept-Encoding: br\r\nRange: bytes=0-4\r\n\r\n"
-    );
+    let req = "GET /app.js HTTP/1.1\r\nHost: x\r\nAccept-Encoding: br\r\nRange: bytes=0-4\r\n\r\n".to_string();
     let (status, headers, body) = send(&addr, &req);
     assert_eq!(status, 206);
     assert_eq!(body, &BR_BODY[..5]);
@@ -315,9 +313,7 @@ fn encoded_representation_keeps_conditional_and_range_semantics() {
     assert_eq!(header(&headers, "content-encoding"), Some("br"));
 
     // 不可满足的 Range：416 用 br 长度，且没有响应体可编码。
-    let req = format!(
-        "GET /app.js HTTP/1.1\r\nHost: x\r\nAccept-Encoding: br\r\nRange: bytes=999-\r\n\r\n"
-    );
+    let req = "GET /app.js HTTP/1.1\r\nHost: x\r\nAccept-Encoding: br\r\nRange: bytes=999-\r\n\r\n".to_string();
     let (status, headers, body) = send(&addr, &req);
     assert_eq!(status, 416);
     assert!(body.is_empty());

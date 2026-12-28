@@ -506,14 +506,10 @@ fn install_inner(
     let dest = opts.root.join(&short);
     let replaced = dest.exists();
 
-    let entry = "main.n";
-    if entry.contains("..") || Path::new(entry).is_absolute() {
-        return Err(format!("非法的入口路径：{entry}"));
-    }
-    if !src.join(entry).is_file() {
+    if !crate::pkg::package::is_package_dir(&src) {
         return Err(format!(
-            "库缺少入口词库 {}（来源：{}）",
-            entry, prepared.source
+            "库缺少词库文件（.n）（来源：{}）",
+            prepared.source
         ));
     }
 
@@ -693,7 +689,11 @@ fn prepare_source(spec: &str, staging: &Path) -> Result<Prepared, String> {
                 copy_tree(&src, &out)?;
             } else if ext == "n" {
                 fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-                fs::copy(local, out.join("main.n")).map_err(|e| e.to_string())?;
+                let fname = local
+                    .file_name()
+                    .map(|s| s.to_os_string())
+                    .unwrap_or_else(|| std::ffi::OsString::from("词库.n"));
+                fs::copy(local, out.join(fname)).map_err(|e| e.to_string())?;
             } else {
                 return Err(format!("不支持的本地文件类型：{}", local.display()));
             }
@@ -837,10 +837,7 @@ fn parse_module_spec_for(spec: &str, host: &str) -> Option<ModuleSpec> {
     } else {
         format!("{host}/{owner}/{repo}/{subdir}")
     };
-    let repo = match valid_repo(owner, repo, None) {
-        Some(r) => r,
-        None => return None,
-    };
+    let repo = valid_repo(owner, repo, None)?;
     Some(ModuleSpec {
         owner: repo.owner,
         repo: repo.repo,
@@ -1706,7 +1703,7 @@ fn collapse_single_dir(src: &Path) -> PathBuf {
         return src.to_path_buf();
     };
     let p = entry.path();
-    if p.is_dir() && !src.join("main.n").is_file() {
+    if p.is_dir() && !crate::pkg::package::is_package_dir(src) {
         p
     } else {
         src.to_path_buf()
@@ -1821,6 +1818,47 @@ mod tests {
         fs::write(dir.join("main.n"), "\n[公开函数]问候\n你好\n").unwrap();
         fs::write(dir.join("资源").join("a.txt"), "seed").unwrap();
         dir
+    }
+
+    /// 本地目录无 main.n 也能安装；单 `.n` 文件安装保留原文件名。
+    #[test]
+    fn install_without_main_n_and_single_file_keeps_name() {
+        let base = temp_dir("nomain_install");
+        let src = base.join("源库");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("工具.n"), "\n[公开函数]问候\n你好\n").unwrap();
+        fs::write(src.join("nebula.ini"), "名称 = 源库\n版本 = 1.0.0\n").unwrap();
+        let root = base.join("pkg");
+        fs::create_dir_all(&root).unwrap();
+        install(
+            &src.to_string_lossy(),
+            &InstallOptions {
+                root: root.clone(),
+                name: Some("源库".to_string()),
+                allow_unsigned: true,
+                ..InstallOptions::default()
+            },
+        )
+        .expect("无 main.n 的目录应可安装");
+        assert!(root.join("源库").join("工具.n").is_file());
+
+        let single = base.join("单文件.n");
+        fs::write(&single, "\n[公开函数]单\n单文件\n").unwrap();
+        install(
+            &single.to_string_lossy(),
+            &InstallOptions {
+                root: root.clone(),
+                name: Some("单文件库".to_string()),
+                allow_unsigned: true,
+                ..InstallOptions::default()
+            },
+        )
+        .expect("单 .n 文件应可安装");
+        assert!(
+            root.join("单文件库").join("单文件.n").is_file(),
+            "单文件安装应保留原文件名"
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 
     /// 本地目录安装：默认平铺到 `pkg/<库名>/`，可覆盖与删除。
@@ -1942,8 +1980,7 @@ mod tests {
                 ..InstallOptions::default()
             },
         )
-        .err()
-        .expect("unsigned must fail");
+        .expect_err("unsigned must fail");
         assert!(err.contains("包未签名"), "{err}");
         assert!(!root.join("Unsigned").exists());
         let _ = fs::remove_dir_all(&base);
@@ -1993,8 +2030,7 @@ mod tests {
                 ..InstallOptions::default()
             },
         )
-        .err()
-        .expect("tamper must fail");
+        .expect_err("tamper must fail");
         assert!(err.contains("内容校验失败"), "{err}");
         assert!(!root.join("Tampered").exists());
         let _ = fs::remove_dir_all(&base);
@@ -2015,8 +2051,7 @@ mod tests {
                 ..InstallOptions::default()
             },
         )
-        .err()
-        .expect("untrusted must fail");
+        .expect_err("untrusted must fail");
         assert!(err.contains("未知发布者密钥"), "{err}");
         let _ = fs::remove_dir_all(&base);
     }

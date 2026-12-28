@@ -406,7 +406,7 @@ fn check_import_files(path: &str, text: &str, warns: &mut Vec<(usize, String)>) 
     }
 }
 
-/// 引入目标是否存在：只认含 `main.n` 的目录库；普通目标只在 pkg/ 下解析，
+/// 引入目标是否存在：目录含成员 .n 即视为词库包；普通目标只在 pkg/ 下解析，
 /// `@/` 目标相对当前词库所属库根（不在库内时相对当前词库目录）。
 fn import_exists(
     target: &str,
@@ -426,7 +426,8 @@ fn import_exists(
             .map(|root| crate::runtime::dict::imports::import_target_abs(&root))
             .or_else(|| dic_dir.filter(|d| !d.as_os_str().is_empty()).map(|d| d.to_path_buf()));
         return base.is_some_and(|b| {
-            b.join(rest).join("main.n").is_file() || b.join(format!("{rest}.n")).is_file()
+            crate::runtime::dict::imports::is_package_dir(&b.join(rest).to_string_lossy())
+                || b.join(format!("{rest}.n")).is_file()
         });
     }
     if t.starts_with('@') {
@@ -437,9 +438,12 @@ fn import_exists(
         return false;
     };
     let has = |root: std::path::PathBuf| {
-        root.join(first).join("main.n").is_file() && root.join(rel).join("main.n").is_file()
+        let lib = root.join(first);
+        crate::runtime::dict::imports::is_package_dir(&lib.to_string_lossy())
+            && crate::runtime::dict::imports::is_package_dir(&root.join(rel).to_string_lossy())
     };
-    has(crate::base::paths::pkg_root()) || has(crate::base::paths::cloud_pkg_root())
+    has(crate::base::paths::pkg_root())
+        || crate::base::paths::cloud_pkg_root().is_some_and(&has)
 }
 
 /// 去重并按行号稳定排序，输出展示文本。

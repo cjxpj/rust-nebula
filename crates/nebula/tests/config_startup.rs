@@ -195,7 +195,7 @@ fn production_wrapper_reads_schema_and_strict_from_settings() {
     write_schema(&dir, r#"{"server.port":{"类型":"数值"}}"#);
     let expected = config::validate_startup_with(
         &dir,
-        settings::CONFIG_SCHEMA.map(|s| Path::new(s)),
+        settings::CONFIG_SCHEMA.map(Path::new),
         settings::CONFIG_STRICT,
     )
     .expect("settings 默认配置应通过");

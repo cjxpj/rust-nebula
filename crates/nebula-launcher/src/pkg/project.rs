@@ -662,7 +662,7 @@ policy = "lenient"
 
 [dependencies]
 "官方HTTP" = "^1.0"
-"官方数据库" = "^1.0"
+"MySQL" = "^1.0"
 "工具" = { version = "^2.0", address = "github.com/acme/nebula-tools/工具" }
 "本地模块" = { path = "../共享库", version = "*" }
 

@@ -1030,7 +1030,7 @@ fn style_offsets(size: f32, weight: f32) -> Vec<(f32, f32)> {
     if r <= 0.05 {
         return vec![(0.0, 0.0)];
     }
-    let d = r * 0.707_106_8;
+    let d = r * std::f32::consts::FRAC_1_SQRT_2;
     vec![
         (0.0, 0.0),
         (r, 0.0),
