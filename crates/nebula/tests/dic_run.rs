@@ -627,7 +627,7 @@ fn exec_dic_func_calls_target_function_with_args() {
     let d2 = NebulaDic::from_text("caller.n", &src2);
     assert_eq!(dic_run(&d2, "main"), "和=A+B");
 
-    let src4 = format!("\n[f]main\nvar 传入:共享值\n$执行词库函数 {} 读全局$\n", tp);
+    let src4 = format!("\n[f]main\n传入:共享值\n$执行词库函数 {} 读全局$\n", tp);
     let d4 = NebulaDic::from_text("caller.n", &src4);
     assert_eq!(dic_run(&d4, "main"), "共享值");
 

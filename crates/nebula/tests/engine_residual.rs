@@ -352,12 +352,12 @@ fn decl_let_and_implicit_top_level() {
     assert_eq!(run_body(&["a:1", "%a%"]), "1");
 }
 
-/// var：写入当前执行帧，%名% 在同一次执行内可读取；支持动态键名。
+/// 旧 `var` 声明关键字已移除：按普通文本行输出，不再声明变量。
 #[test]
-fn decl_var_writes_current_frame() {
+fn var_decl_syntax_is_plain_text() {
     init();
-    assert_eq!(run_body(&["var a:1", "%a%"]), "1");
-    assert_eq!(run_body(&["n:1", "var AT%n%:x", "%AT1%"]), "x");
+    assert_eq!(run_body(&["var a:1", "%a%"]), "var a:1%a%");
+    assert_eq!(run_body(&["n:1", "let AT%n%:x", "%AT1%"]), "x");
 }
 
 /// const：声明即锁定，之后同名赋值不再生效。
@@ -467,13 +467,13 @@ fn function_ignores_caller_frame_json_instance() {
     assert_eq!(dic_run(&d, "main"), r#"{"名":"原"}"#);
 }
 
-/// 函数内 var 是函数作用域：函数返回后调用方不可见。
+/// 函数内旧 `var` 写法按普通文本行输出。
 #[test]
-fn function_var_is_function_scoped() {
+fn var_in_function_is_plain_text() {
     init();
     let src = "\n[函数]局部写\nvar y:2\n\n[f]main\n$局部写$\n%y%\n";
     let d = NebulaDic::from_text("t.n", src);
-    assert_eq!(dic_run(&d, "main"), "%y%");
+    assert_eq!(dic_run(&d, "main"), "var y:2%y%");
 }
 
 /// 键:{ … } 存真实结构：不带引号的 %名% 按类型注入，带引号的 "%名%" 专门注入字符串。

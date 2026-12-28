@@ -98,7 +98,6 @@ fn loop_headers_reject_trailing_colon() {
         "\n[f]main\n循环:i=3:\n    甲\n结束\n",
         "\n[f]main\n遍历:键,值=%数据%:\n    甲\n结束\n",
         "\n[f]main\n条件循环:1<2:\n    甲\n结束\n",
-        "\n[f]main\nvar 循环:i=3:\n    甲\n结束\n",
         "\n[f]main\nlet 遍历:项=%数据%:\n    甲\n结束\n",
     ];
     for src in cases {

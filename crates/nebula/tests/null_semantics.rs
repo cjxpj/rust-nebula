@@ -9,7 +9,7 @@ fn run_src(src: &str) -> String {
 
 #[test]
 fn null_and_empty_text_are_distinct() {
-    let src = "\n[f]main\na:[空]\ng:[ 空 ]\nb:空\nc=$是空文本 %a%$\nd=$是空文本 %b%$\ne=$是空 %a%$\nf=$是空 %b%$\nz=$是空 %g%$\nx=a=%a%\ny=b=%b%\n";
+    let src = "\n[f]main\na:null\ng:null\nh:[空]\nb:空\nc=$是空文本 %a%$\nd=$是空文本 %b%$\ne=$是空 %a%$\nf=$是空 %b%$\nz=$是空 %g%$\ni=$是空 %h%$\nj=$是空文本 %h%$\nr=$文本长度 %h%$\nx=a=%a%\ny=b=%b%\n";
     let out = run_src(src);
     assert!(out.contains("x=a="), "Null 应输出为空文本：{out:?}");
     assert!(out.contains("y=b=空"), "文本「空」不应变成 Null：{out:?}");
@@ -20,22 +20,34 @@ fn null_and_empty_text_are_distinct() {
     );
     assert!(out.contains("e=true"), "$是空 对 Null 应为真：{out:?}");
     assert!(out.contains("f=false"), "$是空 对文本「空」应为假：{out:?}");
+    assert!(out.contains("z=true"), "null 应存成 Null：{out:?}");
+    assert!(out.contains("i=false"), "[空] 不应是 Null：{out:?}");
     assert!(
-        out.contains("z=true"),
-        "带空白的 [ 空 ] 也应存成 Null：{out:?}"
+        out.contains("j=false"),
+        "[空] 不应是空文本：{out:?}"
+    );
+    assert!(
+        out.contains("r=3"),
+        "[空] 应按普通文本原样保留：{out:?}"
     );
 }
 
 #[test]
 fn bare_null_literal_assigns_null() {
-    let src = "\n[f]main\na:null\nb:[null]\nlet c:null\np,q:null\n甲=$是空 %a%$\n乙=$是空 %b%$\n丙=$是空 %c%$\n丁=$是空 %p%$\n戊=$是空 %q%$\nx=a=%a%\ny=b=%b%\nz=[null==null]\n";
+    let src = "\n[f]main\na:null\nlet c:null\np,q:null\n甲=$是空 %a%$\n丙=$是空 %c%$\n丁=$是空 %p%$\n戊=$是空 %q%$\nx=a=%a%\nz=[null==null]\n";
     let out = run_src(src);
-    for key in ["甲=true", "乙=true", "丙=true", "丁=true", "戊=true"] {
+    for key in ["甲=true", "丙=true", "丁=true", "戊=true"] {
         assert!(out.contains(key), "null 赋值应为 Null：{key} 缺失，输出 {out:?}");
     }
     assert!(out.contains("x=a="), "Null 应输出为空文本：{out:?}");
-    assert!(out.contains("y=b="), "Null 应输出为空文本：{out:?}");
     assert!(out.contains("z=1"), "[null==null] 应为真：{out:?}");
+}
+
+#[test]
+fn bracket_null_is_not_null_literal() {
+    let src = "\n[f]main\nb:[null]\n是=$是空 %b%$\n值:%b%\n";
+    let out = run_src(src);
+    assert!(!out.contains("是=true"), "[null] 不应再是 Null：{out:?}");
 }
 
 #[test]
@@ -99,7 +111,7 @@ fn ternary_still_needs_colon_without_design_form() {
 
 #[test]
 fn null_comparison_is_strict() {
-    let src = "\n[f]main\na=[ 空 == 空 ]\nb=[ 空 == \"\" ]\nc=[ 空 != \"\" ]\n";
+    let src = "\n[f]main\na=[ null == null ]\nb=[ null == \"\" ]\nc=[ null != \"\" ]\n";
     let out = run_src(src);
     assert_eq!(out, "a=1b=0c=1", "Null 与空文本必须可区分");
 }

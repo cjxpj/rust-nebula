@@ -153,7 +153,7 @@ function describeAuthError(msg) {
 }
 
 onMounted(async () => {
-  // 公开文档页不需要登录校验，文档接口由服务端按「公开文档」开关放行。
+  // 公开文档页通过 HTTP GET 接口获取文档，不建立 WebSocket，也无需登录校验。
   if (isPublicDocs) {
     booting.value = false
     return

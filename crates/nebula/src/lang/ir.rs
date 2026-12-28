@@ -106,39 +106,18 @@ fn assign_suffix(op: &str) -> &'static str {
     }
 }
 
-/// 循环语句的 `var ` 前缀（`mode=var` 表示循环变量回写外层作用域）。
-fn loop_decl_prefix(s: &IrStmt) -> &'static str {
-    if s.mode == "var" {
-        "var "
-    } else {
-        ""
-    }
-}
-
-/// 剥掉循环框头的 `var ` 标记：返回（是否 var, 去掉标记的框头）。
-///
-/// 归一化后的框头把标记写在最前面（`LOOP_OPEN + var i=3` / `EACH_OPEN + var k,v=data`），
-/// 未归一化的原始行则写在框头之前（`var 循环:i=3`），这里两种都接受。
-fn split_ir_loop_decl(open: &str) -> (bool, String) {
+/// 去掉循环框头的 `let ` 前缀，返回归一化框头文本。
+fn strip_ir_loop_decl(open: &str) -> String {
     for marker in [
         crate::lang::syntax::FOREVER_OPEN,
         crate::lang::syntax::LOOP_OPEN,
         crate::lang::syntax::EACH_OPEN,
     ] {
         if let Some(rest) = open.strip_prefix(marker) {
-            if let Some(rest) = rest.strip_prefix("var ") {
-                return (true, format!("{marker}{rest}"));
-            }
-            return (false, open.to_string());
+            return format!("{marker}{}", rest.strip_prefix("let ").unwrap_or(rest));
         }
     }
-    if let Some(rest) = open.strip_prefix("var ") {
-        (true, rest.to_string())
-    } else if let Some(rest) = open.strip_prefix("let ") {
-        (false, rest.to_string())
-    } else {
-        (false, open.to_string())
-    }
+    open.strip_prefix("let ").unwrap_or(open).to_string()
 }
 
 /// IRToNebula：把 IR 序列化为 .n 源码。
@@ -246,42 +225,37 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 lines.push(format!("{}结束", pad));
             }
             "loopCount" => {
-                let decl = loop_decl_prefix(s);
                 let head = if s.var.is_empty() {
                     format!("循环:{}", s.count)
                 } else {
                     format!("循环:{}={}", s.var, s.count)
                 };
-                lines.push(format!("{}{}{}", pad, decl, head));
+                lines.push(format!("{}{}", pad, head));
                 lines.extend(block_body(&s.body, indent + 1));
                 lines.push(format!("{}结束", pad));
             }
             "loopRange" => {
-                let decl = loop_decl_prefix(s);
-                lines.push(format!("{}{}循环:{}={}~{}", pad, decl, s.var, s.from, s.to));
+                lines.push(format!("{}循环:{}={}~{}", pad, s.var, s.from, s.to));
                 lines.extend(block_body(&s.body, indent + 1));
                 lines.push(format!("{}结束", pad));
             }
             "loopWhile" => {
-                let decl = loop_decl_prefix(s);
-                lines.push(format!("{}{}条件循环:{}", pad, decl, s.cond));
+                lines.push(format!("{}条件循环:{}", pad, s.cond));
                 lines.extend(block_body(&s.body, indent + 1));
                 lines.push(format!("{}结束", pad));
             }
             "loopForever" => {
-                let decl = loop_decl_prefix(s);
-                lines.push(format!("{}{}条件循环:", pad, decl));
+                lines.push(format!("{}条件循环:", pad));
                 lines.extend(block_body(&s.body, indent + 1));
                 lines.push(format!("{}结束", pad));
             }
             "foreach" => {
-                let decl = if s.kind == "var" { "var " } else { "" };
                 let head = if s.mode == "kv" {
                     format!("{},{}", s.key, s.val)
                 } else {
                     s.val.clone()
                 };
-                lines.push(format!("{}{}遍历:{}={}", pad, decl, head, s.target));
+                lines.push(format!("{}遍历:{}={}", pad, head, s.target));
                 lines.extend(block_body(&s.body, indent + 1));
                 lines.push(format!("{}结束", pad));
             }
@@ -1229,7 +1203,7 @@ fn build_match_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt
 /// buildLoopStmt：构建循环框语句（条件循环 / 次数循环 / 区间循环）。
 fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     let open_raw = trim_leading_blank(&lines[start]);
-    let (var_scope, open) = split_ir_loop_decl(&open_raw);
+    let open = strip_ir_loop_decl(&open_raw);
     let inner = &lines[start + 1..end];
 
     let mut s;
@@ -1280,9 +1254,6 @@ fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
             }
         }
     }
-    if var_scope {
-        s.mode = "var".to_string();
-    }
     s.body = parse_stmts(inner);
     Some(s)
 }
@@ -1290,7 +1261,7 @@ fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
 /// buildForeachStmt：构建遍历框语句。
 fn build_foreach_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt> {
     let open_raw = trim_leading_blank(&lines[start]);
-    let (var_scope, open) = split_ir_loop_decl(&open_raw);
+    let open = strip_ir_loop_decl(&open_raw);
     let rest = open.strip_prefix(crate::lang::syntax::EACH_OPEN).unwrap_or(&open);
     let (head, target) = rest.split_once('=')?;
 
@@ -1300,9 +1271,6 @@ fn build_foreach_stmt(lines: &[String], start: usize, end: usize) -> Option<IrSt
         body: parse_stmts(&lines[start + 1..end]),
         ..Default::default()
     };
-    if var_scope {
-        s.kind = "var".to_string();
-    }
     if let Some(c) = head.find(',') {
         let key = &head[..c];
         let val = &head[c + 1..];

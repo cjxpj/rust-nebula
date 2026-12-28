@@ -82,7 +82,7 @@ fn base_type(name: &str) -> Option<Type> {
         "布尔" | "bool" | "boolean" | "Bool" => Type::Bool,
         "字节" | "byte" | "bytes" | "Bytes" => Type::Bytes,
         "时间" | "time" | "Time" => Type::Time,
-        "空" | "null" | "nil" | "Null" => Type::Null,
+        "空" | "null" | "Null" => Type::Null,
         "列表" | "数组" | "list" | "array" | "List" => Type::List(Box::new(Type::Any)),
         "映射" | "对象" | "map" | "object" | "Map" => {
             Type::Map(Box::new(Type::Text), Box::new(Type::Any))

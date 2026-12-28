@@ -99,6 +99,21 @@ pub fn register() {
     reg("注册路由", 5, false, |d| {
         register_route_value(&httpd::routes(), d, 1)
     });
+
+    reg("取消路由", 2, false, |d| {
+        unregister_route_value(&httpd::routes(), d, 1)
+    });
+}
+
+/// 从指定服务器的路由表撤回一条 HTTP 路由（全局取消 / `服务器.取消路由` 共用）。
+fn unregister_route_value(routes: &Arc<RouteRegistry>, d: &DicInputs, base: usize) -> Result<Value> {
+    let method = d.inputs.string(base);
+    let path = d.inputs.string(base + 1);
+    if method.trim().is_empty() || path.trim().is_empty() {
+        return Err(EngineError::new("取消路由：方法 / 路径 不能为空"));
+    }
+    routes.unregister(&method, &path);
+    Ok(Value::Str(String::new()))
 }
 
 /// 把一条路由登记到指定服务器的路由表（全局注册 / `服务器.注册路由` 共用）。
@@ -308,6 +323,15 @@ fn create_server_impl(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<
         fn_map.insert(
             "注册路由".to_string(),
             Arc::new(move |d: &mut DicInputs| register_route_value(&s.routes(), d, 1)) as NasFunc,
+        );
+    }
+
+    {
+        let s = srv.clone();
+        fn_map.insert(
+            "取消路由".to_string(),
+            Arc::new(move |d: &mut DicInputs| unregister_route_value(&s.routes(), d, 1))
+                as NasFunc,
         );
     }
 

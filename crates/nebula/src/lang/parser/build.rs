@@ -22,7 +22,7 @@ use crate::toolkit::precompile::checks::{
     check_empty_var_reads, check_finally_usage, check_func_box_header_space,
     check_func_header_params, check_if_condition_spaces, check_import_outside_header,
     check_interface_impls, check_json_member_shortcut, check_json_read_shortcut,
-    check_lib_var_decls, check_loop_count_required, check_match_blocks,
+    check_const_reassign, check_lib_var_decls, check_loop_count_required, check_match_blocks,
     check_member_after_struct_block, check_nested_if_merge,
     check_output_before_return, check_private_lib_var_reads, check_redundant_alias_assign,
     check_redundant_append_assign, check_redundant_assign_output, check_redundant_cond_assign,
@@ -1709,6 +1709,7 @@ pub(crate) fn build_dic_opts(
     let in_library = is_library_path(dic_path);
     let var_scope = collect_var_scope(lines);
     check_lib_var_decls(&raw_lines, dic_path, &mut warnings);
+    check_const_reassign(&raw_lines, dic_path, &mut warnings);
     if !in_library && !is_websocket_session_path(dic_path) {
         check_undefined_vars(lines, &var_scope, &module_names, dic_path, &mut warnings);
     }

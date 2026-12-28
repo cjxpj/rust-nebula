@@ -11,7 +11,7 @@ use crate::runtime::core::value::{DicVal, ErrorValue, Val, Value};
 fn is_null_like(s: &str) -> bool {
     matches!(
         s,
-        "null" | "nil" | "false" | "{}" | "[]" | "空" | "NaN" | "undefined" | " " | ""
+        "null" | "false" | "{}" | "[]" | "NaN" | "undefined" | " " | ""
     )
 }
 

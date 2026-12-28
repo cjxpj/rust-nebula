@@ -361,18 +361,76 @@ import {
   setCachedDoc,
   getCachedDocList,
   setCachedDocList,
-  clearDocCache,
 } from '@/docCache.js'
 import { setTempDicSource } from '@/tempDic.js'
 import { apiPost } from '@/api.js'
 import dicHighlight from '@/dicHighlight.json'
 
-// 文档接口由面板词库（pkg/管理面板/WS/main.n）通过 WebSocket 提供，返回 JSON。
+// 公开文档页在文档路径上用 HTTP GET + type 查询参数取数据，不建立 WebSocket；
+// 面板内部仍走 WebSocket 的 doc_* 接口（pkg/管理面板/WS/main.n），返回 JSON。
 async function docApi(action, params = {}) {
+  if (window.__NEBULA_DOCS__ === 1) {
+    const base = window.location.pathname.replace(/\/+$/, '') || '/'
+    const query = new URLSearchParams()
+    query.set('type', action)
+    for (const [key, value] of Object.entries(params || {})) {
+      if (key === 'type' || value === undefined || value === null || value === '') continue
+      query.set(key, String(value))
+    }
+    const url = `${base}?${query.toString()}`
+    const resp = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      credentials: 'omit',
+    })
+    if (!resp.ok) {
+      throw new Error(resp.status === 404 ? '文档接口未开放' : `请求失败（HTTP ${resp.status}）`)
+    }
+    let data
+    try {
+      data = await resp.json()
+    } catch (e) {
+      throw new Error('文档接口返回不是合法 JSON')
+    }
+    if (data && data.status === 'error') {
+      throw new Error(data.error || 'API error')
+    }
+    return data
+  }
   return apiPost({ type: `doc_${action}`, data: params }, { noRetry: true })
 }
 
 const navigate = inject('navigate', null)
+
+// 公开文档页：当前文档同步到地址栏 ?type=get&doc=...，点击目录 / 搜索命中都走 URL 跳转。
+function isPublicDocPage() {
+  return window.__NEBULA_DOCS__ === 1
+}
+
+function publicDocUrl(doc) {
+  const base = window.location.pathname.replace(/\/+$/, '') || '/'
+  const params = new URLSearchParams()
+  params.set('type', 'get')
+  params.set('doc', doc || '')
+  return `${base}?${params.toString()}`
+}
+
+function readPublicDocParam() {
+  if (!isPublicDocPage()) return ''
+  const params = new URLSearchParams(window.location.search)
+  return params.get('type') === 'get' ? params.get('doc') || '' : ''
+}
+
+function syncPublicDocUrl(doc, replace = false) {
+  if (!isPublicDocPage()) return
+  const target = publicDocUrl(doc)
+  const current = window.location.pathname + window.location.search
+  if (target === current) return
+  const state = { doc: doc || '' }
+  if (replace) window.history.replaceState(state, '', target)
+  else window.history.pushState(state, '', target)
+}
 
 // 公开文档模式（/docs）：不显示「试一试」，避免未登录时跳到需要认证的临时测试词库。
 // lib：单库文档模式（库管理「查看文档」打开的 doc-lib:<库名> 标签），只列该库的文档。
@@ -558,7 +616,7 @@ const CODE_LINE_RULES = [
     /^(\s*)(\[)(函数|公开函数|广播函数|装饰器|JSON|公开JSON|内部|继承|静态|属性|接口|实现|枚举|测试|能力|[fFgGlL])(:*)([^\]\n]*)(\])(\s*)([^\s\n]*)/gm,
     ['', '声明标签', '声明标签', '', '类型名', '声明标签', '', '函数名'],
   ],
-  [/^(\s*)(let|var|const)(?=\s)/gm, ['', '声明标签']],
+  [/^(\s*)(let|const)(?=\s)/gm, ['', '声明标签']],
   [/^(\s*)(如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|#:)/gm, ['', '流程控制']],
   [/^(\s*)(否则|如果尾|结束|返回|>跳过|>中断|>终止循环|>终止遍历)(?=\s|$)/gm, ['', '流程控制']],
   [/^(\s*)(广播)(?=\s)/gm, ['', '流程控制']],
@@ -796,6 +854,7 @@ function onContentClick(e) {
     scrollToAnchor(anchor)
   } else {
     pendingAnchor = anchor
+    syncPublicDocUrl(path)
     loadDoc(path)
   }
 }
@@ -857,6 +916,7 @@ function jumpTo(idx) {
   currentMatchIdx.value = idx
   if (hit.path && hit.path !== currentPath.value) {
     pendingJump = hit.index
+    syncPublicDocUrl(hit.path)
     loadDoc(hit.path)
     return
   }
@@ -1251,21 +1311,14 @@ async function loadDoc(doc = '') {
 
 function selectDoc(path) {
   if (!path || path === currentPath.value) return
+  syncPublicDocUrl(path)
   loadDoc(path)
 }
-
-// 文档变更检测：只盯当前正在阅读的这篇（服务端按 mtime+size 指纹算 rev），
-// 每 5 秒查询一次，变化时清缓存并原地刷新。
-let watchTimer = null
-let watchRev = ''
-let watchPrimed = false
-let refreshing = false
 
 async function refreshCurrentDoc() {
   const seq = ++docReqSeq
   const path = currentPath.value
   const top = contentRef.value ? contentRef.value.scrollTop : 0
-  refreshing = true
   try {
     const data = await docApi('get', { doc: path })
     if (seq !== docReqSeq) return
@@ -1290,38 +1343,9 @@ async function refreshCurrentDoc() {
       refreshSpans()
     })
   } catch (e) {
-    /* 刷新失败保留旧内容，等下一轮 */
-  } finally {
-    refreshing = false
+    /* 刷新失败保留旧内容 */
   }
 }
-
-async function checkDocChanges() {
-  if (document.hidden || loading.value || refreshing) return
-  const doc = currentPath.value
-  if (!doc) return
-  try {
-    const data = await docApi('watch', { rev: watchRev, doc })
-    if (!watchPrimed) {
-      watchPrimed = true
-      watchRev = data.rev || ''
-      return
-    }
-    if (data.rev && data.rev !== watchRev) {
-      watchRev = data.rev
-      clearDocCache()
-      await refreshCurrentDoc()
-    }
-  } catch (e) {
-    /* 网络抖动忽略，等下一轮 */
-  }
-}
-
-// 切换文档后重新建立 rev 基线，避免拿上一篇的 rev 误判当前篇变化。
-watch(currentPath, () => {
-  watchPrimed = false
-  watchRev = ''
-})
 
 // 单库标签页共用同一个 DocViewer 实例（切换标签只换 props），
 // 因此首屏与切库都走这里：重置阅读状态 → 拉该库目录 → 打开上次读的那篇或第一篇。
@@ -1329,6 +1353,8 @@ async function initViewer() {
   const saved = readViewState()
   const savedOpen = saved && saved.open && typeof saved.open === 'object' ? saved.open : {}
   let savedPath = saved && typeof saved.path === 'string' ? saved.path : ''
+  const urlDoc = readPublicDocParam()
+  if (urlDoc) savedPath = urlDoc
   await fetchDocList()
   if (libScope.value) {
     // 保存的路径不属于这个库（或库刚下载、文档改了名）时回到第一篇。
@@ -1342,6 +1368,9 @@ async function initViewer() {
     }
   }
   await loadDoc(savedPath)
+  if (isPublicDocPage() && !urlDoc && currentPath.value) {
+    syncPublicDocUrl(currentPath.value, true)
+  }
   // 目录加载完会按当前文档自动展开分组链，这里把上次手选的折叠状态盖回去。
   // 等一拍再写，确保上面那次自动展开的 watch 已经跑完。
   await nextTick()
@@ -1351,11 +1380,15 @@ async function initViewer() {
   autoOpenedGroup = activeDocGroup.value
 }
 
-onMounted(async () => {
-  await initViewer()
-  checkDocChanges()
-  watchTimer = setInterval(checkDocChanges, 5000)
-})
+onMounted(initViewer)
+
+// 公开文档页浏览器前进 / 后退：按地址栏 type=get&doc=... 切回对应文档。
+function onPublicPopState() {
+  if (!isPublicDocPage()) return
+  loadDoc(readPublicDocParam())
+}
+onMounted(() => window.addEventListener('popstate', onPublicPopState))
+onBeforeUnmount(() => window.removeEventListener('popstate', onPublicPopState))
 
 // 从普通文档页切到某个库的文档标签（或反过来）：先清场，再按新范围重新加载。
 watch(libScope, async () => {
@@ -1368,16 +1401,7 @@ watch(libScope, async () => {
   searchText.value = ''
   error.value = ''
   loading.value = true
-  watchPrimed = false
-  watchRev = ''
   await initViewer()
-})
-
-onBeforeUnmount(() => {
-  if (watchTimer) {
-    clearInterval(watchTimer)
-    watchTimer = null
-  }
 })
 </script>
 
@@ -1399,9 +1423,11 @@ onBeforeUnmount(() => {
 .doc-top {
   position: relative;
   flex-shrink: 0;
+  z-index: 30;
 }
 
 .search-bar {
+  position: relative;
   flex-shrink: 0;
 }
 
@@ -1442,6 +1468,11 @@ onBeforeUnmount(() => {
 }
 
 .search-results {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 30;
   max-width: 500px;
   max-height: 200px;
   overflow-y: auto;
@@ -1449,6 +1480,20 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   margin: 4px auto 0;
   background: var(--el-bg-color, #fff);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  transform-origin: top center;
+  animation: search-drop-in 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes search-drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scaleY(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
 }
 
 .search-result-item {

@@ -360,7 +360,6 @@ fn assigns_var(raw: &str, var: &str) -> bool {
     let t = code.trim_start();
     let t = t
         .strip_prefix("let ")
-        .or_else(|| t.strip_prefix("var "))
         .or_else(|| t.strip_prefix("try="))
         .unwrap_or(t);
     let prefixed = |p: &str| t.starts_with(&format!("{var}{p}"));

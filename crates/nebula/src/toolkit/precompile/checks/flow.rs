@@ -132,15 +132,9 @@ pub(crate) fn check_loop_count_required(
             i = j + 1;
             continue;
         }
-        let head = t
-            .strip_prefix("let ")
-            .or_else(|| t.strip_prefix("var "))
-            .unwrap_or(t);
+        let head = t.strip_prefix("let ").unwrap_or(t);
         if let Some(rest) = head.strip_prefix(crate::lang::syntax::LOOP_OPEN) {
-            let rest = rest
-                .strip_prefix("var ")
-                .or_else(|| rest.strip_prefix("let "))
-                .unwrap_or(rest);
+            let rest = rest.strip_prefix("let ").unwrap_or(rest);
             let line = line_nums.get(i).copied().unwrap_or((i + 1) as i64);
             if !rest.contains('=') && rest.trim().parse::<i64>().is_err() {
                 warnings.push(BuildWarning::new(

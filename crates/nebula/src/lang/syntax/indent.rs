@@ -107,40 +107,32 @@ pub(crate) fn python_block_header(line: &str) -> Option<String> {
     (!head.is_empty()).then(|| format!("try:{head}"))
 }
 
-/// 剥掉循环框头的作用域声明前缀，返回（是否 var 模式, 去掉前缀后的行）。
-pub(super) fn split_loop_decl(line: &str) -> (bool, &str) {
-    if let Some(rest) = line.strip_prefix("var ") {
-        (true, rest)
-    } else if let Some(rest) = line.strip_prefix("let ") {
-        (false, rest)
-    } else {
-        (false, line)
-    }
+/// 剥掉循环框头的 `let ` 作用域声明前缀（与默认块级语义一致）。
+pub(super) fn strip_loop_decl(line: &str) -> &str {
+    line.strip_prefix("let ").unwrap_or(line)
 }
 
 /// 循环类框头的归一化形式：`循环:头` / `遍历:头` / `条件循环:条件`；
-/// `var ` 前缀写成 `LOOP_OPEN + var 头`（变量回写外层作用域），`let ` 与默认一致。
-/// 头后不再写结尾冒号（`循环:3:` 返回 None）。
+/// `let ` 与默认一致，统一去掉前缀。头后不再写结尾冒号（`循环:3:` 返回 None）。
 /// `条件循环:` 写条件（while）或留空头（无限循环）。
 pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
-    let (var_mode, line) = split_loop_decl(line);
-    let mark = if var_mode { "var " } else { "" };
+    let line = strip_loop_decl(line);
     if let Some(head) = line.strip_prefix("循环:") {
         let head = head.trim();
         if !head.is_empty() && !head.ends_with(':') {
-            return Some((format!("{LOOP_OPEN}{mark}{head}"), LOOP_CLOSE));
+            return Some((format!("{LOOP_OPEN}{head}"), LOOP_CLOSE));
         }
     }
     if let Some(head) = line.strip_prefix("遍历:") {
         let head = head.trim();
         if !head.is_empty() && !head.ends_with(':') {
-            return Some((format!("{EACH_OPEN}{mark}{head}"), EACH_CLOSE));
+            return Some((format!("{EACH_OPEN}{head}"), EACH_CLOSE));
         }
     }
     if let Some(head) = line.strip_prefix("条件循环:") {
         let head = head.trim();
         if !head.ends_with(':') {
-            return Some((format!("{FOREVER_OPEN}{mark}{head}"), LOOP_CLOSE));
+            return Some((format!("{FOREVER_OPEN}{head}"), LOOP_CLOSE));
         }
     }
     None

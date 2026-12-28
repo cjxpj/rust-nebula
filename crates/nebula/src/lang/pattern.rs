@@ -121,7 +121,7 @@ fn parse_one(t: &str) -> Result<Pat, String> {
     match t {
         "真" => return Ok(Pat::Bool(true)),
         "假" => return Ok(Pat::Bool(false)),
-        "空" | "null" | "nil" => return Ok(Pat::Null),
+        "null" => return Ok(Pat::Null),
         _ => {}
     }
     if let Some(n) = number::parse(t) {
@@ -326,7 +326,7 @@ fn json_text(v: &Json) -> String {
                 "假".to_string()
             }
         }
-        Json::Null => "空".to_string(),
+        Json::Null => "null".to_string(),
         _ => serde_json::to_string(v).unwrap_or_default(),
     }
 }
@@ -454,7 +454,7 @@ fn match_text(
         } else {
             s == "假" || s == "false"
         }),
-        Pat::Null => Ok(s.is_empty() || s == "空" || s == "null"),
+        Pat::Null => Ok(s.is_empty() || s == "null"),
         Pat::Range(lo, hi) => {
             let Some(x) = number::parse(s) else {
                 return Ok(false);

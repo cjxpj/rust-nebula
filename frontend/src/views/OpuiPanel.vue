@@ -29,8 +29,9 @@ watch(
   },
 )
 
+const savedOpui = ref({ ...opuiForm.value })
 const loading = ref(false)
-const savingOpui = ref(false)
+const savingField = ref('')
 const loadFailed = ref(false)
 const hasQuickToken = ref(false)
 const hasPassword = ref(false)
@@ -55,6 +56,7 @@ async function loadConfig() {
     opuiForm.value.start_hidden = opuiForm.value.background && opuiData.start_hidden === true
     hasQuickToken.value = Boolean(opuiData.has_quick_token)
     hasPassword.value = Boolean(opuiData.has_password)
+    savedOpui.value = { ...opuiForm.value }
   } catch (e) {
     console.error('获取 OPUI 配置失败:', e)
     loadFailed.value = true
@@ -64,32 +66,79 @@ async function loadConfig() {
   }
 }
 
-// ================= 保存 OPUI 配置（不含密码） =================
-async function saveOpui() {
+// 局部保存面板配置：只提交传入字段，未提交字段由服务端保留原值；
+// 按顺序串行发送，避免快速切换开关时旧请求覆盖新状态。
+let opuiSaveChain = Promise.resolve()
+function patchOpui(patch) {
+  if (loadFailed.value) return Promise.resolve(false)
+  const run = async () => {
+    try {
+      await apiPost({ type: 'save_opui', data: patch })
+      if (Object.prototype.hasOwnProperty.call(patch, 'format_on_save')) {
+        setFormatOnSave(Boolean(patch.format_on_save))
+      }
+      return true
+    } catch (e) {
+      console.error('保存面板配置失败:', e)
+      ElMessage.error(e && e.message ? e.message : '保存失败')
+      return false
+    }
+  }
+  const task = opuiSaveChain.then(run, run)
+  opuiSaveChain = task.catch(() => {})
+  return task
+}
+
+// 开关实时生效：成功后记录已保存值，失败时回滚开关状态。
+async function onSwitchChange(field, value) {
   if (loadFailed.value) return
-  savingOpui.value = true
-  try {
-    await apiPost({
-      type: 'save_opui',
-      data: {
-        open: opuiForm.value.open,
-        path: opuiForm.value.path,
-        cors: opuiForm.value.cors,
-        doc_public: opuiForm.value.doc_public,
-        doc_path: opuiForm.value.doc_path,
-        format_on_save: opuiForm.value.format_on_save,
-        autostart: opuiForm.value.autostart,
-        background: opuiForm.value.background,
-        start_hidden: opuiForm.value.background && opuiForm.value.start_hidden,
-      },
-    })
-    setFormatOnSave(opuiForm.value.format_on_save)
-    ElMessage.success('OPUI 配置已保存')
-  } catch (e) {
-    console.error('保存 OPUI 配置失败:', e)
-    ElMessage.error('保存 OPUI 配置失败')
-  } finally {
-    savingOpui.value = false
+  if (field === 'start_hidden' && !opuiForm.value.background) {
+    opuiForm.value.start_hidden = false
+    return
+  }
+  const ok = await patchOpui({ [field]: value })
+  if (!ok) {
+    opuiForm.value[field] = savedOpui.value[field]
+    if (field === 'background') {
+      opuiForm.value.start_hidden = savedOpui.value.start_hidden
+    }
+    return
+  }
+  savedOpui.value[field] = value
+  if (field === 'background' && !value) {
+    opuiForm.value.start_hidden = false
+    savedOpui.value.start_hidden = false
+  }
+}
+
+// 访问路径单独保存，不影响其他输入。
+async function savePath() {
+  const value = (opuiForm.value.path || '').trim()
+  if (!value) {
+    ElMessage.warning('请输入访问路径')
+    return
+  }
+  opuiForm.value.path = value
+  savingField.value = 'path'
+  const ok = await patchOpui({ path: value })
+  savingField.value = ''
+  if (ok) {
+    savedOpui.value.path = value
+    ElMessage.success('访问路径已保存')
+  }
+}
+
+// 文档路径单独保存，服务端校验并规整路径。
+async function saveDocPath() {
+  let value = (opuiForm.value.doc_path || '').trim()
+  if (!value) value = '/docs'
+  opuiForm.value.doc_path = value
+  savingField.value = 'doc_path'
+  const ok = await patchOpui({ doc_path: value })
+  savingField.value = ''
+  if (ok) {
+    savedOpui.value.doc_path = value
+    ElMessage.success('文档路径已保存')
   }
 }
 
@@ -177,15 +226,6 @@ async function savePassword() {
       {
         type: 'save_opui',
         data: {
-          open: opuiForm.value.open,
-          path: opuiForm.value.path,
-          cors: opuiForm.value.cors,
-          doc_public: opuiForm.value.doc_public,
-          doc_path: opuiForm.value.doc_path,
-          format_on_save: opuiForm.value.format_on_save,
-          autostart: opuiForm.value.autostart,
-          background: opuiForm.value.background,
-          start_hidden: opuiForm.value.background && opuiForm.value.start_hidden,
           password: pwd,
           auth_password: auth,
         },
@@ -564,30 +604,37 @@ onMounted(() => {
             inline-prompt
             active-text="开启"
             inactive-text="关闭"
+            @change="onSwitchChange('open', $event)"
           />
           <div class="form-hint">
-            关闭后管理面板将无法访问
+            开关实时生效，关闭后管理面板将无法访问
           </div>
         </ElFormItem>
 
         <ElFormItem label="访问路径">
-          <ElInput
-            v-model="opuiForm.path"
-            placeholder="nebula"
-            :disabled="loadFailed"
-          >
-            <template #suffix>
-              <ElButton
-                text
-                :icon="Refresh"
-                :disabled="loadFailed"
-                @click="genRandomPath"
-                title="随机生成访问路径"
-              />
-            </template>
-          </ElInput>
+          <div class="field-row">
+            <ElInput
+              v-model="opuiForm.path"
+              placeholder="nebula"
+              :disabled="loadFailed"
+              @keyup.enter="savePath"
+            >
+              <template #suffix>
+                <ElButton
+                  text
+                  :icon="Refresh"
+                  :disabled="loadFailed"
+                  @click="genRandomPath"
+                  title="随机生成访问路径"
+                />
+              </template>
+            </ElInput>
+            <ElButton type="primary" :loading="savingField === 'path'" :disabled="loadFailed" @click="savePath">
+              保存
+            </ElButton>
+          </div>
           <div class="form-hint">
-            管理面板的 URL 访问路径，可用右侧按钮随机生成
+            管理面板的 URL 访问路径，可用右侧按钮随机生成，修改后点「保存」生效
           </div>
         </ElFormItem>
 
@@ -629,9 +676,10 @@ onMounted(() => {
             inline-prompt
             active-text="开启"
             inactive-text="关闭"
+            @change="onSwitchChange('cors', $event)"
           />
           <div class="form-hint">
-            允许跨域访问管理面板接口，默认关闭
+            允许跨域访问管理面板接口，默认关闭，开关实时生效
           </div>
         </ElFormItem>
 
@@ -642,20 +690,27 @@ onMounted(() => {
             inline-prompt
             active-text="开启"
             inactive-text="关闭"
+            @change="onSwitchChange('doc_public', $event)"
           />
           <div class="form-hint">
-            开启后无需登录即可通过 {{ opuiForm.doc_path || '/docs' }} 查看面板文档，默认关闭；关闭后该地址返回 404
+            开启后无需登录即可通过 {{ opuiForm.doc_path || '/docs' }} 查看面板文档，默认关闭；开关实时生效，关闭后该地址返回 404
           </div>
         </ElFormItem>
 
         <ElFormItem label="文档路径">
-          <ElInput
-            v-model="opuiForm.doc_path"
-            placeholder="/docs"
-            :disabled="loadFailed"
-          />
+          <div class="field-row">
+            <ElInput
+              v-model="opuiForm.doc_path"
+              placeholder="/docs"
+              :disabled="loadFailed"
+              @keyup.enter="saveDocPath"
+            />
+            <ElButton type="primary" :loading="savingField === 'doc_path'" :disabled="loadFailed" @click="saveDocPath">
+              保存
+            </ElButton>
+          </div>
           <div class="form-hint">
-            公开文档页的访问路径，默认 /docs；保存后立即生效，不能以 /nebula 开头
+            公开文档页的访问路径，默认 /docs；点「保存」立即生效，不能以 /nebula 开头
           </div>
         </ElFormItem>
 
@@ -666,9 +721,10 @@ onMounted(() => {
             inline-prompt
             active-text="开启"
             inactive-text="关闭"
+            @change="onSwitchChange('format_on_save', $event)"
           />
           <div class="form-hint">
-            开启后在文件管理器保存 .n / .wn 词库会自动重排缩进；关闭时可在编辑器右键菜单或 Shift+Alt+F 手动格式化
+            开启后在文件管理器保存 .n / .wn 词库会自动重排缩进，开关实时生效；关闭时可在编辑器右键菜单或 Shift+Alt+F 手动格式化
           </div>
         </ElFormItem>
 
@@ -679,9 +735,10 @@ onMounted(() => {
             inline-prompt
             active-text="开启"
             inactive-text="关闭"
+            @change="onSwitchChange('autostart', $event)"
           />
           <div class="form-hint">
-            开启后星云程序随系统登录自动启动，关闭后移除自启动项；保存配置后生效
+            开启后星云程序随系统登录自动启动，关闭后移除自启动项；开关实时生效
           </div>
         </ElFormItem>
 
@@ -692,9 +749,10 @@ onMounted(() => {
             inline-prompt
             active-text="开启"
             inactive-text="关闭"
+            @change="onSwitchChange('background', $event)"
           />
           <div class="form-hint">
-            开启后关闭星云窗口会在任务栏「显示隐藏的图标」中保留托盘图标并继续运行，右键托盘图标可退出；默认关闭
+            开启后关闭星云窗口会在任务栏「显示隐藏的图标」中保留托盘图标并继续运行，右键托盘图标可退出；默认关闭，开关实时生效
           </div>
         </ElFormItem>
 
@@ -705,17 +763,10 @@ onMounted(() => {
             inline-prompt
             active-text="开启"
             inactive-text="关闭"
+            @change="onSwitchChange('start_hidden', $event)"
           />
           <div class="form-hint">
-            需先开启「后台运行」；开启后下次启动星云程序不显示控制台窗口，直接在任务栏「显示隐藏的图标」中以托盘图标运行，右键托盘图标可退出；默认关闭
-          </div>
-        </ElFormItem>
-
-        <ElFormItem>
-          <div class="form-actions">
-            <ElButton type="primary" :loading="savingOpui" :disabled="loadFailed" @click="saveOpui">
-              保存配置
-            </ElButton>
+            需先开启「后台运行」；开启后下次启动星云程序不显示控制台窗口，直接在任务栏「显示隐藏的图标」中以托盘图标运行，右键托盘图标可退出；默认关闭，开关实时生效
           </div>
         </ElFormItem>
       </ElForm>
@@ -957,12 +1008,14 @@ onMounted(() => {
   justify-content: flex-end;
 }
 
+.field-row,
 .pwd-row {
   width: 100%;
   display: flex;
   gap: 8px;
 }
 
+.field-row :deep(.el-input),
 .pwd-row :deep(.el-input) {
   flex: 1;
 }

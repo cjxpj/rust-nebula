@@ -13,8 +13,8 @@ fn typed_let_stores_and_checks() {
 }
 
 #[test]
-fn typed_var_and_const() {
-    let src = "\n[f]main\nvar a=数值:2\nconst b=数值:3\n%a%|%b%\n";
+fn typed_assign_and_const() {
+    let src = "\n[f]main\na=数值:2\nconst b=数值:3\n%a%|%b%\n";
     assert_eq!(run_src(src), "2|3");
 }
 
@@ -79,8 +79,8 @@ fn typed_decl_puts_type_after_name() {
 /// 省略声明关键字：`名=类型:值` 等价 `let 名=类型:值`。
 #[test]
 fn typed_decl_without_keyword_is_let() {
-    let src = "\n[f]main\na=数值:1\n[%a%+1]\n";
-    assert_eq!(run_src(src), "2");
+    let src = "\n[f]main\na=数值:1\n[%a%+1]\nb=文本:内容\n%b%\n";
+    assert_eq!(run_src(src), "2内容");
 }
 
 /// 结构体数组类型 `@结构体名[]` 可直接声明，右值按字段类型逐项校验。

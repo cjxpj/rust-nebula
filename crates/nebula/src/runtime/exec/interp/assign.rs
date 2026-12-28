@@ -132,7 +132,7 @@ pub(crate) fn put_var_slot_str(ctx: &ExecCtx, key: &str, val: Value) {
     }
 }
 
-/// 按声明种类把值写入对应作用域： - 隐式声明（[Decl::None]，a:值）：函数帧内优先本帧 / 块级作用域， 可更新包级变量（库模块 / 实例根，结构体常量除外）；词库顶层按最近定义处、未定义落模块根（见 [put_var_slot]）； - [Decl::Var] →…
+/// 按声明种类把值写入对应作用域： - 隐式声明（[Decl::None]，a:值）：函数帧内优先本帧 / 块级作用域， 可更新包级变量（库模块 / 实例根，结构体常量除外）；词库顶层按最近定义处、未定义落模块根（见 [put_var_slot]）； - [Decl::Let] → 当前帧 / 块级作用域； - [Decl::Const] → 当前帧并锁定； - [Decl::Pub] → 公开库作用域写入（`.变量` 路径由前导点分支处理）。
 pub(super) fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
     if key.trim() == "_" {
         return;
@@ -173,13 +173,7 @@ pub(super) fn put_var(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
             f.set_local(key, val);
             f.set_lock(key, true);
         }
-        Decl::Var => {
-            if ctx.val.scope.is_call_frame() {
-                ctx.val.scope.set_base_local(key, val);
-            } else {
-                decl_frame(ctx).set_local(key, val);
-            }
-        }
+        Decl::Pub => put_var_slot_str(ctx, key, val),
         Decl::None => put_var_slot_str(ctx, key, val),
     }
 }

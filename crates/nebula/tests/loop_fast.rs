@@ -133,7 +133,6 @@ fn zero_literal_count_is_empty_and_warned() {
     for src in [
         "\n[f]main\n循环:i=0\n    不该出现\n结束\n",
         "\n[f]main\n循环:0\n    不该出现\n结束\n",
-        "\n[f]main\nvar 循环:i=0\n    不该出现\n结束\n",
     ] {
         let d = NebulaDic::from_text("loop_zero.n", src);
         assert_eq!(dic_run(&d, "main"), "");

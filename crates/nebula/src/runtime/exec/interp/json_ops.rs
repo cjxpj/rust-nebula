@@ -37,15 +37,9 @@ pub(super) fn is_json_array_literal(text: &str) -> bool {
     false
 }
 
-/// 是否为 Null 字面量表达式：`null`、`[空]` / `[ 空 ]`、`[null]`。
+/// 是否为 Null 字面量表达式：`null`。
 pub(super) fn is_null_literal_expr(s: &str) -> bool {
-    let t = s.trim();
-    if t == "null" {
-        return true;
-    }
-    t.strip_prefix('[')
-        .and_then(|rest| rest.strip_suffix(']'))
-        .map_or(false, |inner| matches!(inner.trim(), "空" | "null"))
+    s.trim() == "null"
 }
 
 pub fn run_val_set(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl) {
@@ -70,7 +64,7 @@ pub fn run_val_set_typed(ctx: &ExecCtx, prefix: &str, value: &str, decl: Decl, t
         return;
     }
     let value = unescape_text(value);
-    // 兼容：a: 仍是空文本；要存 Null 写 a:null 或 a:[空]。
+    // `a:` 仍是空文本；要存 Null 写 a:null。
     if is_null_literal_expr(&value) {
         put_var_typed(ctx, decl, prefix, Value::Null, ty);
         return;
@@ -987,7 +981,7 @@ pub(super) fn bound_value(text: &str) -> Value {
     match text {
         "真" => Value::Bool(true),
         "假" => Value::Bool(false),
-        "空" => Value::Null,
+        "null" => Value::Null,
         _ => Value::Str(text.to_string()),
     }
 }

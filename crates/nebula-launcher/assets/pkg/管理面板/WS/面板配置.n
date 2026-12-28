@@ -112,31 +112,91 @@ $引入 @/数据结构$
         error::存面板配置收到：%请求数据%
     }
 如果尾
-开:%请求数据.open%
-如果:%开%==
-    开:true
+原:$db_读 panel opui$
+开:true
+路:/nebula
+跨,公:false
+档:/docs
+格,后,隐:false
+如果:$JSON判断 %原%$
+    值:%原.open%
+    如果:%值%==false
+        开:false
+    如果尾
+    值:%原.path%
+    如果:%值%!=
+        路:%值%
+    如果尾
+    值:%原.cors%
+    如果:%值%==true
+        跨:true
+    如果尾
+    值:%原.doc_public%
+    如果:%值%==true
+        公:true
+    如果尾
+    值:%原.doc_path%
+    如果:%值%!=
+        档:%值%
+    如果尾
+    值:%原.format_on_save%
+    如果:%值%==true
+        格:true
+    如果尾
+    值:%原.background%
+    如果:%值%==true
+        后:true
+    如果尾
+    值:%原.start_hidden%
+    如果:%值%==true
+        隐:true
+    如果尾
 如果尾
-路:%请求数据.path%
-如果:%路%==
-    路:/nebula
+// 按字段更新：未传字段沿用原配置，开关 / 输入框单独保存时不会覆盖其他设置。
+有:$JSON存在 %请求数据% open$
+如果:%有%==true
+    值:%请求数据.open%
+    如果:%值%==true
+        开:true
+    否则如果:%值%==false
+        开:false
+    如果尾
 如果尾
-跨:%请求数据.cors%
-如果:%跨%==
+有:$JSON存在 %请求数据% path$
+如果:%有%==true
+    路:%请求数据.path%
+    如果:%路%==
+        路:/nebula
+    如果尾
+如果尾
+有:$JSON存在 %请求数据% cors$
+如果:%有%==true
     跨:false
+    如果:%请求数据.cors%==true
+        跨:true
+    如果尾
 如果尾
-公:%请求数据.doc_public%
-如果:%公%==
+有:$JSON存在 %请求数据% doc_public$
+如果:%有%==true
     公:false
+    如果:%请求数据.doc_public%==true
+        公:true
+    如果尾
 如果尾
-旧档:$文档路$
-档:%旧档%
-有档:$JSON存在 %请求数据% doc_path$
-如果:%有档%==true
+有:$JSON存在 %请求数据% doc_path$
+如果:%有%==true
     档:$规整文档路 %请求数据.doc_path%$
     如果:%档%==
         返回 @错误{
             error::文档路径无效：不能含空白、? # * : 或 ..，且不能以 /nebula 开头
         }
+    如果尾
+如果尾
+有:$JSON存在 %请求数据% format_on_save$
+如果:%有%==true
+    格:false
+    如果:%请求数据.format_on_save%==true
+        格:true
     如果尾
 如果尾
 新密:%请求数据.password%
@@ -147,28 +207,6 @@ $引入 @/数据结构$
         返回 @错误{
             error::auth_password_invalid
         }
-    如果尾
-如果尾
-// 未传 format_on_save 的调用方（如改登录密码）保留原开关，避免顺手把编辑器偏好重置。
-旧格,旧后,旧隐:false
-旧原:$db_读 panel opui$
-如果:$JSON判断 %旧原%$
-    如果:%旧原.format_on_save%==true
-        旧格:true
-    如果尾
-    如果:%旧原.background%==true
-        旧后:true
-    如果尾
-    如果:%旧原.start_hidden%==true
-        旧隐:true
-    如果尾
-如果尾
-格:%旧格%
-有格:$JSON存在 %请求数据% format_on_save$
-如果:%有格%==true
-    格:false
-    如果:%请求数据.format_on_save%==true
-        格:true
     如果尾
 如果尾
 启:$取自启动$
@@ -185,17 +223,15 @@ $引入 @/数据结构$
         }
     如果尾
 如果尾
-后:%旧后%
-有后:$JSON存在 %请求数据% background$
-如果:%有后%==true
+有:$JSON存在 %请求数据% background$
+如果:%有%==true
     后:false
     如果:%请求数据.background%==true
         后:true
     如果尾
 如果尾
-隐:%旧隐%
-有隐:$JSON存在 %请求数据% start_hidden$
-如果:%有隐%==true
+有:$JSON存在 %请求数据% start_hidden$
+如果:%有%==true
     隐:false
     如果:%请求数据.start_hidden%==true
         隐:true
@@ -207,13 +243,20 @@ $引入 @/数据结构$
 如果尾
 体:@面板设置 %开% "%路%" %跨% %公% "%档%" %格% %启% %后% %隐%
 $db_写 panel opui %体%$
+// 管理面板开关实时生效：同步更新静态拦截使用的全局变量。
+关:0
+如果:%开%!=true
+    关:1
+如果尾
+$全局变量 面板关闭 %关%$
 _:$设置后台 %后%$
 $创建文件夹 %配置目录%$
 窗:@窗口设置 %隐%
 $写文件 %配置目录%/窗口.json %窗%$
-// 路径改了立即注册新路由；旧路由保留但由 文档页 按当前配置路径返回 404。
-如果:%档%!=%旧档%
-    $注册路由 GET %档% %函数@文档页%$
+// 公开文档路由实时同步：先撤回当前已注册路由，开启时再注册新路径；未开启不占用文档路径。
+$撤文档路由$
+如果:%公%==true
+    $挂文档路由 %档%$
 如果尾
 如果:%新密%!=
     $更新口令 %新密%$

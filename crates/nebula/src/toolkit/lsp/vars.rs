@@ -95,7 +95,7 @@ pub(super) fn infer_variables(text: &str) -> VarTypes {
         if t.ends_with(';') || t.contains("://") {
             continue;
         }
-        let body = t.strip_prefix("var ").unwrap_or(t);
+        let body = t.strip_prefix("let ").unwrap_or(t);
         if let Some(rest) = body.strip_prefix("循环:") {
             let name = rest.split('=').next().unwrap_or("").trim();
             add_binding(&mut names, &mut declared, name, "数值");
@@ -434,7 +434,7 @@ pub(super) fn is_assign_target(chars: &[char], start: usize, end: usize, token: 
     if p.is_empty() {
         return true;
     }
-    ["let ", "var ", "const "].iter().any(|kw| {
+    ["let ", "const "].iter().any(|kw| {
         p.strip_prefix(kw)
             .map(|rest| {
                 let rest = rest.trim();
@@ -448,7 +448,7 @@ pub(super) fn collect_variables(text: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for line in text.lines() {
         let t = line.trim_start();
-        for kw in ["let ", "var ", "const "] {
+        for kw in ["let ", "const "] {
             if let Some(rest) = t.strip_prefix(kw) {
                 let name = rest.split([':', ' ', '=']).next().unwrap_or("").trim();
                 if !name.is_empty() && name.chars().all(is_word_char) {

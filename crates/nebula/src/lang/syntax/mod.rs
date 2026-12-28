@@ -93,7 +93,7 @@ pub(crate) use indent::python_elif_header;
 pub(crate) use indent::python_else_header;
 pub(crate) use indent::python_block_header;
 #[allow(unused_imports)]
-use indent::split_loop_decl;
+use indent::strip_loop_decl;
 pub(crate) use indent::indent_loop_header;
 pub use indent::async_func_header;
 pub use indent::discard_async_func_header;

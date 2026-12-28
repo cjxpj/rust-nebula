@@ -61,7 +61,7 @@
     },
     "block-open": {
       "name": "meta.block-head.nebula",
-      "begin": "^(\\s*)((?:let|var|const)\\s+)?(如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|#:)",
+      "begin": "^(\\s*)((?:let|const)\\s+)?(如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|#:)",
       "beginCaptures": {
         "2": { "name": "storage.modifier.nebula" },
         "3": { "name": "keyword.control.nebula" }
@@ -134,7 +134,7 @@
     },
     "assignment-line": {
       "name": "meta.assignment.nebula",
-      "begin": "^(\\s*)((?:let|var|const)\\s+)?([^\\s:\\[\\]{}%\"'=]+(?:%[^%\\n]+%)?)(?:=([?@]?[^\\s:=]+))?(\\+::|\\+:|::|\\*:|-:|/:|:)",
+      "begin": "^(\\s*)((?:let|const)\\s+)?([^\\s:\\[\\]{}%\"'=]+(?:%[^%\\n]+%)?)(?:=([?@]?[^\\s:=]+))?(\\+::|\\+:|::|\\*:|-:|/:|:)",
       "beginCaptures": {
         "2": { "name": "storage.modifier.nebula" },
         "3": { "name": "variable.other.assignee.nebula" },

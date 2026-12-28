@@ -10,15 +10,13 @@ use super::stmt::fold_arith;
 
 impl Compiler {
     pub(super) fn compile_for_each(&mut self, b: &Block) {
-        let (var_scope, open) = split_loop_scope(&b.open);
+        let open = split_loop_scope(&b.open);
         let mut init = Instr::new(Op::ForEachInit);
         init.text = open;
-        // 遍历变量默认按 `let` 语义绑定在遍历自有的块级作用域里，嵌套复用同名
-        // 变量时内层遮蔽外层；`var` 模式不新建作用域，键值变量写回外层。
+        // 遍历变量按 `let` 语义绑定在遍历自有的块级作用域里，嵌套复用同名
+        // 变量时内层遮蔽外层。
         let outer_depth = self.scope_depth;
-        if !var_scope {
-            self.scope_push();
-        }
+        self.scope_push();
         let init_idx = self.emit(init);
         let body_start = self.instrs.len();
         let depth_before = self.scope_depth;
@@ -61,7 +59,7 @@ impl Compiler {
         }
     }
     pub(super) fn compile_for(&mut self, b: &Block) {
-        let (var_scope, open) = split_loop_scope(&b.open);
+        let open = split_loop_scope(&b.open);
         let mut instr = Instr::new(Op::Loop);
         instr.text = String::new();
         instr.arg = -1;
@@ -113,11 +111,10 @@ impl Compiler {
             }
         }
 
-        // 循环变量默认按 `let` 语义绑定在循环自有的块级作用域里：嵌套循环复用同名
-        // 变量时内层遮蔽外层，内层退出后外层变量恢复原值；`var` 模式不新建作用域，
-        // 循环变量直接写回外层并在循环结束后保留最后一次的值。
+        // 循环变量按 `let` 语义绑定在循环自有的块级作用域里：嵌套循环复用同名
+        // 变量时内层遮蔽外层，内层退出后外层变量恢复原值。
         let outer_depth = self.scope_depth;
-        if !instr.text.is_empty() && !var_scope {
+        if !instr.text.is_empty() {
             self.scope_push();
         }
 

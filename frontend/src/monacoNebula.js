@@ -84,7 +84,7 @@ monaco.languages.setLanguageConfiguration('nebula', {
   wordPattern: /(-?\d+(?:\.\d+)?)|([A-Za-z0-9_\u4e00-\u9fff]+)/,
   indentationRules: {
     increaseIndentPattern:
-      /^\s*(?:(?:let|var|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|#:|否则\s*$).*$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?@[\w%\u4e00-\u9fff]*[{\[]$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?[{\[]$/,
+      /^\s*(?:(?:let|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|#:|否则\s*$).*$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?@[\w%\u4e00-\u9fff]*[{\[]$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?[{\[]$/,
     decreaseIndentPattern: /^\s*(?:如果尾|结束|[}\]])\s*$/,
   },
 })
@@ -156,7 +156,7 @@ monaco.languages.setLanguageConfiguration('nebula-web', {
   wordPattern: /(-?\d+(?:\.\d+)?)|([A-Za-z0-9_\u4e00-\u9fff]+)/,
   indentationRules: {
     increaseIndentPattern:
-      /<(?!\?|!|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)([A-Za-z][A-Za-z0-9-]*)(?=\s|>)[^>]*>(?!.*<\/\1>)|\{\{[#^>]|^\s*(?:(?:let|var|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:).*$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?@[\w%\u4e00-\u9fff]*[{\[]$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?[{\[]$/,
+      /<(?!\?|!|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)([A-Za-z][A-Za-z0-9-]*)(?=\s|>)[^>]*>(?!.*<\/\1>)|\{\{[#^>]|^\s*(?:(?:let|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:).*$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?@[\w%\u4e00-\u9fff]*[{\[]$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?[{\[]$/,
     decreaseIndentPattern: /^\s*(<\/|\}\}|如果尾|结束|[}\]])/,
   },
 })
@@ -567,7 +567,6 @@ const DIC_KEYWORDS = [
   ['[实现:类名]', '接口实现声明（check_dic 校验方法齐全）', '[实现:${1:类名}]${2:接口名}', '['],
   ['[枚举:名称]', '枚举声明（正文每个变体一行）', '[枚举:${1:名称}]${2:变体}', '['],
   ['let 变量:值', '声明局部变量（可重赋值）', 'let ${1:变量}:${2:值}', 'manual'],
-  ['var 变量:值', '声明函数作用域变量（不跨函数共享）', 'var ${1:变量}:${2:值}', 'manual'],
   ['pub .变量:值', '声明公开库作用域变量（默认私有；公开后跨库用 %库名.变量% 读取）', 'pub .${1:变量}:${2:值}', 'manual'],
   ['pub const .变量:值', '声明公开且锁定的库常量（初始化后不可改写）', 'pub const .${1:变量}:${2:值}', 'manual'],
   ['const 变量:值', '声明常量（锁定，之后同名赋值不再生效）', 'const ${1:变量}:${2:值}', 'manual'],
@@ -598,8 +597,6 @@ const DIC_BOX_ITEMS = [
   ['循环:', '次数循环（末尾用 结束 闭合）', '循环:${1:变量=次数}'],
   ['遍历:', '遍历框（末尾用 结束 闭合）', '遍历:${1:键,值=数据}'],
   ['条件循环:', '条件循环（无限 / while，末尾用 结束 闭合）', '条件循环:${1:条件}'],
-  ['var 循环:', '循环变量写回外层作用域', 'var 循环:${1:变量=次数}'],
-  ['var 遍历:', '遍历键值变量写回外层作用域', 'var 遍历:${1:键,值=数据}'],
   ['try=变量:', '报错捕获框（正文缩进，末尾用 结束 闭合）', 'try=${1:变量}:'],
   ['finally:', '清理框（紧跟 try，成功 / 报错都执行一次）'],
   ['事务: 连接', '事务块（正文正常结束提交，报错 / 提前退出回滚）', '事务: ${1:%连接%}'],
@@ -946,7 +943,7 @@ function parseVarParams(param) {
   return out
 }
 
-// 赋值行：let/var/const [类型=]名:值 / 名::值（JSON 字段 名:=? 返回 null）
+// 赋值行：let/const [类型=]名:值 / 名::值（JSON 字段 名:=? 返回 null）
 function parseVarAssign(line) {
   let body = line
   let decl = ''

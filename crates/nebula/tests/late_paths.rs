@@ -201,6 +201,33 @@ fn register_route_accepts_function_value() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// `取消路由` / `服务器.取消路由` 按方法 + 路径撤回路由，撤回后路由表不再命中。
+#[test]
+fn unregister_route_removes_route() {
+    let _g = serial();
+    nebula::init();
+    let d = NebulaDic::from_text(
+        "t.n",
+        "\n[f]main\n$注册路由 GET /gone %函数@处理%$\n$取消路由 GET /gone$\n$注册路由 GET /gone2 %函数@处理%$\n甲:$创建服务器 127.0.0.1:0$\n$甲.取消路由 GET /gone2$\n\n[函数]处理\nok\n",
+    );
+    let out = dic_run(&d, "main");
+    assert!(
+        !out.contains("Error") && !out.contains("错误"),
+        "取消路由不应报错：{out}"
+    );
+    assert!(
+        httpd::routes().find("GET", "/gone").is_none(),
+        "全局取消路由应撤回 /gone"
+    );
+    assert!(
+        httpd::routes().find("GET", "/gone2").is_none(),
+        "服务器.取消路由应撤回 /gone2"
+    );
+    for s in httpd::all() {
+        s.close();
+    }
+}
+
 /// `创建WS` 不再按默认路径自动释放内嵌会话词库：只登记路径，默认文件由启动器按模板补齐。
 #[test]
 fn create_ws_does_not_release_default_dic() {

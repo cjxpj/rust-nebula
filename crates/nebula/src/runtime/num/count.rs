@@ -91,14 +91,13 @@ impl<'a> Lexer<'a> {
             if self.cur().is_ascii_digit() {
                 return self.read_number();
             }
-            // 中文关键字：空 / 异或 / 按位取反（按字节前缀匹配，整体推进）。
+            // 中文关键字：异或 / 按位取反（按字节前缀匹配，整体推进）。
             if self.cur() >= 0x80 {
                 let rest = std::str::from_utf8(&self.text[self.pos..])
                     .map_err(|_| "非法字符".to_string())?;
                 for (kw, tok) in [
                     ("按位取反", Tok::BitNot),
                     ("异或", Tok::BitXor),
-                    ("空", Tok::NullLit),
                 ] {
                     if rest.starts_with(kw) {
                         self.pos += kw.len();
@@ -880,10 +879,10 @@ pub(crate) fn is_string_or_arith_expr(raw: &str) -> bool {
             i += 1;
             continue;
         }
-        // 中文关键字：空 / 异或 / 按位取反。
+        // 中文关键字：异或 / 按位取反。
         let rest = &raw[i..];
         let mut kw_len = 0usize;
-        for kw in ["按位取反", "异或", "空"] {
+        for kw in ["按位取反", "异或"] {
             if rest.starts_with(kw) {
                 kw_len = kw.len();
                 break;
@@ -1494,25 +1493,27 @@ mod tests {
 
     #[test]
     fn null_literal_and_comparison() {
-        assert!(matches!(count("空").unwrap(), Value::Null));
+        assert!(matches!(count("null").unwrap(), Value::Null));
+        assert!(count("空").is_err());
+        assert!(!super::is_string_or_arith_expr("空"));
         assert_eq!(
-            crate::runtime::core::value::convert::any_to_string(&count(" 空 == 空 ").unwrap()),
+            crate::runtime::core::value::convert::any_to_string(&count(" null == null ").unwrap()),
             "1"
         );
         assert_eq!(crate::runtime::core::value::convert::any_to_string(&count(" 1 + 1 ").unwrap()), "2");
-        assert_eq!(crate::runtime::core::value::convert::any_to_string(&count("空 == 空").unwrap()), "1");
+        assert_eq!(crate::runtime::core::value::convert::any_to_string(&count("null == null").unwrap()), "1");
         assert_eq!(
-            crate::runtime::core::value::convert::any_to_string(&count("空 == \"\"").unwrap()),
+            crate::runtime::core::value::convert::any_to_string(&count("null == \"\"").unwrap()),
             "0"
         );
         assert_eq!(
-            crate::runtime::core::value::convert::any_to_string(&count("空 != \"\"").unwrap()),
+            crate::runtime::core::value::convert::any_to_string(&count("null != \"\"").unwrap()),
             "1"
         );
-        assert!(count("1.5 + 空")
+        assert!(count("1.5 + null")
             .unwrap_err()
             .contains("空值不能参与算术运算"));
-        assert!(count("空 + 1")
+        assert!(count("null + 1")
             .unwrap_err()
             .contains("空值不能参与算术运算"));
         assert!(!super::is_string_or_arith_expr("12:30"));

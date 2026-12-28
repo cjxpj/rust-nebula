@@ -480,7 +480,7 @@ fn check_cookie(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
 
 fn check_secret(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
     let mut text = code.trim_start();
-    for prefix in ["var ", "let ", "const "] {
+    for prefix in ["let ", "const "] {
         if let Some(rest) = text.strip_prefix(prefix) {
             text = rest.trim_start();
         }
@@ -565,7 +565,6 @@ fn is_safe_value(value: &str) -> bool {
     if v.is_empty()
         || v == "?"
         || v == "=?"
-        || v == "空"
         || v == "null"
         || v == "***"
         || v == "\"\""
@@ -984,10 +983,7 @@ fn block_end(lines: &[Line<'_>], start: usize) -> usize {
 fn has_control(code: &str) -> bool {
     let t = code.trim_start();
     // 循环作用域声明前缀不影响流程控制判断。
-    let t = t
-        .strip_prefix("let ")
-        .or_else(|| t.strip_prefix("var "))
-        .unwrap_or(t);
+    let t = t.strip_prefix("let ").unwrap_or(t);
     [
         "如果",
         "否则",

@@ -72,7 +72,7 @@ import          = "$引入 " target "$"                     (* 默认：只绑�
 (* ----------------------------- 赋值 ----------------------------- *)
 
 (* 算子按最长匹配："::" 优先于 ":"。 *)
-(* 声明关键字（`let` / `var` / `const`）只出现在行首、且关键字后必须跟一个空格。 *)
+(* 声明关键字（`let` / `const`）只出现在行首、且关键字后必须跟一个空格。 *)
 (* 实例化写成赋值：`变量:new $类名 参数...$`。 *)
 assignment      = new_assignment | typed_assignment | [ decl_kw ] key assign_op value
                 | [ decl_kw ] key { "," key } ":" value ;
@@ -82,7 +82,6 @@ typed_assignment = [ decl_kw ] key "=" type ":" value ;
                   (* 带类型标注：`let 名=数值:1`；省略 `let` 时 `名=数值:1` 等价 `let`；
                      类型可用 `@结构体名` / `@[]结构体名` / `@结构体名[]` 引用 `[JSON]` 结构体 *)
 decl_kw         = "let "                            (* 本帧 / 块级作用域变量（不写库模块） *)
-                | "var "                            (* 当前函数帧变量 *)
                 | "const " ;                        (* 局部并锁定，之后同名赋值不再生效 *)
 (* 库作用域变量：`.变量:值` / 顶层与 [f]初始化 隐式赋值写库模块，默认私有（仅本库与子包可读写）。
    `pub .变量:值`（可复合赋值与带类型标注）写入库模块并标记公开，跨库可用 `%库名.变量%` 读取；
@@ -139,8 +138,8 @@ match_block = "匹配:" value LF
 
 (* 循环类框：`循环:头` / `遍历:头` / `条件循环:条件`，正文后写 `结束`。
    `循环:` 必须给出明确次数；`条件循环:条件` 等价 while，裸 `条件循环:` 为无限循环。
-   默认 `let` 语义；`var` 前缀让循环变量写回外层作用域。 *)
-loop_decl       = "let " | "var " ;
+   循环变量统一按 `let` 语义绑定在循环自有的块级作用域。 *)
+loop_decl       = "let " ;
 loop_block = ( [ loop_decl ] "循环:" loop_head
              | [ loop_decl ] "遍历:" value
              | [ loop_decl ] "条件循环:" [ condition ] )
@@ -205,7 +204,7 @@ add             = mul { ( "+" | "-" ) mul } ;
 mul             = power { ( "*" | "/" | "%" ) power } ;
 power           = unary [ "^" power ] ;              (* 右结合 *)
 unary           = [ "-" | "按位取反" ] factor ;
-factor          = integer | float | string | "空" | "[" expr "]" ;
+factor          = integer | float | string | "null" | "[" expr "]" ;
 (* 位运算：`&`、`|`、`异或`（也可写 `按位异或`）、`按位取反`（一元）。 *)
 (* 字符串只支持 + 拼接；转义：\" \\ \n \t \r \0 *)
 string          = '"' { string_char | "\\" ( '"' | "\\" | "n" | "t" | "r" | "0" ) } '"' ;

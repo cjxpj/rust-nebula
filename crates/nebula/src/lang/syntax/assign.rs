@@ -49,7 +49,8 @@ pub enum Decl {
     #[default]
     None,
     Let,
-    Var,
+    /// `pub .变量:值`：显式声明库作用域公开变量（写入库模块并标记公开）。
+    Pub,
     Const,
 }
 
@@ -65,13 +66,9 @@ pub struct Assign {
     pub lib_scope: bool,
 }
 
-/// 拆分行首的声明关键字：let / var / const （关键字后须跟一个空格）。
+/// 拆分行首的声明关键字：let / const （关键字后须跟一个空格）。
 pub(super) fn split_decl(text: &str) -> (Decl, &str) {
-    for (kw, decl) in [
-        ("let ", Decl::Let),
-        ("var ", Decl::Var),
-        ("const ", Decl::Const),
-    ] {
+    for (kw, decl) in [("let ", Decl::Let), ("const ", Decl::Const)] {
         if let Some(rest) = text.strip_prefix(kw) {
             return (decl, rest);
         }
@@ -138,7 +135,7 @@ pub fn json_member_append_path(text: &str) -> Option<(&str, Vec<&str>, usize, bo
     Some((base, path, value_at, str_))
 }
 
-/// 赋值行词法：变量名:值 / +:值 / +::值 / -:值 / *:值 / /:值 / ::值，以及声明式 let / var / const 前缀。
+/// 赋值行词法：变量名:值 / +:值 / +::值 / -:值 / *:值 / /:值 / ::值，以及声明式 let / const 前缀。
 pub fn lex_assign(text: &str) -> Option<Assign> {
     if text.is_empty() {
         return None;
@@ -153,7 +150,7 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
         let rest = rest.trim_start();
         rest.strip_prefix('.')
             .filter(|r| !r.is_empty() && !r.starts_with('.'))
-            .map(|r| (Decl::Var, r))
+            .map(|r| (Decl::Pub, r))
     } else {
         None
     };

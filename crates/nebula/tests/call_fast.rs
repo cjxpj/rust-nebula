@@ -47,7 +47,7 @@ fn leaked_pointer_prevents_frame_reuse() {
     let src = concat!(
         "\n[函数]甲\n",
         "let a:111\n",
-        "var p:%&a%\n",
+        "p:%&a%\n",
         "%a%\n\n",
         "[函数]乙\n",
         "let a:222\n",

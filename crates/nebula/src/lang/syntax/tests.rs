@@ -23,15 +23,13 @@ fn lex_assign_all_operators() {
 fn lex_assign_declarations() {
     assert_eq!(lex_assign("a:1").unwrap().decl, Decl::None);
     assert_eq!(lex_assign("let a:1").unwrap().decl, Decl::Let);
-    assert_eq!(lex_assign("var a:1").unwrap().decl, Decl::Var);
     assert_eq!(lex_assign("const a:1").unwrap().decl, Decl::Const);
-    let a = lex_assign("var 名字:%值%").unwrap();
-    assert_eq!(a.key, "名字");
-    assert_eq!(a.value, "%值%");
-    let d = lex_assign("var AT%n%:%号%").unwrap();
+    assert!(lex_assign("var a:1").is_none());
+    assert!(lex_assign("var 名字:%值%").is_none());
+    let d = lex_assign("let AT%n%:%号%").unwrap();
     assert_eq!(d.key, "AT%n%");
     assert_eq!(d.value, "%号%");
-    assert_eq!(d.decl, Decl::Var);
+    assert_eq!(d.decl, Decl::Let);
     assert!(lex_assign("AT%n%:1").is_none());
     let l = lex_assign("let:1").unwrap();
     assert_eq!(l.decl, Decl::None);

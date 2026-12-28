@@ -87,9 +87,9 @@ fn pointer_pass_value_and_handle() {
 }
 
 #[test]
-fn go_style_var_pointer_to_global() {
+fn pointer_to_global() {
     nebula::init();
-    let src = "指针测试\nvar g:旧\ngp:%&g%\n*gp:新\n%g%\n";
+    let src = "指针测试\ng:旧\ngp:%&g%\n*gp:新\n%g%\n";
     let dic = NebulaDic::from_text("ptr_global.n", src);
     let out = dic_run(&dic, "指针测试");
     assert!(out.contains("新"), "全局变量指针写入异常：{out}");

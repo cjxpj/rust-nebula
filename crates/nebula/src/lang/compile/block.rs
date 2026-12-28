@@ -188,25 +188,16 @@ impl Compiler {
         self.emit(in_);
     }
 }
-/// 剥掉循环框头的 `var ` 标记：返回（是否 var 模式, 去掉标记的框头文本）。
-pub(super) fn split_loop_scope(open: &str) -> (bool, String) {
+/// 去掉循环框头的 `let ` 前缀，返回归一化框头文本。
+pub(super) fn split_loop_scope(open: &str) -> String {
     for marker in [
         crate::lang::syntax::FOREVER_OPEN,
         crate::lang::syntax::LOOP_OPEN,
         crate::lang::syntax::EACH_OPEN,
     ] {
         if let Some(rest) = open.strip_prefix(marker) {
-            if let Some(rest) = rest.strip_prefix("var ") {
-                return (true, format!("{marker}{rest}"));
-            }
-            return (false, open.to_string());
+            return format!("{marker}{}", rest.strip_prefix("let ").unwrap_or(rest));
         }
     }
-    if let Some(rest) = open.strip_prefix("var ") {
-        (true, rest.to_string())
-    } else if let Some(rest) = open.strip_prefix("let ") {
-        (false, rest.to_string())
-    } else {
-        (false, open.to_string())
-    }
+    open.strip_prefix("let ").unwrap_or(open).to_string()
 }

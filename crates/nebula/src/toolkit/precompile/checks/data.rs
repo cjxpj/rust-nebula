@@ -851,8 +851,8 @@ pub(crate) fn check_struct_block_field_merge(
         let Some((var, name)) = struct_copy_decl(t) else {
             continue;
         };
-        // 显式声明前缀（`let` / `var` / `const`）的结构块头不被语法识别，改写成块会非法。
-        if ["let ", "var ", "const "]
+        // 显式声明前缀（`let` / `const`）的结构块头不被语法识别，改写成块会非法。
+        if ["let ", "const "]
             .iter()
             .any(|kw| t.starts_with(kw))
         {

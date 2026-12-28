@@ -257,7 +257,7 @@ fn write_ptr_target(
     }
 }
 
-/// 词库顶层声明 let / const / var 的落点：实例根帧 （库初始化期间作用域直接切到模块，因此自然写模块）。
+/// 词库顶层声明 let / const 的落点：实例根帧 （库初始化期间作用域直接切到模块，因此自然写模块）。
 pub(super) fn decl_frame(ctx: &ExecCtx) -> Arc<Val> {
     if ctx.val.scope.innermost_scope().is_none() && !ctx.val.scope.is_call_frame() {
         ctx.val

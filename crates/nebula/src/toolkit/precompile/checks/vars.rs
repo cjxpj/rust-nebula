@@ -88,17 +88,14 @@ pub(crate) fn is_block_key(key: &str) -> bool {
 
 /// 循环框头里的变量声明部分：返回（框类型, 去掉声明前缀与内部标记后的头）。
 pub(crate) fn loop_head_of(t: &str) -> Option<(&'static str, &str)> {
-    let bare = t
-        .strip_prefix("var ")
-        .or_else(|| t.strip_prefix("let "))
-        .unwrap_or(t);
+    let bare = t.strip_prefix("let ").unwrap_or(t);
     for (marker, kind) in [
         (crate::lang::syntax::LOOP_OPEN, "loop"),
         (crate::lang::syntax::EACH_OPEN, "each"),
         (crate::lang::syntax::FOREVER_OPEN, "forever"),
     ] {
         if let Some(rest) = t.strip_prefix(marker).or_else(|| bare.strip_prefix(marker)) {
-            return Some((kind, rest.strip_prefix("var ").unwrap_or(rest)));
+            return Some((kind, rest.strip_prefix("let ").unwrap_or(rest)));
         }
     }
     for (marker, kind) in [
@@ -718,7 +715,7 @@ pub(crate) fn check_unused_vars(
             return;
         };
         // 库内（含 [JSON] 模板字段）的隐式赋值写库模块，可能被库内其它文件读取：
-        // 文件级看不到跨文件引用，不做只赋不读判断；显式 let / var 的本地变量仍照常检查。
+        // 文件级看不到跨文件引用，不做只赋不读判断；显式 let 的本地变量仍照常检查。
         if is_library_path(dic_path) && a.decl == crate::lang::syntax::Decl::None {
             return;
         }
@@ -841,7 +838,7 @@ pub(crate) fn check_empty_var_reads(
 /// ```
 ///
 /// 空声明只把变量重置为空、下一行立刻覆盖成非空值，中间没有任何读取，第一行是多余的预赋值。
-/// 只认相邻两行（中间不隔空行 / 注释）、同缩进、两行都没有显式 `let` / `var` 声明；
+/// 只认相邻两行（中间不隔空行 / 注释）、同缩进、两行都没有显式 `let` 声明；
 /// 下一行是复合赋值（会读旧值）、或右值引用了同名变量时不报。
 pub(crate) fn check_redundant_empty_decl(
     lines: &[String],
@@ -855,7 +852,7 @@ pub(crate) fn check_redundant_empty_decl(
         if a.op != crate::lang::syntax::AssignOp::Value || !a.value.trim().is_empty() {
             return;
         }
-        // 显式声明可能影响作用域（`let` / `var`），删掉这行会改语义。
+        // 显式声明可能影响作用域（`let`），删掉这行会改语义。
         if a.decl != crate::lang::syntax::Decl::None {
             return;
         }
@@ -923,7 +920,7 @@ pub(crate) enum DataBlock {
 
 impl DataBlock {
     /// 吃进一行，返回是否已闭合。
-    fn feed(&mut self, t: &str) -> bool {
+    pub(crate) fn feed(&mut self, t: &str) -> bool {
         match self {
             DataBlock::Brace(c) => t.len() == 1 && t.starts_with(*c),
             DataBlock::Json(depth) => {
@@ -1364,7 +1361,7 @@ robot=?
     }
 
     /// 库文件：头部 / [内部] 事件词条 / 模块初始化词条的赋值不判死（可能被同库其他文件引用）；
-    /// 隐式赋值写库模块，也不判死；显式 let / var 的本地变量照查。
+    /// 隐式赋值写库模块，也不判死；显式 let 的本地变量照查。
     #[test]
     fn unused_var_library_skips_header_and_module_init() {
         let lines: Vec<String> = [

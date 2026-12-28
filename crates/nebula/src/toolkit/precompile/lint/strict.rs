@@ -278,7 +278,7 @@ fn bracket_spans(code: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// 全篇定义过的名字：赋值行左值、函数形参、`let` / `var` 声明。
+/// 全篇定义过的名字：赋值行左值、函数形参、`let` 声明。
 fn collect_defined_names<'a>(lines: &[Line<'a>]) -> HashSet<&'a str> {
     let mut set = HashSet::new();
     for line in lines {
@@ -309,9 +309,9 @@ fn collect_defined_names<'a>(lines: &[Line<'a>]) -> HashSet<&'a str> {
                 }
             }
         }
-        // `let` / `var` 声明：只在紧跟关键字的位置生效。
+        // `let` 声明：只在紧跟关键字的位置生效。
         for pair in rest.windows(2) {
-            if pair[0] == "let" || pair[0] == "var" {
+            if pair[0] == "let" {
                 let name = pair[1].trim_end_matches(':');
                 if crate::runtime::core::value::is_plain_render_name(name) {
                     set.insert(name);
