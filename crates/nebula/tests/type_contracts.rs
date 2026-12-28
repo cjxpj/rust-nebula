@@ -77,12 +77,12 @@ fn return_known_variable_incompatible_is_warned() {
 /// T-G5：实参是已知类型变量且与形参声明可证明不兼容时报告 NEB0051；文本可转数值不误报。
 #[test]
 fn call_arg_known_variable_incompatible_is_warned() {
-    let warns = warnings("\n[函数]看 列:[文本]\n%列%\n\n[f]main\nlet x=数值:1\n$看 %x%$\n");
+    let warns = warnings("\n[函数]看 列=[文本]\n%列%\n\n[f]main\nlet x=数值:1\n$看 %x%$\n");
     assert!(
         has(&warns, "NEB0051", "参数「列」") && has(&warns, "NEB0051", "变量「x」"),
         "warnings: {warns:?}"
     );
-    let ok = warnings("\n[函数]加 甲:数值\n%甲%\n\n[f]main\nlet x=文本:5\n$加 %x%$\n");
+    let ok = warnings("\n[函数]加 甲=数值\n%甲%\n\n[f]main\nlet x=文本:5\n$加 %x%$\n");
     assert!(
         !has(&ok, "NEB0051", "参数「甲」"),
         "文本可能可解析为数值，不应误报: {ok:?}"
@@ -102,7 +102,7 @@ fn cross_library_alias_call_is_checked() {
     fs::create_dir_all(&lib).unwrap();
     fs::write(
         lib.join("main.n"),
-        "\n[公开函数]加 甲:数值 乙:数值 => 数值\n[%甲%+%乙%]\n",
+        "\n[公开函数]加 甲=数值 乙=数值 => 数值\n[%甲%+%乙%]\n",
     )
     .unwrap();
     nebula::base::paths::set_app_dir(&app.to_string_lossy());
@@ -127,7 +127,7 @@ fn cross_library_alias_call_is_checked() {
 #[test]
 fn library_signatures_are_exported() {
     nebula::init();
-    let src = "\n[公开函数]加<T> 甲:T 乙:T => T\n%乙%\n\n[函数:玩家]new 名:文本\n玩家.名:%名%\n\n[函数:玩家]介绍 => 文本\n%玩家.名%\n\n[JSON]用户\n名=文本:无名\n\n[接口:可打印]\n打印(1) => 文本\n";
+    let src = "\n[公开函数]加<T> 甲=T 乙=T => T\n%乙%\n\n[函数:玩家]new 名=文本\n玩家.名:%名%\n\n[函数:玩家]介绍 => 文本\n%玩家.名%\n\n[JSON]用户\n名=文本:无名\n\n[接口:可打印]\n打印(1) => 文本\n";
     let sig = nebula::toolkit::precompile::signatures::signatures_from_text("lib.n", src);
     let add = sig.find_function("加").expect("应导出公开函数");
     assert!(add.public, "公开函数应标记 public");

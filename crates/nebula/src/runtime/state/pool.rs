@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -39,10 +39,10 @@ pub struct PoolStats {
     pub escaped: u64,
 }
 
-/// 固定工作线程数 + 有界队列的线程池。
+/// 可调工作线程数 + 有界队列的线程池。
 pub struct Pool {
-    workers: usize,
-    queue_cap: usize,
+    workers: AtomicUsize,
+    queue_cap: AtomicUsize,
     state: Mutex<State>,
     work: Condvar,
     idle: Condvar,
@@ -57,8 +57,8 @@ impl Pool {
     pub fn new(workers: usize, queue_cap: usize) -> Arc<Pool> {
         let workers = workers.max(1);
         let pool = Arc::new(Pool {
-            workers,
-            queue_cap: queue_cap.max(1),
+            workers: AtomicUsize::new(workers),
+            queue_cap: AtomicUsize::new(queue_cap.max(1)),
             state: Mutex::new(State {
                 queue: VecDeque::new(),
                 shutdown: false,
@@ -72,36 +72,63 @@ impl Pool {
             escaped: AtomicU64::new(0),
             joins: Mutex::new(Vec::new()),
         });
-        let mut joins = Vec::with_capacity(workers);
         for i in 0..workers {
-            let me = Arc::clone(&pool);
-            {
-                let mut st = pool.state.lock().unwrap();
-                st.live += 1;
+            pool.spawn_worker(i);
+        }
+        pool
+    }
+
+    /// 启动一个工作线程并记入 `live`；失败返回 false。
+    fn spawn_worker(self: &Arc<Self>, index: usize) -> bool {
+        {
+            let mut st = self.state.lock().unwrap();
+            if st.shutdown {
+                return false;
             }
-            match std::thread::Builder::new()
-                .name(format!("nebula-pool-{i}"))
-                .spawn(move || worker_loop(me))
-            {
-                Ok(handle) => joins.push(handle),
-                Err(_) => {
-                    let mut st = pool.state.lock().unwrap();
-                    st.live -= 1;
+            st.live += 1;
+        }
+        let me = Arc::clone(self);
+        match std::thread::Builder::new()
+            .name(format!("nebula-pool-{index}"))
+            .spawn(move || worker_loop(me))
+        {
+            Ok(handle) => {
+                self.joins.lock().unwrap().push(handle);
+                true
+            }
+            Err(_) => {
+                let mut st = self.state.lock().unwrap();
+                st.live -= 1;
+                false
+            }
+        }
+    }
+
+    /// 运行期调整工作线程数与队列容量：扩容立即补线程，缩容的空闲线程自行退出。
+    pub fn set_capacity(self: &Arc<Self>, workers: usize, queue_cap: usize) {
+        let workers = workers.max(1);
+        let queue_cap = queue_cap.max(1);
+        let old = self.workers.swap(workers, Ordering::Relaxed);
+        self.queue_cap.store(queue_cap, Ordering::Relaxed);
+        if workers > old {
+            let live = self.state.lock().unwrap().live;
+            for i in live..workers {
+                if !self.spawn_worker(i) {
+                    break;
                 }
             }
         }
-        *pool.joins.lock().unwrap() = joins;
-        pool
+        self.work.notify_all();
     }
 
     /// 工作线程数（创建成功的工作线程可能少于请求值）。
     pub fn workers(&self) -> usize {
-        self.workers
+        self.workers.load(Ordering::Relaxed)
     }
 
     /// 队列容量。
     pub fn queue_capacity(&self) -> usize {
-        self.queue_cap
+        self.queue_cap.load(Ordering::Relaxed)
     }
 
     /// 提交一个任务；池已关闭或队列已满时返回以「并发上限」开头的错误。
@@ -127,11 +154,12 @@ impl Pool {
             drop(st);
             return self.spawn_escape(job.take().unwrap());
         }
-        if st.queue.len() >= self.queue_cap {
+        let queue_cap = self.queue_capacity();
+        if st.queue.len() >= queue_cap {
             self.rejected.fetch_add(1, Ordering::Relaxed);
             return Err(format!(
                 "并发上限：线程池队列已满（上限 {}），请稍后重试",
-                self.queue_cap
+                queue_cap
             ));
         }
         {
@@ -146,8 +174,8 @@ impl Pool {
     pub fn stats(&self) -> PoolStats {
         let st = self.state.lock().unwrap();
         PoolStats {
-            workers: self.workers,
-            queue_capacity: self.queue_cap,
+            workers: self.workers(),
+            queue_capacity: self.queue_capacity(),
             queued: st.queue.len(),
             idle: st.idle,
             completed: self.completed.load(Ordering::Relaxed),
@@ -220,10 +248,16 @@ fn worker_loop(pool: Arc<Pool>) {
         let job = {
             let mut st = pool.state.lock().unwrap();
             st.idle += 1;
-            while st.queue.is_empty() && !st.shutdown {
+            while st.queue.is_empty() && !st.shutdown && st.live <= pool.workers() {
                 st = pool.work.wait(st).unwrap();
             }
             st.idle -= 1;
+            if st.queue.is_empty() && !st.shutdown && st.live > pool.workers() {
+                // 上限调低：多余的空闲工作线程退出。
+                st.live -= 1;
+                pool.idle.notify_all();
+                return;
+            }
             match st.queue.pop_front() {
                 Some(job) => job,
                 None => {
@@ -256,6 +290,16 @@ pub fn default_workers() -> usize {
 /// 进程级共享池；首次访问时创建。
 pub fn global() -> &'static Arc<Pool> {
     GLOBAL.get_or_init(|| Pool::new(default_workers(), crate::host::settings::pool_queue_capacity()))
+}
+
+/// 全局变量 `POOL_MAX_WORKERS` / `POOL_QUEUE_CAPACITY` 修改后立即调整已创建的全局池。
+pub fn refresh_global_from_settings() {
+    if let Some(pool) = GLOBAL.get() {
+        pool.set_capacity(
+            default_workers(),
+            crate::host::settings::pool_queue_capacity(),
+        );
+    }
 }
 
 /// 向全局池提交任务。
@@ -306,6 +350,30 @@ mod tests {
         let stats = pool.stats();
         assert_eq!(stats.workers, 2);
         assert!(stats.completed >= 6, "completed={}", stats.completed);
+        assert!(pool.shutdown(Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn set_capacity_resizes_workers_and_queue() {
+        let pool = Pool::new(2, 8);
+        pool.set_capacity(3, 4);
+        assert_eq!(pool.workers(), 3);
+        assert_eq!(pool.queue_capacity(), 4);
+        pool.set_capacity(1, 2);
+        assert_eq!(pool.workers(), 1);
+        assert_eq!(pool.queue_capacity(), 2);
+        // 缩容后多余的工作线程在空闲时自行退出，后续任务仍可正常执行。
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while pool.state.lock().unwrap().live > 1 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(pool.state.lock().unwrap().live, 1);
+        let (tx, rx) = mpsc::channel();
+        pool.submit(move || {
+            let _ = tx.send(1);
+        })
+        .unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), 1);
         assert!(pool.shutdown(Duration::from_secs(2)));
     }
 

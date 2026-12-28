@@ -772,8 +772,8 @@ struct WsState {
     session: WsSession,
     cors: bool,
     protocols: Vec<String>,
-    /// 该路由是否允许协商 permessage-deflate；创建时跟随 settings::WS_DEFLATE，可被对象方法覆盖。
-    allow_deflate: bool,
+    /// 该路由是否允许协商 permessage-deflate；None 表示实时跟随全局变量 `WS_DEFLATE`。
+    allow_deflate: Option<bool>,
     /// 注册该 WS 路由的库名；重注册（改路径 / 改子协议等）沿用原归属，供卸载库按 owner 清理。
     owner: Option<String>,
     /// 协议级自动心跳的 Ping 间隔毫秒；0 表示关闭（默认关闭）。
@@ -985,7 +985,7 @@ fn create_ws(d: &mut DicInputs, routes: &Arc<RouteRegistry>) -> Result<Value> {
                 let allow = d.inputs.bool(1);
                 let path = {
                     let mut guard = st.lock().unwrap();
-                    guard.allow_deflate = allow;
+                    guard.allow_deflate = Some(allow);
                     guard.path.clone()
                 };
                 local.set("压缩", Value::Bool(allow));
@@ -1106,13 +1106,12 @@ fn install_ws_route(
     protocols: Vec<String>,
     owner: Option<String>,
 ) -> Arc<Mutex<WsState>> {
-    let allow_deflate = crate::host::settings::ws_deflate();
     let state = Arc::new(Mutex::new(WsState {
         path: path.to_string(),
         session,
         cors,
         protocols,
-        allow_deflate,
+        allow_deflate: None,
         owner,
         hb_ms: 0,
         hb_timeout_ms: 0,
@@ -1154,7 +1153,7 @@ fn register_ws_route(routes: &Arc<RouteRegistry>, path: &str, state: Arc<Mutex<W
             guard.owner.clone(),
         )
     };
-    routes.register_ws_owned(
+    routes.register_ws_owned_with(
         path,
         Arc::new(move |conn: WsConn, req: &HttpRequest| {
             let session = state.lock().unwrap().session.clone();

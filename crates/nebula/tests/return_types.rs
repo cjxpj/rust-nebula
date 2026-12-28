@@ -16,7 +16,7 @@ c:$真值$
 d:$数字表$
 %a%/%b%/%c%/%d%
 
-[函数]加一 甲:数值 => 数值
+[函数]加一 甲=数值 => 数值
 [%甲%+1]
 
 [函数]问候 => 文本
@@ -45,7 +45,7 @@ fn invalid_return_is_type_error_catchable_by_try() {
 #[test]
 fn inline_record_return_is_rejected() {
     let src = "
-[公开函数]取用户 编号:数值 => {名: 文本, 年龄:数值}
+[公开函数]取用户 编号=数值 => {名: 文本, 年龄:数值}
 {\"名\":\"张三\",\"年龄\":18}
 ";
     let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
@@ -86,7 +86,7 @@ fn multi_value_return_destructures() {
 首,数值:$拆分 abc$
 首=%首% 数值=%数值%
 
-[函数]拆分 文本:文本 => [数值]
+[函数]拆分 文本=文本 => [数值]
 [7,2]
 ";
     let out = run_src(src);
@@ -96,7 +96,7 @@ fn multi_value_return_destructures() {
 /// 返回类型不符时不写入任何解构变量。
 #[test]
 fn invalid_return_does_not_write_multi_values() {
-    let src = "\n[f]main\n首:初始\n值:初始\ntry=错:\n    首,值:$拆分坏 abc$\n结束\n类型=%错.类型%\n首=[%首%] 值=[%值%]\n\n[函数]拆分坏 文本:文本 => [数值]\n[\"坏\"]\n";
+    let src = "\n[f]main\n首:初始\n值:初始\ntry=错:\n    首,值:$拆分坏 abc$\n结束\n类型=%错.类型%\n首=[%首%] 值=[%值%]\n\n[函数]拆分坏 文本=文本 => [数值]\n[\"坏\"]\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "应抛类型错误: {out:?}");
     assert!(
@@ -123,7 +123,7 @@ x,y:$a$
 /// `=> 文本, 数值`：返回类型用逗号声明多值，按 JSON 数组逐项校验。
 #[test]
 fn multi_return_type_annotation_is_checked() {
-    let src = "\n[f]main\n首,数值:$拆分 abc$\n首=%首% 数值=%数值%\ntry=错:\n    $拆分坏 abc$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]拆分 文本:文本 => 文本, 数值\n[\"首\",2]\n\n[函数]拆分坏 文本:文本 => 文本, 数值\n[\"首\",\"坏\"]\n";
+    let src = "\n[f]main\n首,数值:$拆分 abc$\n首=%首% 数值=%数值%\ntry=错:\n    $拆分坏 abc$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]拆分 文本=文本 => 文本, 数值\n[\"首\",2]\n\n[函数]拆分坏 文本=文本 => 文本, 数值\n[\"首\",\"坏\"]\n";
     let out = run_src(src);
     assert!(out.contains("首=首 数值=2"), "多值返回应通过类型校验: {out:?}");
     assert!(out.contains("类型=类型"), "第 2 项类型不符应报类型错误: {out:?}");
@@ -176,7 +176,7 @@ a,b,c:$两值$
 
 #[test]
 fn empty_text_passes_text_but_fails_int() {
-    let src = "\n[f]main\na:$空文本$\n空=[%a%]\ntry=错:\n    $空整数$\n结束\n类型=%错.类型%\n\n[函数]空文本 名:文本? => 文本\n%名%\n\n[函数]空整数 名:文本? => 数值\n%名%\n";
+    let src = "\n[f]main\na:$空文本$\n空=[%a%]\ntry=错:\n    $空整数$\n结束\n类型=%错.类型%\n\n[函数]空文本 名=文本? => 文本\n%名%\n\n[函数]空整数 名=文本? => 数值\n%名%\n";
     let out = run_src(src);
     assert!(out.contains("空=[]"), "空文本应通过文本类型: {out:?}");
     assert!(out.contains("类型=类型"), "空文本不应通过整数类型: {out:?}");
@@ -193,7 +193,7 @@ fn short_public_function_annotation_is_checked() {
 #[test]
 fn unknown_return_type_reports_neb0052() {
     let src = "
-[函数]加 甲:数值 => 未知
+[函数]加 甲=数值 => 未知
 %甲%
 ";
     let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");

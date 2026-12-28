@@ -213,10 +213,11 @@ pub(super) fn handle_conn(
     }
     let mut remote = peer.map(|a| a.to_string()).unwrap_or_default();
     let mut pending: Vec<u8> = Vec::new();
-    let limits = server.limits();
-    let max_requests = limits.keepalive_max_requests;
     let mut served = 0usize;
     loop {
+        // 每个请求重新读取上限：全局变量 / 设置上限修改后，长连接的下一个请求立即生效。
+        let limits = server.limits();
+        let max_requests = limits.keepalive_max_requests;
         // 长连接等待下一请求时使用更短的读超时，空闲连接不会长期占用名额。
         if served > 0 && limits.keepalive_idle_ms > 0 {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(limits.keepalive_idle_ms)));
@@ -493,10 +494,11 @@ pub(super) fn handle_tls_conn(
 ) -> std::io::Result<()> {
     let mut remote = peer.map(|a| a.to_string()).unwrap_or_default();
     let mut pending: Vec<u8> = Vec::new();
-    let limits = server.limits();
-    let max_requests = limits.keepalive_max_requests;
     let mut served = 0usize;
     loop {
+        // 每个请求重新读取上限：全局变量 / 设置上限修改后立即生效。
+        let limits = server.limits();
+        let max_requests = limits.keepalive_max_requests;
         let parsed = match read_http_pending(
             &mut stream,
             &mut pending,

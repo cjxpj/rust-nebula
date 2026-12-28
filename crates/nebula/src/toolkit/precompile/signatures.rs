@@ -35,7 +35,7 @@ pub struct FuncSig {
 }
 
 impl FuncSig {
-    /// 单行可读签名：`[公开函数]名 甲:数值, 乙:文本? => 数值`。
+    /// 单行可读签名：`[公开函数]名 甲=数值, 乙=文本? => 数值`。
     pub fn summary(&self) -> String {
         let mut out = format!("[{}]{}", self.category, self.name);
         if !self.type_params.is_empty() {
@@ -60,7 +60,7 @@ impl FuncSig {
 }
 
 impl ParamSig {
-    /// 单行形参：`*甲:数值` / `乙:文本=默认`。
+    /// 单行形参：`*甲=数值` / `乙=文本:默认`。
     pub fn summary(&self) -> String {
         let mut out = String::new();
         if self.ptr {
@@ -68,11 +68,11 @@ impl ParamSig {
         }
         out.push_str(&self.name);
         if let Some(ty) = &self.ty {
-            out.push(':');
+            out.push('=');
             out.push_str(ty);
         }
         if let Some(d) = &self.default {
-            out.push('=');
+            out.push(':');
             out.push_str(d);
         }
         out

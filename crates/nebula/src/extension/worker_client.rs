@@ -273,15 +273,39 @@ fn pool_slot() -> &'static Mutex<Option<Arc<Pool>>> {
     SLOT.get_or_init(|| Mutex::new(None))
 }
 
-/// 取当前池；池不存在或已关闭时按当前配置新建一代。
+/// 全局变量 `EXECUTOR_POOL_*` 修改后立即回收配置已过期的池，下一次执行按新配置重建。
+pub fn refresh_pool_config() {
+    let config = effective_config();
+    let old = {
+        let mut slot = pool_slot().lock().unwrap();
+        match slot.as_ref() {
+            Some(pool)
+                if !pool.inner.lock().unwrap().closed && pool.config == config =>
+            {
+                return;
+            }
+            Some(_) => slot.take(),
+            None => return,
+        }
+    };
+    if let Some(old) = old {
+        old.close();
+    }
+}
+
+/// 取当前池；池不存在、已关闭或配置已变化时按当前配置新建一代。
 fn pool_for(program: &str) -> Result<Arc<Pool>, String> {
+    let config = effective_config();
     let mut slot = pool_slot().lock().unwrap();
     if let Some(pool) = slot.as_ref() {
-        if !pool.inner.lock().unwrap().closed {
+        if !pool.inner.lock().unwrap().closed && pool.config == config {
             return Ok(pool.clone());
         }
     }
-    let config = effective_config();
+    // 配置变化（容量 / 空闲回收 / 等待超时）或池已关闭：回收旧一代的空闲成员。
+    if let Some(old) = slot.take() {
+        old.close();
+    }
     if config.size == 0 {
         return Err(format!(
             "{PREFIX}执行器池未启用（settings::EXECUTOR_POOL_SIZE 为 0）"

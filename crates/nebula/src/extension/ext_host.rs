@@ -546,6 +546,31 @@ pub struct HostNative {
 }
 
 impl HostNative {
+    /// 运行期同步全局变量里的宿主配置；程序 / 封存根变化时重启宿主进程。
+    fn refresh_settings(&mut self) {
+        if config_slot().lock().unwrap().is_some() {
+            // 测试 / 嵌入显式覆盖时不跟随全局变量。
+            return;
+        }
+        let cfg = host_config();
+        if let Some(program) = cfg.program.or_else(default_program) {
+            if program != self.program {
+                self.program = program;
+                self.invalidate();
+                self.restarts = 0;
+            }
+        }
+        if let Some(seal) = cfg.seal_root {
+            if seal != self.seal_root {
+                self.seal_root = seal;
+                self.invalidate();
+                self.restarts = 0;
+            }
+        }
+        self.timeout = cfg.timeout;
+        self.max_restarts = cfg.max_restarts;
+    }
+
     /// 构造后端；真正启动宿主在 [`NativeLib::init`]。
     pub fn new(ext_path: &Path, lib_name: &str, lib_dir: &Path) -> Result<Self> {
         let cfg = host_config();
@@ -839,6 +864,7 @@ impl NativeLib for HostNative {
         if self.closed {
             return Err(EngineError::new("扩展宿主：后端已关闭"));
         }
+        self.refresh_settings();
         if self.proc.is_none() {
             if self.restarts >= self.max_restarts {
                 return Err(EngineError::new(format!(

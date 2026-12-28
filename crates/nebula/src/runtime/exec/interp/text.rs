@@ -40,17 +40,17 @@ pub(super) fn find_unescaped(s: &str, sub: &str, start: usize) -> Option<usize> 
     }
 }
 
-/// 是否处于实参值的起点：串首、空白之后、`(` 之后、`名=` 之后（用于识别引号实参）。
+/// 是否处于实参值的起点：串首、空白之后、`(` 之后、`名:` 之后（用于识别引号实参）。
 pub(super) fn arg_value_start_at(s: &str, i: usize) -> bool {
     if i == 0 {
         return true;
     }
-    matches!(s.as_bytes()[i - 1], b' ' | b'\t' | b'(' | b'=')
+    matches!(s.as_bytes()[i - 1], b' ' | b'\t' | b'(' | b'=' | b':')
 }
 
-/// 缓冲内容是否停在具名实参的空值起点（`名=`）。
+/// 缓冲内容是否停在具名实参的空值起点（`名:`）。
 pub(super) fn named_value_start(cur: &str) -> bool {
-    match cur.rsplit_once('=') {
+    match cur.rsplit_once(':') {
         Some((key, value)) if value.is_empty() => {
             !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '_')
         }

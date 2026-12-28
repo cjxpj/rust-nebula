@@ -34,6 +34,8 @@ fn fast_config() -> DicCacheConfig {
         mem_max_bytes: 16 << 20,
         resident_max_entries: 16,
         resident_max_bytes: 32 << 20,
+        min_bytes: 0,
+        admit_hits: 1,
         promote_hits: 2,
         persist_hits: 2,
         dep_check: Duration::from_secs(1),
@@ -245,6 +247,40 @@ fn memory_cache_promotes_then_persists() {
 }
 
 #[test]
+fn setting_global_var_refreshes_cache_config_immediately() {
+    let _serial = SERIAL.lock().unwrap();
+    init();
+    compile_cache::set_config(DicCacheConfig::default());
+
+    // 直接通过 API 写全局变量（非 `$全局变量$`）也必须实时刷新缓存配置与驻留状态。
+    set_int_setting("DIC_CACHE_MEM_TTL_SECS", "17");
+    assert_eq!(compile_cache::get_config().ttl, Duration::from_secs(17));
+    set_int_setting("DIC_CACHE_MIN_BYTES", "0");
+    set_int_setting("DIC_CACHE_ADMIT_HITS", "1");
+
+    set_memory_cache(true);
+    compile_cache::insert(
+        "vp_live.n",
+        "h",
+        "cache",
+        Arc::new(BuildValue::new()),
+        false,
+    );
+    assert_eq!(compile_cache::stats().entries(), 1);
+
+    set_memory_cache(false);
+    assert_eq!(compile_cache::stats().entries(), 0, "关闭开关应立即释放内存条目");
+
+    set_int_setting("DIC_CACHE_MEM_TTL_SECS", "");
+    set_int_setting("DIC_CACHE_MIN_BYTES", "");
+    set_int_setting("DIC_CACHE_ADMIT_HITS", "");
+    assert_eq!(compile_cache::get_config().ttl, Duration::from_secs(300));
+    assert_eq!(compile_cache::get_config().min_bytes, 1536);
+    assert_eq!(compile_cache::get_config().admit_hits, 2);
+    compile_cache::set_config(DicCacheConfig::default());
+}
+
+#[test]
 fn memory_cache_off_by_default() {
     let _serial = SERIAL.lock().unwrap();
     init();
@@ -447,6 +483,8 @@ fn resident_tier_enforces_caps_on_promotion() {
         mem_max_bytes: 16 << 20,
         resident_max_entries: 1,
         resident_max_bytes: 32 << 20,
+        min_bytes: 0,
+        admit_hits: 1,
         promote_hits: 2,
         persist_hits: 100,
         dep_check: Duration::from_secs(1),
@@ -471,4 +509,159 @@ fn resident_tier_enforces_caps_on_promotion() {
     compile_cache::clear();
     compile_cache::set_config(DicCacheConfig::default());
     set_memory_cache(false);
+}
+
+#[test]
+fn min_size_skips_memory_and_disk_cache() {
+    let _serial = SERIAL.lock().unwrap();
+    init();
+    set_memory_cache(true);
+
+    let dir = temp_dir("min_size");
+    let prev_cwd = std::env::current_dir().unwrap();
+    std::env::set_current_dir(&dir).unwrap();
+    fs::create_dir_all(dir.join("private")).unwrap();
+
+    let dicp = dir.join("tiny.n");
+    fs::write(&dicp, "\n[f]main\n小词库\n").unwrap();
+    let dic_path = dicp.to_string_lossy().to_string();
+
+    compile_cache::clear();
+    compile_cache::set_config(DicCacheConfig {
+        min_bytes: 1 << 20,
+        ..fast_config()
+    });
+    set_disk_cache(Some(true));
+
+    for _ in 0..5 {
+        let d = NebulaDic::from_file(&dic_path).unwrap();
+        assert_eq!(dic_run(&d, "main"), "小词库");
+    }
+    compile_cache::flush_persist();
+    assert_eq!(
+        compile_cache::stats().entries(),
+        0,
+        "低于最低大小限制的产物不应驻留内存"
+    );
+    assert!(
+        imports::list_dic_cache().is_empty(),
+        "低于最低大小限制的产物不应落盘"
+    );
+
+    compile_cache::set_config(DicCacheConfig {
+        min_bytes: 0,
+        ..fast_config()
+    });
+    for _ in 0..5 {
+        let _ = NebulaDic::from_file(&dic_path).unwrap();
+    }
+    compile_cache::flush_persist();
+    assert_eq!(compile_cache::stats().resident_entries, 1);
+    assert_eq!(imports::list_dic_cache().len(), 1);
+
+    compile_cache::set_config(DicCacheConfig {
+        min_bytes: 1 << 20,
+        ..fast_config()
+    });
+    assert_eq!(
+        compile_cache::stats().entries(),
+        0,
+        "提高最低大小限制后应回收已有小条目"
+    );
+
+    set_disk_cache(None);
+    compile_cache::clear();
+    compile_cache::set_config(DicCacheConfig::default());
+    set_memory_cache(false);
+    imports::clear_dic_cache(&imports::dic_cache_dir());
+    let _ = std::env::set_current_dir(prev_cwd);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn once_loaded_dic_not_cached_until_repeated() {
+    let _serial = SERIAL.lock().unwrap();
+    init();
+    set_memory_cache(true);
+
+    let dir = temp_dir("admit");
+    let prev_cwd = std::env::current_dir().unwrap();
+    std::env::set_current_dir(&dir).unwrap();
+    fs::create_dir_all(dir.join("private")).unwrap();
+
+    let once_path = dir.join("startup.n").to_string_lossy().to_string();
+    fs::write(&once_path, "\n[f]main\n启动一次\n").unwrap();
+    let hot_path = dir.join("hot.n").to_string_lossy().to_string();
+    fs::write(&hot_path, "\n[f]main\n常运行\n").unwrap();
+
+    compile_cache::clear();
+    compile_cache::set_config(DicCacheConfig {
+        admit_hits: 2,
+        ..fast_config()
+    });
+    set_disk_cache(Some(false));
+
+    let d = NebulaDic::from_file(&once_path).unwrap();
+    assert_eq!(dic_run(&d, "main"), "启动一次");
+    assert_eq!(
+        compile_cache::stats().entries(),
+        0,
+        "只加载一次的启动词库不应进入缓存"
+    );
+
+    let _ = NebulaDic::from_file(&hot_path).unwrap();
+    assert_eq!(
+        compile_cache::stats().entries(),
+        0,
+        "首次加载尚未达到缓存门槛"
+    );
+    let d2 = NebulaDic::from_file(&hot_path).unwrap();
+    assert_eq!(dic_run(&d2, "main"), "常运行");
+    assert_eq!(
+        compile_cache::stats().entries(),
+        1,
+        "重复加载的常运行词库应进入缓存"
+    );
+    let before = compile_cache::stats().memory_hits;
+    let _ = NebulaDic::from_file(&hot_path).unwrap();
+    assert!(
+        compile_cache::stats().memory_hits > before,
+        "进入缓存后应直接命中内存层"
+    );
+
+    // 关闭内存层、仅开磁盘层：一次性词库不落盘，重复加载的才落盘。
+    set_memory_cache(false);
+    set_disk_cache(Some(true));
+    compile_cache::clear();
+    compile_cache::set_config(DicCacheConfig {
+        admit_hits: 2,
+        ..fast_config()
+    });
+
+    let _ = NebulaDic::from_file(&once_path).unwrap();
+    compile_cache::flush_persist();
+    assert!(
+        imports::list_dic_cache().is_empty(),
+        "只加载一次的启动词库不应落盘"
+    );
+    let _ = NebulaDic::from_file(&hot_path).unwrap();
+    compile_cache::flush_persist();
+    assert!(
+        imports::list_dic_cache().is_empty(),
+        "首次加载尚未达到落盘门槛"
+    );
+    let _ = NebulaDic::from_file(&hot_path).unwrap();
+    compile_cache::flush_persist();
+    assert_eq!(
+        imports::list_dic_cache().len(),
+        1,
+        "重复加载的常运行词库应落盘"
+    );
+
+    set_disk_cache(None);
+    compile_cache::clear();
+    compile_cache::set_config(DicCacheConfig::default());
+    imports::clear_dic_cache(&imports::dic_cache_dir());
+    let _ = std::env::set_current_dir(prev_cwd);
+    let _ = fs::remove_dir_all(&dir);
 }

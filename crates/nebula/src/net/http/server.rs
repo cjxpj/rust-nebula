@@ -23,8 +23,8 @@ pub fn default_listen_addr() -> String {
         .unwrap_or_else(|| "127.0.0.1:8080".to_string())
 }
 
-/// 单个服务器实例的协议上限。初值来自 settings.rs，运行期可用
-/// `服务器.设置上限 名称 值` 覆盖；只影响本实例之后建立的连接/请求。
+/// 单个服务器实例的协议上限。字段未显式覆盖时实时读取全局变量（settings.rs），
+/// 运行期可用 `服务器.设置上限 名称 值` 覆盖；只影响本实例之后建立的连接/请求。
 #[derive(Debug, Clone, Copy)]
 pub struct ServerLimits {
     pub max_conns: usize,
@@ -204,9 +204,12 @@ pub struct HttpServer {
     pub(super) route_handler: Mutex<Option<RouteHandler>>,
     pub(super) vars: Mutex<HashMap<String, String>>,
     pub(super) running: AtomicBool,
-    pub(super) max_body: AtomicUsize,
-    pub(super) max_conns_per_ip: AtomicUsize,
-    pub(super) limits: Mutex<ServerLimits>,
+    /// 本实例显式覆盖的请求体上限；0 表示实时跟随全局变量 `HTTP_MAX_BODY_BYTES`。
+    pub(super) max_body_override: AtomicUsize,
+    /// 本实例显式覆盖的每 IP 连接上限；`usize::MAX` 表示实时跟随全局变量。
+    pub(super) max_conns_per_ip_override: AtomicUsize,
+    /// 本实例显式覆盖的协议上限（名称 → 原始值）；未覆盖项实时读取全局变量。
+    pub(super) limit_overrides: Mutex<HashMap<String, String>>,
     pub(super) tls: Mutex<Option<Arc<crate::net::http::tls::TlsState>>>,
     /// 本实例的代理协议覆盖值。None 表示沿用全局默认：全局变量「代理协议」，未设置时回退 `TRUST_PROXY`。
     pub(super) proxy_protocol: Mutex<Option<ProxyProtocol>>,
@@ -338,9 +341,14 @@ impl HttpServer {
         self.running.load(Ordering::SeqCst)
     }
 
-    /// 当前请求体上限（字节）。
+    /// 当前请求体上限（字节）；未覆盖时实时读取全局变量。
     pub fn max_body(&self) -> usize {
-        self.max_body.load(Ordering::Relaxed)
+        let v = self.max_body_override.load(Ordering::Relaxed);
+        if v != 0 {
+            v
+        } else {
+            default_body_limit()
+        }
     }
 
     /// 设置请求体上限（字节）；只影响之后读取的请求。
@@ -351,13 +359,18 @@ impl HttpServer {
                 MAX_CONFIGURED_BODY_BYTES
             ));
         }
-        self.max_body.store(bytes, Ordering::Relaxed);
+        self.max_body_override.store(bytes, Ordering::Relaxed);
         Ok(())
     }
 
-    /// 当前每 IP 同时连接上限；0 表示不限制。
+    /// 当前每 IP 同时连接上限；0 表示不限制；未覆盖时实时读取全局变量。
     pub fn max_conns_per_ip(&self) -> usize {
-        self.max_conns_per_ip.load(Ordering::Relaxed)
+        let v = self.max_conns_per_ip_override.load(Ordering::Relaxed);
+        if v != usize::MAX {
+            v
+        } else {
+            default_max_conns_per_ip()
+        }
     }
 
     /// 设置每 IP 同时连接上限；只影响之后接受的连接，0 表示不限制。
@@ -368,16 +381,22 @@ impl HttpServer {
                 MAX_CONFIGURED_CONNS_PER_IP
             ));
         }
-        self.max_conns_per_ip.store(limit, Ordering::Relaxed);
+        self.max_conns_per_ip_override
+            .store(limit, Ordering::Relaxed);
         Ok(())
     }
 
-    /// 当前生效的协议上限快照。
+    /// 当前生效的协议上限：未显式覆盖的字段实时读取全局变量。
     pub fn limits(&self) -> ServerLimits {
-        *self
-            .limits
+        let mut limits = ServerLimits::default();
+        let overrides = self
+            .limit_overrides
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for (name, raw) in overrides.iter() {
+            let _ = limits.set(name, raw);
+        }
+        limits
     }
 
     /// 读取某一项协议上限；名称无效返回 None。
@@ -387,10 +406,13 @@ impl HttpServer {
 
     /// 设置某一项协议上限；只影响之后建立的连接/请求。
     pub fn set_limit(&self, name: &str, raw: &str) -> Result<(), String> {
-        self.limits
+        // 先用默认快照校验名称和取值范围，避免把非法覆盖值存进来。
+        ServerLimits::default().set(name, raw)?;
+        self.limit_overrides
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .set(name, raw)
+            .insert(name.to_string(), raw.to_string());
+        Ok(())
     }
 
     /// 本服务器的 TLS 配置状态；普通服务器返回 None。
@@ -668,9 +690,9 @@ pub fn create(addr: &str, routes: Arc<RouteRegistry>) -> Arc<HttpServer> {
         route_handler: Mutex::new(None),
         vars: Mutex::new(HashMap::new()),
         running: AtomicBool::new(false),
-        max_body: AtomicUsize::new(default_body_limit()),
-        max_conns_per_ip: AtomicUsize::new(default_max_conns_per_ip()),
-        limits: Mutex::new(ServerLimits::default()),
+        max_body_override: AtomicUsize::new(0),
+        max_conns_per_ip_override: AtomicUsize::new(usize::MAX),
+        limit_overrides: Mutex::new(HashMap::new()),
         tls: Mutex::new(None),
         proxy_protocol: Mutex::new(None),
         #[cfg(test)]

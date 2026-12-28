@@ -44,6 +44,8 @@ struct State<C> {
 pub(crate) struct BoundedPool<C> {
     label: String,
     config: PoolConfig,
+    /// true 表示实时读取 `DB_POOL_*` 全局变量；false 表示使用构造时给定的固定配置（测试用）。
+    live: bool,
     state: Mutex<State<C>>,
     cv: Condvar,
 }
@@ -53,11 +55,35 @@ impl<C> BoundedPool<C> {
         BoundedPool {
             label: label.into(),
             config,
+            live: false,
             state: Mutex::new(State {
                 idle: Vec::new(),
                 live: 0,
             }),
             cv: Condvar::new(),
+        }
+    }
+
+    /// 配置项实时跟随 `DB_POOL_*` 全局变量。
+    pub(crate) fn from_settings(label: impl Into<String>) -> BoundedPool<C> {
+        BoundedPool {
+            label: label.into(),
+            config: PoolConfig::from_settings(),
+            live: true,
+            state: Mutex::new(State {
+                idle: Vec::new(),
+                live: 0,
+            }),
+            cv: Condvar::new(),
+        }
+    }
+
+    /// 当前生效配置：生产池每次读取全局变量，测试注入池保持固定值。
+    fn effective_config(&self) -> PoolConfig {
+        if self.live {
+            PoolConfig::from_settings()
+        } else {
+            self.config
         }
     }
 
@@ -91,9 +117,11 @@ impl<C> BoundedPool<C> {
         open: &dyn Fn() -> Result<C, String>,
         health: &dyn Fn(&mut C) -> bool,
     ) -> Result<Lease<C>, String> {
-        let deadline = Instant::now() + Duration::from_millis(self.config.acquire_ms);
+        let config = self.effective_config();
+        let deadline = Instant::now() + Duration::from_millis(config.acquire_ms);
         loop {
             self.recycle_idle();
+            let config = self.effective_config();
             let idle = self.lock().idle.pop();
             if let Some((mut conn, _)) = idle {
                 if health(&mut conn) {
@@ -111,7 +139,7 @@ impl<C> BoundedPool<C> {
                 continue;
             }
             let mut state = self.lock();
-            if state.live < self.config.size {
+            if state.live < config.size {
                 // 先占位再建连，避免并发下超过上限（建连可能较慢，不在持锁时做）。
                 state.live += 1;
                 drop(state);
@@ -133,7 +161,7 @@ impl<C> BoundedPool<C> {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(timeout_message(&self.label, state.live, &self.config));
+                return Err(timeout_message(&self.label, state.live, &config));
             }
             let _ = self
                 .cv
@@ -144,10 +172,11 @@ impl<C> BoundedPool<C> {
 
     /// 关闭空闲超过 `idle_ms` 的连接；连接在锁外关闭。
     fn recycle_idle(&self) {
-        if self.config.idle_ms == 0 {
+        let idle_ms = self.effective_config().idle_ms;
+        if idle_ms == 0 {
             return;
         }
-        let idle_limit = Duration::from_millis(self.config.idle_ms);
+        let idle_limit = Duration::from_millis(idle_ms);
         let mut expired: Vec<C> = Vec::new();
         {
             let mut state = self.lock();
@@ -174,8 +203,9 @@ impl<C> BoundedPool<C> {
 
     /// 归还连接：空闲已满时关闭丢弃，否则压入空闲栈。
     fn release(&self, conn: C) {
+        let size = self.effective_config().size;
         let mut state = self.lock();
-        if state.idle.len() >= self.config.size {
+        if state.idle.len() >= size {
             state.live = state.live.saturating_sub(1);
             drop(state);
             drop(conn);
@@ -310,7 +340,7 @@ pub(crate) fn acquire_mysql(
         Arc::clone(
             pools
                 .entry(key.to_string())
-                .or_insert_with(|| Arc::new(MysqlPool::new(key, PoolConfig::from_settings()))),
+                .or_insert_with(|| Arc::new(MysqlPool::from_settings(key))),
         )
     };
     pool.acquire(open, &|conn| mysql_health(conn))

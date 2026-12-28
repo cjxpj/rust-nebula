@@ -206,7 +206,7 @@ fn hover_has_builtin_and_local_docs() {
 #[test]
 fn hover_predicts_variable_types() {
     let mut server = nebula::toolkit::lsp::Server::new();
-    let text = "\n[f]main\na:abc\nb:%a%\nlet 声明=数值:1\nc:$a.长度$\nd:%未知%\n循环:i=3\ne:%i%\n[函数]辅助 甲:文本\nf:%甲%\n";
+    let text = "\n[f]main\na:abc\nb:%a%\nlet 声明=数值:1\nc:$a.长度$\nd:%未知%\n循环:i=3\ne:%i%\n[函数]辅助 甲=文本\nf:%甲%\n";
     open(&mut server, text);
 
     let cases = [

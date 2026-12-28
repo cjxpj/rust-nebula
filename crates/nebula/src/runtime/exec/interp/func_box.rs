@@ -233,7 +233,7 @@ pub(super) fn make_func_box(
     lines: &[String],
     line_nums: &[i64],
 ) -> FuncBox {
-    // `[函数]<T> 甲 乙=默认值 => 类型`：参数、泛型与返回类型。
+    // `[函数]<T> 甲 乙:默认值 => 类型`：参数、泛型与返回类型。
     let header = crate::lang::syntax::parse_func_box_header(tail);
     let ret_type = header
         .ret

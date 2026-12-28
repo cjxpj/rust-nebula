@@ -83,7 +83,7 @@ pub(crate) fn check_func_header_params(
             i = j + 1;
             continue;
         }
-        // 函数框头：`变量:[函数]甲:数值 => 数值` 的参数 / 返回类型同样做编译期检查。
+        // 函数框头：`变量:[函数]甲=数值 => 数值` 的参数 / 返回类型同样做编译期检查。
         if let Some(a) = crate::lang::syntax::lex_assign(t) {
             if a.op == crate::lang::syntax::AssignOp::Value && !a.key.is_empty() {
                 let rest = a
@@ -104,7 +104,7 @@ pub(crate) fn check_func_header_params(
                             dic_path,
                             (i + 1) as i64,
                             crate::lang::diagnostic::indent_column(&lines[i]),
-                            "函数框头只允许空格分隔的命名参数（如 `变量:[函数]甲 乙=默认值`），末尾变长参数写 `...名称`",
+                            "函数框头只允许空格分隔的命名参数（如 `变量:[函数]甲 乙:默认值`），带类型写 `甲=数值`，末尾变长参数写 `...名称`",
                         ));
                     }
                     for p in &spec.names {
@@ -174,7 +174,7 @@ pub(crate) fn check_func_header_params(
                             dic_path,
                             (i + 1) as i64,
                             crate::lang::diagnostic::indent_column(&lines[i]),
-                            "函数头只允许空格分隔的命名参数（如 `[函数]名称 甲 乙=默认值`），末尾变长参数写 `...名称`",
+                            "函数头只允许空格分隔的命名参数（如 `[函数]名称 甲 乙:默认值`），带类型写 `甲=数值`，末尾变长参数写 `...名称`",
                         ));
                     }
                     for p in &spec.names {

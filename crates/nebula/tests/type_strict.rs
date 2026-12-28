@@ -152,7 +152,7 @@ fn manifest_types_policy_reads_toml_and_ini() {
 /// `整数` 细化类型：只接受整数值，`整数 → 数值` 直接通过。
 #[test]
 fn integer_refinement_param_checks() {
-    let src = "\n[函数]取 数:整数\n值=%数%\n\n[f]main\nj:{\"n\":4,\"f\":4.5}\nn:$JSON解析 %j% n$\nf:$JSON解析 %j% f$\n成功=$取 %n%$\ntry=错:\n    $取 %f%$\n结束\n类型=%错.类型%\n信息=%错.信息%\n成功行=%成功%\n";
+    let src = "\n[函数]取 数=整数\n值=%数%\n\n[f]main\nj:{\"n\":4,\"f\":4.5}\nn:$JSON解析 %j% n$\nf:$JSON解析 %j% f$\n成功=$取 %n%$\ntry=错:\n    $取 %f%$\n结束\n类型=%错.类型%\n信息=%错.信息%\n成功行=%成功%\n";
     let out = run_lenient(src);
     assert!(out.contains("值=4"), "{out:?}");
     assert!(out.contains("成功行="), "{out:?}");

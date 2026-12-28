@@ -88,10 +88,10 @@ fn lex_assign_rejects_non_assignment() {
 
 #[test]
 fn trigger_prefix_parses_space_params() {
-    let (cat, class, param, name) = parse_trigger_prefix("[函数]演示 甲 乙=默认乙");
+    let (cat, class, param, name) = parse_trigger_prefix("[函数]演示 甲 乙:默认乙");
     assert_eq!(cat, "函数");
     assert_eq!(class, "");
-    assert_eq!(param, "甲 乙=默认乙");
+    assert_eq!(param, "甲 乙:默认乙");
     assert_eq!(name, "演示");
 
     let (cat, _, param, name) = parse_trigger_prefix("[内部]事件(测试)");

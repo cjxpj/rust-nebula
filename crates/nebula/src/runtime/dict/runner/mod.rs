@@ -388,6 +388,20 @@ use init::extensions_allowed;
 #[allow(unused_imports)]
 use init::ensure_lib_extensions;
 pub use init::lib_module;
+/// 全局变量 `ALLOW_EXTENSIONS` 打开后，为已加载的库补加载私有扩展。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn refresh_loaded_extensions() {
+    let names: Vec<String> = match lib_modules().lock() {
+        Ok(g) => g.keys().cloned().collect(),
+        Err(e) => e.into_inner().keys().cloned().collect(),
+    };
+    for name in names {
+        ensure_lib_extensions(&name);
+    }
+}
+/// wasm 无原生扩展。
+#[cfg(target_arch = "wasm32")]
+pub fn refresh_loaded_extensions() {}
 #[allow(unused_imports)]
 use init::set_lib_dir_var;
 pub use init::lib_module_get;

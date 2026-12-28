@@ -1,6 +1,6 @@
 use super::*;
 
-/// 按 [函数]名 名 名=默认值 的空格规则把命名参数注入函数帧。
+/// 按 [函数]名 名 名:默认值 / 名=类型 的空格规则把命名参数注入函数帧。
 pub(super) fn apply_named_params(ctx: &ExecCtx, rule: &str, funcv: &Val) {
     let spec = crate::runtime::core::inputs::parse_param_spec(rule);
     apply_named_params_spec(ctx, &spec, funcv);
@@ -37,18 +37,18 @@ pub(super) fn apply_named_params_spec(
     }
 }
 
-/// 实参里是否出现与声明参数名匹配的 `名=值`。
+/// 实参里是否出现与声明参数名匹配的 `名:值`。
 pub(super) fn has_named_args(args: &Args, spec: &crate::runtime::core::inputs::ParamSpec) -> bool {
     spec.is_named()
         && args.list.iter().skip(1).any(|v| match v {
             Value::Str(s) => s
-                .split_once('=')
+                .split_once(':')
                 .is_some_and(|(k, _)| spec.names.iter().any(|p| p.name == k)),
             _ => false,
         })
 }
 
-/// 按声明顺序重排 `名=值` 具名实参：命中的名字写入对应位置，其余实参按原顺序补位。
+/// 按声明顺序重排 `名:值` 具名实参：命中的名字写入对应位置，其余实参按原顺序补位。
 pub(super) fn reorder_named_args(args: &Args, rule: &str) -> Args {
     let spec = crate::runtime::core::inputs::parse_param_spec(rule);
     reorder_named_args_spec(args, &spec)
@@ -66,7 +66,7 @@ pub(super) fn reorder_named_args_spec(
     let mut positional: Vec<Value> = Vec::new();
     for arg in args.list.iter().skip(1) {
         if let Value::Str(s) = arg {
-            if let Some((key, value)) = s.split_once('=') {
+            if let Some((key, value)) = s.split_once(':') {
                 if let Some(i) = spec.names.iter().position(|p| p.name == key) {
                     slots[i] = Some(Value::Str(value.to_string()));
                     continue;

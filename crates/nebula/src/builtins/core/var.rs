@@ -51,8 +51,6 @@ pub fn register() {
         }
         if d.inputs.len_ok(&["2"]) {
             set_global_var(&name, d.inputs.get_cloned(2));
-            // 能力策略 / 全局沙箱等策略项写入后立即重建。
-            crate::host::settings_effects::apply_runtime_side_effects(&name);
             return Ok(Value::Str(String::new()));
         }
         Ok(get_global_var(&name).unwrap_or(Value::Str(String::new())))

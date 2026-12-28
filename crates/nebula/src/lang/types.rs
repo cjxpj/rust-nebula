@@ -1160,12 +1160,12 @@ mod tests {
     #[test]
     fn generic_rule_checks_bind_and_substitute() {
         let vars = vec!["T".to_string()];
-        let ok = check_rule_args_bind("甲:T 乙:T", &[Value::number(1.0), Value::number(2.0)], &vars)
+        let ok = check_rule_args_bind("甲=T 乙=T", &[Value::number(1.0), Value::number(2.0)], &vars)
             .expect("同类型实参应通过");
         assert_eq!(ok.get("T"), Some(&Type::Number));
 
         let err = check_rule_args_bind(
-            "甲:T 乙:T",
+            "甲=T 乙=T",
             &[Value::number(1.0), Value::Str("你好".into())],
             &vars,
         )

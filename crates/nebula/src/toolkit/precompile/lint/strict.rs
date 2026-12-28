@@ -296,7 +296,7 @@ fn collect_defined_names<'a>(lines: &[Line<'a>]) -> HashSet<&'a str> {
         let mut words = code.split_whitespace();
         let Some(first) = words.next() else { continue };
         let rest: Vec<&str> = words.collect();
-        // 函数头：`[函数]名 参数1 参数2`，参数可能带 `=默认值` 或类型标注。
+        // 函数头：`[函数]名 参数1 参数2`，参数可能带 `:默认值` 或 `=类型` 标注。
         let head = match first.rfind(']') {
             Some(pos) => &first[pos + 1..],
             None => first.trim_start_matches('['),
@@ -343,11 +343,13 @@ fn collect_func_params<'a>(lines: &[Line<'a>]) -> HashMap<&'a str, usize> {
         if !is_name_like(name) {
             continue;
         }
-        let params = tail
-            .split_whitespace()
-            .filter(|p| !p.is_empty() && !p.contains('=') && !p.starts_with(".."))
+        let spec = crate::runtime::core::inputs::parse_param_spec(tail);
+        let required = spec
+            .names
+            .iter()
+            .filter(|p| p.default.is_none())
             .count();
-        map.insert(name, params);
+        map.insert(name, required);
     }
     map
 }

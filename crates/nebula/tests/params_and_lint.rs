@@ -8,10 +8,10 @@ fn build(src: &str) -> NebulaDic {
     )
 }
 
-/// [函数]演示 甲 乙=默认乙：按位置取实参，缺失位置用默认值；%参数N% 继续可用。
+/// [函数]演示 甲 乙:默认乙：按位置取实参，缺失位置用默认值；%参数N% 继续可用。
 #[test]
 fn named_params_with_defaults() {
-    let src = "\n[函数]演示 甲 乙=默认乙\n甲=%甲% 乙=%乙% 参1=%参数1%\n\n[f]main\n$演示 一$\n$演示 一 二$\n";
+    let src = "\n[函数]演示 甲 乙:默认乙\n甲=%甲% 乙=%乙% 参1=%参数1%\n\n[f]main\n$演示 一$\n$演示 一 二$\n";
     let out = dic_run(&build(src), "main");
     assert_eq!(
         out, "甲=一 乙=默认乙 参1=一甲=一 乙=二 参1=一",
@@ -99,7 +99,7 @@ fn func_header_param_syntax_diagnostics() {
             .collect::<Vec<_>>()
     );
 
-    let ok = build("\n[函数]新 甲 乙=默认\n值\n");
+    let ok = build("\n[函数]新 甲 乙:默认\n值\n");
     assert!(!ok.data.warnings.iter().any(|w| w.code == "NEB0018"));
 }
 
@@ -274,10 +274,10 @@ fn parentheses_are_not_grouped() {
     assert_eq!(out, "[(a][b)]", "got {:?}", out);
 }
 
-/// 具名实参 `名=值`：按声明参数名落到对应位置，支持默认值与引号。
+/// 具名实参 `名:值`：按声明参数名落到对应位置，支持默认值与引号。
 #[test]
 fn named_arguments_bind_by_declared_name() {
-    let src = "\n[函数]问候 名字=客人 次数=1\n%名字%x%次数%\n\n[f]main\n$问候 次数=2 名字=小明$\n$问候 次数=2$\n$问候 名字=\"小 明\"$\n";
+    let src = "\n[函数]问候 名字:客人 次数:1\n%名字%x%次数%\n\n[f]main\n$问候 次数:2 名字:小明$\n$问候 次数:2$\n$问候 名字:\"小 明\"$\n";
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "小明x2客人x2小 明x1", "got {:?}", out);
 }
@@ -285,7 +285,7 @@ fn named_arguments_bind_by_declared_name() {
 /// 具名实参同样作用于类方法与构造器。
 #[test]
 fn named_arguments_on_class_method_and_constructor() {
-    let src = "\n[函数:人]new 名字=无名 年龄=18\n人.名字:%名字%\n人.年龄:%年龄%\n\n[函数:人]介绍 称呼=同学\n%称呼%:%人.名字%\n\n[f]main\np:new $人 年龄=20$\n$p.介绍 称呼=老师$\n%p.名字%|%p.年龄%\n";
+    let src = "\n[函数:人]new 名字:无名 年龄:18\n人.名字:%名字%\n人.年龄:%年龄%\n\n[函数:人]介绍 称呼:同学\n%称呼%:%人.名字%\n\n[f]main\np:new $人 年龄:20$\n$p.介绍 称呼:老师$\n%p.名字%|%p.年龄%\n";
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "老师:无名无名|20", "got {:?}", out);
 }
@@ -2286,6 +2286,8 @@ fn redundant_cond_assign_skips() {
         "\n[f]main\n今:230\n刷:100\n差:0\n%差%\n差:[%今%-%刷%]\n如果:%差%<120\n早\n如果尾\n",
         // 判断之后还会读取变量
         "\n[f]main\n今:230\n刷:100\n差:[%今%-%刷%]\n如果:%差%<120\n    %差%\n如果尾\n",
+        // 判断分支里改写同名变量（夹取）后继续使用
+        "\n[f]main\n今:230\n刷:100\n差:[%今%-%刷%]\n如果:%差%<120\n    差:120\n如果尾\n%差%\n",
         // 判断在分支里（缩进不同）
         "\n[f]main\n今:230\n刷:100\n差:[%今%-%刷%]\n如果:1\n    如果:%差%<120\n        早\n    如果尾\n如果尾\n",
         // 右值含函数调用

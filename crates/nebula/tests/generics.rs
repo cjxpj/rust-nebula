@@ -14,7 +14,7 @@ fn run(src: &str) -> String {
 fn generic_function_runs() {
     assert_eq!(
         run(
-            r#"[函数]取首<T> 值:T => T
+            r#"[函数]取首<T> 值=T => T
 %值%
 
 [f]main
@@ -30,7 +30,7 @@ $取首 你好$
 fn generic_function_with_two_vars_runs() {
     assert_eq!(
         run(
-            r#"[函数]对<T, U> 甲:T 乙:U => T
+            r#"[函数]对<T, U> 甲=T 乙=U => T
 %甲%
 
 [f]main

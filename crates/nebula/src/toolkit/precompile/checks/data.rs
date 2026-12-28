@@ -8,10 +8,13 @@ use crate::lang::parser::shared::{
     for_each_code_line, struct_refs, text_box_open,
 };
 use super::syntax::{
-    bracket_close, is_plain_struct_ref, key_used_before, key_used_in, leading_width,
-    loop_bound_with, struct_block_close, var_ref,
+    bracket_close, is_plain_struct_ref, is_plain_var_ref, key_used_before, key_used_in,
+    leading_width, loop_bound_with, struct_block_close, var_ref,
 };
-use super::vars::{is_block_key, is_global_var, var_base_name, var_refs};
+use super::vars::{
+    entry_bounds, is_block_key, is_global_var, line_writes_var, module_scope_keys, var_base_name,
+    var_refs,
+};
 /// 报错：$...$ 函数段未闭合（缺少结尾 $）。
 /// `$引入` 只在头部（第一个块外空行之前）做编译期合并；掉到正文顶层的 `$引入` 会被静默忽略，
 /// 既不引入任何内容、也不报错。删某个引入时留下的空行会把整个头部截断，后续 `$引入` 全部掉到
@@ -276,6 +279,180 @@ pub(crate) fn check_json_member_shortcut(
 /// JSON 键 / 变量名：字母、数字、下划线组成。
 pub(crate) fn plain_json_key(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// 拆 `$JSON存在 %对象% 键$`：只认顶层字面键（不含 `.`、不是纯数字），对象实参必须是 `%变量%`。
+fn json_exists_plain_call(value: &str) -> Option<(String, String)> {
+    let inner = value.strip_prefix('$')?.strip_suffix('$')?;
+    let parts: Vec<&str> = inner.split_whitespace().collect();
+    if parts.len() != 3 || parts[0] != "JSON存在" {
+        return None;
+    }
+    if !is_plain_var_ref(parts[1]) {
+        return None;
+    }
+    let key = parts[2];
+    if !plain_json_key(key) || key.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some((parts[1].to_string(), key.to_string()))
+}
+
+/// 条件里 `$JSON存在 %对象% 键$`（可带 `!` 前缀与 `==true` / `==false` / `!=true` / `!=false`）→（是否取反, 对象, 键）。
+fn json_exists_in_cond(cond: &str) -> Option<(bool, String, String)> {
+    let mut s = cond.trim();
+    let mut neg = false;
+    if let Some(rest) = s.strip_prefix('!') {
+        neg = true;
+        s = rest.trim_start();
+    }
+    for (suffix, flip) in [
+        ("==true", false),
+        ("!=false", false),
+        ("==false", true),
+        ("!=true", true),
+    ] {
+        if let Some(base) = s.strip_suffix(suffix) {
+            if let Some((obj, key)) = json_exists_plain_call(base.trim_end()) {
+                return Some((neg ^ flip, obj, key));
+            }
+        }
+    }
+    let (obj, key) = json_exists_plain_call(s)?;
+    Some((neg, obj, key))
+}
+
+/// 下一行判断是不是只读取结果变量（`如果:%变量%`、`%变量%==true` 等）→ 是否取反。
+fn var_truth_cond(cond: &str, name: &str) -> Option<bool> {
+    let mut s = cond.trim();
+    let mut neg = false;
+    if let Some(rest) = s.strip_prefix('!') {
+        neg = true;
+        s = rest.trim_start();
+    }
+    let bare = format!("%{name}%");
+    if s == bare {
+        return Some(neg);
+    }
+    for (suffix, flip) in [
+        ("==true", false),
+        ("!=false", false),
+        ("==false", true),
+        ("!=true", true),
+    ] {
+        if let Some(base) = s.strip_suffix(suffix) {
+            if base.trim_end() == bare {
+                return Some(neg ^ flip);
+            }
+        }
+    }
+    None
+}
+
+/// NEB0126：条件里 `$JSON存在 %对象% 键$` 判断顶层键存在性时，可直接写 `键 in %对象%`。
+///
+/// 只认字面单层键（不含 `.`、不是纯数字）：`$JSON存在` 会把键按 `.` 拆成路径，路径判断仍保留原写法。
+/// 另外识别「赋值 + 下一行判断」的中间变量写法（`有:$JSON存在 %对象% 键$` + `如果:%有%==true`），
+/// 变量在本词条前面写过 / 读过、判断之后还会被读取、或声明在模块作用域时不提示，避免改动复用逻辑。
+pub(crate) fn check_json_exists_in(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    const HEADS: [&str; 3] = ["否则如果:", "条件循环:", "如果:"];
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        let Some((head, cond)) = HEADS
+            .iter()
+            .find_map(|h| t.strip_prefix(h).map(|rest| (*h, rest)))
+        else {
+            return;
+        };
+        let Some((neg, obj, key)) = json_exists_in_cond(cond) else {
+            return;
+        };
+        let cond_text = if neg {
+            format!("!({key} in {obj})")
+        } else {
+            format!("{key} in {obj}")
+        };
+        warnings.push(BuildWarning::new(
+            crate::lang::diagnostic::code::JSON_EXISTS_IN,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::lang::diagnostic::indent_column(raw),
+            format!(
+                "`$JSON存在 {obj} {key}$` 判断顶层键存在性，可直接写 `{head}{cond_text}`：单层键在条件里用 `in` 更直接；`$JSON存在` 会把键按 `.` 拆成路径"
+            ),
+        ));
+    });
+    let mut code: Vec<usize> = Vec::new();
+    for_each_code_line(lines, |idx, _| code.push(idx));
+    if code.len() < 2 {
+        return;
+    }
+    let code_set: HashSet<usize> = code.iter().copied().collect();
+    let module_keys = module_scope_keys(lines);
+    for pos in 0..code.len() {
+        let idx = code[pos];
+        let t = lines[idx].trim();
+        let Some(a) = crate::lang::syntax::lex_assign(t) else {
+            continue;
+        };
+        if a.op != crate::lang::syntax::AssignOp::Value || a.ty.is_some() || a.lib_scope {
+            continue;
+        }
+        let key = a.key.trim();
+        if !plain_read_target(key) || module_keys.contains(key) {
+            continue;
+        }
+        let Some((obj, jkey)) = json_exists_plain_call(a.value.trim()) else {
+            continue;
+        };
+        let Some(&cond_idx) = code.get(pos + 1) else {
+            continue;
+        };
+        if crate::toolkit::precompile::lint::indent_width(&lines[cond_idx])
+            != crate::toolkit::precompile::lint::indent_width(&lines[idx])
+        {
+            continue;
+        }
+        let t2 = lines[cond_idx].trim();
+        let Some((head, cond)) = ["否则如果:", "如果:"].iter().find_map(|h| {
+            t2.strip_prefix(h).map(|rest| (*h, rest))
+        }) else {
+            continue;
+        };
+        let Some(neg) = var_truth_cond(cond, key) else {
+            continue;
+        };
+        let (start, end) = entry_bounds(lines, idx);
+        if lines[start..idx]
+            .iter()
+            .any(|raw| line_writes_var(raw.trim(), key))
+            || key_used_before(lines, start, idx, key)
+            || key_used_in(lines, &code_set, cond_idx + 1, end, key)
+        {
+            continue;
+        }
+        let cond_text = if neg {
+            format!("!({jkey} in {obj})")
+        } else {
+            format!("{jkey} in {obj}")
+        };
+        warnings.push(BuildWarning::new(
+            crate::lang::diagnostic::code::JSON_EXISTS_IN,
+            "warning",
+            dic_path,
+            (idx + 1) as i64,
+            crate::lang::diagnostic::indent_column(&lines[idx]),
+            format!(
+                "`{t}` 与下一行 `{head}{}` 可合并为 `{head}{cond_text}`：顶层键存在性直接在条件里用 `in` 判断，省掉中间变量；`$JSON存在` 会把键按 `.` 拆成路径",
+                cond.trim()
+            ),
+        ));
+    }
 }
 
 /// NEB0103：`变量:$JSON解析 %源% 键…$`（每层一个参数）的结果只读取一次时，读取处可直接写 `%源.键%`。

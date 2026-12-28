@@ -128,6 +128,8 @@ pub mod code {
     pub const RESULT_DISCARDED: &str = "NEB0124";
     /// `$?函数$` 出现在顶层词条或声明返回非 `结果` 类型的函数内。
     pub const QUESTION_OUTSIDE_RESULT_FN: &str = "NEB0125";
+    /// `$JSON存在 %对象% 键$` 判断顶层键存在性：条件里可直接写 `键 in %对象%`。
+    pub const JSON_EXISTS_IN: &str = "NEB0126";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -218,6 +220,7 @@ pub mod code {
         BUILTIN_DEPRECATED_CALL,
         RESULT_DISCARDED,
         QUESTION_OUTSIDE_RESULT_FN,
+        JSON_EXISTS_IN,
     ];
 }
 
@@ -340,7 +343,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::INDENT_IF_INDENT, severity: Severity::Error, title: "块结构错误", hint: "如果块用 `如果尾` 闭合，其它块用 `结束`；`如果:` / `否则如果:` 的条件末尾不要再加冒号。" },
     CodeInfo { code: code::UNDEFINED_VAR, severity: Severity::Warning, title: "未定义变量", hint: "先赋值再读取，或检查变量名拼写。" },
     CodeInfo { code: code::UNDEFINED_FUNC, severity: Severity::Warning, title: "未知函数", hint: "检查函数名/库是否引入，或用 $列出内置函数$ 查找。" },
-    CodeInfo { code: code::INVALID_FUNC_PARAM, severity: Severity::Error, title: "函数参数不合法", hint: "参数用空格分隔，默认值写成 名=默认值，变长参数写末尾 ...名称。" },
+    CodeInfo { code: code::INVALID_FUNC_PARAM, severity: Severity::Error, title: "函数参数不合法", hint: "参数用空格分隔：带类型写 `名=类型`，默认值写 `名:默认值`，同时写 `名=类型:默认值`；变长参数写末尾 `...名称` / `...名称=类型`。" },
     CodeInfo { code: code::UNUSED_VAR, severity: Severity::Warning, title: "未使用变量", hint: "删除未使用变量，或确认是否漏用了 %变量% 插值。" },
     CodeInfo { code: code::REGEX_CHAR_CLASS, severity: Severity::Warning, title: "正则字符类写法可疑", hint: "字符类应写成 [0-9]；在表达式中注意与算术方括号区分。" },
     CodeInfo { code: code::TOO_MANY_ARGS, severity: Severity::Warning, title: "实参数量超出", hint: "检查函数签名，或把多余参数合并为列表/映射。" },
@@ -414,6 +417,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::BUILTIN_DEPRECATED_CALL, severity: Severity::Warning, title: "调用了已废弃内置函数", hint: "该内置函数已标记废弃，请按提示改用推荐替代项；废弃函数至少保留一个次版本。" },
     CodeInfo { code: code::RESULT_DISCARDED, severity: Severity::Warning, title: "丢弃了结果值", hint: "调用的函数返回 `结果`，失败分支不会触发 try；请读取 `%结果.成功%` / `%结果.错误%`，或用 `$?函数$` 把失败传播给当前函数，或显式 `$抛出 %结果.错误%$`。" },
     CodeInfo { code: code::QUESTION_OUTSIDE_RESULT_FN, severity: Severity::Warning, title: "? 传播位置无效", hint: "`$?函数$` 只能写在返回类型为 `结果` / `结果<T>`（或未标注）的函数、方法、函数框内；顶层词条与声明返回 `文本` 等非结果类型的函数无法用 `?` 提前返回失败结果。" },
+    CodeInfo { code: code::JSON_EXISTS_IN, severity: Severity::Warning, title: "`$JSON存在` 可改用 `in`", hint: "条件里判断对象的顶层键是否存在时可直接写 `键 in %对象%`（否定写 `!(键 in %对象%)`）；`$JSON存在 %对象% 键$` 后紧跟 `如果:%变量%==true`（或 `==false` / `!=true`）时也可合并成这一条条件，省掉中间变量。只提示字面单层键（字母、数字、下划线，不含 `.`）：`$JSON存在` 会把键按 `.` 拆成路径，路径判断仍保留 `$JSON存在 对象 键.路径$`。" },
 ];
 
 /// 按诊断码查静态元信息。

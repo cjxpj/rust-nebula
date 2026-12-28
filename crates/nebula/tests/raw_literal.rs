@@ -64,7 +64,7 @@ fn raw_named_argument() {
 %模式%
 
 [f]main
-$接 模式=r"[0-9]+$"$
+$接 模式:r"[0-9]+$"$
 "#;
     assert_eq!(dic_run(&build(src), "main"), "[0-9]+$");
 }

@@ -52,12 +52,12 @@ fn error_variable_can_be_reassigned_by_later_try() {
 
 #[test]
 fn error_type_annotation_accepts_caught_error() {
-    let out = run_src("[f]main\ntry=错:\n    $报错 坏了$\n结束\n值:$读错误 %错%$\n信息=%值%\n\n[函数]读错误 错:错误\n返回 %错.信息%\n");
+    let out = run_src("[f]main\ntry=错:\n    $报错 坏了$\n结束\n值:$读错误 %错%$\n信息=%值%\n\n[函数]读错误 错=错误\n返回 %错.信息%\n");
     assert!(out.contains("信息=坏了"), "output was {out:?}");
 }
 
 #[test]
 fn error_type_annotation_rejects_non_error() {
-    let out = run_src("[f]main\ntry=错:\n    $读错误 abc$\n结束\n类型=%错.类型%\n\n[函数]读错误 错:错误\n返回 %错%\n");
+    let out = run_src("[f]main\ntry=错:\n    $读错误 abc$\n结束\n类型=%错.类型%\n\n[函数]读错误 错=错误\n返回 %错%\n");
     assert!(out.contains("类型=类型"), "output was {out:?}");
 }

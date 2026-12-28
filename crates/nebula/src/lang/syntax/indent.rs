@@ -206,7 +206,7 @@ pub struct FuncBoxHeader {
     pub ret: Option<String>,
 }
 
-/// 解析函数框头 `[函数]<T> 甲 乙=默认值 => 类型` 的后半段（不含 `[函数]` 本身）。
+/// 解析函数框头 `[函数]<T> 甲 乙:默认值 => 类型` 的后半段（不含 `[函数]` 本身）。
 ///
 /// `ret` 为 `Some("")` 表示写了 `=>` 但缺少类型，由调用方报错。
 pub fn parse_func_box_header(rest: &str) -> FuncBoxHeader {
@@ -242,7 +242,7 @@ pub fn parse_func_box_header(rest: &str) -> FuncBoxHeader {
 
 /// Nebula2 下的函数框头：变量:[函数] → 变量:FUNC_OPEN。
 ///
-/// `[函数]` 后面直接写的名字都是命名参数（`变量:[函数]甲 乙=默认值`），
+/// `[函数]` 后面直接写的名字都是命名参数（`变量:[函数]甲 乙:默认值`），
 /// 与函数头的参数规则一致，保留在内部标记后面供解释器解析。
 pub(crate) fn indent_func_header(line: &str) -> Option<String> {
     if let Some(a) = lex_assign(line) {

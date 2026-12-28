@@ -7,14 +7,15 @@ use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 
-use crate::host::settings::{DB_POOL_ACQUIRE_MS, DB_POOL_IDLE_MS, DB_POOL_SIZE};
+use crate::host::settings;
 
-/// 生效的连接上限；`DB_POOL_SIZE == 0` 表示不限制。
+/// 生效的连接上限；`DB_POOL_SIZE == 0` 表示不限制（每次读取全局变量，运行期修改立即生效）。
 fn pool_size() -> usize {
-    if DB_POOL_SIZE == 0 {
+    let size = settings::db_pool_size();
+    if size == 0 {
         usize::MAX
     } else {
-        DB_POOL_SIZE
+        size
     }
 }
 
@@ -159,8 +160,9 @@ impl SqlitePool {
     /// 调用方决定如何暴露给用户。池大小不限时不会进入等待。
     pub fn acquire(self: &Arc<Self>) -> Result<PooledConn, String> {
         let size_limit = pool_size();
-        let wait = Duration::from_millis(DB_POOL_ACQUIRE_MS);
-        let idle_limit = Duration::from_millis(DB_POOL_IDLE_MS);
+        let wait_ms = settings::db_pool_acquire_ms();
+        let wait = Duration::from_millis(wait_ms);
+        let idle_limit = Duration::from_millis(settings::db_pool_idle_ms());
         let deadline = Instant::now() + wait;
         loop {
             let mut state = self.lock();
@@ -267,7 +269,7 @@ fn timeout_message(key: &PoolKey, live: usize) -> String {
         key.as_str(),
         live,
         pool_size(),
-        DB_POOL_ACQUIRE_MS
+        settings::db_pool_acquire_ms()
     )
 }
 

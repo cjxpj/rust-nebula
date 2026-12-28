@@ -67,6 +67,23 @@ impl TlsState {
         self.config.read().ok().and_then(|c| c.clone())
     }
 
+    /// 按当前全局设置重建 TLS 配置（如 HTTP2_ENABLED 变化后更新 ALPN）；失败保留旧配置。
+    pub fn refresh(&self) {
+        let Ok(guard) = self.settings.lock() else {
+            return;
+        };
+        let next = match (&guard.cert, &guard.key) {
+            (Some(cert), Some(key)) => match build_config(&guard, cert, key) {
+                Ok(cfg) => Some(cfg),
+                Err(_) => return,
+            },
+            _ => None,
+        };
+        if let Ok(mut slot) = self.config.write() {
+            *slot = next;
+        }
+    }
+
     /// 加载（或热替换）默认证书与私钥。失败时保留旧配置。
     pub fn load_cert(&self, cert: &str, key: &str) -> Result<(), String> {
         let cert = cert.trim();

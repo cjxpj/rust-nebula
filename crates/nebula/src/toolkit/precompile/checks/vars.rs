@@ -188,7 +188,7 @@ pub(crate) fn collect_var_scope(lines: &[String]) -> VarScope {
                     }
                 }
             }
-            // 函数框头 `变量:[函数]甲 乙=默认值 => 类型`：参数名计入作用域。
+            // 函数框头 `变量:[函数]甲 乙:默认值 => 类型`：参数名计入作用域。
             if a.op == crate::lang::syntax::AssignOp::Value {
                 let rest = a
                     .value
@@ -1151,7 +1151,7 @@ pub(crate) fn entry_bounds(lines: &[String], idx: usize) -> (usize, usize) {
     (start, end)
 }
 
-/// 词条头声明的参数名（`[函数]名 参数1 参数2=默认`）；非函数类词条返回空。
+/// 词条头声明的参数名（`[函数]名 参数1 参数2:默认`）；非函数类词条返回空。
 pub(crate) fn entry_params(head: &str) -> Vec<String> {
     let Some(h) = crate::lang::syntax::parse_entry_head(head.trim()) else {
         return Vec::new();

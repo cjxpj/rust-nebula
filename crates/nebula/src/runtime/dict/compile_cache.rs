@@ -27,6 +27,10 @@ pub struct DicCacheConfig {
     pub resident_max_entries: usize,
     /// 常驻层估算字节上限。
     pub resident_max_bytes: usize,
+    /// 条目最低估算字节数；小于该值不进缓存。0 表示不限制。
+    pub min_bytes: usize,
+    /// 同一编译产物重复出现多少次后才进入缓存；1 表示首次即缓存。
+    pub admit_hits: u32,
     /// 临时层在存活窗口内命中多少次后提升到常驻层。
     pub promote_hits: u32,
     /// 常驻层命中多少次后写入磁盘缓存。
@@ -43,6 +47,8 @@ impl Default for DicCacheConfig {
             mem_max_bytes: settings::dic_cache_mem_max_bytes(),
             resident_max_entries: settings::dic_cache_resident_max_entries(),
             resident_max_bytes: settings::dic_cache_resident_max_bytes(),
+            min_bytes: settings::dic_cache_min_bytes(),
+            admit_hits: settings::dic_cache_admit_hits(),
             promote_hits: settings::dic_cache_promote_hits(),
             persist_hits: settings::dic_cache_persist_hits(),
             dep_check: Duration::from_secs(settings::dic_cache_dep_check_secs()),
@@ -146,9 +152,19 @@ struct Entry {
     persisted: bool,
 }
 
+/// 尚未达到缓存门槛的编译键出现记录（只计数，不驻留产物）。
+struct Seen {
+    hits: u32,
+    last_seen: Ticks,
+}
+
+/// 出现记录表上限，避免长期运行积累过多一次性词库键。
+const SEEN_MAX: usize = 1024;
+
 #[derive(Default)]
 struct Inner {
     entries: HashMap<String, Entry>,
+    seen: HashMap<String, Seen>,
     memory_hits: u64,
     disk_hits: u64,
     misses: u64,
@@ -466,6 +482,16 @@ pub fn insert(
     data: Arc<BuildValue>,
     persisted: bool,
 ) {
+    let cfg = get_config();
+    let size = estimate_size(&data);
+    // 小词库编译开销低于缓存往返，低于最低大小限制的产物既不驻留内存也不落盘。
+    if size < cfg.min_bytes {
+        return;
+    }
+    // 只加载一次的启动词库等不进入缓存，重复出现的常运行词库才缓存。
+    if !admit(cache_key(path, main_hash), Ticks::now(), &cfg) {
+        return;
+    }
     if !memory_enabled() {
         // 内存层关闭时不驻留产物；磁盘缓存显式开启时直接落盘，
         // 否则磁盘层永远等不到常驻层热度，写路径会完全失效。
@@ -479,9 +505,7 @@ pub fn insert(
         }
         return;
     }
-    let cfg = get_config();
     let now = Ticks::now();
-    let size = estimate_size(&data);
     let deps_sig = data.deps.keys().map(|p| (p.clone(), dep_sig(p))).collect();
     let key = cache_key(path, main_hash);
     let entry = Entry {
@@ -508,6 +532,41 @@ pub fn insert(
     enforce_caps(&cfg);
 }
 
+/// 记录一次编译 / 磁盘载入观察；累计达到 `admit_hits` 后才允许进入缓存。
+fn admit(key: String, now: Ticks, cfg: &DicCacheConfig) -> bool {
+    if cfg.admit_hits <= 1 {
+        return true;
+    }
+    let mut g = inner().lock().unwrap();
+    if !g.seen.contains_key(&key) && g.seen.len() >= SEEN_MAX {
+        g.seen
+            .retain(|_, s| now.secs_since(s.last_seen) <= cfg.ttl.as_secs_f64());
+        if g.seen.len() >= SEEN_MAX {
+            if let Some(oldest) = g
+                .seen
+                .iter()
+                .min_by_key(|(_, s)| s.last_seen)
+                .map(|(k, _)| k.clone())
+            {
+                g.seen.remove(&oldest);
+            }
+        }
+    }
+    let reached = {
+        let seen = g.seen.entry(key.clone()).or_insert(Seen {
+            hits: 0,
+            last_seen: now,
+        });
+        seen.hits = seen.hits.saturating_add(1);
+        seen.last_seen = now;
+        seen.hits >= cfg.admit_hits
+    };
+    if reached {
+        g.seen.remove(&key);
+    }
+    reached
+}
+
 /// 按配置回收过期条目并执行 LRU 淘汰。
 fn enforce_caps(cfg: &DicCacheConfig) {
     let now = Ticks::now();
@@ -515,7 +574,10 @@ fn enforce_caps(cfg: &DicCacheConfig) {
     let expired: Vec<String> = g
         .entries
         .iter()
-        .filter(|(_, e)| !e.resident && now.secs_since(e.last_used) > cfg.ttl.as_secs_f64())
+        .filter(|(_, e)| {
+            e.size < cfg.min_bytes
+                || (!e.resident && now.secs_since(e.last_used) > cfg.ttl.as_secs_f64())
+        })
         .map(|(k, _)| k.clone())
         .collect();
     let expired_count = expired.len() as u64;

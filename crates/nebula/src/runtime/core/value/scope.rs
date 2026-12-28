@@ -142,10 +142,11 @@ pub fn get_global_var(key: &str) -> Option<Value> {
     global_var().get_raw_inner(key)
 }
 
-/// 全局变量：租户内写入租户分区，无租户时写全局。
+/// 全局变量：租户内写入租户分区，无租户时写全局；写入后立即应用策略项的运行时副作用。
 pub fn set_global_var(key: &str, val: Value) {
     match tenant_global_key(key) {
         Some(scoped) => global_var().set_raw_inner(&scoped, val),
         None => global_var().set_raw_inner(key, val),
     }
+    crate::host::settings_effects::apply_runtime_side_effects(key);
 }

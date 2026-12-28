@@ -242,7 +242,7 @@ fn enum_type_checks_constructed_values() {
 红
 绿
 
-[函数]读变体 值:枚举
+[函数]读变体 值=枚举
 %值.变体%
 
 [f]main

@@ -1160,7 +1160,6 @@ pub(crate) fn check_redundant_cond_assign(
     if code.len() < 2 {
         return;
     }
-    let code_set: HashSet<usize> = code.iter().copied().collect();
     let module_keys = module_scope_keys(lines);
     for (pos, &idx) in code.iter().enumerate() {
         let Some(&cond_idx) = code.get(pos + 1) else {
@@ -1220,11 +1219,17 @@ pub(crate) fn check_redundant_cond_assign(
             continue;
         }
         let (start, end) = entry_bounds(lines, idx);
+        // 条件之后只要还出现同名变量（含夹取时的条件改写）就不能把赋值删掉：
+        // 例如 `差:[...]` / `如果:%差%<0` / `差:0` / 后续用 `%差%`。
+        let key_used_after = lines[cond_idx + 1..end].iter().any(|raw| {
+            let t = raw.trim();
+            !t.is_empty() && (line_reads_key(t, key) || line_writes_var(t, key))
+        });
         if lines[start..idx]
             .iter()
             .any(|raw| line_writes_var(raw.trim(), key))
             || key_used_before(lines, start, idx, key)
-            || key_used_in(lines, &code_set, cond_idx + 1, end, key)
+            || key_used_after
         {
             continue;
         }

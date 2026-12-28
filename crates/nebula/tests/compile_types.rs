@@ -23,13 +23,13 @@ fn typed_decl_literal_mismatch_is_warned() {
 #[test]
 fn call_literal_arg_mismatch_is_warned() {
     let warns =
-        warnings("\n[f]main\n$加 2 你好$\n\n[函数]加 甲:数值 乙:数值 => 数值\n[%甲%+%乙%]\n");
+        warnings("\n[f]main\n$加 2 你好$\n\n[函数]加 甲=数值 乙=数值 => 数值\n[%甲%+%乙%]\n");
     assert!(has(&warns, "NEB0051", "参数「乙」"), "warnings: {warns:?}");
 }
 
 #[test]
 fn missing_typed_arg_is_warned() {
-    let warns = warnings("\n[f]main\n$加 1$\n\n[函数]加 甲:数值 乙:数值 => 数值\n[%甲%+%乙%]\n");
+    let warns = warnings("\n[f]main\n$加 1$\n\n[函数]加 甲=数值 乙=数值 => 数值\n[%甲%+%乙%]\n");
     assert!(
         has(&warns, "NEB0051", "缺少参数「乙」"),
         "warnings: {warns:?}"
@@ -48,7 +48,7 @@ fn return_literal_mismatch_is_warned() {
 #[test]
 fn extra_record_field_is_warned() {
     let warns = warnings(
-        "\n[f]main\n$显示 {\"名\":\"甲\",\"年龄\":2}$\n\n[函数]显示 用户:{名:文本}\n%用户.名%\n",
+        "\n[f]main\n$显示 {\"名\":\"甲\",\"年龄\":2}$\n\n[函数]显示 用户={名:文本}\n%用户.名%\n",
     );
     assert!(
         has(&warns, "NEB0054", "多余字段「年龄」"),
@@ -59,7 +59,7 @@ fn extra_record_field_is_warned() {
 #[test]
 fn constructor_typed_arg_mismatch_is_warned() {
     let warns = warnings(
-        "\n[f]main\n_:new $用户 很多$\n\n[函数:用户]new 年龄:数值\n用户.名:%年龄%\n",
+        "\n[f]main\n_:new $用户 很多$\n\n[函数:用户]new 年龄=数值\n用户.名:%年龄%\n",
     );
     assert!(has(&warns, "NEB0051", "new 用户"), "warnings: {warns:?}");
 }
@@ -73,7 +73,7 @@ fn typed_call_return_incompatible_is_warned() {
 #[test]
 fn valid_typed_code_has_no_type_warnings() {
     let warns = warnings(
-        "\n[f]main\nlet 数量=数值:42\n$加 1 2$\n$显示 {\"名\":\"甲\"}$\n\n[函数]加 甲:数值 乙:数值 => 数值\n[%甲%+%乙%]\n\n[函数]显示 用户:{名:文本}\n%用户.名%\n",
+        "\n[f]main\nlet 数量=数值:42\n$加 1 2$\n$显示 {\"名\":\"甲\"}$\n\n[函数]加 甲=数值 乙=数值 => 数值\n[%甲%+%乙%]\n\n[函数]显示 用户={名:文本}\n%用户.名%\n",
     );
     assert!(
         !warns
@@ -107,7 +107,7 @@ fn strict_check_promotes_type_warnings() {
 #[test]
 fn generic_type_params_are_accepted() {
     let warns = warnings(
-        "\n[f]main\n$换 1 2$\n$对 1 你好$\n\n[函数]换<T> 甲:T 乙:T => T\n%乙%\n\n[函数]对<T, U> 甲:T 乙:U => T\n%甲%\n",
+        "\n[f]main\n$换 1 2$\n$对 1 你好$\n\n[函数]换<T> 甲=T 乙=T => T\n%乙%\n\n[函数]对<T, U> 甲=T 乙=U => T\n%甲%\n",
     );
     assert!(
         !has(&warns, "NEB0052", "未知类型"),
@@ -123,7 +123,7 @@ fn generic_type_params_are_accepted() {
 #[test]
 fn generic_list_param_compiles() {
     let warns = warnings(
-        "\n[函数]取首<T> 值:[T] => T\n%值%\n\n[f]main\n$取首 [\"a\",\"b\"]$\n",
+        "\n[函数]取首<T> 值=[T] => T\n%值%\n\n[f]main\n$取首 [\"a\",\"b\"]$\n",
     );
     assert!(
         !has(&warns, "NEB0052", "未知类型"),

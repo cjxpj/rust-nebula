@@ -160,8 +160,6 @@ where
     // 前导已读完，归还半开配额；后续流按正常连接计数。
     guard.mark_headers_done();
 
-    // 0 表示不按空闲时间回收，只在连接没有活动或服务停机时退出。
-    let idle_ms = srv_limits.h2_idle_timeout_ms;
     let inflight = Arc::new(AtomicUsize::new(0));
     let started = std::time::Instant::now();
     // 最近一次连接活动时间（接受流或完成流），毫秒。
@@ -171,6 +169,8 @@ where
     let mut remote = peer.map(|a| a.to_string()).unwrap_or_default();
 
     loop {
+        // 0 表示不按空闲时间回收，只在连接没有活动或服务停机时退出；每次等待重新读取全局变量。
+        let idle_ms = server.limits().h2_idle_timeout_ms;
         // 无论是否有在途流都带超时等待：只要整段时间没有任何活动就回收连接，
         // 防止一条永远不完成的流把连接永久钉住。
         let accepted = if idle_ms == 0 {

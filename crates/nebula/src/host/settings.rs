@@ -226,6 +226,7 @@ getters_usize! {
     dic_cache_resident_max_bytes => DIC_CACHE_RESIDENT_MAX_BYTES,
     dic_cache_disk_max_file_bytes => DIC_CACHE_DISK_MAX_FILE_BYTES,
     dic_cache_disk_max_bytes => DIC_CACHE_DISK_MAX_BYTES,
+    dic_cache_min_bytes => DIC_CACHE_MIN_BYTES,
     log_max_files => LOG_MAX_FILES,
     zip_max_entries => ZIP_MAX_ENTRIES,
     executor_pool_size => EXECUTOR_POOL_SIZE,
@@ -241,6 +242,7 @@ getters_u32! {
     http2_max_header_list_bytes => HTTP2_MAX_HEADER_LIST_BYTES,
     dic_cache_promote_hits => DIC_CACHE_PROMOTE_HITS,
     dic_cache_persist_hits => DIC_CACHE_PERSIST_HITS,
+    dic_cache_admit_hits => DIC_CACHE_ADMIT_HITS,
     ext_host_max_restarts => EXT_HOST_MAX_RESTARTS,
 }
 
@@ -578,6 +580,10 @@ pub const DIC_CACHE_RESIDENT_MAX_BYTES: usize = 128 * 1024 * 1024;
 pub const DIC_CACHE_DISK_MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 /// 磁盘编译缓存目录总容量字节上限；写入后超限时按修改时间淘汰最旧文件。0 表示不限制。
 pub const DIC_CACHE_DISK_MAX_BYTES: usize = 256 * 1024 * 1024;
+/// 编译缓存条目的最低估算字节数（约全体词库平均估算大小 1.5 KiB）；小于该值的词库不进内存缓存也不落盘。0 表示不限制。
+pub const DIC_CACHE_MIN_BYTES: usize = 1536;
+/// 同一编译产物重复出现多少次后才进入缓存；只加载一次的启动词库不缓存。1 表示首次即缓存。
+pub const DIC_CACHE_ADMIT_HITS: u32 = 2;
 /// 临时层在存活窗口内命中多少次后提升到常驻内存。
 pub const DIC_CACHE_PROMOTE_HITS: u32 = 2;
 /// 常驻层命中多少次后写入磁盘编译缓存。

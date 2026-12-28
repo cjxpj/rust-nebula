@@ -351,3 +351,102 @@ fn adjacent_json_reads_from_different_sources_are_not_grouped() {
     );
     assert_eq!(msgs.len(), 2, "不同源应各自提示: {msgs:?}");
 }
+
+fn exists_in_codes(src: &str) -> Vec<String> {
+    check_dic("t.n", src)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|w| w.code == "NEB0126")
+        .map(|w| w.text)
+        .collect()
+}
+
+/// 条件里直接判断顶层键：`如果:$JSON存在 %体% open$` 提示 `如果:open in %体%`。
+#[test]
+fn json_exists_in_condition_is_warned() {
+    let msgs = exists_in_codes(
+        "
+[f]m
+体:{\"open\":true}
+如果:$JSON存在 %体% open$
+    用
+如果尾
+",
+    );
+    assert_eq!(msgs.len(), 1, "应报一条: {msgs:?}");
+    assert!(msgs[0].contains("如果:open in %体%"), "应建议 in: {msgs:?}");
+}
+
+/// 取反写法：`==false` 提示 `!(键 in 对象)`。
+#[test]
+fn json_exists_negated_condition_is_warned() {
+    let msgs = exists_in_codes(
+        "
+[f]m
+体:{\"open\":true}
+如果:$JSON存在 %体% open$==false
+    用
+如果尾
+",
+    );
+    assert_eq!(msgs.len(), 1, "应报一条: {msgs:?}");
+    assert!(msgs[0].contains("如果:!(open in %体%)"), "应建议取反 in: {msgs:?}");
+}
+
+/// 中间变量写法：`有:$JSON存在 %体% open$` + `如果:%有%==true` 提示合并成 `如果:open in %体%`。
+#[test]
+fn json_exists_via_variable_is_warned() {
+    let msgs = exists_in_codes(
+        "
+[f]m
+体:{\"open\":true}
+有:$JSON存在 %体% open$
+如果:%有%==true
+    用
+如果尾
+",
+    );
+    assert_eq!(msgs.len(), 1, "应报一条: {msgs:?}");
+    assert!(msgs[0].contains("如果:open in %体%"), "应建议 in: {msgs:?}");
+}
+
+/// 已经是 `in` 写法、路径键、动态键或变量后面还会复用时都不提示。
+#[test]
+fn json_exists_in_skips_other_forms() {
+    for src in [
+        "
+[f]m
+体:{\"open\":true}
+如果:open in %体%
+    用
+如果尾
+",
+        "
+[f]m
+体:{}
+如果:$JSON存在 %体% a.b$
+    用
+如果尾
+",
+        "
+[f]m
+体:{}
+键:open
+如果:$JSON存在 %体% %键%$
+    用
+如果尾
+",
+        "
+[f]m
+体:{}
+有:$JSON存在 %体% open$
+如果:%有%==true
+    用
+如果尾
+%有%
+",
+    ] {
+        let msgs = exists_in_codes(src);
+        assert!(msgs.is_empty(), "不应提示: {msgs:?} / {src}");
+    }
+}

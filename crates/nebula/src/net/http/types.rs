@@ -63,7 +63,7 @@ pub struct WsRouteMatch {
     pub handler: WsHandler,
     pub params: HashMap<String, String>,
     pub protocols: Vec<String>,
-    /// 该路由是否允许协商 permessage-deflate（创建时默认跟随 settings::WS_DEFLATE）。
+    /// 该路由是否允许协商 permessage-deflate；未显式覆盖时实时跟随 `WS_DEFLATE`。
     pub allow_deflate: bool,
 }
 
@@ -80,7 +80,8 @@ struct WsRoute {
     path: String,
     handler: WsHandler,
     protocols: Vec<String>,
-    allow_deflate: bool,
+    /// None 表示跟随全局开关；Some 表示路由级显式覆盖。
+    allow_deflate: Option<bool>,
     owner: Option<String>,
 }
 
@@ -124,19 +125,14 @@ impl RouteRegistry {
     }
 
     /// 注册 WebSocket 路由并声明支持的子协议（按声明顺序的优先级选择）。
-    /// 压缩开关默认跟随 `settings::WS_DEFLATE`，需要单路由覆盖时用 `register_ws_full`。
+    /// 压缩开关默认实时跟随全局变量 `WS_DEFLATE`，需要单路由覆盖时用 `register_ws_full`。
     pub fn register_ws_with_protocols(
         &self,
         path: &str,
         handler: WsHandler,
         protocols: Vec<String>,
     ) {
-        self.register_ws_full(
-            path,
-            handler,
-            protocols,
-            crate::host::settings::ws_deflate(),
-        );
+        self.register_ws_owned_with(path, handler, protocols, None, None);
     }
 
     /// 注册 WebSocket 路由，显式指定是否允许协商 permessage-deflate。
@@ -157,6 +153,18 @@ impl RouteRegistry {
         handler: WsHandler,
         protocols: Vec<String>,
         allow_deflate: bool,
+        owner: Option<&str>,
+    ) {
+        self.register_ws_owned_with(path, handler, protocols, Some(allow_deflate), owner);
+    }
+
+    /// 注册 WebSocket 路由；`allow_deflate` 为 None 时实时跟随全局 `WS_DEFLATE`。
+    pub fn register_ws_owned_with(
+        &self,
+        path: &str,
+        handler: WsHandler,
+        protocols: Vec<String>,
+        allow_deflate: Option<bool>,
         owner: Option<&str>,
     ) {
         // 与 HTTP 路由一致：注册点捕获能力作用域，握手线程重新进入。
@@ -218,7 +226,8 @@ impl RouteRegistry {
             handler: entry.handler.clone(),
             params,
             protocols: entry.protocols.clone(),
-            allow_deflate: entry.allow_deflate,
+            // 未显式覆盖时允许路由协商，最终是否压缩由握手时的全局 WS_DEFLATE 决定。
+            allow_deflate: entry.allow_deflate.unwrap_or(true),
         };
         for entry in routes.iter() {
             if entry.path == path {

@@ -156,7 +156,7 @@ fn assign_args(params: &ParamSpec, args: &[String]) -> Vec<Option<String>> {
     let mut next = 0usize;
     for arg in args {
         let mut named = false;
-        if let Some((lhs, rhs)) = split_once_top_level(arg, '=') {
+        if let Some((lhs, rhs)) = split_once_top_level(arg, ':') {
             if let Some(idx) = params.names.iter().position(|p| p.name == lhs.trim()) {
                 assigned[idx] = Some(rhs.trim().to_string());
                 named = true;

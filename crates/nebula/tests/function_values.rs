@@ -50,7 +50,7 @@ fn referenced_function_keeps_named_defaults() {
 回调:%函数@加% 
 $回调 2$
 
-[函数]加 甲 乙=10
+[函数]加 甲 乙:10
 [%甲%+%乙%]
 ";
     assert_eq!(run_src(src), "12");
@@ -163,7 +163,7 @@ try=错:
     );
     let good = "
 [f]main
-回:[函数]甲:数值 => 数值
+回:[函数]甲=数值 => 数值
     [%甲%+1]
 结束
 $回 1$
@@ -192,7 +192,7 @@ $回$
 fn function_box_generic_params() {
     let src = "
 [f]main
-回:[函数]<T> 甲:T 乙:T => T
+回:[函数]<T> 甲=T 乙=T => T
     %甲%|%乙%
 结束
 $回 一 二$
@@ -205,11 +205,11 @@ $回 一 二$
 fn function_box_header_params_support_defaults_and_named_args() {
     let src = "
 [f]main
-赋予值:[函数]甲 乙=默认乙
+赋予值:[函数]甲 乙:默认乙
 %甲%|%乙%
 结束
 $赋予值 一$
-$赋予值 乙=二$
+$赋予值 乙:二$
 
 ";
     assert_eq!(run_src(src), "一|默认乙|二");
@@ -219,7 +219,7 @@ $赋予值 乙=二$
 fn function_box_header_params_are_type_checked() {
     let src = "
 [f]main
-赋予值:[函数]甲:数值
+赋予值:[函数]甲=数值
 %甲%
 结束
 try=错:

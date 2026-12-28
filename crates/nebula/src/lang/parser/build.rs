@@ -21,7 +21,8 @@ use crate::toolkit::precompile::checks::{
     check_default_if_ternary,
     check_empty_var_reads, check_finally_usage, check_func_box_header_space,
     check_func_header_params, check_if_condition_spaces, check_import_outside_header,
-    check_interface_impls, check_json_member_shortcut, check_json_read_shortcut,
+    check_interface_impls, check_json_exists_in, check_json_member_shortcut,
+    check_json_read_shortcut,
     check_const_reassign, check_lib_var_decls, check_loop_count_required, check_match_blocks,
     check_member_after_struct_block, check_nested_if_merge,
     check_output_before_return, check_private_lib_var_reads, check_redundant_alias_assign,
@@ -1817,6 +1818,8 @@ pub(crate) fn build_dic_opts(
     check_json_member_shortcut(&raw_lines, dic_path, &mut warnings);
     // 读侧点路径：`$JSON解析` 结果只读取一次时可内联成 `%源.键%`，同样按原始源码行判断。
     check_json_read_shortcut(&raw_lines, dic_path, &mut warnings);
+    // 顶层键存在性：条件里 `$JSON存在 %对象% 键$` 可直接写 `键 in %对象%`。
+    check_json_exists_in(&raw_lines, dic_path, &mut warnings);
     // 赋值只是复制参数：`别名:%参数%` 后面只读别名时，直接读参数即可。
     check_redundant_alias_assign(&raw_lines, dic_path, &mut warnings);
     // 算术方括号赋值只用于下一行条件：算式可直接写进条件里。
