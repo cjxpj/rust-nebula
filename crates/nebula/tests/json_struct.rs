@@ -358,7 +358,7 @@ fn struct_file_has_json_fields() {
     nebula::init();
     let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../nebula-launcher/assets");
-    let path = assets.join("pkg").join("管理面板").join("数据结构").join("main.n");
+    let path = assets.join("pkg").join("管理面板").join("数据结构").join("入口.n");
     let d = NebulaDic::from_file(&path.to_string_lossy()).expect("加载 数据结构 失败");
     assert!(d.data.json_fields.contains_key("导航菜单数据"));
 }
