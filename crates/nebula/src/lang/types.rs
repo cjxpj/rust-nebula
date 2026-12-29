@@ -59,7 +59,7 @@ impl Type {
                     .map(|(n, t)| format!("{}: {}", n, t.display()))
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("{{{}}}", body)
+                format!("@{{{}}}", body)
             }
             Type::Optional(t) => format!("{}?", t.display()),
             Type::Union(ts) => ts.iter().map(Type::display).collect::<Vec<_>>().join("|"),
@@ -130,9 +130,27 @@ fn parse_record(inner: &str, vars: &[String]) -> Result<Type, String> {
             }
         }
     }
+    parse_record_fields(inner, vars)
+}
+
+/// 按结构字段解析 `{名:类型, ...}`（`@{...}` 匿名结构固定走这里，不做映射判定）。
+fn parse_record_fields(inner: &str, vars: &[String]) -> Result<Type, String> {
+    let parts = split_top_level(inner, ',');
+    let non_empty: Vec<&str> = parts.into_iter().filter(|p| !p.trim().is_empty()).collect();
     let mut fields = Vec::new();
     for part in non_empty {
         let part = part.trim();
+        // `名?`：可缺省、任意类型（`名:任意?` 的简写）。
+        if let Some(name) = part.strip_suffix('?') {
+            if split_once_top_level(part, ':').is_none() {
+                let name = name.trim();
+                if name.is_empty() {
+                    return Err("字段名不能为空".to_string());
+                }
+                fields.push((name.to_string(), Type::Optional(Box::new(Type::Any))));
+                continue;
+            }
+        }
         let (name, ty) =
             split_once_top_level(part, ':').ok_or_else(|| format!("字段定义缺少冒号：{}", part))?;
         let name = name.trim();
@@ -189,8 +207,39 @@ pub fn parse_type_in(raw: &str, vars: &[String]) -> Result<Type, String> {
             parse_type_in(inner, vars)?
         })));
     }
+    // `@[文本]`：显式数组类型（`@[]` 保持任意对象数组），与 `[文本]` 同义。
+    if s.starts_with("@[") && s.ends_with(']') && s.len() >= 3 {
+        let inner = s[2..s.len() - 1].trim();
+        return Ok(Type::List(Box::new(if inner.is_empty() {
+            Type::Record(Vec::new())
+        } else {
+            parse_type_in(inner, vars)?
+        })));
+    }
+    // `@{名:文本, 年龄:数值}`：匿名结构类型（与运行期 `@{}` 结构块一致），不做映射判定。
+    if s.starts_with("@{") && s.ends_with('}') && s.len() >= 3 {
+        return parse_record_fields(&s[2..s.len() - 1], vars);
+    }
     if s.starts_with('{') && s.ends_with('}') && s.len() >= 2 {
         return parse_record(&s[1..s.len() - 1], vars);
+    }
+    // `JSON{...}` / `JSON[...]`：显式声明 JSON 对象 / 数组类型，与 `{...}` / `[...]` 同义；
+    // `JSON{文本}` 是 `JSON{文本:文本}` 的简写（键固定为文本，括号内只写值类型）。
+    for prefix in ["JSON", "json", "Json"] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            let rest = rest.trim_start();
+            if rest.starts_with('{') && rest.ends_with('}') && rest.len() >= 2 {
+                let inner = rest[1..rest.len() - 1].trim();
+                if !inner.is_empty() && split_once_top_level(inner, ':').is_none() {
+                    let val = parse_type_in(inner, vars)?;
+                    return Ok(Type::Map(Box::new(Type::Text), Box::new(val)));
+                }
+                return parse_type_in(rest, vars);
+            }
+            if rest.starts_with('[') && rest.ends_with(']') && rest.len() >= 2 {
+                return parse_type_in(rest, vars);
+            }
+        }
     }
     for prefix in ["结果<", "Result<", "result<"] {
         if let Some(inner) = s.strip_prefix(prefix).and_then(|r| r.strip_suffix('>')) {
@@ -250,6 +299,21 @@ fn expand_struct_refs(raw: &str, resolve: &dyn Fn(&str) -> Option<Type>) -> Resu
             out.push(']');
             i += 1 + 2 + used;
             continue;
+        }
+        // `@[类型]`：方括号内是结构体名或类型表达式（如 `@[用户]` / `@[文本]`）。
+        if rest.starts_with('[') {
+            if let Some(end) = rest.find(']') {
+                let inner = &rest[1..end];
+                let expanded = match resolve(inner.trim()) {
+                    Some(ty) => ty.display(),
+                    None => expand_struct_refs(inner, resolve)?,
+                };
+                out.push('[');
+                out.push_str(&expanded);
+                out.push(']');
+                i += 1 + end + 1;
+                continue;
+            }
         }
         if rest.starts_with("{}") {
             out.push_str("{}");
@@ -1030,6 +1094,54 @@ mod tests {
             parse_type("{名:文本, 年龄:数值}").unwrap(),
             Type::Record(_)
         ));
+        // `@{...}` 是匿名结构类型（固定按字段解析，不受单键映射判定影响）。
+        assert_eq!(
+            parse_type("@{名:文本, 年龄:数值}").unwrap(),
+            parse_type("{名:文本, 年龄:数值}").unwrap()
+        );
+        assert!(matches!(
+            parse_type("@{文本:数值}").unwrap(),
+            Type::Record(_)
+        ));
+        // JSON{...} / JSON[...] 显式声明 JSON 对象 / 数组类型。
+        assert_eq!(
+            parse_type("JSON{文本:任意}").unwrap(),
+            Type::Map(Box::new(Type::Text), Box::new(Type::Any))
+        );
+        assert_eq!(
+            parse_type("JSON{文本}").unwrap(),
+            Type::Map(Box::new(Type::Text), Box::new(Type::Text))
+        );
+        let text_map = parse_type("JSON{文本}").unwrap();
+        assert!(check_value(&Value::Str(r#"{"a":"b"}"#.into()), &text_map).is_ok());
+        assert!(check_value(&Value::Str(r#"{"a":1}"#.into()), &text_map).is_err());
+        assert_eq!(
+            parse_type("JSON[文本]").unwrap(),
+            Type::List(Box::new(Type::Text))
+        );
+        // `@[T]` 显式数组类型；`@[]` 保持任意对象数组。
+        assert_eq!(
+            parse_type("@[文本]").unwrap(),
+            Type::List(Box::new(Type::Text))
+        );
+        assert_eq!(
+            parse_type("@[]").unwrap(),
+            Type::List(Box::new(Type::Record(Vec::new())))
+        );
+        assert!(is_type_expr("@{键:@[文本]}"));
+        let named = HashMap::from([(
+            "用户".to_string(),
+            parse_type("@{名:文本}").unwrap(),
+        )]);
+        assert_eq!(
+            parse_type_with_structs("@[用户]", &named).unwrap(),
+            Type::List(Box::new(parse_type("@{名:文本}").unwrap()))
+        );
+        assert_eq!(
+            parse_type("JSON[]").unwrap(),
+            Type::List(Box::new(Type::Any))
+        );
+        assert!(matches!(parse_type("JSON{}").unwrap(), Type::Record(_)));
         assert!(parse_type("未知").is_err());
         // 整数是唯一的数值细化类型；其余旧数值关键字（小数 / 浮点 等）仍不接受。
         assert_eq!(parse_type("整数").unwrap(), Type::Integer);
@@ -1100,7 +1212,7 @@ mod tests {
             &Type::List(Box::new(Type::Text))
         )
         .is_ok());
-        let rec = parse_type("{名:文本, 年龄:数值}").unwrap();
+        let rec = parse_type("@{名:文本, 年龄:数值}").unwrap();
         let map = indexmap::IndexMap::from([
             ("名".to_string(), Value::Str("甲".into())),
             ("年龄".to_string(), Value::number(18.0)),

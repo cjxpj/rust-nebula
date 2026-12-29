@@ -97,7 +97,7 @@ pub(crate) fn check_unknown_struct_ref(
 ) {
     let code = code_lines(lines);
     let mut refs: Vec<(usize, String)> = Vec::new();
-    // `[JSON]` / `[公开JSON]` 词条里的 `键=@名` 是字段类型声明（与 `键=?` 同族），
+    // `[JSON]` / `[公开JSON]` 词条里的 `键=@名` 是字段类型声明（与 `键?=` 同族），
     // 不产生值，不该当成引用去查库。
     let mut in_json = false;
     for (i, t) in &code {

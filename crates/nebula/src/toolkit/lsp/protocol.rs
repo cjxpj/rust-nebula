@@ -95,7 +95,7 @@ pub(super) fn keywords() -> Vec<(&'static str, &'static str, i32, &'static str)>
             "JSON",
             "JSON 结构体",
             14,
-            "JSON 结构体（定义模块级常量；`键=?` 可缺省，`变量:@名称` 复制出可赋值实例）",
+            "JSON 结构体（定义模块级常量；`键?=` 可缺省，`变量:@名称` 复制出可赋值实例）",
         ),
         (
             "公开JSON",

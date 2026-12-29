@@ -264,3 +264,32 @@ fn blank_boundary_ignores_block_comments() {
         .collect();
     assert_eq!(first_blank_outside_block(&lines), Some(3));
 }
+
+#[test]
+fn typed_multiline_anon_struct_expands_to_single_line() {
+    let lines: Vec<String> = ["a=@{", "键=文本", "键2=任意", "键3=@[文本]", "}"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let (out, issues) = expand_end_blocks(&lines, &[]);
+    assert!(issues.is_empty(), "issues: {issues:?}");
+    assert_eq!(out[0], "a=@{键:文本, 键2:任意, 键3:@[文本]}:", "out: {out:?}");
+    let a = lex_assign(&out[0]).expect("应识别为类型声明");
+    assert_eq!(a.key, "a");
+    assert_eq!(a.ty.as_deref(), Some("@{键:文本, 键2:任意, 键3:@[文本]}"));
+    assert_eq!(a.value, "");
+    let ty = crate::lang::types::parse_type(a.ty.as_deref().unwrap()).expect("类型应可解析");
+    assert!(matches!(ty, crate::lang::types::Type::Record(_)), "ty: {ty:?}");
+    // 可空写法 `?=@{` 展开到类型尾部 `?`。
+    let opt: Vec<String> = ["let a?=@{", "键=文本", "}"].iter().map(|s| s.to_string()).collect();
+    let (out, issues) = expand_end_blocks(&opt, &[]);
+    assert!(issues.is_empty(), "issues: {issues:?}");
+    assert_eq!(out[0], "let a=@{键:文本}?");
+    // 块内字段必须写成 `键=类型`，冒号写法给出明确错误。
+    let bad: Vec<String> = ["a=@{", "键:文本", "}"].iter().map(|s| s.to_string()).collect();
+    let (_, issues) = expand_end_blocks(&bad, &[]);
+    assert!(
+        issues.iter().any(|(_, m)| m.contains("键=类型")),
+        "issues: {issues:?}"
+    );
+}

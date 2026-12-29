@@ -247,7 +247,7 @@ fn comma_ok_assertion_standalone() {
 
 #[test]
 fn comma_ok_assertion_struct() {
-    let src = "\n[JSON]面板设置\nopen=?\npath=?\n\n[JSON]项\n名=文本:无\n数=数值:0\n\n[f]main\n如果:原,ok=@面板设置:{\"open\":false,\"path\":\"/nebula\"};%ok%\n    A%原.open%\n否则\n    A否\n如果尾\n原,ok=@面板设置:{\"open\":false,\"多余\":1}\nB%ok%|%原%|\n原,ok=@面板设置:不是JSON\nC%ok%|%原%|\n原,ok=@项:{\"名\":\"a\",\"数\":\"abc\"}\nD%ok%|\n原,ok=@项:{\"名\":\"a\",\"数\":1}\nE%ok%\n";
+    let src = "\n[JSON]面板设置\nopen?=\npath?=\n\n[JSON]项\n名=文本:无\n数=数值:0\n\n[f]main\n如果:原,ok=@面板设置:{\"open\":false,\"path\":\"/nebula\"};%ok%\n    A%原.open%\n否则\n    A否\n如果尾\n原,ok=@面板设置:{\"open\":false,\"多余\":1}\nB%ok%|%原%|\n原,ok=@面板设置:不是JSON\nC%ok%|%原%|\n原,ok=@项:{\"名\":\"a\",\"数\":\"abc\"}\nD%ok%|\n原,ok=@项:{\"名\":\"a\",\"数\":1}\nE%ok%\n";
     assert_eq!(run_src(src), "AfalseBfalse||Cfalse||Dfalse|Etrue");
 }
 

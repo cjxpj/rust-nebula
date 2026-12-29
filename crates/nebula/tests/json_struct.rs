@@ -128,12 +128,12 @@ fn json_struct_value_reference_inlines() {
     );
 }
 
-/// `键:=?` 是可缺省字段：`@结构体` 复制出的实例只带已赋值 / 有默认值的键。
+/// `键?=` 是可缺省字段：`@结构体` 复制出的实例只带已赋值 / 有默认值的键。
 #[test]
 fn json_optional_field_and_struct_copy() {
     let src = "
 [JSON]a
-a=?
+a?=
 b=文本:默认值
 
 [f]main
@@ -144,12 +144,37 @@ a.b:内容
     assert_eq!(run_src(src).trim(), "{\"b\":\"内容\"}");
 }
 
+/// `键?` 是 `键?=` 省略空类型的简写：可缺省、任意类型，缺字段通过、出现时按任意值接受。
+#[test]
+fn json_optional_bare_question_shorthand() {
+    let src = "
+[JSON]用户
+名?
+年龄?
+
+[f]main
+u:@用户
+u.名:张三
+%u%
+v:$创建JSON 用户 {\"年龄\":18}$
+%v%
+try=错:
+    w:$创建JSON 用户 {\"多余\":1}$
+结束
+%错.信息%
+";
+    let out = run_src(src);
+    assert!(out.contains("{\"名\":\"张三\"}"), "output was {out:?}");
+    assert!(out.contains("{\"年龄\":18}"), "output was {out:?}");
+    assert!(out.contains("多余"), "output was {out:?}");
+}
+
 /// 可缺省字段赋值后出现，未赋值的默认字段保留。
 #[test]
 fn json_optional_field_set_later() {
     let src = "
 [JSON]用户
-名=?
+名?=
 年龄:18
 
 [f]main
@@ -165,7 +190,7 @@ u.名:张三
 fn json_struct_copy_does_not_mutate_constant() {
     let src = "
 [JSON]用户
-名=?
+名?=
 
 [f]main
 u:@用户
@@ -212,7 +237,7 @@ d:%@c%
 fn json_struct_copy_inside_function() {
     let src = "
 [JSON]用户
-名=?
+名?=
 
 [f]main
 $建 张三$
@@ -266,8 +291,8 @@ fn json_struct_equals_ref_is_plain_text() {
 fn json_inline_shape_declarations_are_type_only() {
     let src = "
 [JSON]上下文
-私聊用户=?@{}
-群成员=?@[]
+私聊用户?=@{}
+群成员?=@[]
 
 [f]main
 %上下文%
@@ -280,9 +305,9 @@ fn json_inline_shape_declarations_are_type_only() {
 fn json_inline_nested_shape_declaration_is_type_only() {
     let src = "
 [JSON]上下文
-群=?@{
-    群号=?
-    成员=?@{}
+群?=@{
+    群号?=
+    成员?=@{}
 }
 
 [f]main
@@ -297,8 +322,8 @@ fn json_inline_shape_keeps_default_fields() {
     let src = "
 [JSON]上下文
 来源=文本:测试
-私聊用户=?@{
-    QQ=?
+私聊用户?=@{
+    QQ?=
 }
 
 [f]main
@@ -312,8 +337,8 @@ fn json_inline_shape_keeps_default_fields() {
 fn json_struct_copy_with_positional_args() {
     let src = "
 [JSON]用户
-名=?
-年龄=?
+名?=
+年龄?=
 
 [f]main
 u:@用户 张三 18
@@ -327,7 +352,7 @@ u:@用户 张三 18
 fn json_struct_copy_args_keep_defaults() {
     let src = "
 [JSON]用户
-名=?
+名?=
 年龄:18
 
 [f]main
@@ -379,7 +404,7 @@ fn imported_subpackage_struct_with_args() {
 fn json_struct_let_then_return_keeps_output() {
     let src = "
 [JSON]甲
-x=?
+x?=
 
 [函数]测
 如果:true
@@ -399,7 +424,7 @@ $测$
 fn json_struct_let_with_args() {
     let src = "
 [JSON]甲
-x=?
+x?=
 
 [f]main
 let 体:@甲 1
@@ -408,13 +433,13 @@ let 体:@甲 1
     assert_eq!(run_src(src).trim(), "{\"x\":1}");
 }
 
-/// 带双引号的参数强制按文本写入，不带引号的 `:=?` 字段按 JSON 值解析。
+/// 带双引号的参数强制按文本写入，不带引号的 `键?=` 字段按 JSON 值解析。
 #[test]
 fn json_struct_copy_args_quoted_force_text() {
     let src = "
 [JSON]用户
-名=?
-年龄=?
+名?=
+年龄?=
 
 [f]main
 u:@用户 \"18\" 18
@@ -428,7 +453,7 @@ u:@用户 \"18\" 18
 fn json_struct_copy_rejects_extra_args() {
     let src = "
 [JSON]用户
-名=?
+名?=
 
 [f]main
 try=错:
@@ -528,7 +553,7 @@ fn json_struct_colon_ref_forward_declared_struct() {
     let src = "
 [JSON]a
 a:@b
-b=?
+b?=
 
 [JSON]b
 a:a
@@ -545,7 +570,7 @@ fn json_struct_colon_ref_empty_braces_and_override() {
     let src = "
 [JSON]a
 a:@b{}
-b=?
+b?=
 
 [JSON]b
 a:a
@@ -590,7 +615,7 @@ fn json_struct_typed_default_block_forward_struct() {
 a=@b:@b{
     a:ok
 }
-b=?
+b?=
 
 [JSON]b
 a:a
@@ -607,7 +632,7 @@ fn json_struct_array_field_member_append() {
     let src = "
 [JSON]a
 a=@b[]
-b=?
+b?=
 
 [JSON]b
 a:a

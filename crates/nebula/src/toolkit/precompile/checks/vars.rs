@@ -1337,13 +1337,13 @@ mod tests {
         assert!(hits[0].text.contains("未用"), "{}", hits[0].text);
     }
 
-    /// `[JSON]` 正文的字段（含 `键=?` 可缺省声明、`键=@结构体` 类型声明）是结构体字段，
+    /// `[JSON]` 正文的字段（含 `键?=` 可缺省声明、`键=@结构体` 类型声明）是结构体字段，
     /// 不是变量赋值：不会报只赋不读。
     #[test]
     fn unused_var_skips_json_struct_fields() {
         let src = r#"[JSON]上下文
-来源=?
-robot=?
+来源?=
+robot?=
 名称:甲
 子=@上下文
 

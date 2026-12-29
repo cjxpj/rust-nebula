@@ -376,6 +376,12 @@ fn bind_decl_struct(
 ) -> Value {
     use crate::lang::types::Type;
     let Some(name) = struct_ref_name(raw) else {
+        // 匿名结构类型 `@{...}`：直接按字段 schema 绑定，后续字段写入按声明校验。
+        let t = raw.trim();
+        if t.starts_with("@{") || t.starts_with("?@{") {
+            return crate::runtime::core::value::struct_schema::bind_typed_value(val.clone(), parsed)
+                .unwrap_or(val);
+        }
         return val;
     };
     let fields = match ctx.dic.json_fields.get(name) {

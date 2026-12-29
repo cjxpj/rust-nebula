@@ -1720,7 +1720,7 @@ fn redundant_assign_output_before_return() {
 /// 带参数的单行结构体复制 `let x:@名 参数...` 紧跟 `%x%`：建议直接写 `@名 参数...`，告警 NEB0092。
 #[test]
 fn redundant_assign_output_on_struct_ref_with_args() {
-    let src = "\n[JSON]甲\n值=?\n\n[f]main\nlet _体:@甲 \"x\"\n%_体%\n";
+    let src = "\n[JSON]甲\n值?=\n\n[f]main\nlet _体:@甲 \"x\"\n%_体%\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -1735,7 +1735,7 @@ fn redundant_assign_output_on_struct_ref_with_args() {
         hits[0].text
     );
 
-    let direct = "\n[JSON]甲\n值=?\n\n[f]main\n@甲 \"x\"\n";
+    let direct = "\n[JSON]甲\n值?=\n\n[f]main\n@甲 \"x\"\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(direct), "main"),
@@ -1743,7 +1743,7 @@ fn redundant_assign_output_on_struct_ref_with_args() {
     );
 
     // 带 `返回` 的分支同样可合并成裸行（返回不会再清掉上一条输出）。
-    let with_return = "\n[JSON]甲\n值=?\n\n[f]main\nlet _体:@甲 \"x\"\n%_体%\n返回\n";
+    let with_return = "\n[JSON]甲\n值?=\n\n[f]main\nlet _体:@甲 \"x\"\n%_体%\n返回\n";
     assert_eq!(
         dic_run(&build(with_return), "main"),
         dic_run(&build(direct), "main")
@@ -1966,7 +1966,7 @@ fn same_value_assigns_no_false_positive() {
 /// `let 项:@甲` + `项.键::值` + `列+:%项%`：可合并成追加对象块 `列+:@甲{ … }`（NEB0109）。
 #[test]
 fn struct_copy_append_block_warns() {
-    let src = "\n[JSON]插件目标\nid=?\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    let 项:@插件目标\n    项.id::%编号%\n    列+:%项%\n结束\n%列%\n";
+    let src = "\n[JSON]插件目标\nid?=\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    let 项:@插件目标\n    项.id::%编号%\n    列+:%项%\n结束\n%列%\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -1983,7 +1983,7 @@ fn struct_copy_append_block_warns() {
     );
 
     // 合并成追加块后输出应一致。
-    let merged = "\n[JSON]插件目标\nid=?\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    列+:@插件目标{\n        id::%编号%\n    }\n结束\n%列%\n";
+    let merged = "\n[JSON]插件目标\nid?=\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    列+:@插件目标{\n        id::%编号%\n    }\n结束\n%列%\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(merged), "main"),
@@ -1994,7 +1994,7 @@ fn struct_copy_append_block_warns() {
 /// 空实例 `项:@甲{}` 与裸复制等价，同样可合并成追加对象块（NEB0109）。
 #[test]
 fn struct_copy_append_block_empty_instance_warns() {
-    let src = "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲{}\n项.v::1\n列+:%项%\n%列%\n";
+    let src = "\n[JSON]甲\nv?=\n\n[f]main\n列:[]\nlet 项:@甲{}\n项.v::1\n列+:%项%\n%列%\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -2010,7 +2010,7 @@ fn struct_copy_append_block_empty_instance_warns() {
     );
 
     // 花括号里带字段的内联实例不是空复制，不报。
-    let filled = "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲{v:1}\n项.v::2\n列+:%项%\n%列%\n";
+    let filled = "\n[JSON]甲\nv?=\n\n[f]main\n列:[]\nlet 项:@甲{v:1}\n项.v::2\n列+:%项%\n%列%\n";
     let d = build(filled);
     assert!(
         !d.data.warnings.iter().any(|w| w.code == "NEB0109"),
@@ -2022,8 +2022,8 @@ fn struct_copy_append_block_empty_instance_warns() {
 /// 带参单行结构体实例后紧跟整体追加：提示直接写 `目标+:@结构名 参数...`，两种写法结果一致。
 #[test]
 fn struct_instance_with_args_can_append_directly() {
-    let old = "\n[JSON]库项\nname=?\ncount:0\n\n[f]main\n果:[]\n名:甲\n库:@库项 \"%名%\" 3\n果+:%库%\n%果%\n";
-    let direct = "\n[JSON]库项\nname=?\ncount:0\n\n[f]main\n果:[]\n名:甲\n果+:@库项 \"%名%\" 3\n%果%\n";
+    let old = "\n[JSON]库项\nname?=\ncount:0\n\n[f]main\n果:[]\n名:甲\n库:@库项 \"%名%\" 3\n果+:%库%\n%果%\n";
+    let direct = "\n[JSON]库项\nname?=\ncount:0\n\n[f]main\n果:[]\n名:甲\n果+:@库项 \"%名%\" 3\n%果%\n";
     let d_old = build(old);
     let hits: Vec<_> = d_old
         .data
@@ -2056,19 +2056,19 @@ fn struct_instance_with_args_can_append_directly() {
 fn struct_copy_append_block_skips() {
     let cases = [
         // 字段值读了这个变量本身
-        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::%项%\n列+:%项%\n%列%\n",
+        "\n[JSON]甲\nv?=\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::%项%\n列+:%项%\n%列%\n",
         // 追加之后还读取这个变量
-        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%项%\n",
+        "\n[JSON]甲\nv?=\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%项%\n",
         // 字段写入在分支里（缩进更深）
-        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n如果:1\n    项.v::1\n如果尾\n列+:%项%\n%列%\n",
+        "\n[JSON]甲\nv?=\n\n[f]main\n列:[]\nlet 项:@甲\n如果:1\n    项.v::1\n如果尾\n列+:%项%\n%列%\n",
         // 结构体未声明
         "\n[f]main\n列:[]\nlet 项:@没有这个\n项.v::1\n列+:%项%\n%列%\n",
         // 追加的不是纯变量引用
-        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%x\n%列%\n",
+        "\n[JSON]甲\nv?=\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%x\n%列%\n",
         // 最后不是追加，而是函数调用
-        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n$吃 %项%$\n%列%\n",
+        "\n[JSON]甲\nv?=\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n$吃 %项%$\n%列%\n",
         // 字段写到别的变量
-        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n别.v::1\n列+:%项%\n%列%\n",
+        "\n[JSON]甲\nv?=\n\n[f]main\n列:[]\nlet 项:@甲\n别.v::1\n列+:%项%\n%列%\n",
     ];
     for (i, src) in cases.iter().enumerate() {
         let d = build(src);
@@ -2084,7 +2084,7 @@ fn struct_copy_append_block_skips() {
 /// 同名变量在**别的词条**里被读取，不压制本词条的 NEB0109（作用域只看本词条）。
 #[test]
 fn struct_copy_append_block_ignores_other_entries() {
-    let src = "\n[JSON]甲\nv=?\n\n[f]建\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%列%\n\n[f]读\n项:别的\n%项%\n";
+    let src = "\n[JSON]甲\nv?=\n\n[f]建\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%列%\n\n[f]读\n项:别的\n%项%\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -2100,7 +2100,7 @@ fn struct_copy_append_block_ignores_other_entries() {
     );
 
     // 本词条里追加之后还读，仍然不报。
-    let same = "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%项%\n";
+    let same = "\n[JSON]甲\nv?=\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%项%\n";
     let d = build(same);
     assert!(
         !d.data.warnings.iter().any(|w| w.code == "NEB0109"),
@@ -2326,7 +2326,7 @@ fn redundant_append_assign_skips() {
         // 右值含函数调用
         "\n[函数]取\n{\"a\":1}\n\n[f]main\n列:[]\n项:$取$\n列+:%项%\n%列%\n",
         // 结构体复制交给 NEB0109
-        "\n[JSON]甲\nv=?\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%列%\n",
+        "\n[JSON]甲\nv?=\n\n[f]main\n列:[]\nlet 项:@甲\n项.v::1\n列+:%项%\n%列%\n",
         // 追加的是原样文本（+::），内联 JSON 会改变存储类型
         "\n[f]main\n列:[]\n项:{\"a\":1}\n列+::%项%\n%列%\n",
         // 右值不是 JSON 值

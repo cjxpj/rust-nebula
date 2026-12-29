@@ -135,9 +135,9 @@ impl StructBlockKind {
     }
 }
 
-/// `[JSON]` 正文里的内联结构声明块头：`键=@{` / `键=?@{`（闭合行 `}`）。
+/// `[JSON]` 正文里的内联结构声明块头：`键=@{` / `键?=@{`（闭合行 `}`）。
 ///
-/// 块内是字段声明（`键=类型` / `键=?` …），只描述结构、不产生值，与运行时对象块区分开。
+/// 块内是字段声明（`键=类型` / `键?=类型` …），只描述结构、不产生值，与运行时对象块区分开。
 pub fn inline_json_shape_header(t: &str) -> bool {
     let t = t.trim();
     let Some(head) = t.strip_suffix('{') else {
@@ -149,9 +149,7 @@ pub fn inline_json_shape_header(t: &str) -> bool {
     if lhs.trim().is_empty() {
         return false;
     }
-    let value = rhs.trim();
-    let value = value.strip_prefix('?').map(str::trim_start).unwrap_or(value);
-    value == "@"
+    rhs.trim() == "@"
 }
 
 /// 识别结构块头（多行写法），返回块类型。
@@ -169,6 +167,10 @@ pub fn struct_block_open(line: &str) -> Option<StructBlockKind> {
     let (_, head) = return_prefix(t);
     if head == "@[" {
         return Some(StructBlockKind::Array);
+    }
+    // 多行匿名结构类型块 `a=@{ … }`：块内是字段类型声明，闭合行 `}`。
+    if super::type_block::typed_struct_block_head(head).is_some() {
+        return Some(StructBlockKind::Object);
     }
     // `[JSON]` 正文的内联结构声明块：块内是字段声明，闭合行 `}`。
     if inline_json_shape_header(head) {

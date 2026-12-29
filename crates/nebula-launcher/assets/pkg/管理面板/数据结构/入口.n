@@ -1,43 +1,43 @@
 
 // 导航菜单组：左侧导航的分组结构（跨库登记请走 配置 的 加菜单项JSON）。
 [JSON]导航菜单组
-id=?
-title=?
-icon=?
-order=?
+id?=
+title?=
+icon?=
+order?=
 
 // 导航菜单项：左侧导航的顶层菜单项结构。
 // source：panel = 面板内置；库经 加菜单项/加菜单项JSON 登记的不带此字段。
 [JSON]导航菜单项
-id=?
-title=?
-icon=?
-order=?
-source=?
+id?=
+title?=
+icon?=
+order?=
+source?=
 
 // 导航菜单分组项：挂在分组下的菜单项结构（图标末位）。
 [JSON]导航菜单分组项
-id=?
-title=?
-group=?
-order=?
-icon=?
-source=?
+id?=
+title?=
+group?=
+order?=
+icon?=
+source?=
 
 // 导航菜单数据：左侧导航的最终输出结构。
 [JSON]导航菜单数据
-groups=?
-items=?
+groups?=
+items?=
 
 // 面板 POST 请求：POST 当前管理面板地址（/nebula）的 JSON 主体。
 // action 区分登录（login）与登录页的忘记密码流程；字段按结构体校验后再分派处理。
 [JSON]面板请求
 action=文本:login
-key=?文本
-remember=?布尔
-captcha_code=?文本
-code=?文本
-newpwd=?文本
+key?=文本
+remember?=布尔
+captcha_code?=文本
+code?=文本
+newpwd?=文本
 
 // 登录结果：valid 表示凭证通过；token 仅在通过时返回（后续 WS 连接用该令牌认证）。
 [JSON]登录结果
@@ -45,57 +45,57 @@ valid:false
 token=文本:
 
 [JSON]响应
-id=?
-data=?
+id?=
+data?=
 
 [JSON]拒绝访问
 status=文本:error
 error=文本:拒绝访问：面板未设置密码时只允许本机访问（可在面板设置中保存登录密码后再远程使用）
 
 [JSON]审计字段
-remote=?
-type=?
-path=?
-target=?
-section=?
+remote?=
+type?=
+path?=
+target?=
+section?=
 
 [JSON]错误
 status=文本:error
-error=?
+error?=
 
 [JSON]面板信息
-has_password=?
-version=?
-open=?
-path=?
-cors=?
-has_quick_token=?
-doc_public=?
-doc_path=?
-format_on_save=?
-autostart=?
-background=?
-start_hidden=?
+has_password?=
+version?=
+open?=
+path?=
+cors?=
+has_quick_token?=
+doc_public?=
+doc_path?=
+format_on_save?=
+autostart?=
+background?=
+start_hidden?=
 
 [JSON]面板设置
-open=?
-path=?
-cors=?
-doc_public=?
-doc_path=?
-format_on_save=?
-autostart=?
-background=?
-start_hidden=?
+open?=
+path?=
+cors?=
+doc_public?=
+doc_path?=
+format_on_save?=
+autostart?=
+background?=
+start_hidden?=
 
 [JSON]窗口设置
-start_hidden=?
+start_hidden?=
 
 [JSON]快捷码
-token=?
+token?=
 
 [JSON]重置结果
-password=?
+password?=
 
 // 邮箱配置：面板绑定邮箱与 SMTP 发信参数，存 data.db 键值 panel/email。
 [JSON]邮箱设置
@@ -138,140 +138,140 @@ password=文本:
 nickname=文本:
 
 [JSON]背景设置
-desktop=?
-mobile=?
+desktop?=
+mobile?=
 
 [JSON]更新结果
 status=文本:ok
-error=?
-current=?
-latest=?
+error?=
+current?=
+latest?=
 has_update:false
 update:false
 big_update:false
-url=?
-down_url=?
+url?=
+down_url?=
 down_size:0
 notes=文本:
 
 [JSON]库项
-name=?
-title=?
-author=?
-version=?
-desc=?
+name?=
+title?=
+author?=
+version?=
+desc?=
 builtin:false
 count:0
 size:0
 docs:false
-adapt=?
-warn=?
+adapt?=
+warn?=
 updated:0
-address=?
+address?=
 autoUpdate:false
 autoStart:false
-icon=?
+icon?=
 autoStartDeclared:false
 
 [JSON]库列表
-root=?
-libs=?
+root?=
+libs?=
 
 [JSON]网络库项
-name=?
-title=?
-author=?
-version=?
-desc=?
-source=?
+name?=
+title?=
+author?=
+version?=
+desc?=
+source?=
 installed:false
 docs:false
-adapt=?
-warn=?
-icon=?
+adapt?=
+warn?=
+icon?=
 
 [JSON]安装任务
-id=?
-name=?
-source=?
-state=?
+id?=
+name?=
+source?=
+state?=
 percent:0
 bytes:0
 total:0
 exit:0
-err=?
-note=?
+err?=
+note?=
 finished:false
 paused:false
 started:0
 
 [JSON]安装任务结果
-tasks=?
+tasks?=
 
 [JSON]网络库列表
-libs=?
+libs?=
 refreshing:false
 
 [JSON]目录结果
-entries=?
+entries?=
 
 // 数据库表清单：每项带 name / type / sql / editable / columns。
 [JSON]库表结果
-tables=?
+tables?=
 
 
 [JSON]文本内容
-path=?
+path?=
 binary:false
-content=?
-size=?
+content?=
+size?=
 
 [JSON]二进制内容
-path=?
+path?=
 binary:true
-size=?
+size?=
 
 // 文件分块：大文件懒加载每次返回的字节区间与后续偏移，more 为真表示还有未加载内容。
 [JSON]文件分块
-path=?
-content=?
-size=?
-offset=?
-next=?
+path?=
+content?=
+size?=
+offset?=
+next?=
 more:false
 
 [JSON]图片内容
-path=?
-mime=?
-data=?
+path?=
+mime?=
+data?=
 
 [JSON]云湖配置
-open=?
-dic=?
-path=?
-secret=?
-debug=?
+open?=
+dic?=
+path?=
+secret?=
+debug?=
 
 [JSON]飞书实例体
-section=?
-config=?
+section?=
+config?=
 
 [JSON]飞书配置体
-open=?
-mode=?
-dic=?
-path=?
-appid=?
-secret=?
-api=?
-encrypt=?
-verify_token=?
-remark=?
-debug=?
-connected=?
+open?=
+mode?=
+dic?=
+path?=
+appid?=
+secret?=
+api?=
+encrypt?=
+verify_token?=
+remark?=
+debug?=
+connected?=
 
 [JSON]飞书列表
-instances=?
+instances?=
 
 [JSON]新飞书配置
 open:false
@@ -288,54 +288,54 @@ debug:false
 connected:false
 
 [JSON]新飞书
-section=?
-config=?
+section?=
+config?=
 
 [JSON]Discord实例体
-section=?
-config=?
+section?=
+config?=
 
 [JSON]Discord配置体
-open=?
-dic=?
-mode=?
-token=?
-appid=?
-publickey=?
-path=?
-intents=?
-gateway=?
-api=?
-proxy=?
-heartbeat=?
-debug=?
-remark=?
-bot_name=?
-bot_avatar=?
-connected=?
-last_error=?
+open?=
+dic?=
+mode?=
+token?=
+appid?=
+publickey?=
+path?=
+intents?=
+gateway?=
+api?=
+proxy?=
+heartbeat?=
+debug?=
+remark?=
+bot_name?=
+bot_avatar?=
+connected?=
+last_error?=
 
 [JSON]Discord列表
-instances=?
+instances?=
 
 [JSON]Discord代理
-proxy=?
+proxy?=
 
 [JSON]新Discord
-section=?
+section?=
 
 [JSON]隔离配置
-open=?
-dic=?
-address=?
-token=?
-debug=?
+open?=
+dic?=
+address?=
+token?=
+debug?=
 
 [JSON]分块进度
-chunks=?
+chunks?=
 
 [JSON]词库内容
-content=?
+content?=
 warnings:[]
 
 [公开JSON]词库不存在
@@ -344,52 +344,52 @@ error=文本:词库文件不存在
 
 [JSON]存词库结果
 status=文本:ok
-content=?
+content?=
 warnings=[]
 
 [JSON]格式化结果
-content=?
-changed=?
+content?=
+changed?=
 
 [JSON]检查结果
-path=?
+path?=
 warnings=[]
 count:0
 errors:0
 error=文本:
 
 [JSON]函数清单体
-cmds=?
+cmds?=
 
 [JSON]QQ实例体
-section=?
-config=?
+section?=
+config?=
 
 [JSON]QQ配置体
-open=?
-dic=?
-path=?
-appid=?
-secret=?
-at_compat=?
-filter_slash=?
-debug=?
-ws=?
-ws_intents=?
-remark=?
-robot=?
-bot_name=?
-bot_avatar=?
-connected=?
+open?=
+dic?=
+path?=
+appid?=
+secret?=
+at_compat?=
+filter_slash?=
+debug?=
+ws?=
+ws_intents?=
+remark?=
+robot?=
+bot_name?=
+bot_avatar?=
+connected?=
 
 [JSON]QQ列表
-instances=?
+instances?=
 
 [JSON]重载配置
-section=?
-open=?
-dic=?
-path=?
+section?=
+open?=
+dic?=
+path?=
 
 [JSON]新QQ配置
 open:false
@@ -409,24 +409,24 @@ bot_avatar=文本:
 connected:false
 
 [JSON]新QQ
-section=?
-config=?
+section?=
+config?=
 
 [JSON]钉钉实例体
-section=?
-config=?
+section?=
+config?=
 
 [JSON]钉钉配置体
-open=?
-dic=?
-clientid=?
-secret=?
-remark=?
-debug=?
-connected=?
+open?=
+dic?=
+clientid?=
+secret?=
+remark?=
+debug?=
+connected?=
 
 [JSON]钉钉列表
-instances=?
+instances?=
 
 [JSON]新钉钉配置
 open:false
@@ -438,31 +438,31 @@ debug:false
 connected:false
 
 [JSON]新钉钉
-section=?
-config=?
+section?=
+config?=
 
 [JSON]词库条目
-name=?
-desc=?
-price=?
-version=?
-author=?
-intro=?
-cover=?
-avatar=?
+name?=
+desc?=
+price?=
+version?=
+author?=
+intro?=
+cover?=
+avatar?=
 
 [JSON]词库信息表
-infos=?
+infos?=
 
 [JSON]聊天结果
 status=文本:ok
-content=?
-reasoning=?
+content?=
+reasoning?=
 
 // 在线终端的命令执行结果：output 是词库执行收集到的整段文本（前端按行渲染）。
 [JSON]终端输出
 status=文本:ok
-output=?
+output?=
 
 // 安全检查：运行信息 + 最近登录记录 + 在线连接，字段名与安全检查页对齐。
 // start_ts 是启动时刻的秒级时间戳，前端据此每秒本地推算「已运行」，避免轮询快照。
@@ -484,9 +484,9 @@ enabled:false
 dic_path=文本:
 
 [公开JSON]审计行
-ts=?
-tenant=?
-event=?
-outcome=?
-actor=?
-fields=?
+ts?=
+tenant?=
+event?=
+outcome?=
+actor?=
+fields?=

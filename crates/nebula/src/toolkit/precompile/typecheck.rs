@@ -337,7 +337,7 @@ impl Checker<'_> {
                             }
                             None => {
                                 types.remove(key);
-                                if let Some(ty) = self.infer_value_type(&a.value) {
+                                if let Some(ty) = self.infer_value_type(&a.value, &types) {
                                     types.insert(key.to_string(), ty);
                                     inferred.insert(key.to_string());
                                 }
@@ -345,7 +345,7 @@ impl Checker<'_> {
                         }
                     } else if a.op == crate::lang::syntax::AssignOp::Value {
                         // 结构化右值（`@结构体` / `@{}` / `[]`）不是标量文本，不按标量字面量校验。
-                        let structured = self.infer_value_type(&a.value);
+                        let structured = self.infer_value_type(&a.value, &types);
                         // 隐式写入：已知类型绑定的静态字面量写入按声明类型校验。
                         if let Some(ty) = types.get(key).cloned() {
                             if structured.is_none() {
@@ -473,7 +473,7 @@ impl Checker<'_> {
     }
 
     /// 从未声明类型的右值推断结构化类型：`@结构体` / `@结构体{…}` / 展开后的匿名对象 `{}`、数组 `[]`。
-    fn infer_value_type(&self, raw: &str) -> Option<Type> {
+    fn infer_value_type(&self, raw: &str, types: &HashMap<String, Type>) -> Option<Type> {
         let v = raw.trim();
         if v == "{}" {
             return Some(Type::Map(Box::new(Type::Text), Box::new(Type::Any)));
@@ -481,7 +481,10 @@ impl Checker<'_> {
         if v == "[]" {
             return Some(Type::List(Box::new(Type::Any)));
         }
-        let rest = v.strip_prefix('@')?;
+        let rest = match v.strip_prefix('@') {
+            Some(rest) => rest,
+            None => return self.infer_call_value_type(v, types),
+        };
         if rest.starts_with('{') {
             return Some(Type::Map(Box::new(Type::Text), Box::new(Type::Any)));
         }
@@ -495,6 +498,39 @@ impl Checker<'_> {
         Some(self.struct_types.get(name).cloned().unwrap_or_else(|| {
             Type::Map(Box::new(Type::Text), Box::new(Type::Any))
         }))
+    }
+
+    /// 从整段函数调用右值推断结果类型：`$读配置 文件$`（不带节点）返回 JSON 对象；
+    /// `$JSON设置/追加/删` 沿用首参数容器的类型（映射或列表），输入类型未知时不推断。
+    /// 带节点的读配置返回文本，其余调用无法静态确定。
+    fn infer_call_value_type(&self, raw: &str, types: &HashMap<String, Type>) -> Option<Type> {
+        let args = crate::runtime::exec::interp::whole_call_args(raw.trim())?;
+        let name = args
+            .first()
+            .map(|s| s.trim().trim_start_matches(['!', '?']))
+            .unwrap_or("");
+        let argc = args.len().saturating_sub(1);
+        if (name == "读配置" && argc == 1) || (name == "读配置文本" && argc == 2) {
+            return Some(Type::Map(Box::new(Type::Text), Box::new(Type::Any)));
+        }
+        if matches!(name, "JSON设置" | "JSON设置文本" | "JSON追加" | "JSON追加文本" | "JSON删") {
+            let first = args.get(1)?.trim();
+            if let Some(var) = exact_var_ref(first) {
+                return match types.get(var) {
+                    Some(ty) if matches!(ty, Type::Map(_, _) | Type::List(_)) => Some(ty.clone()),
+                    _ => None,
+                };
+            }
+            // 字面量容器：`{}` / `@{}` 为映射，`[]` / `@[]` 为列表。
+            let lit = first.strip_prefix('@').unwrap_or(first);
+            if lit.starts_with('{') {
+                return Some(Type::Map(Box::new(Type::Text), Box::new(Type::Any)));
+            }
+            if lit.starts_with('[') {
+                return Some(Type::List(Box::new(Type::Any)));
+            }
+        }
+        None
     }
 
     fn check_typed_decl(&mut self, raw: &str, line: i64, _class: Option<&str>) {
@@ -782,9 +818,6 @@ impl Checker<'_> {
 
     /// 结构体字段写入的编译期检查：变量类型可确定时校验未知键 / 类型不符 / 追加目标。
     fn check_struct_writes(&mut self, e: &BuildDic) {
-        if self.structs.is_empty() {
-            return;
-        }
         let mut cand: HashMap<String, StructCand> = HashMap::new();
         let mut copies: Vec<(String, String)> = Vec::new();
         let spec = parse_param_spec(&e.param_rule);

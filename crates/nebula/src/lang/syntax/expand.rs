@@ -217,6 +217,8 @@ pub fn expand_end_blocks_full(
     let mut array_seq = 0usize;
     let mut level = 0usize;
     let mut leaf: Option<LeafCopy> = None;
+    // 多行匿名结构类型块折叠后跳过的行下标（`a=@{ … }` 的正文与闭合行）。
+    let mut skip_to = 0usize;
     // `[JSON]` / `[公开JSON]` 正文是按字段的声明语言（含 `键:?@{ … }` 内联结构声明块），
     // 不参与运行时块展开：值为内联结构块层数，Some 表示正在正文里。
     let mut json_entry: Option<usize> = None;
@@ -231,6 +233,9 @@ pub fn expand_end_blocks_full(
             .unwrap_or((i + 1) as i64)
     };
     for (i, raw) in lines.iter().enumerate() {
+        if skip_to > i {
+            continue;
+        }
         let t = raw.trim();
         out.current_line = line_no(i);
         if let Some(l) = &mut leaf {
@@ -282,6 +287,58 @@ pub fn expand_end_blocks_full(
             json_entry = Some(0);
             out.push(raw.clone());
             continue;
+        }
+        // 多行匿名结构类型块：`a=@{ … }` / `a?=@{ … }`，折叠成单行 `a=@{键:类型, ...}`。
+        if frames.is_empty() && arrays.is_empty() && json_buf.is_none() {
+            // 旧写法 `a=?@{`：可空标记已移到变量名后（`a?=@{`）。
+            if t.trim_end().ends_with("=?@{") {
+                issues.push((
+                    line_no(i),
+                    "可空写法改为 `?=@{`（`?` 紧跟变量名，如 `a?=@{`）".to_string(),
+                ));
+                let parsed = crate::lang::syntax::parse_typed_struct_block(lines, i + 1);
+                skip_to = parsed.close_idx.saturating_add(1).min(lines.len());
+                continue;
+            }
+            if let Some(prefix) = crate::lang::syntax::return_type_block_head(t) {
+                let parsed = crate::lang::syntax::parse_typed_struct_block(lines, i + 1);
+                for (idx, msg) in parsed.errors {
+                    let no = if idx < lines.len() { line_no(idx) } else { line_no(i) };
+                    issues.push((no, msg));
+                }
+                if !parsed.suffix.is_empty() {
+                    issues.push((line_no(i), "返回类型结构块闭合行后不能再写内容".to_string()));
+                }
+                out.push(format!(
+                    "{}{} => @{{{}}}",
+                    "    ".repeat(level),
+                    prefix,
+                    parsed.fields
+                ));
+                skip_to = parsed.close_idx.saturating_add(1).min(lines.len());
+                continue;
+            }
+            if let Some(head) = crate::lang::syntax::typed_struct_block_head(t) {
+                let parsed = crate::lang::syntax::parse_typed_struct_block(lines, i + 1);
+                for (idx, msg) in parsed.errors {
+                    let no = if idx < lines.len() { line_no(idx) } else { line_no(i) };
+                    issues.push((no, msg));
+                }
+                let mut line = format!(
+                    "{}{}=@{{{}}}{}{}",
+                    "    ".repeat(level),
+                    head.prefix,
+                    parsed.fields,
+                    if head.optional { "?" } else { "" },
+                    parsed.suffix
+                );
+                if head.implicit_let && parsed.suffix.is_empty() {
+                    line.push(':');
+                }
+                out.push(line);
+                skip_to = parsed.close_idx.saturating_add(1).min(lines.len());
+                continue;
+            }
         }
         if t.is_empty() {
             // 空行后紧跟词条头：当前词条到此结束，未闭合的块按隐式收尾处理。
@@ -738,6 +795,8 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
             || end_is_if_branch(t)
             || struct_block_header(return_prefix(t).1).is_some()
             || member_block_head(return_prefix(t).1).is_some()
+            || crate::lang::syntax::typed_struct_block_head(t).is_some()
+            || crate::lang::syntax::return_type_block_head(t).is_some()
             || inc_struct_target(return_prefix(t).1).is_some()
             || inc_array_member_target(return_prefix(t).1).is_some()
             || t == "}"

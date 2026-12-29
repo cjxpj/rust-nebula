@@ -167,7 +167,7 @@ fn interface_return_type_checked_with_refinement() {
 #[test]
 fn struct_variable_passed_to_text_param_is_warned() {
     let warns = warnings(
-        "\n[JSON]载荷\n内容=?\n\n[函数]发 路径=文本 体=文本\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发 /x %体%$\n",
+        "\n[JSON]载荷\n内容?=\n\n[函数]发 路径=文本 体=文本\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发 /x %体%$\n",
     );
     assert!(
         has(&warns, "NEB0051", "参数「体」") && has(&warns, "NEB0051", "变量「体」"),
@@ -175,7 +175,7 @@ fn struct_variable_passed_to_text_param_is_warned() {
     );
     // 类方法（跨文件同名类调用）同样检查。
     let method_warns = warnings(
-        "\n[JSON]载荷\n内容=?\n\n[函数:发送器]new\n\n[函数:发送器]请求 体=文本\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发送器.请求 %体%$\n",
+        "\n[JSON]载荷\n内容?=\n\n[函数:发送器]new\n\n[函数:发送器]请求 体=文本\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发送器.请求 %体%$\n",
     );
     assert!(
         has(&method_warns, "NEB0051", "发送器.请求")
@@ -201,7 +201,7 @@ fn sibling_class_method_signature_is_checked() {
         "\n[函数:发送器]请求 路径=文本 体=文本\n%体%\n",
     )
     .unwrap();
-    let src = "\n[JSON]载荷\n内容=?\n\n[函数:发送器]发\n体:@载荷{\n    内容:hi\n}\n$!发送器.请求 /x %体%$\n";
+    let src = "\n[JSON]载荷\n内容?=\n\n[函数:发送器]发\n体:@载荷{\n    内容:hi\n}\n$!发送器.请求 /x %体%$\n";
     let send = lib.join("接口").join("发送.n");
     fs::write(&send, src).unwrap();
     nebula::base::paths::set_app_dir(&app.to_string_lossy());
@@ -220,14 +220,14 @@ fn sibling_class_method_signature_is_checked() {
 #[test]
 fn struct_variable_allowed_for_any_or_map_param() {
     let any_param = warnings(
-        "\n[JSON]载荷\n内容=?\n\n[函数]发 路径=文本 体=任意\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发 /x %体%$\n",
+        "\n[JSON]载荷\n内容?=\n\n[函数]发 路径=文本 体=任意\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发 /x %体%$\n",
     );
     assert!(
         !has(&any_param, "NEB0051", "参数「体」"),
         "任意参数不应告警: {any_param:?}"
     );
     let map_param = warnings(
-        "\n[JSON]载荷\n内容=?\n\n[函数]发 路径=文本 体=映射\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发 /x %体%$\n",
+        "\n[JSON]载荷\n内容?=\n\n[函数]发 路径=文本 体=映射\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发 /x %体%$\n",
     );
     assert!(
         !has(&map_param, "NEB0051", "参数「体」"),
@@ -239,6 +239,130 @@ fn struct_variable_allowed_for_any_or_map_param() {
     assert!(
         !has(&text_var, "NEB0051", "参数「体」"),
         "文本变量不应告警: {text_var:?}"
+    );
+}
+
+/// T-G5：`$读配置 文件$` 返回映射，传给文本参数报 NEB0051；传给映射参数、列表 JSON 追加不误报。
+#[test]
+fn config_map_value_passed_to_text_param_is_warned() {
+    let bad = warnings(
+        "\n[函数]条目 节=文本 整=文本\n%整%\n\n[函数]主\n整:$读配置 cfg/QQ.yaml$\n$条目 QQ %整%$\n",
+    );
+    assert!(
+        has(&bad, "NEB0051", "参数「整」") && has(&bad, "NEB0051", "变量「整」"),
+        "读配置映射传给文本参数应告警: {bad:?}"
+    );
+    let inline = warnings(
+        "\n[函数]条目 节=文本 整=文本\n%整%\n\n[函数]主\n文:key = 1\n整:$读配置文本 %文% ini$\n$条目 QQ %整%$\n",
+    );
+    assert!(
+        has(&inline, "NEB0051", "参数「整」"),
+        "读配置文本映射传给文本参数应告警: {inline:?}"
+    );
+    let ok = warnings(
+        "\n[函数]条目 节=文本 整=JSON{文本:任意}\n%整%\n\n[函数]主\n整:$读配置 cfg/QQ.yaml$\n$条目 QQ %整%$\n",
+    );
+    assert!(
+        !has(&ok, "NEB0051", "参数「整」"),
+        "JSON 对象参数不应告警: {ok:?}"
+    );
+    let list_param = warnings(
+        "\n[函数]存 值=JSON[文本]\n%值%\n\n[函数]主\n旧:[]\n新:$JSON追加 %旧% 1$\n$存 %新%$\n",
+    );
+    assert!(
+        !has(&list_param, "NEB0051", "参数「值」"),
+        "JSON 数组参数不应告警: {list_param:?}"
+    );
+    let json_list_to_text = warnings(
+        "\n[函数]存 值=文本\n%值%\n\n[函数]主\n列表=JSON[文本]:[]\n$存 %列表%$\n",
+    );
+    assert!(
+        has(&json_list_to_text, "NEB0051", "参数「值」"),
+        "JSON 数组变量传给文本参数应告警: {json_list_to_text:?}"
+    );
+    let list = warnings(
+        "\n[函数]存 值=[任意]\n%值%\n\n[函数]主\n旧:[]\n新:$JSON追加 %旧% 1$\n$存 %新%$\n",
+    );
+    assert!(
+        !has(&list, "NEB0051", "参数「值」"),
+        "JSON追加沿用列表输入，不应误报为映射: {list:?}"
+    );
+}
+
+/// 多行匿名结构类型块本身不产生多余编译告警。
+#[test]
+fn multiline_anon_struct_block_is_clean() {
+    let w = warnings("\n[f]main\na=@{\n键=文本\n键2=任意\n键3=@[文本]\n}\n");
+    assert!(w.iter().all(|x| x.level != "error"), "warnings: {w:?}");
+    assert!(
+        !w.iter().any(|x| x.code == "NEB0051" || x.code == "NEB0052"),
+        "不应有类型错误告警: {w:?}"
+    );
+}
+
+/// 多行匿名结构类型块：声明类型进入静态绑定表，传文本参数 / 明显不符的字面量写入报 NEB0051。
+#[test]
+fn multiline_anon_struct_block_binding_is_checked() {
+    let block = "a=@{\n键=文本\n键2=任意\n键3=@[文本]\n}\n";
+    let bad_param = warnings(&format!(
+        "\n[函数]看 值=文本\n%值%\n\n[函数]主\n{block}$看 %a%$\n"
+    ));
+    assert!(
+        has(&bad_param, "NEB0051", "参数「值」") && has(&bad_param, "NEB0051", "变量「a」"),
+        "匿名结构变量传给文本参数应告警: {bad_param:?}"
+    );
+    let bad_write = warnings(&format!(
+        "\n[函数]主\n{block}a:不是JSON\n"
+    ));
+    assert!(
+        has(&bad_write, "NEB0051", "变量「a」"),
+        "类型不符的字面量写入应告警: {bad_write:?}"
+    );
+    let ok = warnings(&format!(
+        "\n[函数]主\n{block}a:{{\"键\":\"甲\",\"键2\":1,\"键3\":[]}}\n"
+    ));
+    assert!(
+        !has(&ok, "NEB0051", "变量「a」"),
+        "合法 JSON 写入不应告警: {ok:?}"
+    );
+}
+
+/// 多行匿名结构类型块变量（不依赖 `[JSON]` 定义）的字段写入做编译期校验。
+#[test]
+fn multiline_anon_struct_block_field_writes_are_checked() {
+    let block = "a=@{\n键=文本\n键3=@[文本]\n}:{\"键\":\"甲\",\"键3\":[]}\n";
+    let missing = warnings(&format!(
+        "\n[函数]主\n{block}a.不存在:1\n"
+    ));
+    assert!(
+        has(&missing, "NEB0054", "没有字段「不存在」"),
+        "未知字段应告警 NEB0054: {missing:?}"
+    );
+    let bad_ty = warnings(&format!(
+        "\n[函数]主\n{block}a.键3+:{{\"x\":1}}\n"
+    ));
+    assert!(
+        has(&bad_ty, "NEB0051", "字段「键3」"),
+        "数组元素类型不符应告警: {bad_ty:?}"
+    );
+}
+
+/// `@[文本]` 数组类型变量传给文本参数报 NEB0051；传给数组参数不误报。
+#[test]
+fn at_array_type_is_checked() {
+    let bad = warnings(
+        "\n[函数]存 值=文本\n%值%\n\n[函数]主\n列=@[文本]:[\"x\"]\n$存 %列%$\n",
+    );
+    assert!(
+        has(&bad, "NEB0051", "参数「值」") && has(&bad, "NEB0051", "变量「列」"),
+        "`@[文本]` 变量传给文本参数应告警: {bad:?}"
+    );
+    let ok = warnings(
+        "\n[函数]存 值=@[文本]\n%值%\n\n[函数]主\n列=@[文本]:[\"x\"]\n$存 %列%$\n",
+    );
+    assert!(
+        !has(&ok, "NEB0051", "参数「值」"),
+        "`@[文本]` 传给同类型参数不应告警: {ok:?}"
     );
 }
 

@@ -118,11 +118,11 @@ fn struct_block_nested_named_struct_field() {
     let src = "
 [JSON]错误
 status=文本:error
-error=?
+error?=
 
 [JSON]响应
-id=?
-data=?
+id?=
+data?=
 
 [f]main
 @响应{

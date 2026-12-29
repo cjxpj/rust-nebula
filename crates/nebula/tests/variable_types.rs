@@ -97,6 +97,144 @@ fn typed_decl_struct_array_accepts_both_orders() {
     assert_eq!(run_src(src).trim(), "[{\"a\":\"ok\"}]");
 }
 
+/// 多行匿名结构类型块：`a=@{ 键=文本 ... }` 折叠成 `@{键:文本, ...}` 类型声明。
+#[test]
+fn typed_multiline_anon_struct_block_declares_type() {
+    let src = "\n[f]main\na=@{\n键=文本\n键2=任意\n键3=@[文本]\n}\n存在=$存在变量 a$\n$是空文本 %a%$\na:{\"键\":\"甲\",\"键2\":1,\"键3\":[\"x\",\"y\"]}\n%a.键%|%a.键3%\n";
+    let out = run_src(src);
+    assert!(out.contains("存在=true"), "output was {out:?}");
+    assert!(out.contains("甲|[\"x\",\"y\"]"), "output was {out:?}");
+}
+
+/// 多行匿名结构类型块后续写入按字段类型校验：字段类型不符 / 缺字段 / 多余字段抛可捕获错误。
+#[test]
+fn typed_multiline_anon_struct_block_checks_writes() {
+    let base = "\n[f]main\na=@{\n键=文本\n键2=任意\n键3=@[文本]\n}\n";
+    let bad_field = format!(
+        "{base}try=错:\n    a:{{\"键\":\"甲\",\"键2\":1,\"键3\":[\"x\",2]}}\n结束\n%错.信息%\n"
+    );
+    let out = run_src(&bad_field);
+    assert!(out.contains("字段「键3」[1]"), "output was {out:?}");
+    assert!(out.contains("期望 文本"), "output was {out:?}");
+    let missing = format!("{base}try=错:\n    a:{{\"键\":\"甲\"}}\n结束\n%错.信息%\n");
+    let out = run_src(&missing);
+    assert!(out.contains("字段「键2」缺少"), "output was {out:?}");
+    let extra = format!(
+        "{base}try=错:\n    a:{{\"键\":\"甲\",\"键2\":1,\"键3\":[],\"多\":1}}\n结束\n%错.信息%\n"
+    );
+    let out = run_src(&extra);
+    assert!(out.contains("多余字段「多」"), "output was {out:?}");
+}
+
+/// `键?=` 可缺省字段：`[JSON]` 正文与多行匿名结构块都支持，缺字段通过、类型不符报错。
+#[test]
+fn optional_key_question_eq_decl() {
+    let src = "\n[JSON]用户\n名?=文本\n年龄?=\n\n[f]main\nu:@用户\nu.名:甲\n%u%\ntry=错:\n    v:@用户\n    v.名:{\"x\":1}\n结束\n%错.信息%\n";
+    let out = run_src(src);
+    assert!(out.contains("{\"名\":\"甲\"}") || out.contains("{\"名\": \"甲\"}"), "缺可选字段应通过: {out:?}");
+    assert!(out.contains("字段「名」"), "类型不符应报错: {out:?}");
+    let src2 = "\n[f]main\nlet a=@{\n名?=文本\n}\ntry=错:\n    a:{\"名\":1}\n结束\n%错.信息%\n";
+    let out = run_src(src2);
+    assert!(out.contains("字段「名」"), "多行块 `键?=类型` 应校验: {out:?}");
+}
+
+/// `键?` 简写：多行匿名结构块与单行 `@{}` 类型里的可缺省任意类型字段。
+#[test]
+fn optional_bare_question_in_struct_forms() {
+    let src = "\n[f]main\nlet a=@{\n名?\n}\na:{\"名\":\"甲\"}\n%a.名%\nlet b=@{名?}:{\"名\":{\"x\":1}}\n%b.名.x%\n";
+    let out = run_src(src);
+    assert!(out.contains("甲"), "output was {out:?}");
+    assert!(out.contains("1"), "output was {out:?}");
+}
+
+/// 旧写法 `键=?` / `键=?类型` 报迁移提示；`a=?@{` 旧头提示改 `?=@{`。
+#[test]
+fn removed_optional_forms_report_hint() {
+    nebula::init();
+    let src = "\n[JSON]用户\n名=?文本\n\n[f]main\n%1%\n";
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("词库应能编译");
+    assert!(
+        warns.iter().any(|w| w.text.contains("?=类型")),
+        "应提示迁移到 `键?=类型`: {warns:?}"
+    );
+    let src2 = "\n[f]main\na=?@{\n键=文本\n}\n";
+    let warns2 = nebula::runtime::dict::runner::check_dic("t2.n", src2).expect("词库应能编译");
+    assert!(
+        warns2.iter().any(|w| w.text.contains("?=@{")),
+        "应提示迁移到 `?=@{{`: {warns2:?}"
+    );
+}
+
+/// 变量级可空头 `a?=@{`：null 值放行，非空值按字段校验。
+#[test]
+fn optional_variable_multiline_head() {
+    let src = "\n[f]main\na?=@{\n名=文本\n}\na:null\n存在=$存在变量 a$\ntry=错:\n    a:{\"名\":1}\n结束\n%错.信息%\n";
+    let out = run_src(src);
+    assert!(out.contains("存在=true"), "null 应放行: {out:?}");
+    assert!(out.contains("字段「名」"), "非空值应按字段校验: {out:?}");
+}
+
+/// 闭合行 `}:值` 的值按声明类型逐字段校验：空对象缺必填字段报错，可空字段放行。
+#[test]
+fn typed_multiline_block_close_value_is_checked() {
+    let missing = "\n[f]main\ntry=错:\n    a=@{\n    a=文本\n    }:{}\n结束\n信息=%错.信息%\n";
+    let out = run_src(missing);
+    assert!(
+        out.contains("信息=变量「a」字段「a」缺少，期望 文本"),
+        "output was {out:?}"
+    );
+    let optional = "\n[f]main\na=@{\na?=文本\n}:{}\n存在=$存在变量 a$\n";
+    let out = run_src(optional);
+    assert!(out.contains("存在=true"), "output was {out:?}");
+    let filled = "\n[f]main\na=@{\na=文本\n}:{\"a\":\"甲\"}\n%a.a%\n";
+    let out = run_src(filled);
+    assert!(out.contains("甲"), "output was {out:?}");
+}
+
+/// 多行匿名结构类型块支持 `let` / `const`、闭合行带值、嵌套匿名结构块与可空写法。
+#[test]
+fn typed_multiline_anon_struct_block_forms() {
+    let src = "\n[f]main\nlet a=@{\n    键=文本\n    标签=@[文本]\n}:{\"键\":\"甲\",\"标签\":[\"x\"]}\nconst b=@{\n    信息=@{\n        名=文本\n    }\n    可选?=文本\n}:{\"信息\":{\"名\":\"乙\"}}\n%b.信息.名%|%a.键%|\n";
+    let out = run_src(src);
+    assert!(out.contains("乙|甲|"), "output was {out:?}");
+}
+
+/// `[JSON]` 内联结构声明块里的 `@[文本]` 字段类型按列表逐项校验。
+#[test]
+fn json_inline_shape_array_field_is_checked() {
+    let src = "\n[JSON]项\nn=@[文本]\n\n[f]main\nx=@项:{\"n\":[\"a\"]}\n好=%x.n%\ntry=错:\n    y=@项:{\"n\":[\"a\",1]}\n结束\n%错.信息%\n";
+    let out = run_src(src);
+    assert!(out.contains("好=[\"a\"]"), "output was {out:?}");
+    assert!(out.contains("期望 文本"), "output was {out:?}");
+}
+
+/// `[JSON]` 内联结构声明块 `a=@{ 键=文本 ... }` 支持 `任意` 与 `@[文本]` 字段类型。
+#[test]
+fn json_inline_nested_shape_block_accepts_new_types() {
+    let src = "\n[JSON]数据\na=@{\n键=文本\n键2=任意\n键3=@[文本]\n}\n\n[f]main\n%数据%\nx=@数据:{\"a\":{\"键\":\"甲\",\"键2\":1,\"键3\":[\"x\"]}}\n%x.a.键3%\ntry=错:\n    y=@数据:{\"a\":{\"键\":1,\"键2\":1,\"键3\":[]}}\n结束\n%错.信息%\n";
+    let out = run_src(src);
+    assert!(out.contains("{}"), "output was {out:?}");
+    assert!(out.contains("[\"x\"]"), "output was {out:?}");
+    assert!(out.contains("字段「a」字段「键」"), "output was {out:?}");
+}
+
+/// 多行匿名结构类型块嵌套字段在校验时按嵌套结构逐项检查。
+#[test]
+fn typed_multiline_anon_struct_nested_checks() {
+    let src = "\n[f]main\na=@{\n信息=@{\n名=文本\n}\n标签=@[文本]\n}\ntry=错:\n    a:{\"信息\":{\"名\":1},\"标签\":[]}\n结束\n%错.信息%\n";
+    let out = run_src(src);
+    assert!(out.contains("字段「信息」字段「名」"), "output was {out:?}");
+}
+
+/// 多行匿名结构类型块带值时挂接 schema：后续字段写入按声明校验并拒绝未知字段。
+#[test]
+fn typed_multiline_anon_struct_block_field_writes_are_checked() {
+    let src = "\n[f]main\nlet a=@{\n    键=文本\n    键3=@[文本]\n}:{\"键\":\"甲\",\"键3\":[\"x\"]}\na.键:乙\na.键3+:y\n%a.键%|%a.键3%\ntry=错:\n    a.不存在:1\n结束\n%错.信息%\n";
+    let out = run_src(src);
+    assert!(out.contains("乙|[\"x\",\"y\"]"), "output was {out:?}");
+    assert!(out.contains("没有字段「不存在」"), "output was {out:?}");
+}
+
 /// 结构体数组元素类型不符时抛可捕获的类型错误，变量不写入。
 #[test]
 fn typed_decl_struct_array_rejects_bad_item() {

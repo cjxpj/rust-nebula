@@ -312,9 +312,7 @@ pub(crate) fn data_literal_value(t: &str) -> bool {
     v.starts_with('{') || v.starts_with('[') || v.starts_with("@{") || v.starts_with("@[")
 }
 
-/// 解析返回类型：先按内置类型，再按**先声明**的 `[JSON]` 结构体名。
-///
-/// 返回类型不再接受内联 `{...}`：结构化返回写 `=> 结构体名`，只校验 JSON 写 `=> JSON`。
+/// 解析返回类型：先按类型表达式（含匿名结构 `@{名:类型}` / `@[类型]`），再按**先声明**的 `[JSON]` 结构体名。
 pub(crate) fn parse_return_type(
     raw: &str,
     structs: &HashMap<String, (usize, crate::lang::types::Type)>,
@@ -333,12 +331,6 @@ pub(crate) fn parse_return_type(
     }
     if s.is_empty() {
         return Err("类型为空".to_string());
-    }
-    if s.starts_with('{') {
-        return Err(
-            "返回类型不再支持内联 `{...}`；请用 `[JSON]` 结构体名（`=> 用户`）或 `=> JSON`"
-                .to_string(),
-        );
     }
     if let Ok(t) = crate::lang::types::parse_type_in(s, vars) {
         return Ok(t);
@@ -409,6 +401,21 @@ fn parse_json_type_expr(
     if s.starts_with('(') && s.ends_with(')') && s.len() >= 2 {
         return parse_json_type_expr(&s[1..s.len() - 1], structs);
     }
+    // `@{名:类型, ...}`：匿名结构类型，固定按字段解析（不做映射判定）。
+    if s.starts_with("@{") && s.ends_with('}') && s.len() >= 3 {
+        return parse_json_record_expr(&s[2..s.len() - 1], structs, true);
+    }
+    // `@[类型]`：显式数组类型（`@[]` 保持任意对象数组），与 `[类型]` 同义。
+    if s.starts_with("@[") && s.ends_with(']') && s.len() >= 3 {
+        let inner = s[2..s.len() - 1].trim();
+        return Ok(Type::List(Box::new(if inner.is_empty() {
+            Type::Record(Vec::new())
+        } else if let Some(ty) = structs.get(inner) {
+            ty.1.clone()
+        } else {
+            parse_json_type_expr(inner, structs)?
+        })));
+    }
     if let Some(rest) = s.strip_prefix("@[]") {
         let name = rest.trim();
         if name.is_empty() {
@@ -442,8 +449,28 @@ fn parse_json_type_expr(
             .map(|x| x.1.clone())
             .ok_or_else(|| format!("未知的结构体「{}」", name));
     }
+    // `JSON{...}` / `JSON[...]`：显式声明 JSON 对象 / 数组类型；
+    // `JSON{文本}` 是 `JSON{文本:文本}` 的简写（键固定为文本，括号内只写值类型）。
+    for prefix in ["JSON", "json", "Json"] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            let rest = rest.trim_start();
+            if rest.starts_with('{') && rest.ends_with('}') && rest.len() >= 2 {
+                let inner = rest[1..rest.len() - 1].trim();
+                if !inner.is_empty()
+                    && crate::runtime::core::inputs::split_once_top_level(inner, ':').is_none()
+                {
+                    let val = parse_json_type_expr(inner, structs)?;
+                    return Ok(Type::Map(Box::new(Type::Text), Box::new(val)));
+                }
+                return parse_json_type_expr(rest, structs);
+            }
+            if rest.starts_with('[') && rest.ends_with(']') && rest.len() >= 2 {
+                return parse_json_type_expr(rest, structs);
+            }
+        }
+    }
     if s.starts_with('{') && s.ends_with('}') && s.len() >= 2 {
-        return parse_json_record_expr(&s[1..s.len() - 1], structs);
+        return parse_json_record_expr(&s[1..s.len() - 1], structs, false);
     }
     if s.starts_with('[') && s.ends_with(']') && s.len() >= 2 {
         let inner = s[1..s.len() - 1].trim();
@@ -455,15 +482,16 @@ fn parse_json_type_expr(
     crate::lang::types::parse_type(s)
 }
 
-/// 单行结构类型 `{名:类型, ...}`；只有一个键且键是类型名时按映射处理。
+/// 单行结构类型 `{名:类型, ...}`；`@{}` 强制按结构处理，裸 `{}` 只有一个键且键是类型名时按映射处理。
 fn parse_json_record_expr(
     inner: &str,
     structs: &HashMap<String, (usize, crate::lang::types::Type)>,
+    force_record: bool,
 ) -> Result<crate::lang::types::Type, String> {
     use crate::lang::types::Type;
     let parts = crate::runtime::core::inputs::split_top_level(inner, ',');
     let non_empty: Vec<&str> = parts.into_iter().filter(|p| !p.trim().is_empty()).collect();
-    if non_empty.len() == 1 {
+    if !force_record && non_empty.len() == 1 {
         if let Some((k, v)) = crate::runtime::core::inputs::split_once_top_level(non_empty[0], ':') {
             if crate::lang::types::parse_type(k.trim()).is_ok() {
                 return Ok(Type::Map(
@@ -605,7 +633,7 @@ fn push_expanded_value_block(
 }
 
 /// 去掉 `[JSON]` 字段行尾的 `//` 注释：只认空白后的 `//`，URL / 引号 / 括号里的不算。
-fn strip_json_line_comment(t: &str) -> &str {
+pub(crate) fn strip_json_line_comment(t: &str) -> &str {
     let bytes = t.as_bytes();
     let mut depth = 0i32;
     let mut quote: Option<char> = None;
@@ -642,9 +670,9 @@ fn strip_json_line_comment(t: &str) -> &str {
 
 /// 解析一段 `[JSON]` 正文。
 ///
-/// * `键=类型[:默认值]`：带类型声明；类型前的 `?` 表示可缺省。
+/// * `键=类型[:默认值]`：带类型声明；`键?=类型` / `键?=` 表示可缺省（`?` 紧跟键名）。
 /// * `键:默认值`：不声明类型，按默认值推断。
-/// * `键=@{ … }` / `键=?@{ … }`：内联结构声明块（只声明类型，不产生值）。
+/// * `键=@{ … }` / `键?=@{ … }`：内联结构声明块（只声明类型，不产生值）。
 /// * 默认值可写成多行块：`键=@结构体:@结构体{ … }` / `键:@结构体{ … }`。
 /// * `键:@结构体` / `键:@结构体{}`：默认值复制该结构体常量，字段类型按结构体推断。
 fn parse_json_struct_body(
@@ -683,16 +711,28 @@ fn parse_json_struct_body(
         }
         // `键=类型[:默认值]`：`=` 前必须是键名（可带 `.` 路径，前面不能再出现顶层冒号）。
         if let Some((lhs, rhs)) = crate::runtime::core::inputs::split_once_top_level(t, '=') {
-            let key = lhs.trim();
+            // `键?=类型`：`?` 紧跟键名表示可缺省（原 `键=?` 写法已移除）。
+            let (optional, key) = match lhs.trim_end().strip_suffix('?') {
+                Some(k) => (true, k.trim()),
+                None => (false, lhs.trim()),
+            };
             let typed = json_key_ok(key)
                 && crate::runtime::core::inputs::split_once_top_level(key, ':').is_none();
             if typed {
-                let (optional, spec) = match rhs.trim_start().strip_prefix('?') {
-                    Some(rest) => (true, rest.trim_start()),
-                    None => (false, rhs.trim()),
-                };
-                // 内联结构声明块：`键=@{ … }` / `键=?@{ … }`
-                if spec.trim() == "@{" {
+                let spec = rhs.trim();
+                if spec.starts_with('?') {
+                    out.errors.push((
+                        local,
+                        format!(
+                            "可缺省字段写 `{}?=类型`（`?` 紧跟键名，不再写 `{}=?类型`）",
+                            key, key
+                        ),
+                    ));
+                    i += 1;
+                    continue;
+                }
+                // 内联结构声明块：`键=@{ … }` / `键?=@{ … }`
+                if spec == "@{" {
                     let (sub, next) = parse_json_struct_body(lines, i + 1, end, structs, true);
                     let base = Type::Record(sub.fields);
                     let ty = if optional {
@@ -708,18 +748,22 @@ fn parse_json_struct_body(
                     Some((ty, d)) => (ty.trim(), Some(d)),
                     None => (spec, None),
                 };
-                let parsed = match parse_json_type_expr(type_raw, structs) {
-                    Ok(t) => t,
-                    Err(e) => {
-                        out.errors.push((
-                            local,
-                            format!(
-                                "{}；无类型默认值写 `{}:值`，带类型写 `{}=类型:值`",
-                                e, key, key
-                            ),
-                        ));
-                        i += 1;
-                        continue;
+                let parsed = if type_raw.is_empty() && optional {
+                    Type::Any
+                } else {
+                    match parse_json_type_expr(type_raw, structs) {
+                        Ok(t) => t,
+                        Err(e) => {
+                            out.errors.push((
+                                local,
+                                format!(
+                                    "{}；无类型默认值写 `{}:值`，带类型写 `{}=类型:值`",
+                                    e, key, key
+                                ),
+                            ));
+                            i += 1;
+                            continue;
+                        }
                     }
                 };
                 let ty = if optional {
@@ -752,6 +796,22 @@ fn parse_json_struct_body(
                     None => i += 1,
                 }
                 insert_struct_field(&mut out.fields, &json_field_path(key), ty);
+                continue;
+            }
+        }
+        // `键?`：可缺省、任意类型的字段声明（`键?=类型` 省略空类型的简写）。
+        if let Some(name) = t.strip_suffix('?') {
+            let key = name.trim();
+            if json_key_ok(key)
+                && crate::runtime::core::inputs::split_once_top_level(key, ':').is_none()
+                && !key.contains('=')
+            {
+                insert_struct_field(
+                    &mut out.fields,
+                    &json_field_path(key),
+                    Type::Optional(Box::new(Type::Any)),
+                );
+                i += 1;
                 continue;
             }
         }

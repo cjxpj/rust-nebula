@@ -42,23 +42,23 @@ fn invalid_return_is_type_error_catchable_by_try() {
     assert!(out.contains("实际值「坏」"), "错误应含实际值: {out:?}");
 }
 
+/// 裸内联结构 `{名:文本}` 与 `@{名:文本}` 同样可用于返回类型并按字段校验。
 #[test]
-fn inline_record_return_is_rejected() {
+fn inline_record_return_is_checked() {
     let src = "
 [公开函数]取用户 编号=数值 => {名: 文本, 年龄:数值}
 {\"名\":\"张三\",\"年龄\":18}
+
+[f]main
+$取用户 1$
 ";
     let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
     assert!(
-        warns
-            .iter()
-            .any(|w| w.code == "NEB0052" && w.text.contains("返回类型")),
-        "内联结构返回应被拒绝: {warns:?}"
+        !warns.iter().any(|w| w.code == "NEB0052"),
+        "内联结构返回不应再报未知类型: {warns:?}"
     );
-    assert!(
-        warns.iter().any(|w| w.text.contains("=> JSON")),
-        "错误信息应提示 => JSON / 结构体名: {warns:?}"
-    );
+    let out = run_src(src);
+    assert!(out.contains("\"名\":\"张三\""), "内联结构返回应通过校验: {out:?}");
 }
 
 #[test]
@@ -190,6 +190,42 @@ fn short_public_function_annotation_is_checked() {
     assert!(out.contains("返回值不符"), "短写函数也应校验返回: {out:?}");
 }
 
+/// 匿名结构返回类型：`=> @{名:文本, 年龄:数值}` 按字段校验；可嵌套。
+#[test]
+fn anonymous_struct_return_type_is_checked() {
+    let src = "\n[f]main\n$取$\ntry=错:\n    $取坏$\n结束\n信息=%错.信息%\n\n[函数]取 => @{名:文本, 年龄:数值, 详情:@{城市:文本}}\n@{\n名:甲\n年龄:18\n详情:@{\n城市:北京\n}\n}\n\n[函数]取坏 => @{名:文本, 年龄:数值}\n@{\n名:甲\n年龄:文本值\n}\n";
+    let out = run_src(src);
+    assert!(out.contains("\"年龄\":18"), "合法匿名结构返回值应通过: {out:?}");
+    assert!(out.contains("字段「年龄」"), "字段类型不符应报错: {out:?}");
+    assert!(out.contains("期望 数值"), "错误应带字段路径: {out:?}");
+}
+
+/// 多行匿名结构返回类型块 `=> @{ 键=类型 … }` 折叠成单行返回类型并校验。
+#[test]
+fn multiline_return_type_block_is_checked() {
+    let src = "\n[f]main\n$取$\n\n[函数]取 => @{\n    名=文本\n    标签=@[文本]\n}\n{\"名\":\"甲\",\"标签\":[\"x\"]}\n";
+    let out = run_src(src);
+    assert!(out.contains("{\"名\":\"甲\""), "多行返回类型块应可用: {out:?}");
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
+    assert!(
+        !warns.iter().any(|w| w.code == "NEB0052"),
+        "多行返回类型块不应报未知类型: {warns:?}"
+    );
+}
+
+/// 返回匿名结构类型的函数结果可用于编译期字段写入校验。
+#[test]
+fn anonymous_struct_return_field_writes_are_checked() {
+    let src = "\n[函数]取 => @{名:文本}\n{\"名\":\"甲\"}\n\n[函数]主\nu:$取$\nu.不存在:1\n";
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
+    assert!(
+        warns
+            .iter()
+            .any(|w| w.code == "NEB0054" && w.text.contains("没有字段「不存在」")),
+        "匿名结构返回值字段写入应校验: {warns:?}"
+    );
+}
+
 #[test]
 fn unknown_return_type_reports_neb0052() {
     let src = "
@@ -301,7 +337,7 @@ fn json_struct_raw_object_body_is_rejected() {
 fn json_struct_copy_and_assign_builds_value() {
     let src = "
 [JSON]用户
-名=?
+名?=
 年龄:0
 
 [JSON]常量
