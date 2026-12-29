@@ -46,7 +46,7 @@ $设置头部 Cache-Control no-cache$
 %html%
 
 // 文档接口分发：按 type 调用文档列表 / 获取 / 搜索，查询参数整体作为请求数据。
-[函数]文档接口分发 型 请求数据
+[函数]文档接口分发 型=文本 请求数据=映射
 $设置头部 Cache-Control no-store$
 匹配:%型%
     如果是:list
@@ -59,7 +59,7 @@ $设置头部 Cache-Control no-store$
 {"status":"error","error":"未知的文档接口类型"}
 
 // 注册公开文档路由：只注册文档路径本身，页面与 type 接口共用。
-[函数]挂文档路由 档
+[函数]挂文档路由 档=文本
 $全局变量 已挂文档路由 %档%$
 $注册路由 GET %档% %函数@文档页%$
 
@@ -79,6 +79,19 @@ $取消路由 GET %路%$
     错误页面类型:text/html;charset=UTF-8
     $设置头部 Content-Type %错误页面类型%$
     返回 $执行网页词库文件 %网站根目录%/404.wn$
+如果尾
+// 同一路由按方法分流：POST 是面板登录 / 忘记密码等 JSON 请求，GET / HEAD 直出静态文件。
+// 面板登录先 POST 当前管理面板地址换取登录令牌，登录成功前前端不建立 WebSocket 连接。
+方:%请求方法%
+如果:%方%==POST
+    响应类型:application/json;charset=UTF-8
+    $设置头部 Content-Type %响应类型%$
+    $设置头部 Cache-Control no-store$
+    返回 $面板POST %请求体%$
+如果尾
+如果:%方%!=GET&&%方%!=HEAD
+    $响应状态 405$
+    返回
 如果尾
 路:%请求路径%
 如果:$查找字 %路% ..$!=-1

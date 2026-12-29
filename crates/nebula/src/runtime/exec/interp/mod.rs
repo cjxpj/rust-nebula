@@ -853,12 +853,10 @@ use text::RAW_ARG_MARK;
 pub(crate) use text::raw_arg_text;
 #[allow(unused_imports)]
 use text::find_unescaped;
-#[allow(unused_imports)]
-use text::arg_value_start_at;
+pub(crate) use text::arg_value_start_at;
 #[allow(unused_imports)]
 use text::named_value_start;
-#[allow(unused_imports)]
-use text::quote_end_at;
+pub(crate) use text::quote_end_at;
 pub(crate) use text::find_call_close;
 pub use text::split_with_escape;
 #[allow(unused_imports)]

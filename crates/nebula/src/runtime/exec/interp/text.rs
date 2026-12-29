@@ -41,7 +41,7 @@ pub(super) fn find_unescaped(s: &str, sub: &str, start: usize) -> Option<usize> 
 }
 
 /// 是否处于实参值的起点：串首、空白之后、`(` 之后、`名:` 之后（用于识别引号实参）。
-pub(super) fn arg_value_start_at(s: &str, i: usize) -> bool {
+pub(crate) fn arg_value_start_at(s: &str, i: usize) -> bool {
     if i == 0 {
         return true;
     }
@@ -59,7 +59,7 @@ pub(super) fn named_value_start(cur: &str) -> bool {
 }
 
 /// 未转义结束引号的位置：其后为空白、`)` 或结尾。
-pub(super) fn quote_end_at(s: &str, open: usize) -> Option<usize> {
+pub(crate) fn quote_end_at(s: &str, open: usize) -> Option<usize> {
     let b = s.as_bytes();
     let mut j = open + 1;
     while j < b.len() {

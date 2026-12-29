@@ -15,8 +15,93 @@ let heartbeatCheckTimer = null
 
 const WS_ADDRESS_REQUIRE_HOST = 'nebulaopui.cjxpj.com'
 const WS_ADDRESS_STORAGE_KEY = 'nebula_opui_ws_address'
+const CREDENTIAL_STORAGE_KEY = 'nebula_opui_key'
 let wsAddressRequiredHandler = null
 let wsAddressPrompted = false
+
+// 本地保存的登录凭证（POST 登录接口签发的令牌，不是面板密码）
+export function getStoredCredential() {
+  return (
+    localStorage.getItem(CREDENTIAL_STORAGE_KEY) ||
+    sessionStorage.getItem(CREDENTIAL_STORAGE_KEY) ||
+    ''
+  )
+}
+
+// 保存登录令牌：remember 为真存 localStorage，否则存 sessionStorage
+export function saveCredential(token, remember) {
+  clearCredential()
+  if (!token) return
+  ;(remember ? localStorage : sessionStorage).setItem(CREDENTIAL_STORAGE_KEY, token)
+}
+
+// 清除本地登录令牌
+export function clearCredential() {
+  sessionStorage.removeItem(CREDENTIAL_STORAGE_KEY)
+  localStorage.removeItem(CREDENTIAL_STORAGE_KEY)
+}
+
+// 当前面板地址（与 WS 地址同一路径）：登录 / 忘记密码等 JSON 数据统一 POST 到当前面板地址，
+// 复用已有页面路由，不新增路由。开发服务器页面在根路径时固定走引擎的 /nebula（由 vite 代理转发）。
+function normalizePanelPath(pathname) {
+  return String(pathname || '').replace(/\/+$/, '')
+}
+
+function getPanelPostUrl() {
+  const stored = getStoredWsAddress()
+  if (stored) {
+    if (/^wss?:\/\//.test(stored)) {
+      return stored.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:')
+    }
+    return 'http://localhost:8080' + (stored.startsWith('/') ? stored : '/' + stored)
+  }
+  const base = String(config.apiBaseUrl || '').trim()
+  if (!base || base === '.' || base === './') {
+    const path = normalizePanelPath(window.location.pathname)
+    return window.location.origin + (path || '/nebula')
+  }
+  const apiUrl = new URL(base, document.baseURI || window.location.href)
+  return apiUrl.origin + normalizePanelPath(apiUrl.pathname)
+}
+
+// POST 面板 JSON 数据：先校验 HTTP 状态与 {status:"error",error} 业务错误，再返回解析后的 JSON。
+export async function panelPost(payload) {
+  let resp
+  try {
+    resp = await fetch(getPanelPostUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  } catch (e) {
+    const err = new Error('无法连接服务器')
+    err.network = true
+    throw err
+  }
+  const text = await resp.text().catch(() => '')
+  let data = null
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch (e) {
+    data = null
+  }
+  if (!resp.ok) {
+    const msg = (data && (data.error || data.message)) || `请求失败（${resp.status}）`
+    throw new Error(msg)
+  }
+  if (!data) {
+    throw new Error('服务器返回无效响应')
+  }
+  if (data.status === 'error' && typeof data.error === 'string') {
+    throw new Error(data.error)
+  }
+  return data
+}
+
+// 登录：POST 当前管理面板地址获取登录令牌，成功后再建立 WS 连接
+export function httpLogin(key, remember = false) {
+  return panelPost({ action: 'login', key: key || '', remember: !!remember })
+}
 
 // 注册"需要填写 WS 地址"回调：特殊域名下 WS 连接失败时触发
 export function onWsAddressRequired(fn) {
@@ -71,13 +156,12 @@ export function onUnauthorized(fn) {
 
 function handleUnauthorized() {
   disconnect()
-  sessionStorage.removeItem('nebula_opui_key')
-  localStorage.removeItem('nebula_opui_key')
+  clearCredential()
   if (unauthHandler) unauthHandler()
 }
 
 function getKey() {
-  return localStorage.getItem('nebula_opui_key') || sessionStorage.getItem('nebula_opui_key') || ''
+  return getStoredCredential()
 }
 
 // 或 / 开头的路径拼到固定 localhost）；否则用配置的 API 基础路径推导（挂在访问路径本身）
@@ -107,8 +191,9 @@ function ensureConnected() {
   if (ws && ws.readyState === WebSocket.OPEN && wsAuthenticated) {
     return Promise.resolve()
   }
-  if (ws && ws.readyState === WebSocket.OPEN && !getKey()) {
-    return Promise.resolve()
+  // 登录成功拿到令牌前不建立 WS 连接（登录页只走 HTTP POST，不连 WS）
+  if (!getKey()) {
+    return Promise.reject(new Error('未登录'))
   }
   if (connectingPromise) {
     return connectingPromise
@@ -122,7 +207,7 @@ function ensureConnected() {
   return p
 }
 
-// 主动建立 WS 连接（登录页挂载时调用，让右上角状态点实时反映连接状态）
+// 主动建立 WS 连接（登录成功后调用，让右上角状态点实时反映连接状态）
 export function connectWs() {
   return ensureConnected()
 }
@@ -235,10 +320,10 @@ function doConnect() {
           })
           ws.send(JSON.stringify({ id: authId, type: 'check_opui_key', data: { key: storedKey } }))
         } else {
+          // 没有令牌就不该走到这里（ensureConnected 已拦截）：绝不建立未登录的 WS 连接。
           wsAuthenticated = false
-          startHeartbeat()
-          resendPersistentSends()
-          settle(resolve)
+          settle(reject, new Error('未登录'))
+          disconnect()
         }
       }
 
@@ -305,6 +390,8 @@ function startHeartbeat() {
 
 function scheduleReconnect() {
   if (reconnectTimer) return
+  // 未登录 / 已登出（没有令牌）不重连
+  if (!getKey()) return
   if (!wsAddressPrompted && isWsAddressRequired() && wsAddressRequiredHandler) {
     wsAddressPrompted = true
     wsAddressRequiredHandler()

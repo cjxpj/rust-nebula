@@ -494,6 +494,7 @@ pub use invoke::call_category_func;
 pub use invoke::call_func_with_p;
 pub use invoke::call_broadcast_func;
 pub use invoke::call_broadcast_func_value;
+pub use invoke::call_broadcast_func_value_at;
 #[allow(unused_imports)]
 use invoke::call_entry_with_values_p;
 #[allow(unused_imports)]

@@ -321,14 +321,24 @@ fn run_handler(h: Handler, data: Value) {
     } else {
         None
     };
-    let Ok(dic) = NebulaDic::from_file(&h.file) else {
+    // 库内文件的广播词条按整个库包加载，保证同包其他成员文件里的函数（私有函数 / 引用）可见；
+    // 非库文件（如启动文件夹）仍按单文件加载。
+    let prefer = h.file.clone();
+    let load_path = crate::runtime::dict::imports::lib_root_of(&prefer).unwrap_or_else(|| prefer.clone());
+    let Ok(dic) = NebulaDic::from_file(&load_path) else {
         return;
     };
     let seed = crate::runtime::core::value::Val::arc();
     let text = crate::runtime::core::value::convert::any_to_string(&data);
     seed.set("数据", Value::Str(text.clone()));
     seed.set("广播数据", Value::Str(text));
-    let _ = crate::runtime::dict::runner::call_broadcast_func_value(&dic, &h.trigger, &data, seed);
+    let _ = crate::runtime::dict::runner::call_broadcast_func_value_at(
+        &dic,
+        &h.trigger,
+        &data,
+        seed,
+        &prefer,
+    );
 }
 
 /// 供诊断：广播函数总数。

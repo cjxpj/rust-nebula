@@ -348,9 +348,20 @@ pub fn call_broadcast_func(d: &NebulaDic, func: &str, data: &str, p: Arc<Val>) -
 
 /// 同 [call_broadcast_func]，但数据按值传递：`%参数1%` 保留原类型（如服务器对象）。
 pub fn call_broadcast_func_value(d: &NebulaDic, func: &str, data: &Value, p: Arc<Val>) -> String {
+    call_broadcast_func_value_at(d, func, data, p, &d.path)
+}
+
+/// 同 [call_broadcast_func_value]，但优先执行来源文件为 [prefer_path] 的广播词条。
+pub fn call_broadcast_func_value_at(
+    d: &NebulaDic,
+    func: &str,
+    data: &Value,
+    p: Arc<Val>,
+    prefer_path: &str,
+) -> String {
     // 广播数据可选：无参广播函数按 0 个实参匹配，接收数据的按 1 个实参匹配。
-    let Some(entry) = lookup_func_in(&d.data, func, 1, "广播函数", d.lib_name(), &d.path)
-        .or_else(|| lookup_func_in(&d.data, func, 0, "广播函数", d.lib_name(), &d.path))
+    let Some(entry) = lookup_func_in(&d.data, func, 1, "广播函数", d.lib_name(), prefer_path)
+        .or_else(|| lookup_func_in(&d.data, func, 0, "广播函数", d.lib_name(), prefer_path))
     else {
         return String::new();
     };
@@ -530,7 +541,10 @@ pub(super) fn lookup_func_in(
         }
         // 载入某个库的入口文件时，优先执行该文件自己的广播词条：
         // 文件里可能先引入了子库，子库广播词条不能顶替父词条。
-        if item.source_path.as_ref() == prefer_path {
+        if item.source_path.as_ref() == prefer_path
+            || crate::runtime::dict::imports::abs_path_of(item.source_path.as_ref())
+                == crate::runtime::dict::imports::abs_path_of(prefer_path)
+        {
             return Some(item.clone());
         }
         let owner = item.owner.as_deref();

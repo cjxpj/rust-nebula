@@ -218,22 +218,9 @@ function parseAnsi(line) {
   return segs
 }
 
-// 还原后端日志折叠的转义字符（\n、\r、\t、\\），让前端多行正常显示
-function unescapeControlChars(s) {
-  return s.replace(/\\(\\|n|r|t)/g, (m, c) => {
-    switch (c) {
-      case '\\': return '\\'
-      case 'n': return '\n'
-      case 'r': return '\r'
-      case 't': return '\t'
-      default: return m
-    }
-  })
-}
-
 // 构造一条日志：line 保留原始文本，segs 为 ANSI 解析后的分段，plain 为剥离 ANSI 后的纯文本
 function makeLog(level, line, extra = {}) {
-  const text = unescapeControlChars(line)
+  const text = String(line)
   const segs = parseAnsi(text)
   return { level, line: text, segs, plain: segs.map((s) => s.text).join(''), ...extra }
 }

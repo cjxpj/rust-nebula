@@ -151,13 +151,66 @@ pub(super) fn entry_display(head: &crate::lang::syntax::EntryHead) -> String {
     }
 }
 
-/// 词条定义所在行（0 起算）：先按 `类.名` 匹配，再按词条名匹配。
+/// 词条定义所在行（0 起算）：先按 `类.名` 匹配，再按词条名匹配；
+/// 点击类命名空间名时落到该类的首个成员声明（如 `[函数:数据库]new`），
+/// 点击 `//@注册` 目标方法时落在紧邻的函数定义行。
 pub(super) fn entry_line(text: &str, name: &str) -> Option<usize> {
-    text.lines().enumerate().find_map(|(i, line)| {
+    if let Some(line) = text.lines().enumerate().find_map(|(i, line)| {
         let head = crate::lang::syntax::parse_entry_head(line)?;
         (entry_display(&head) == name || crate::lang::syntax::entry_names(&head).contains(&name))
             .then_some(i)
-    })
+    }) {
+        return Some(line);
+    }
+    if let Some(line) = text.lines().enumerate().find_map(|(i, line)| {
+        let head = crate::lang::syntax::parse_entry_head(line)?;
+        (head.class == name).then_some(i)
+    }) {
+        return Some(line);
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    registration_entry_line(&lines, name)
+}
+
+/// `//@注册` / `//@注入` 行到紧邻函数定义行的映射：点击 `目标 别名 名` 里的别名
+/// 或目标索引名，跳到该函数的定义行（异常缺少函数时退回指令行本身）。
+pub(super) fn registration_entry_line(lines: &[&str], name: &str) -> Option<usize> {
+    let mut fallback = None;
+    let mut pending: Option<(String, usize)> = None;
+    for (i, raw) in lines.iter().enumerate() {
+        let t = raw.trim();
+        let spec = ["//@注册", "//@注入", "//注入"].iter().find_map(|p| {
+            t.strip_prefix(p)
+                .filter(|r| r.is_empty() || r.starts_with([' ', '\t']))
+                .map(|r| r.trim())
+        });
+        if let Some(spec) = spec {
+            let mut parts = spec.split_whitespace();
+            let target = parts.next().unwrap_or("");
+            let alias = match (parts.next(), parts.next(), parts.next()) {
+                (Some(kw), Some(n), None) if kw == "别名" => Some(n.to_string()),
+                _ => None,
+            };
+            let index = alias.unwrap_or_else(|| {
+                target.rsplit('.').next().unwrap_or(target).to_string()
+            });
+            if index == name && fallback.is_none() {
+                fallback = Some(i);
+            }
+            pending = Some((index, i));
+            continue;
+        }
+        if let Some((index, reg_line)) = pending.take() {
+            if !t.is_empty() && index == name {
+                return Some(if crate::lang::syntax::parse_entry_head(raw).is_some() {
+                    i
+                } else {
+                    reg_line
+                });
+            }
+        }
+    }
+    fallback
 }
 
 /// 读目标文件里的词条行，生成签名 + 定义行 + 上方注释的说明。

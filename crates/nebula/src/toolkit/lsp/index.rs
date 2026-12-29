@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-const CACHE_VERSION: i64 = 2;
+const CACHE_VERSION: i64 = 4;
 const MAX_FILES: usize = 5000;
 const MAX_DEPTH: usize = 6;
 
@@ -41,20 +41,28 @@ pub(crate) struct LspIndex {
 
 impl LspIndex {
     /// 按名字查找定义；优先同一库（`prefer` 库根下的文件）。
+    /// 找不到时按类命名空间名落到该类的成员声明（如点击 `数据库` 找 `[函数:数据库]new`）。
     pub fn lookup(&self, name: &str, prefer: &Path) -> Option<&IndexEntry> {
-        let mut fallback = None;
-        for entry in &self.entries {
-            if entry.name != name && entry.display != name {
-                continue;
+        let pick = |pred: &dyn Fn(&IndexEntry) -> bool| -> Option<&IndexEntry> {
+            let mut fallback = None;
+            for entry in &self.entries {
+                if !pred(entry) {
+                    continue;
+                }
+                if entry.file.starts_with(prefer) {
+                    return Some(entry);
+                }
+                if fallback.is_none() {
+                    fallback = Some(entry);
+                }
             }
-            if entry.file.starts_with(prefer) {
-                return Some(entry);
-            }
-            if fallback.is_none() {
-                fallback = Some(entry);
-            }
-        }
-        fallback
+            fallback
+        };
+        pick(&|e| e.name == name || e.display == name)
+            .or_else(|| {
+                pick(&|e| !e.class.is_empty() && e.class == name && e.category != "注册")
+            })
+            .or_else(|| pick(&|e| !e.class.is_empty() && e.class == name))
     }
 }
 
@@ -120,26 +128,7 @@ pub(crate) fn build(root: &Path, extra_lib: &Path) -> LspIndex {
         let Ok(text) = std::fs::read_to_string(file) else {
             continue;
         };
-        for (line, raw) in text.lines().enumerate() {
-            let Some(head) = crate::lang::syntax::parse_entry_head(raw) else {
-                continue;
-            };
-            for name in crate::lang::syntax::entry_names(&head) {
-                let display = if head.class.is_empty() {
-                    name.to_string()
-                } else {
-                    format!("{}.{}", head.class, name)
-                };
-                entries.push(IndexEntry {
-                    file: file.clone(),
-                    line,
-                    name: name.to_string(),
-                    display,
-                    category: head.category.clone(),
-                    class: head.class.clone(),
-                });
-            }
-        }
+        collect_file_entries(file, &text, &mut entries);
     }
     sort_entries(&mut entries);
 
@@ -181,18 +170,62 @@ pub(crate) fn refresh_file(index: &mut LspIndex, path: &Path, text: Option<&str>
             size,
         });
     }
-    for (line, raw) in content.lines().enumerate() {
+    collect_file_entries(&path, &content, &mut index.entries);
+    sort_entries(&mut index.entries);
+    true
+}
+
+/// 扫描单个文件的词条定义，写入索引：
+/// 普通词条按 `类.名` / 名称记录；`//@注册` / `//@注入` 额外记录一条索引名 / 别名条目，
+/// 指向紧邻的函数定义行，供 Ctrl+点击注册名跳转。
+fn collect_file_entries(path: &Path, text: &str, entries: &mut Vec<IndexEntry>) {
+    let mut pending_reg: Option<(String, String)> = None;
+    for (line, raw) in text.lines().enumerate() {
+        let t = raw.trim();
+        let spec = ["//@注册", "//@注入", "//注入"].iter().find_map(|p| {
+            t.strip_prefix(p)
+                .filter(|r| r.is_empty() || r.starts_with([' ', '\t']))
+                .map(|r| r.trim())
+        });
+        if let Some(spec) = spec {
+            let mut parts = spec.split_whitespace();
+            let target = parts.next().unwrap_or("").to_string();
+            let alias = match (parts.next(), parts.next(), parts.next()) {
+                (Some(kw), Some(n), None) if kw == "别名" => Some(n.to_string()),
+                _ => None,
+            };
+            let index = alias.unwrap_or_else(|| {
+                target.rsplit('.').next().unwrap_or(&target).to_string()
+            });
+            pending_reg = Some((index, target));
+            continue;
+        }
         let Some(head) = crate::lang::syntax::parse_entry_head(raw) else {
+            if !t.is_empty() && !t.starts_with("//") {
+                pending_reg = None;
+            }
             continue;
         };
+        if let Some((index, target)) = pending_reg.take() {
+            if !index.is_empty() {
+                entries.push(IndexEntry {
+                    file: path.to_path_buf(),
+                    line,
+                    name: index.clone(),
+                    display: index,
+                    category: "注册".to_string(),
+                    class: target,
+                });
+            }
+        }
         for name in crate::lang::syntax::entry_names(&head) {
             let display = if head.class.is_empty() {
                 name.to_string()
             } else {
                 format!("{}.{}", head.class, name)
             };
-            index.entries.push(IndexEntry {
-                file: path.clone(),
+            entries.push(IndexEntry {
+                file: path.to_path_buf(),
                 line,
                 name: name.to_string(),
                 display,
@@ -201,8 +234,6 @@ pub(crate) fn refresh_file(index: &mut LspIndex, path: &Path, text: Option<&str>
             });
         }
     }
-    sort_entries(&mut index.entries);
-    true
 }
 
 fn sort_entries(entries: &mut [IndexEntry]) {

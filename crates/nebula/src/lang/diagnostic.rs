@@ -132,6 +132,8 @@ pub mod code {
     pub const JSON_EXISTS_IN: &str = "NEB0126";
     /// `let` 赋了值却从未被修改：推荐改用 `const` 赋值。
     pub const LET_SHOULD_BE_CONST: &str = "NEB0127";
+    /// `$...$` 里双引号包住的实参不含空格：双引号只用于保留空格，去掉即可。
+    pub const REDUNDANT_QUOTES: &str = "NEB0128";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -224,6 +226,7 @@ pub mod code {
         QUESTION_OUTSIDE_RESULT_FN,
         JSON_EXISTS_IN,
         LET_SHOULD_BE_CONST,
+        REDUNDANT_QUOTES,
     ];
 }
 
@@ -382,7 +385,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::DECORATOR_INVALID, severity: Severity::Error, title: "装饰器用法无效", hint: "`@$名称 参数...$` 必须紧邻下一个顶层函数词条；装饰器不能用于 JSON 结构体、类方法，也不能再被装饰。" },
     CodeInfo { code: code::TYPE_METHOD_MISSING, severity: Severity::Error, title: "类型方法调用无效", hint: "`$变量.方法$` 不支持链式调用：先把中间结果赋给变量；方法名写错时会明确报错，取对象键请用 `%变量.键%`。" },
     CodeInfo { code: code::TYPE_METHOD_SHADOWED, severity: Severity::Warning, title: "类型方法与内置方法重名", hint: "内置类型方法优先且不可覆盖：请给自定义方法改名。" },
-    CodeInfo { code: code::REGISTER_INVALID, severity: Severity::Error, title: "注册用法无效", hint: "`//@注册 类名.方法` 必须紧邻顶层 `[函数]` / `[公开函数]`，把函数注入类命名空间（等价原静态函数）；多个可调用名写在函数头 `[f]a|b|c`。" },
+    CodeInfo { code: code::REGISTER_INVALID, severity: Severity::Error, title: "注册用法无效", hint: "`//@注册 目标 [别名 名]`（`//@注入` 等价）必须紧邻顶层 `[函数]` / `[公开函数]`，把函数注册进库作用域函数列表变量（`变量` / `库.变量`）或已引入库的公开命名空间（`库`，可重命名）；多个库内可调用名写在函数头 `[f]a|b|c`。" },
     CodeInfo { code: code::EMPTY_FUNCTION, severity: Severity::Warning, title: "空函数", hint: "函数头下一行是空行，空行会直接结束函数体；请在下一行开始写函数体，不需要实现时删除该函数或写一行注释。" },
     CodeInfo { code: code::ENTRY_IN_BLOCK, severity: Severity::Warning, title: "块未闭合就遇到词条头", hint: "块没闭合且中间没有空行就写下一个词条头时，`[f]` / `[函数]` / `[测试]` 等词条会被整段并进块内，运行期不存在；请在词条头之前补上 `如果尾` 或 `结束`，或用空行分隔两个词条（空行后紧跟词条头时当前词条的块会自动收尾）。" },
     CodeInfo { code: code::TAIL_RETURN, severity: Severity::Warning, title: "函数结尾返回多余", hint: "函数正文最后一行是 `返回` / `return`（带值或不带值）都是多余收尾：函数走到正文末尾本来就会结束，并把累积的输出作为返回值带出；无值 `返回` 不改变结果，直接删掉即可，带值 `返回 值` 可直接写 `值` 作为输出行。`返回` 位于末尾只剩 `如果尾` / `结束` 闭合行的分支内也同理。若正文只有一条无值 `返回`，它等价于空函数，应删除整个函数或写一行注释占位；循环 / 事务内的返回、后面还有语句的返回、以及块展开自动生成的返回都不报。" },
@@ -422,6 +425,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::QUESTION_OUTSIDE_RESULT_FN, severity: Severity::Warning, title: "? 传播位置无效", hint: "`$?函数$` 只能写在返回类型为 `结果` / `结果<T>`（或未标注）的函数、方法、函数框内；顶层词条与声明返回 `文本` 等非结果类型的函数无法用 `?` 提前返回失败结果。" },
     CodeInfo { code: code::JSON_EXISTS_IN, severity: Severity::Warning, title: "`$JSON存在` 可改用 `in`", hint: "条件里判断对象的顶层键是否存在时可直接写 `键 in %对象%`（否定写 `!(键 in %对象%)`）；`$JSON存在 %对象% 键$` 后紧跟 `如果:%变量%==true`（或 `==false` / `!=true`）时也可合并成这一条条件，省掉中间变量。只提示字面单层键（字母、数字、下划线，不含 `.`）：`$JSON存在` 会把键按 `.` 拆成路径，路径判断仍保留 `$JSON存在 对象 键.路径$`。" },
     CodeInfo { code: code::LET_SHOULD_BE_CONST, severity: Severity::Warning, title: "`let` 可改用 `const`", hint: "`let 变量:值` 赋值后在本词条内从未被再次赋值、复合赋值、写字段或 JSON 改写，说明绑定不需要可变：推荐改为 `const 变量:值`，初始化后即锁定，避免之后被误改。变量只声明为空（`let 变量:`）、位于顶层 / `[f]初始化`（库作用域可能被其它词条或库内其它文件改写）、文件含 `$执行词库$` 时不提示。" },
+    CodeInfo { code: code::REDUNDANT_QUOTES, severity: Severity::Warning, title: "多余的双引号", hint: "`$...$` 里的双引号只用于把含空格的整段包成一个实参（`$函数 \"含 空格\"$`），引号本身不进值；实参（含具名实参 `名:\"值\"`）里没有空格时去掉双引号写法完全等价。空引号 `\"\"`、含 `$` / `\\` / `\"` / `[` / `]` / 原始字面量等特殊字符的实参不提示。" },
 ];
 
 /// 按诊断码查静态元信息。

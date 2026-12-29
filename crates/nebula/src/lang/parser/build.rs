@@ -27,7 +27,7 @@ use crate::toolkit::precompile::checks::{
     check_member_after_struct_block, check_nested_if_merge,
     check_output_before_return, check_private_lib_var_reads, check_redundant_alias_assign,
     check_redundant_append_assign, check_redundant_assign_output, check_redundant_cond_assign,
-    check_redundant_empty_decl, check_regex_char_class,
+    check_redundant_empty_decl, check_redundant_quotes, check_regex_char_class,
     check_same_value_assigns, check_struct_block_field_merge,
     check_struct_copy_append, check_tail_block_close, check_tail_return, check_too_many_args,
     check_trigger_anchor, check_true_compare, check_unclosed_dollar, check_undefined_funcs,
@@ -142,8 +142,7 @@ pub(crate) struct ClassBuild {
     pub(crate) fn_map: HashMap<String, crate::runtime::core::model::NasFunc>,
 }
 
-/// 合并引入库的类定义：同名类保留先引入的方法，仅补齐 `静态函数`（`//@注册 类.方法`）里缺失的入口，
-/// 让多个库可以各自向同一类命名空间（如 `数据库.创建mysql` / `数据库.创建mongodb`）注册入口。
+/// 合并引入库的类定义：同名类保留先引入的方法，仅补齐 `静态函数` 里缺失的入口。
 fn merge_class_build(
     class_text: &mut HashMap<String, ClassBuild>,
     name: &str,
@@ -412,15 +411,13 @@ pub(crate) fn build_dic_opts(
 
     let mut pending_comment: Vec<String> = Vec::new();
     let mut pending_decorators: Vec<crate::runtime::core::model::DecoratorCall> = Vec::new();
-    // `//@注册 类名.方法`：紧邻下一个顶层函数时注入该类，构建后统一注册。
-    let mut pending_registrations: Vec<(String, i64)> = Vec::new();
-    // (原函数名, 注册目标, 指令行号)：装饰器求值后按替换后的实现注册。
+    // (原函数名, 额外可调用名, 指令行号)：来自 `[f]a|b|c`，装饰器求值后按替换后的实现追加副本。
     let mut registration_regs: Vec<(String, String, i64)> = Vec::new();
-    // `//@注入 目标 [别名 名]`：紧邻下一个顶层函数时登记，构建后生成注入记录。
+    // `//@注册 目标 [别名 名]` / `//@注入 目标 [别名 名]`：紧邻下一个顶层函数时登记，构建后生成注入记录。
     let mut pending_injections: Vec<(String, i64)> = Vec::new();
     let mut injection_regs: Vec<(String, String, i64)> = Vec::new();
     let mut local_injections: Vec<crate::runtime::core::model::FuncInjection> = Vec::new();
-    // 头部 `$引入` 的别名 / 库名 → 库名映射，用于判定 `//@注入 C` / `//@注入 C.A`。
+    // 头部 `$引入` 的别名 / 库名 → 库名映射，用于判定 `//@注册 C` / `//@注册 C.A`。
     let mut imported_lib_targets: HashMap<String, String> = HashMap::new();
     // 本文件声明的库作用域函数列表变量：`.A=函数列表` / `pub .A=函数列表`。
     let mut func_list_vars: HashSet<String> = HashSet::new();
@@ -651,44 +648,16 @@ pub(crate) fn build_dic_opts(
             if tline == "//@资源" || tline == "//@一次性资源" {
                 resource_block = Some(tline == "//@一次性资源");
             }
-            if tline == "//@注册" || tline.starts_with("//@注册 ") || tline.starts_with("//@注册\t")
-            {
-                let target = tline["//@注册".len()..].trim();
-                let mut warn = |msg: String| {
-                    warnings.push(BuildWarning::new(
-                        crate::lang::diagnostic::code::REGISTER_INVALID,
-                        "error",
-                        dic_path,
-                        cur_line,
-                        crate::lang::diagnostic::indent_column(source_line(cur_line)),
-                        msg,
-                    ));
-                };
-                if runhead || !dic_trigger.is_empty() {
-                    warn(
-                        "注册行必须紧邻顶层函数词条上方（不能写在文件头部或函数正文里）"
-                            .to_string(),
-                    );
-                } else if target.is_empty() {
-                    warn("注册行缺少目标：请写 `//@注册 类名.方法`".to_string());
-                } else if !valid_registration(target) {
-                    warn(format!(
-                        "注册目标「{}」写法无效：必须是 `类名.方法`（不含空格、$、%、冒号）；多个可调用名请写在函数头 `[f]a|b|c`",
-                        target
-                    ));
-                } else {
-                    pending_registrations.push((target.to_string(), cur_line));
-                }
-            }
             let inject_rest = tline
-                .strip_prefix("//@注入")
+                .strip_prefix("//@注册")
+                .or_else(|| tline.strip_prefix("//@注入"))
                 .or_else(|| tline.strip_prefix("//注入"));
             if let Some(rest) = inject_rest {
                 if rest.is_empty() || rest.starts_with([' ', '\t']) {
                     let target = rest.trim();
                     let mut warn = |msg: String| {
                         warnings.push(BuildWarning::new(
-                            crate::lang::diagnostic::code::GENERIC,
+                            crate::lang::diagnostic::code::REGISTER_INVALID,
                             "error",
                             dic_path,
                             cur_line,
@@ -698,11 +667,11 @@ pub(crate) fn build_dic_opts(
                     };
                     if runhead || !dic_trigger.is_empty() {
                         warn(
-                            "注入行必须紧邻顶层函数词条上方（不能写在文件头部或函数正文里）"
+                            "注册行必须紧邻顶层函数词条上方（不能写在文件头部或函数正文里）"
                                 .to_string(),
                         );
                     } else if target.is_empty() {
-                        warn("注入行缺少目标：请写 `//@注入 变量名` / `//@注入 库名` / `//@注入 库名.变量`".to_string());
+                        warn("注册行缺少目标：请写 `//@注册 变量名` / `//@注册 库名` / `//@注册 库名.变量 [别名 名]`".to_string());
                     } else {
                         pending_injections.push((target.to_string(), cur_line));
                     }
@@ -1131,7 +1100,7 @@ pub(crate) fn build_dic_opts(
                 ));
                 pending_decorators.clear();
             }
-            if let Some(line_no) = pending_registrations.first().map(|x| x.1) {
+            if let Some(line_no) = pending_injections.first().map(|x| x.1) {
                 warnings.push(BuildWarning::new(
                     crate::lang::diagnostic::code::REGISTER_INVALID,
                     "error",
@@ -1140,7 +1109,7 @@ pub(crate) fn build_dic_opts(
                     crate::lang::diagnostic::indent_column(source_line(line_no)),
                     "注册行与目标函数之间不能有空行：请紧邻下一个顶层函数词条".to_string(),
                 ));
-                pending_registrations.clear();
+                pending_injections.clear();
             }
         }
         if !line.is_empty() || blank_in_block {
@@ -1548,27 +1517,6 @@ pub(crate) fn build_dic_opts(
                         registration_regs.push((dic_trigger.clone(), extra, dic_trigger_line));
                     }
                 }
-                if !pending_registrations.is_empty() {
-                    let top_func = class_n.is_empty()
-                        && !json_const
-                        && matches!(build_category.as_str(), "函数" | "公开函数");
-                    if top_func {
-                        for (target, line_no) in std::mem::take(&mut pending_registrations) {
-                            registration_regs.push((dic_trigger.clone(), target, line_no));
-                        }
-                    } else {
-                        let line_no = pending_registrations[0].1;
-                        pending_registrations.clear();
-                        warnings.push(BuildWarning::new(
-                            crate::lang::diagnostic::code::REGISTER_INVALID,
-                            "error",
-                            dic_path,
-                            line_no,
-                            crate::lang::diagnostic::indent_column(source_line(line_no)),
-                            "注册只能用于顶层 `[函数]` / `[公开函数]`：不能用于类方法、静态值、JSON 结构体等；多个可调用名请写在函数头 `[f]a|b|c`".to_string(),
-                        ));
-                    }
-                }
                 if !pending_injections.is_empty() {
                     let top_func = class_n.is_empty()
                         && !json_const
@@ -1581,12 +1529,12 @@ pub(crate) fn build_dic_opts(
                         let line_no = pending_injections[0].1;
                         pending_injections.clear();
                         warnings.push(BuildWarning::new(
-                            crate::lang::diagnostic::code::GENERIC,
+                            crate::lang::diagnostic::code::REGISTER_INVALID,
                             "error",
                             dic_path,
                             line_no,
                             crate::lang::diagnostic::indent_column(source_line(line_no)),
-                            "注入只能用于顶层 `[函数]` / `[公开函数]`".to_string(),
+                            "注册只能用于顶层 `[函数]` / `[公开函数]`".to_string(),
                         ));
                     }
                 }
@@ -1621,7 +1569,7 @@ pub(crate) fn build_dic_opts(
         pending_decorators.clear();
     }
 
-    if let Some(line_no) = pending_registrations.first().map(|x| x.1) {
+    if let Some(line_no) = pending_injections.first().map(|x| x.1) {
         warnings.push(BuildWarning::new(
             crate::lang::diagnostic::code::REGISTER_INVALID,
             "error",
@@ -1629,18 +1577,6 @@ pub(crate) fn build_dic_opts(
             line_no,
             crate::lang::diagnostic::indent_column(source_line(line_no)),
             "注册行后面没有函数词条：`//@注册` 必须紧邻下一个顶层函数".to_string(),
-        ));
-        pending_registrations.clear();
-    }
-
-    if let Some(line_no) = pending_injections.first().map(|x| x.1) {
-        warnings.push(BuildWarning::new(
-            crate::lang::diagnostic::code::GENERIC,
-            "error",
-            dic_path,
-            line_no,
-            crate::lang::diagnostic::indent_column(source_line(line_no)),
-            "注入行后面没有函数词条：`//@注入` 必须紧邻下一个顶层函数".to_string(),
         ));
         pending_injections.clear();
     }
@@ -1743,16 +1679,15 @@ pub(crate) fn build_dic_opts(
     );
     crate::runtime::dict::imports::merge_deco_vars(&mut deco_vars, &local_deco);
 
-    // `//@注册`：装饰器求值后再注册，注册副本使用替换后的函数实现。
-    apply_registrations(
+    // 函数头多名称：装饰器求值后再追加副本，副本使用替换后的函数实现。
+    apply_multi_names(
         &mut chajian_text,
-        &mut class_text,
         registration_regs,
         dic_path,
         &mut warnings,
         lines,
     );
-    // `//@注入`：同样在装饰器之后取最终函数实现，编译期生成注入记录。
+    // `//@注册` / `//@注入`：同样在装饰器之后取最终函数实现，编译期生成注入记录。
     local_injections.extend(apply_injection_directives(
         &chajian_text,
         injection_regs,
@@ -1835,6 +1770,8 @@ pub(crate) fn build_dic_opts(
     check_too_many_args(lines, &collect_local_arity(lines), dic_path, &mut warnings);
     check_regex_char_class(lines, dic_path, &mut warnings);
     check_bracket_spaces(lines, dic_path, &mut warnings);
+    // `$...$` 实参里的双引号不含空格时多余：按原始源码行判断位置。
+    check_redundant_quotes(&raw_lines, dic_path, &mut warnings);
     // 复合赋值提示按原始源码行判断：块展开会把 `@{…}` 逐行正文折叠，行号会对不上。
     check_compound_shortcut(&raw_lines, dic_path, &mut warnings);
     // `$计算` 运算符固定时推荐改用 `[...]`，同样按原始源码行判断。
@@ -2045,33 +1982,10 @@ pub(crate) fn split_multi_names(name: &str) -> Result<(String, Vec<String>), Str
     Ok((primary, extras))
 }
 
-/// `//@注册` 目标：必须是 `类名.方法`（恰好一个点，不含空白与插值符号）。
-pub(crate) fn valid_registration(name: &str) -> bool {
-    if name.is_empty() || name.starts_with('.') || name.ends_with('.') {
-        return false;
-    }
-    let mut dots = 0;
-    for c in name.chars() {
-        if c == '.' {
-            dots += 1;
-            if dots > 1 {
-                return false;
-            }
-        } else if c.is_whitespace() || matches!(c, '$' | '%' | '[' | ']' | ':' | '@' | '/' | '\\') {
-            return false;
-        }
-    }
-    dots == 1
-}
-
-/// 应用 `//@注册` 与函数头多名称：给顶层函数追加可调用名。
-///
-/// - `类.方法`：写入该类的类名函数表（内部类别键沿用「静态函数」），
-///   `$类.方法 参数$` / `$.类 方法 参数$` 与旧 `[静态函数:类]方法` 一致（不绑定实例、无 `自己`、沿继承链查找）；
-/// - 单段名（来自 `[f]a|b|c`）：在同类别顶层函数表追加一个同名副本，`$名字 参数$` 与原名等价。
-pub(crate) fn apply_registrations(
+/// 应用函数头多名称（`[f]a|b|c`）：给顶层函数在同类别追加可调用名副本。
+/// `//@注册` / `//@注入` 走 [apply_injection_directives]，注入函数列表变量或库命名空间。
+pub(crate) fn apply_multi_names(
     chajian_text: &mut HashMap<String, Vec<Arc<BuildDic>>>,
-    class_text: &mut HashMap<String, ClassBuild>,
     regs: Vec<(String, String, i64)>,
     dic_path: &str,
     warnings: &mut Vec<BuildWarning>,
@@ -2084,7 +1998,7 @@ pub(crate) fn apply_registrations(
                 .and_then(|list| list.iter().find(|e| e.trigger == original))
                 .map(|e| (*cat, e.clone()))
         }) else {
-            // 原函数不存在（被替换失败或未解析）：注册名一并丢弃。
+            // 原函数不存在（被替换失败或未解析）：别名一并丢弃。
             continue;
         };
         let column = lines
@@ -2104,58 +2018,39 @@ pub(crate) fn apply_registrations(
         if target == original {
             warn(
                 "warning",
-                format!("注册名「{}」与函数原名相同，已忽略", target),
+                format!("别名「{}」与函数原名相同，已忽略", target),
             );
             continue;
         }
-        match target.split_once('.') {
-            Some((class, method)) => {
-                let cb = class_text.entry(class.to_string()).or_default();
-                let list = cb.funcs.entry("静态函数".to_string()).or_default();
-                if list.iter().any(|e| e.trigger == method) {
-                    warn(
-                        "warning",
-                        format!("注册目标「{}」与已有的类注册重名，已忽略", target),
-                    );
-                    continue;
-                }
-                let mut entry = (*src).clone();
-                entry.trigger = method.to_string();
-                entry.decorators.clear();
-                list.push(Arc::new(entry));
-            }
-            None => {
-                // 多名称保持原函数可见性：公开函数副本仍进「公开函数」清单。
-                let list = chajian_text.entry(source_category.to_string()).or_default();
-                if list.iter().any(|e| e.trigger == target) {
-                    warn(
-                        "warning",
-                        format!("注册名「{}」与已有函数重名，已忽略", target),
-                    );
-                    continue;
-                }
-                let mut entry = (*src).clone();
-                entry.trigger = target;
-                entry.decorators.clear();
-                list.push(Arc::new(entry));
-            }
+        // 多名称保持原函数可见性：公开函数副本仍进「公开函数」清单。
+        let list = chajian_text.entry(source_category.to_string()).or_default();
+        if list.iter().any(|e| e.trigger == target) {
+            warn(
+                "warning",
+                format!("别名「{}」与已有函数重名，已忽略", target),
+            );
+            continue;
         }
+        let mut entry = (*src).clone();
+        entry.trigger = target;
+        entry.decorators.clear();
+        list.push(Arc::new(entry));
     }
 }
 
-/// 解析 `//@注入` 规格：`目标` 或 `目标 别名 新名`。
+/// 解析 `//@注册` / `//@注入` 规格：`目标` 或 `目标 别名 新名`。
 fn parse_injection_spec(spec: &str) -> Result<(String, Option<String>), String> {
     let mut parts = spec.split_whitespace();
     let target = parts.next().unwrap_or("").trim();
     if target.is_empty() {
-        return Err("注入行缺少目标".to_string());
+        return Err("注册行缺少目标".to_string());
     }
     let alias = match (parts.next(), parts.next(), parts.next()) {
         (None, None, None) => None,
         (Some(kw), Some(name), None) if kw == "别名" && !name.is_empty() => Some(name.to_string()),
         _ => {
             return Err(format!(
-                "注入写法无效：请写 `//@注入 目标` 或 `//@注入 目标 别名 名`：{}",
+                "注册写法无效：请写 `//@注册 目标` 或 `//@注册 目标 别名 名`：{}",
                 spec
             ))
         }
@@ -2304,7 +2199,7 @@ fn apply_injection_directives(
             .unwrap_or(0);
         let mut warn = |msg: String| {
             warnings.push(BuildWarning::new(
-                crate::lang::diagnostic::code::GENERIC,
+                crate::lang::diagnostic::code::REGISTER_INVALID,
                 "error",
                 dic_path,
                 line_no,

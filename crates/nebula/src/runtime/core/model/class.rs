@@ -170,7 +170,7 @@ pub fn class_own_new(
     None
 }
 
-/// 沿继承链查找类名注册函数（自身优先）：由 `//@注册 类.方法` 注册的关键字。
+/// 沿继承链查找类名静态函数（自身优先）；类静态函数表保留兼容，当前语法不再写入。
 pub fn class_find_static_method(
     classes: &HashMap<String, Arc<DicClass>>,
     name: &str,

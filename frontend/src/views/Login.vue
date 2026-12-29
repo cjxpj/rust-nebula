@@ -169,7 +169,10 @@
 import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { config } from '@/config.js'
 import {
-  apiPost,
+  httpLogin,
+  panelPost,
+  saveCredential,
+  clearCredential,
   disconnect,
   getWsConnected,
   onWsStatusChange,
@@ -271,17 +274,20 @@ async function doLogin(k) {
 
   logging.value = true
   try {
-    // 手动登录以输入的密码为准：先丢掉浏览器里残留的旧凭证，避免 WS 自动认证拿旧 key 抢先失败。
-    const storedKey = localStorage.getItem('nebula_opui_key') || sessionStorage.getItem('nebula_opui_key')
-    if (storedKey && storedKey !== keyToTry) {
-      sessionStorage.removeItem('nebula_opui_key')
-      localStorage.removeItem('nebula_opui_key')
-      disconnect()
-    }
-    const data = await apiPost({ type: 'check_opui_key', data: { key: keyToTry } }, { noRetry: true })
-    if (data.valid) {
-      const storage = rememberMe.value ? localStorage : sessionStorage
-      storage.setItem('nebula_opui_key', keyToTry)
+    // 登录前先断开可能残留的连接；手动登录以本次 POST 返回的令牌为准。
+    disconnect()
+    clearCredential()
+    const data = await httpLogin(keyToTry, rememberMe.value)
+    if (data && data.valid && data.token) {
+      // 登录成功先保存令牌，再建立 WS 连接（登录成功前不连 WS）；连接失败回登录页
+      saveCredential(data.token, rememberMe.value)
+      try {
+        await connectWs()
+      } catch (connErr) {
+        clearCredential()
+        disconnect()
+        throw connErr
+      }
       emit('login-success')
     } else {
       ElNotification({
@@ -307,12 +313,12 @@ async function doLogin(k) {
         duration: 3000,
       })
     } else {
-      // 区分「服务器连不上」和「口令不对」：WS 没连上时重试再多也没用，
-      // 只说"验证失败"会让人以为密码错了。
-      const offline = !wsConnected.value
+      // 区分「服务器连不上」和「服务端拒绝登录」：网络错误提示检查网络，
+      // 服务端返回的业务文案（被拦截 / 未授权等）原样展示。
+      const offline = e?.network === true || /websocket|timed? ?out|认证超时|无法连接/i.test(msg)
       ElNotification({
         title: offline ? '无法连接服务器' : '验证失败',
-        message: offline ? '请检查网络或 WS 连接地址' : '请稍后重试',
+        message: offline ? '请检查网络或 WS 连接地址' : msg || '请稍后重试',
         type: 'error',
         duration: 3000,
       })
@@ -353,7 +359,7 @@ async function openForgot() {
   if (forgotChecking.value) return
   forgotChecking.value = true
   try {
-    const d = await apiPost({ type: 'opui_email_ready', data: {} }, { noRetry: true })
+    const d = await panelPost({ action: 'email_ready' })
     if (!d || d.bound !== true) {
       ElMessage.warning('此功能未配置')
       return
@@ -388,7 +394,7 @@ async function loadCaptcha() {
   if (captchaLoading.value) return
   captchaLoading.value = true
   try {
-    const d = await apiPost({ type: 'get_email_captcha', data: {} }, { noRetry: true })
+    const d = await panelPost({ action: 'captcha' })
     captchaImage.value = (d && d.image) || ''
     captchaCode.value = ''
   } catch (e) {
@@ -408,10 +414,7 @@ async function confirmSendResetCode() {
   if (captchaSending.value || sendLockActive.value) return
   captchaSending.value = true
   try {
-    const d = await apiPost(
-      { type: 'send_reset_email_code', data: { captcha_code: code } },
-      { noRetry: true },
-    )
+    const d = await panelPost({ action: 'send_reset_code', captcha_code: code })
     forgotCodeSent.value = true
     forgotMasked.value = (d && d.account) || ''
     captchaVisible.value = false
@@ -456,19 +459,16 @@ async function submitForgotReset() {
   }
   forgotSubmitting.value = true
   try {
-    await apiPost(
-      {
-        type: 'reset_opui_password_by_email',
-        data: { code: forgotCode.value.trim(), new_password: forgotNewPwd.value },
-      },
-      { noRetry: true },
-    )
+    await panelPost({
+      action: 'reset_password',
+      code: forgotCode.value.trim(),
+      newpwd: forgotNewPwd.value,
+    })
     ElMessage.success('密码已重置，请使用新密码登录')
     forgotVisible.value = false
     key.value = ''
     // 旧密码 / 旧快捷登录码已失效，清掉本地残留凭证避免下次刷新自动校验失败。
-    sessionStorage.removeItem('nebula_opui_key')
-    localStorage.removeItem('nebula_opui_key')
+    clearCredential()
     disconnect()
   } catch (e) {
     const msg = String(e?.message || '')
@@ -491,7 +491,7 @@ async function submitForgotReset() {
 onMounted(async () => {
   await nextTick()
   keyInput.value?.focus()
-  connectWs().catch(() => {})
+  // 登录成功前不建立 WS 连接：登录由 POST 当前面板地址完成，拿到令牌后才连接 WS。
 })
 
 onUnmounted(() => {

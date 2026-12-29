@@ -2,7 +2,7 @@
 
 提供 `/nebula` 控制面板页面、前端静态资源、面板 WebSocket 与文档接口；扩展库的 `管理面板/` 拆成 `页面/`（定义左侧菜单与打开的页面）和 `配置/`（面板事件处理配置）两个子文件夹，页面由库管理自动扫描，仅已启用或运行期已加载的库加进左侧菜单。
 
-- 版本：4.4.84
+- 版本：4.4.90
 - 地址：`github.com/cjxpj/rust-nebula/管理面板`
 
 ## 引入
@@ -20,12 +20,28 @@ $引入 管理面板$
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/nebula` | 直出 `pkg/管理面板/public/index.html` |
+| POST | `/nebula` | 同一路由接收面板 JSON 数据（不新增路由）：登录换取令牌与忘记密码流程，由 `WS/鉴权.n` 的 `面板POST` 用 `[JSON]面板请求` 结构体校验后分派 |
 | GET | `/nebula/assets/*` | 前端静态资源（含 `assets/blockly-media`、`assets/favicon.ico`） |
 | GET | `/nebula/page/<库名>/*` | 库自定义页面目录 `pkg/<库名>/管理面板/页面/` 的静态资源（页面里相对路径引用的 js / css / 字体等） |
 | GET | `<文档路径>` | 公开文档页（默认 `/docs`）：浏览器打开（含 `?type=get&doc=...`）返回文档页；前端 fetch 带 `Accept: application/json` 与 `?type=list|get|search` 时返回文档 JSON |
 | WS | `/nebula` | 面板 WebSocket 端点（由 `WS` 子包注册） |
 
 静态资源由 `$输出静态$` 直出，带 `.br` / `.gz` 协商、ETag/304 与 Range。面板开关（`db panel opui` 的 `open`）在 `[f]初始化` 和保存配置时写进全局变量 `面板关闭`，`WS/静态.n` 据此拦截 `/nebula` 下的所有访问（404）。
+
+## 面板登录与令牌
+
+登录页**先 POST 当前管理面板地址**（`/nebula`，同一路由按方法分流，不新增路由）获取登录令牌，登录成功后才建立 WebSocket 连接：
+
+```json
+POST /nebula  {"action":"login","key":"<面板口令或快捷登录码>","remember":false}
+// 成功：{"valid":true,"token":"opui_..."}；口令错误：{"valid":false,"token":""}；冷却：{"status":"error","error":"密码错误次数过多，请 N 秒后重试"}
+```
+
+- 请求体先经 `$创建JSON 面板请求 %请求体%$` 按 `[JSON]面板请求` 结构体校验（`action` 必填，字段类型不符直接报错），再交给 `面板POST` 分派。
+- 空 `key` 是未设置口令时的前端探测（仅在面板未设口令且本机访问时直接签发令牌，设了口令只返回 `valid:false` 且不计失败次数）。
+- 渠道令牌以 `opui_` 开头，存进程内临时表（重启失效），有效期默认 1 天、`remember` 为真时 30 天；口令修改 / 重置后签发版本不匹配自动失效。
+- 前端拿到令牌后保存本地（`localStorage` / `sessionStorage`），再建立 WS 并在 `check_opui_key` 里提交令牌认证；旧口令 / 快捷登录码与 SDK 的 `check_opui_key` 仍兼容。
+- 忘记密码的 `email_ready` / `captcha` / `send_reset_code` / `reset_password` 四个 action 同样走这个 POST，登录页全程不建立 WS 连接。
 
 面板「面板配置 → 管理面板」不再使用整页「保存配置」：每个开关切换后立即提交保存并生效，每个输入框右侧有单独的保存按钮；`save_opui` 支持只传需要修改的字段，未传字段保留原配置。
 
@@ -72,6 +88,7 @@ NebulaFreeString(d);
 
 错误结果形如 `{"status":"error","error":"..."}`。
 
+- 登录页先 POST 当前面板地址获取登录令牌，登录成功后才建立 WS；WS `check_opui_key` 接受登录令牌（`opui_` 前缀）、面板口令或本次启动的快捷登录码。
 - 未设置面板密码时只允许本机访问；设置密码后按面板口令或本次启动的快捷登录码认证。
 - 同一来源 300 秒内累计 3 次密码错误后冷却 300 秒，冷却期间直接返回剩余等待秒数；计数按客户端 IP 聚合、存进程内存，重启清零。
 - 旧凭证豁免冷却：每次轮换快捷登录码（启动 / 面板生成新码）与修改口令时，旧码哈希 / 旧口令哈希会被记入 `db panel quick_retired`（最多 30 条）与 `panel password_prev`；浏览器残留的旧快捷登录码或旧密码自动校验失败只返回 `{"valid":false}`，不计失败次数、不写审计也不触发登录冷却，避免紧接着用新快捷登录码登录时被冷却拦住。
@@ -83,7 +100,7 @@ NebulaFreeString(d);
 
 `security_info` / `ip_blacklist_list|add|remove` / `firewall_get_config|save_config` 支撑面板「安全检查」页：
 
-- 黑名单存 `data.db` 的 `security/ip_blacklist`（逗号分隔的来源 IP），命中即拒绝**所有**面板接口（含 `check_opui_key` / `ping`）；本机回环地址不受限制，误封后仍能本机自救。
+- 黑名单存 `data.db` 的 `security/ip_blacklist`（逗号分隔的来源 IP），命中即拒绝**所有**面板接口（含 `check_opui_key` / `ping` 与 POST `/nebula` 的面板 JSON 请求）；本机回环地址不受限制，误封后仍能本机自救。
 - 访问防火墙存 `security/firewall`（`{"enabled":bool,"dic_path":"..."}`，路径相对数据目录）。启用后每次请求都执行该词库的 `检查` 触发词：返回空或「放行」通过，其他值即拦截原因。词库可读 `%IP%`（或 `%ip%`）/ `%路径%` / `%方法%`，词库文件不存在时放行（路径写错不锁死面板）。启用时没有词库（路径为空或文件不存在）会自动生成默认防火墙词库（默认 `private/system/firewall.n`，内容为放行模板），并在保存结果里回填 `dic_path` 与 `generated`。
 - 登录记录追加到 `private/system/面板登录.json`，只在口令校验时写入；登录本身有冷却（3 次 / 300 秒），记录增长很慢。
 - 在线连接存进程内临时值，断开即删除；300 秒没有请求的连接不再显示。

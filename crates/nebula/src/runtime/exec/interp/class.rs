@@ -518,7 +518,7 @@ pub(super) fn call_native_class_method(
     }
 }
 
-/// 调用类名注册函数（`//@注册 类.方法`）：经 类名.名 访问，不绑定实例。
+/// 调用类名静态函数：经 类名.名 访问，不绑定实例。
 pub(super) fn run_static_method(
     ctx: &ExecCtx,
     class_name: &str,

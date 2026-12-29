@@ -148,7 +148,7 @@ int main(int argc, char **argv)
     /* 7) 错误路径：脚本未捕获错误 → 结构化 error_info。 */
     ok &= check_and_free("run error", NebulaHostRunResult(h, "失败"), "\"error_info\"");
 
-    /* 8) 脚本 try 捕获后继续执行 → 整次调用仍是 ok。 */
+    /* 8) 脚本 $! 捕获后继续执行 → 整次调用仍是 ok。 */
     ok &= check_and_free("run caught", NebulaHostRunResult(h, "捕获"), "已捕获");
 
     /* 9) 旧符号仍可用（返回裸输出文本）。 */

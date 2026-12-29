@@ -35,7 +35,7 @@ fn write_lib(base: &Path, name: &str, main: &str) {
     fs::write(root.join("main.n"), main).unwrap();
 }
 
-/// 库内 `.a=函数列表` + `//注入 a`：函数按索引写入库作用域函数列表，库内 `$a.a$` 调用。
+/// 库内 `.a=函数列表` + `//@注册 a 别名 第二`：函数按索引写入库作用域函数列表，库内 `$a.第二$` 调用。
 #[test]
 fn inject_into_local_library_func_list() {
     let _g = serial();
@@ -43,7 +43,7 @@ fn inject_into_local_library_func_list() {
     write_lib(
         &base,
         "InjLocal",
-        "\n[f]初始化\n.a=函数列表\n\n//注入 a 别名 第二\n[f]a\nok\n\n[公开函数]b\n$a.第二$\n",
+        "\n[f]初始化\n.a=函数列表\n\n//@注册 a 别名 第二\n[f]a\nok\n\n[公开函数]b\n$a.第二$\n",
     );
     let d = NebulaDic::from_text("t.n", "*:$引入 InjLocal$\n\n[f]main\n$b$\n");
     assert!(
@@ -54,7 +54,7 @@ fn inject_into_local_library_func_list() {
     assert_eq!(dic_run(&d, "main"), "ok");
 }
 
-/// `//注入 C 别名 name` / `//注入 C`：A 的函数挂到 C 的公开命名空间，B 只引入 C 即可调用。
+/// `//@注册 C 别名 name` / `//@注入 C`（等价）：A 的函数挂到 C 的公开命名空间，B 只引入 C 即可调用。
 #[test]
 fn inject_into_library_public_namespace() {
     let _g = serial();
@@ -63,7 +63,7 @@ fn inject_into_library_public_namespace() {
     write_lib(
         &base,
         "InjA1",
-        "$引入 InjC1$\n\n[函数]内部\n来自A\n\n//注入 InjC1 别名 say\n//注入 InjC1\n[f]a\n$内部$\n",
+        "$引入 InjC1$\n\n[函数]内部\n来自A\n\n//@注册 InjC1 别名 say\n//@注入 InjC1\n[f]a\n$内部$\n",
     );
     write_lib(
         &base,

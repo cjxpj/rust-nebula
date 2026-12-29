@@ -13,32 +13,17 @@ fn run_src(src: &str) -> String {
     dic_run(&d, "main")
 }
 
-/// 注册：`//@注册 类.方法` 等价原静态函数；多名称写 `[f]a|b|c`。
+/// 静态成员与多名称：`[静态:商店]` 读类静态值；`[f]a|b|c` 增加同库调用名。
 #[test]
-fn registrations_and_multi_names() {
-    let src = "\n[静态:商店]税率\n10\n\n//@注册 商店.加价\n[函数]加价 参数1\n价格%参数1%\n\n[f]折扣|优惠|减价 参数1\n折后%参数1%\n\n[函数:商品]new 参数1\n商品.名:%参数1%\n\n[f]main\n原=%商店.税率%\n$加价 4$\n$商店.加价 5$\n$.商店 加价 6$\n$折扣 7$\n$优惠 8$\n$减价 9$\nn:new $商品 苹果$\n名=%n.名%\n实例静态[%n.税率%]\n";
+fn static_members_and_multi_names() {
+    let src = "\n[静态:商店]税率\n10\n\n[f]折扣|优惠|减价 参数1\n折后%参数1%\n\n[函数:商品]new 参数1\n商品.名:%参数1%\n\n[f]main\n原=%商店.税率%\n$折扣 7$\n$优惠 8$\n$减价 9$\nn:new $商品 苹果$\n名=%n.名%\n实例静态[%n.税率%]\n";
     let out = run_src(src);
     assert!(out.contains("原=10"), "静态值应可读: {out}");
-    assert!(out.contains("价格4"), "原函数名应可调用: {out}");
-    assert!(out.contains("价格5"), "类.注册 应可调用: {out}");
-    assert!(out.contains("价格6"), "$.类 注册 应可调用: {out}");
     assert!(out.contains("折后7"), "主名应可调用: {out}");
     assert!(out.contains("折后8"), "多名称第一个额外名应可调用: {out}");
     assert!(out.contains("折后9"), "多名称第二个额外名应可调用: {out}");
     assert!(out.contains("名=苹果"), "实例成员应正常: {out}");
     assert!(out.contains("实例静态[]"), "实例不应持有静态成员: {out}");
-}
-
-/// 注册只接受 `类.方法`；单段名请写进函数头 `[f]a|b|c`。
-#[test]
-fn registration_requires_class_method_form() {
-    let src = "\n//@注册 优惠\n[函数]折扣 参数1\n折后%参数1%\n";
-    let w = check(src);
-    assert!(
-        w.iter().any(|x| x.code == nebula::lang::diagnostic::code::REGISTER_INVALID
-            && x.text.contains("类名.方法")),
-        "单段注册应报错: {w:?}"
-    );
 }
 
 /// 多名称只支持顶层函数，且 `|` 不能产生空名字。

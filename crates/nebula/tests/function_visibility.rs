@@ -286,24 +286,6 @@ fn function_value_callback_keeps_library_owner() {
     );
 }
 
-/// `//@注册 类.方法` 保持原函数可见性：`[函数]` 注册来的方法不被引入方调用。
-#[test]
-fn registered_static_keeps_private_visibility() {
-    write_lib(
-        "VisStatic",
-        "\n[函数:商店]new\n商店.名:默认\n\n//@注册 商店.加价\n[函数]加价 值\n价格%值%\n\n[公开函数]取\n$商店.加价 5$\n",
-    );
-
-    let d = NebulaDic::from_text("t.n", "*:$引入 VisStatic$\n\n[f]main\n$取$\n");
-    assert_eq!(dic_run(&d, "main"), "价格5");
-
-    let d2 = NebulaDic::from_text(
-        "t.n",
-        "*:$引入 VisStatic$\n\n[f]main\n$商店.加价 5$\n",
-    );
-    assert_eq!(dic_run(&d2, "main"), "$商店.加价 5$");
-}
-
 /// `[公开函数]主名|额外名` 的额外名字仍是公开函数，可被引入方调用。
 #[test]
 fn multi_name_public_function_stays_public() {

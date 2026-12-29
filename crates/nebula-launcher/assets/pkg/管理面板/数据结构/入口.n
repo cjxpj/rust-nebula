@@ -29,6 +29,21 @@ source=?
 groups=?
 items=?
 
+// 面板 POST 请求：POST 当前管理面板地址（/nebula）的 JSON 主体。
+// action 区分登录（login）与登录页的忘记密码流程；字段按结构体校验后再分派处理。
+[JSON]面板请求
+action=文本:login
+key=?文本
+remember=?布尔
+captcha_code=?文本
+code=?文本
+newpwd=?文本
+
+// 登录结果：valid 表示凭证通过；token 仅在通过时返回（后续 WS 连接用该令牌认证）。
+[JSON]登录结果
+valid:false
+token=文本:
+
 [JSON]响应
 id=?
 data=?

@@ -2,11 +2,20 @@ use serde_json::{json, Value};
 
 const URI: &str = "file:///tmp/nebula_lsp_test.n";
 
+/// 涉及工作区 / 程序目录全局状态的测试串行执行，避免并行互相覆盖。
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn open(server: &mut nebula::toolkit::lsp::Server, text: &str) -> Value {
     open_at(server, URI, text)
 }
 
 fn open_at(server: &mut nebula::toolkit::lsp::Server, uri: &str, text: &str) -> Value {
+    // 诊断 / 补全依赖内置函数表；测试进程先打开的文件也要稳定拿到完整符号。
+    nebula::init();
     let out = server.handle_json(json!({
         "jsonrpc": "2.0",
         "method": "textDocument/didOpen",
@@ -254,6 +263,20 @@ fn hover_predicts_container_and_self_types() {
     }
 }
 
+/// `//@注册 目标 别名 名`：点击别名跳到紧邻函数定义。
+#[test]
+fn definition_jumps_to_registered_alias_target() {
+    let mut server = nebula::toolkit::lsp::Server::new();
+    let text = "\n[函数:店铺]加价 值\n价格%值%\n\n//@注册 店铺 别名 涨价\n[函数]加价2 值\n新的%值%\n\n[f]main\n$涨价 5$\n";
+    open(&mut server, text);
+
+    // 点击调用行里的别名与注册行里的别名。
+    let def = request(&mut server, "textDocument/definition", position(9, 1));
+    assert_eq!(def["result"]["range"]["start"]["line"], 5, "{def:?}");
+    let def = request(&mut server, "textDocument/definition", position(4, 15));
+    assert_eq!(def["result"]["range"]["start"]["line"], 5, "{def:?}");
+}
+
 #[test]
 fn definition_and_references_resolve_local_function() {
     let mut server = nebula::toolkit::lsp::Server::new();
@@ -268,9 +291,44 @@ fn definition_and_references_resolve_local_function() {
     assert_eq!(list.len(), 3, "应找到两处调用和一处定义：{refs:?}");
 }
 
+/// 同库多文件：`//@注册 目标 别名 名` 的别名也能跨文件跳到函数定义。
+#[test]
+fn definition_jumps_to_registered_alias_in_same_library() {
+    let _g = serial();
+    let root = std::env::temp_dir().join(format!("nebula-lsp-register-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("nebula.ini"), "名称 = 演示库\n").unwrap();
+    let main = root.join("main.n");
+    let entry = root.join("入口.n");
+    let main_text = "\n[f]main\n$问候 甲$\n";
+    std::fs::write(&main, main_text).unwrap();
+    std::fs::write(
+        &entry,
+        "\n//@注册 列表 别名 问候\n[函数]问候实现 名字\n你好 %名字%\n",
+    )
+    .unwrap();
+
+    let mut server = nebula::toolkit::lsp::Server::new();
+    initialize(&mut server, &root);
+    let main_uri = file_url(&main);
+    open_at(&mut server, &main_uri, main_text);
+
+    let res = request(
+        &mut server,
+        "textDocument/definition",
+        json!({"textDocument": {"uri": main_uri}, "position": {"line": 2, "character": 2}}),
+    );
+    assert_eq!(path_of_uri(res["result"]["uri"].as_str().unwrap_or("")), entry, "{res:?}");
+    assert_eq!(res["result"]["range"]["start"]["line"], 2, "{res:?}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Ctrl+点击自定义函数：同一库的其它文件也能跳（未写 `$引入` 时按库根扫描）。
 #[test]
 fn definition_jumps_to_function_in_same_library() {
+    let _g = serial();
     let root = std::env::temp_dir().join(format!("nebula-lsp-same-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -304,6 +362,7 @@ fn definition_jumps_to_function_in_same_library() {
 /// 多根工作区：workspaceFolders 里的独立库目录按名称解析跨库 `$引入` 与跳转。
 #[test]
 fn multi_root_workspace_resolves_cross_library_imports() {
+    let _g = serial();
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -369,6 +428,7 @@ fn multi_root_workspace_resolves_cross_library_imports() {
 /// 多名称函数（`[函数]主名|别名`）：主名与别名都能 hover / Ctrl+点击。
 #[test]
 fn definition_and_hover_resolve_multi_name_function() {
+    let _g = serial();
     let root = std::env::temp_dir().join(format!("nebula-lsp-multi-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -415,6 +475,7 @@ fn definition_and_hover_resolve_multi_name_function() {
 /// 跨库：`*:$引入 库B$` 后 Ctrl+点击能跳到 `pkg/库B/main.n`。
 #[test]
 fn definition_jumps_to_imported_library() {
+    let _g = serial();
     let root = std::env::temp_dir().join(format!("nebula-lsp-import-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let lib_a = root.join("pkg").join("库A");
@@ -452,6 +513,7 @@ fn definition_jumps_to_imported_library() {
 /// 非库目录（如 `start/`）向上找 `pkg/`，按库名解析引入后跳转。
 #[test]
 fn definition_from_non_library_dir_finds_pkg_library() {
+    let _g = serial();
     let root = std::env::temp_dir().join(format!("nebula-lsp-start-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let start = root.join("start");
@@ -486,6 +548,7 @@ fn definition_from_non_library_dir_finds_pkg_library() {
 /// 引入库里的警告行列号属于库文件，不能发布到当前文档或套成当前文档的快捷修复。
 #[test]
 fn diagnostics_ignore_warnings_from_imported_libraries() {
+    let _g = serial();
     let root = std::env::temp_dir().join(format!("nebula-lsp-import-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let lib = root.join("pkg").join("库C");
@@ -523,6 +586,7 @@ fn diagnostics_ignore_warnings_from_imported_libraries() {
 /// 绝对路径；URI 解出来是 `/` 分隔的路径，路径比较不能按字符串做，否则整个文件一条诊断都没有。
 #[test]
 fn diagnostics_keep_package_main_warnings() {
+    let _g = serial();
     let root = std::env::temp_dir().join(format!("nebula-lsp-pkg-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -533,7 +597,8 @@ fn diagnostics_keep_package_main_warnings() {
     std::fs::write(root.join("同包.n"), "\n[函数]辅助\n%乙%\n").unwrap();
 
     let mut server = nebula::toolkit::lsp::Server::new();
-    initialize(&mut server, &root);
+    // 工作区根指向父目录：库目录本身不作为额外库根登记，才能验证「包内 main.n 仍检查未定义变量」。
+    initialize(&mut server, root.parent().unwrap());
     let note = open_at(&mut server, &file_url(&main), main_text);
     let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
     assert!(
@@ -550,6 +615,7 @@ fn diagnostics_keep_package_main_warnings() {
 /// 从启动词库开始索引，并写入 `.nebula/index.json` 缓存。
 #[test]
 fn index_builds_from_start_and_writes_cache() {
+    let _g = serial();
     let root = std::env::temp_dir().join(format!("nebula-lsp-index-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let lib = root.join("pkg").join("库B");
@@ -646,6 +712,7 @@ fn index_builds_from_start_and_writes_cache() {
 /// 非 Nebula 项目（没有任何项目标记）不建索引，也不生成 `.nebula/`。
 #[test]
 fn non_nebula_workspace_skips_index_cache() {
+    let _g = serial();
     let root = std::env::temp_dir().join(format!("nebula-lsp-plain-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();

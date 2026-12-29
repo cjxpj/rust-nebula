@@ -7,11 +7,11 @@
 3. `NebulaHostRegisterMethod(h, "消息", "发送", ...)` 注册宿主业务能力；
 4. `NebulaHostCompile` + `NebulaHostDiagnostics`；
 5. `NebulaHostRunResult` / `NebulaHostDispatchResult` 的成功、未捕获错误（`error_info`）、
-   脚本 `try` 捕获（仍为 `status:"ok"`）与事件分发；
+   脚本 `$!` 捕获（仍为 `status:"ok"`）与事件分发；
 6. 旧符号 `NebulaHostRun` 兼容调用；
 7. `NebulaHostDestroy` → `NebulaClose`。
 
-脚本 `script.n` 演示 `$消息.发送 客户 "订单已发货"$`、`[事件]订单更新` 与 `try=错:`。
+脚本 `script.n` 演示 `$消息.发送 客户 订单已发货$`、`[事件]订单更新` 与 `$!抛出` 捕获错误。
 
 完整规范见 [crates/nebula/docs/ffi.md](../../../crates/nebula/docs/ffi.md)。
 

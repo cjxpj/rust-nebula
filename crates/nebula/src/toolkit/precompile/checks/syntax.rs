@@ -475,6 +475,98 @@ pub(crate) fn check_bracket_spaces(
     });
 }
 
+/// NEB0128：`$...$` 实参外层的双引号只用于把含空格的整段包成一个实参；
+/// 参数里没有空格时双引号是多余的，推荐去掉。
+pub(crate) fn check_redundant_quotes(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    for_each_code_line(lines, |idx, raw| {
+        let t = raw.trim();
+        if !t.contains('$')
+            || text_box_open(t).is_some()
+            || data_literal_value(t)
+            || t.starts_with('"')
+        {
+            return;
+        }
+        let base = raw.len() - raw.trim_start().len();
+        let b = t.as_bytes();
+        let mut i = 0usize;
+        while i < b.len() {
+            match b[i] {
+                b'\\' => i += 2,
+                b'r' => match crate::lang::syntax::parse_raw_literal_at(t, i) {
+                    Some((_, end)) => i = end,
+                    None => i += 1,
+                },
+                b'$' => {
+                    let Some(close) = crate::runtime::exec::interp::find_call_close(t, i) else {
+                        i += 1;
+                        continue;
+                    };
+                    for (pos, content) in redundant_quote_args(&t[i + 1..close]) {
+                        warnings.push(BuildWarning::new(
+                            crate::lang::diagnostic::code::REDUNDANT_QUOTES,
+                            "warning",
+                            dic_path,
+                            (idx + 1) as i64,
+                            crate::lang::diagnostic::column_at(raw, base + i + 1 + pos),
+                            format!(
+                                "`\"{content}\"` 里没有空格，双引号没有意义：`$...$` 里的双引号只用于把含空格的整段包成一个实参，去掉后写 `{content}` 结果一致"
+                            ),
+                        ));
+                    }
+                    i = close + 1;
+                }
+                _ => i += 1,
+            }
+        }
+    });
+}
+
+/// 找出 `$...$` 内层里包住实参的多余双引号：返回（开引号在内层中的字节下标, 引号内容）。
+fn redundant_quote_args(inner: &str) -> Vec<(usize, String)> {
+    let b = inner.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'r' => match crate::lang::syntax::parse_raw_literal_at(inner, i) {
+                Some((_, end)) => i = end,
+                None => i += 1,
+            },
+            b'"' => {
+                if crate::runtime::exec::interp::arg_value_start_at(inner, i) {
+                    if let Some(end) = crate::runtime::exec::interp::quote_end_at(inner, i) {
+                        let content = &inner[i + 1..end];
+                        if redundant_quote_content(content) {
+                            out.push((i, content.to_string()));
+                        }
+                        i = end + 1;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+/// 引号内容去掉引号后语义不变才提示：非空、不含空白，也不含去掉引号后会变解析的字符。
+fn redundant_quote_content(content: &str) -> bool {
+    if content.is_empty() || content.contains("r'") {
+        return false;
+    }
+    !content
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '"' | '\\' | '$' | '[' | ']'))
+}
+
 /// 从 `open`（指向 `[`）起找配对的 `]`，跳过字符串与原始字面量；返回 `]` 的字节下标。
 pub(crate) fn bracket_close(s: &str, open: usize) -> Option<usize> {
     let b = s.as_bytes();
@@ -1901,5 +1993,27 @@ $set:{"年龄":19}
         assert!(hits(skip).is_empty(), "{:?}", hits(skip));
         // 赋值自增已由 NEB0042 提示复合赋值，不重复报 NEB0118。
         assert!(hits("[f]main\nn:0\nn:$计算 %n% + 1$\n").is_empty());
+    }
+
+    /// `$...$` 实参里的双引号不含空格时多余：含空格、空引号、特殊字符与 JSON 数据不提示。
+    #[test]
+    fn redundant_quotes_warns_only_for_spaceless_args() {
+        let hits = |src: &str| -> Vec<BuildWarning> {
+            build(src)
+                .into_iter()
+                .filter(|w| w.code == crate::lang::diagnostic::code::REDUNDANT_QUOTES)
+                .collect()
+        };
+        let warn = hits("[f]main\n$输出 \"abc\"$\n$函数 甲:\"值\" 乙:\"x y\"$\n");
+        assert_eq!(warn.len(), 2, "{:?}", warn.iter().map(|w| &w.text).collect::<Vec<_>>());
+        assert!(warn[0].text.contains("`\"abc\"`"), "{}", warn[0].text);
+        assert!(warn[0].text.contains("写 `abc`"), "{}", warn[0].text);
+        assert!(warn[1].text.contains("`\"值\"`"), "{}", warn[1].text);
+        assert_eq!(warn[0].line, 2);
+        assert_eq!(warn[0].column, 5, "列号应指向开引号：{:?}", warn[0]);
+
+        // 含空格、空引号、引号内特殊字符、原始字面量、JSON 数据都不提示。
+        let skip = "[f]main\n甲:\"带 空格\"\n乙:{\"a\":\"b\"}\n$函数 \"a b\" \"\" r\"abc\" \"a$b\" \"a[0]\" \"含\\\"引号\" \"a\\\\b\"$\n@{\n    \"a\":\"b\"\n}\n\"\"\"\n$输出 \"abc\"$\n\"\"\"\n";
+        assert!(hits(skip).is_empty(), "{:?}", hits(skip));
     }
 }

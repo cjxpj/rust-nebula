@@ -9,7 +9,20 @@ import { ref, onMounted, onUnmounted, provide } from 'vue'
 import HomeView from '@/views/HomeView.vue'
 import Login from '@/views/Login.vue'
 import DocViewer from '@/views/DocViewer.vue'
-import { apiPost, connectWs, onPush, disconnect, onUnauthorized, onWsAddressRequired, getStoredWsAddress, saveWsAddress, DEFAULT_WS_ADDRESS } from '@/api.js'
+import {
+  connectWs,
+  onPush,
+  disconnect,
+  onUnauthorized,
+  onWsAddressRequired,
+  getStoredWsAddress,
+  saveWsAddress,
+  DEFAULT_WS_ADDRESS,
+  getStoredCredential,
+  saveCredential,
+  clearCredential,
+  httpLogin,
+} from '@/api.js'
 import { clearDocCache } from '@/docCache.js'
 
 // 公开文档页：服务端在直出面板产物时注入 window.__NEBULA_DOCS__=1，
@@ -24,9 +37,9 @@ const urlWs = urlParams.get('ws')
 if (urlWs) {
   saveWsAddress(urlWs)
 }
-const urlKey = urlParams.get('key')
+// 地址栏 ?key= 是面板口令或快捷登录码：先 POST 当前面板地址换取登录令牌，不直接当成本地凭证保存。
+const urlKey = (urlParams.get('key') || '').trim()
 if (urlKey) {
-  localStorage.setItem('nebula_opui_key', urlKey)
   stripKeyFromUrl()
 }
 
@@ -59,11 +72,11 @@ applyTheme()
 provide('isDarkMode', isDarkMode)
 provide('toggleTheme', toggleTheme)
 
-const bootKey = localStorage.getItem('nebula_opui_key') || sessionStorage.getItem('nebula_opui_key')
+// 有令牌：先用 WS 校验（连接成功即代表登录态有效）；有地址栏 key：先 POST 换成令牌。
+const bootKey = urlKey ? '' : getStoredCredential()
+if (urlKey) clearCredential()
 const needLogin = ref(!bootKey)
-// 本地有凭证时先停在登录页的「验证中…」再决定去哪：手机经隧道建链要几秒到十几秒，
-// 直接挂 HomeView 会先闪一下主界面，并顺带发出一批注定被拒的请求。
-const booting = ref(!!bootKey)
+const booting = ref(!!bootKey || !!urlKey)
 
 onUnauthorized(() => {
   clearDocCache()
@@ -106,15 +119,15 @@ function stripKeyFromUrl() {
 }
 
 function onLoginSuccess() {
-  disconnect()
+  // 登录页通过 POST 换取令牌后才建立 WS 连接，这里不再断开
   needLogin.value = false
+  booting.value = false
 }
 
 function logout() {
   disconnect()
   clearDocCache()
-  sessionStorage.removeItem('nebula_opui_key')
-  localStorage.removeItem('nebula_opui_key')
+  clearCredential()
   needLogin.value = true
   booting.value = false
 }
@@ -158,10 +171,34 @@ onMounted(async () => {
     booting.value = false
     return
   }
-  const savedKey = localStorage.getItem('nebula_opui_key') || sessionStorage.getItem('nebula_opui_key')
-  if (savedKey) {
+
+  // 地址栏 ?key=：POST 当前面板地址把口令 / 快捷登录码换成登录令牌
+  if (urlKey) {
     try {
-      // 复用 WS 连接自带的凭证校验：避免与 Login 页 connectWs 的自动认证重复发一次 check_opui_key。
+      const data = await httpLogin(urlKey, true)
+      if (data && data.valid && data.token) {
+        saveCredential(data.token, true)
+      } else {
+        ElMessage.error({
+          message: '快捷登录码无效或已过期，请重新登录',
+          duration: 6000,
+        })
+      }
+    } catch (e) {
+      console.error('[OPUI Auth] url key login failed:', e)
+      const msg = String(e?.message || '')
+      ElMessage.error({
+        message: /秒后重试/.test(msg) ? msg : `快捷登录失败：${msg || '无法连接服务器'}`,
+        duration: 6000,
+      })
+    }
+  }
+
+  const savedKey = getStoredCredential()
+  if (savedKey) {
+    booting.value = true
+    try {
+      // 登录成功后才有令牌；带令牌子 WS 连接并认证，校验失败回登录页
       await connectWs()
       needLogin.value = false
       return
@@ -175,8 +212,7 @@ onMounted(async () => {
       // 一旦顺手清掉凭证，用户就得重新输密码。所以只有前者才销毁。
       const invalid = msg === '密钥验证失败'
       if (invalid) {
-        sessionStorage.removeItem('nebula_opui_key')
-        localStorage.removeItem('nebula_opui_key')
+        clearCredential()
       }
       // 无论哪种都必须退回登录页：停在主界面的话后面每个接口都会被拒，
       // 用户只会看到一个空白面板，且没有任何可操作的入口。
@@ -194,15 +230,27 @@ onMounted(async () => {
     }
   }
 
-  try {
-    const data = await apiPost({ type: 'get_opui' }, { noRetry: true })
-    if (!data.has_password) {
-      needLogin.value = false
-      return
+  // 没有令牌且不是地址栏快捷登录：POST 空 key 探测面板是否未设口令（仅本机可自动进入），
+  // 成功时服务端直接签发登录令牌，再建立 WS 连接。
+  if (!urlKey) {
+    try {
+      const data = await httpLogin('', false)
+      if (data && data.valid && data.token) {
+        saveCredential(data.token, false)
+        booting.value = true
+        try {
+          await connectWs()
+          needLogin.value = false
+          return
+        } finally {
+          booting.value = false
+        }
+      }
+    } catch (e) {
+      console.error('[OPUI Auth] login probe failed:', e)
     }
-  } catch (e) {
-    console.error('[OPUI Auth] get_opui failed:', e)
   }
+  booting.value = false
 })
 
 onUnmounted(() => {

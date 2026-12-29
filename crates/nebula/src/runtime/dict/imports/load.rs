@@ -780,7 +780,7 @@ pub(super) fn merge_import_value_opts(
                     }),
                 );
             } else if let Some(incoming) = class.dic_funcs.get("静态函数") {
-                // 跨库同名类保留先引入的方法，仅补齐 `静态函数`（`//@注册 类.方法`）里缺失的入口。
+                // 跨库同名类保留先引入的方法，仅补齐 `静态函数` 里缺失的入口。
                 let mut funcs = (*existing.dic_funcs).clone();
                 let entry = funcs.entry("静态函数".to_string()).or_default();
                 for item in incoming {
