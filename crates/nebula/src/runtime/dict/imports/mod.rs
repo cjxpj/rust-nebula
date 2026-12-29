@@ -190,6 +190,7 @@ pub use load::lib_private_conflict_warnings;
 pub use load::duplicate_function_warnings;
 pub use load::ImportStack;
 pub use load::LoadedImport;
+pub(crate) use load::sibling_class_sigs;
 pub use load::import_into_build;
 pub use load::parse_selective_alias;
 #[allow(unused_imports)]

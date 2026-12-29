@@ -187,6 +187,8 @@ pub struct ImportStack {
     pub(super) import_depth: usize,
     pub(super) private_rel: String,
     pub(super) encrypted: bool,
+    /// 当前目录包全部成员文件的类方法签名（`类名.方法`）：单文件编译时补齐兄弟文件的方法。
+    pub(crate) package_class_sigs: crate::toolkit::precompile::typecheck::ExtraClassSigs,
     /// 已检查过适配号的库（库名），避免同一库被多处引入时刷屏。
     pub(super) checked_adapters: HashSet<String>,
     /// 已提示过未声明依赖的（清单, 目标），避免同一引入方重复刷屏。
@@ -208,6 +210,28 @@ pub fn parse_selective_alias(var_name: &str) -> Option<Vec<String>> {
     } else {
         Some(list)
     }
+}
+
+/// 扫描一个词库文件所在目录包（同目录全部顶层成员 .n）的类方法签名，
+/// 供单文件预编译检查解析兄弟文件定义的 `类名.方法` 调用。
+pub(crate) fn sibling_class_sigs(dic_path: &str) -> crate::toolkit::precompile::typecheck::ExtraClassSigs {
+    let mut out = crate::toolkit::precompile::typecheck::ExtraClassSigs::new();
+    let Some(dir) = std::path::Path::new(dic_path).parent() else {
+        return out;
+    };
+    if dir.as_os_str().is_empty() {
+        return out;
+    }
+    let dir = dir.to_string_lossy().replace('\\', "/");
+    for file_path in package_entry_files(&dir) {
+        if let Ok(content) = read_dic_file_content(&file_path) {
+            crate::toolkit::precompile::typecheck::scan_class_sigs_from_lines(
+                &content.lines,
+                &mut out,
+            );
+        }
+    }
+    out
 }
 
 pub struct LoadedImport {
@@ -238,6 +262,7 @@ impl ImportStack {
             import_depth: 0,
             private_rel,
             encrypted: false,
+            package_class_sigs: HashMap::new(),
             checked_adapters: HashSet::new(),
             undeclared_warned: HashSet::new(),
         }
@@ -404,6 +429,21 @@ impl ImportStack {
             files_to_load.truncate(MAX_IMPORT_FILE_COUNT);
         }
 
+        // 目录包按文件分别编译：先扫一遍全部成员函数的类方法头，让每个文件的
+        // 预编译类型检查都能解析兄弟文件里的 `类名.方法` 签名；嵌套引入结束后恢复外层上下文。
+        let saved_package_sigs = std::mem::take(&mut self.package_class_sigs);
+        if is_package {
+            let mut sigs = crate::toolkit::precompile::typecheck::ExtraClassSigs::new();
+            for file_path in &files_to_load {
+                if let Ok(content) = read_dic_file_content(file_path) {
+                    crate::toolkit::precompile::typecheck::scan_class_sigs_from_lines(
+                        &content.lines,
+                        &mut sigs,
+                    );
+                }
+            }
+            self.package_class_sigs = sigs;
+        }
         for file_path in files_to_load {
             if self.import_depth >= MAX_IMPORT_DEPTH {
                 self.add_warning(
@@ -460,6 +500,8 @@ impl ImportStack {
             }
         }
 
+        // 恢复外层目录包的类方法签名表（单文件引入不改变上下文）。
+        self.package_class_sigs = saved_package_sigs;
         if let Some(name) = lib_name {
             transform_lib_entry(&mut pkg, &name);
             if let Some(entry) = lib_entry {

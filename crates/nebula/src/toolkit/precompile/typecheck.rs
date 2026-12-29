@@ -12,6 +12,7 @@ use crate::lang::types::{
     bind_value, check_value, parse_type, parse_type_in, parse_type_with_structs, substitute, Type,
     TypeBindings,
 };
+
 use crate::runtime::core::value::struct_schema::{coerce_text_leaf, record_fields};
 use crate::runtime::core::value::Value;
 
@@ -20,6 +21,47 @@ struct Sig {
     params: ParamSpec,
     ret: Option<Type>,
     type_params: Vec<String>,
+}
+
+/// 同包其它成员文件的类方法签名（参数规则 + 返回类型原文），
+/// 供每个文件单独做预编译类型检查时解析 `类名.方法` 调用。
+#[derive(Clone, Default)]
+pub(crate) struct ExtraClassSig {
+    pub param_rule: String,
+    pub ret: Option<String>,
+    pub type_params: Vec<String>,
+}
+
+/// 类方法全名 `类名.方法` → 签名。
+pub(crate) type ExtraClassSigs = HashMap<String, ExtraClassSig>;
+
+/// 扫描源码里的类方法头，补入同包签名表（只收第一个定义，与包合并保留先出现者一致）。
+pub(crate) fn scan_class_sigs_from_lines(lines: &[String], out: &mut ExtraClassSigs) {
+    for raw in lines {
+        let Some(head) = crate::lang::syntax::parse_entry_head(raw) else {
+            continue;
+        };
+        if head.class.is_empty() || !matches!(head.category.as_str(), "函数" | "公开函数") {
+            continue;
+        }
+        let (name, type_params) = crate::lang::syntax::split_type_params(&head.name);
+        if name.is_empty() {
+            continue;
+        }
+        let key = format!("{}.{}", head.class, name);
+        if out.contains_key(&key) {
+            continue;
+        }
+        let (_, ret_raw) = crate::lang::syntax::split_return_annotation(raw.trim());
+        out.insert(
+            key,
+            ExtraClassSig {
+                param_rule: head.param,
+                ret: ret_raw.filter(|s| !s.trim().is_empty()),
+                type_params,
+            },
+        );
+    }
 }
 
 /// 已知的具名结构体：结构体名 + 字段类型。
@@ -70,6 +112,7 @@ struct Checker<'a> {
     lines: &'a [String],
     sigs: HashMap<String, Option<Sig>>,
     classes: &'a HashMap<String, Arc<DicClass>>,
+    extra_class_sigs: &'a ExtraClassSigs,
     structs: &'a HashMap<String, Vec<(String, Type)>>,
     struct_types: HashMap<String, Type>,
     seen: HashSet<(String, i64, String)>,
@@ -86,6 +129,29 @@ pub fn check_build(
     lines: &[String],
     warnings: &mut Vec<BuildWarning>,
 ) {
+    check_build_with_class_sigs(
+        funcs,
+        entries,
+        classes,
+        structs,
+        dic_path,
+        lines,
+        &ExtraClassSigs::new(),
+        warnings,
+    );
+}
+
+/// 带同包类方法签名表的编译期类型检查（库内多文件分别编译时补齐兄弟文件的方法签名）。
+pub(crate) fn check_build_with_class_sigs(
+    funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
+    entries: &[Arc<BuildDic>],
+    classes: &HashMap<String, Arc<DicClass>>,
+    structs: &HashMap<String, Vec<(String, Type)>>,
+    dic_path: &str,
+    lines: &[String],
+    extra_class_sigs: &ExtraClassSigs,
+    warnings: &mut Vec<BuildWarning>,
+) {
     let sigs = build_sigs(funcs);
     let struct_types = structs
         .iter()
@@ -96,6 +162,7 @@ pub fn check_build(
         lines,
         sigs,
         classes,
+        extra_class_sigs,
         structs,
         struct_types,
         seen: HashSet::new(),
@@ -205,7 +272,19 @@ impl Checker<'_> {
         match self.sigs.get(name) {
             Some(Some(sig)) => Some(sig.clone()),
             Some(None) => None,
-            None if name.contains('.') => member_sig(self.classes, name),
+            None if name.contains('.') => member_sig(self.classes, name).or_else(|| {
+                let raw = self.extra_class_sigs.get(name)?;
+                let ret = raw.ret.as_deref().and_then(|r| {
+                    parse_type_in(r, &raw.type_params)
+                        .ok()
+                        .or_else(|| parse_type_with_structs(r, &self.struct_types).ok())
+                });
+                Some(Sig {
+                    params: parse_param_spec(&raw.param_rule),
+                    ret,
+                    type_params: raw.type_params.clone(),
+                })
+            }),
             None => None,
         }
     }
@@ -213,6 +292,8 @@ impl Checker<'_> {
     /// T-G5 保守绑定类型表：类型化声明记录类型，后续可证明的字面量写入 / 实参 / 返回报 NEB0051。
     fn check_binding_flow(&mut self, e: &Arc<BuildDic>) {
         let mut types: HashMap<String, Type> = HashMap::new();
+        // 由右值结构体 / JSON 对象推断出的变量类型（未写类型标注）；重新赋值时随右值更新或清除。
+        let mut inferred: HashSet<String> = HashSet::new();
         let spec = parse_param_spec(&e.param_rule);
         for p in spec.names.iter().chain(spec.rest.iter()) {
             let Some(raw) = p.ty.as_deref() else {
@@ -249,29 +330,56 @@ impl Checker<'_> {
                                 .ok()
                                 .filter(|ty| !matches!(ty, Type::Any) && !has_type_var(ty))
                         });
+                        inferred.remove(key);
                         match declared {
                             Some(ty) => {
                                 types.insert(key.to_string(), ty);
                             }
                             None => {
                                 types.remove(key);
+                                if let Some(ty) = self.infer_value_type(&a.value) {
+                                    types.insert(key.to_string(), ty);
+                                    inferred.insert(key.to_string());
+                                }
                             }
                         }
                     } else if a.op == crate::lang::syntax::AssignOp::Value {
+                        // 结构化右值（`@结构体` / `@{}` / `[]`）不是标量文本，不按标量字面量校验。
+                        let structured = self.infer_value_type(&a.value);
                         // 隐式写入：已知类型绑定的静态字面量写入按声明类型校验。
                         if let Some(ty) = types.get(key).cloned() {
-                            if let Some(text) = static_text(&a.value) {
-                                if let Err(err) = check_static(&text, &ty) {
-                                    self.warn(
-                                        code_for_error(&err),
-                                        line,
-                                        format!(
-                                            "变量「{}」类型标注不符：{}；实际值「{}」",
-                                            key,
-                                            err,
-                                            truncate(&text, 30)
-                                        ),
-                                    );
+                            if structured.is_none() {
+                                if let Some(text) = static_text(&a.value) {
+                                    if let Err(err) = check_static(&text, &ty) {
+                                        self.warn(
+                                            code_for_error(&err),
+                                            line,
+                                            format!(
+                                                "变量「{}」类型标注不符：{}；实际值「{}」",
+                                                key,
+                                                err,
+                                                truncate(&text, 30)
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        // 未声明类型的变量首次写入可确定的结构化右值时记录推断类型；
+                        // 推断类型变量重新赋值后按新右值刷新，无法确定时清除，避免陈旧误报。
+                        if !types.contains_key(key) {
+                            if let Some(ty) = structured {
+                                types.insert(key.to_string(), ty);
+                                inferred.insert(key.to_string());
+                            }
+                        } else if inferred.contains(key) {
+                            match structured {
+                                Some(ty) => {
+                                    types.insert(key.to_string(), ty);
+                                }
+                                None => {
+                                    types.remove(key);
+                                    inferred.remove(key);
                                 }
                             }
                         }
@@ -309,10 +417,13 @@ impl Checker<'_> {
                     continue;
                 }
                 let args = crate::runtime::exec::interp::split_with_escape(&t[start..end]);
-                let Some(name) = args.first().map(|s| s.trim()) else {
+                let Some(name) = args
+                    .first()
+                    .map(|s| s.trim().trim_start_matches(['!', '?']))
+                else {
                     continue;
                 };
-                if name.is_empty() || name.starts_with('!') || name.starts_with('@') {
+                if name.is_empty() || name.starts_with('@') {
                     continue;
                 }
                 if name.contains(['%', '$']) || !dotted_plain(name) {
@@ -359,6 +470,31 @@ impl Checker<'_> {
                 }
             }
         }
+    }
+
+    /// 从未声明类型的右值推断结构化类型：`@结构体` / `@结构体{…}` / 展开后的匿名对象 `{}`、数组 `[]`。
+    fn infer_value_type(&self, raw: &str) -> Option<Type> {
+        let v = raw.trim();
+        if v == "{}" {
+            return Some(Type::Map(Box::new(Type::Text), Box::new(Type::Any)));
+        }
+        if v == "[]" {
+            return Some(Type::List(Box::new(Type::Any)));
+        }
+        let rest = v.strip_prefix('@')?;
+        if rest.starts_with('{') {
+            return Some(Type::Map(Box::new(Type::Text), Box::new(Type::Any)));
+        }
+        if rest.starts_with('[') {
+            return Some(Type::List(Box::new(Type::Any)));
+        }
+        let name = read_ident(rest);
+        if name.is_empty() {
+            return None;
+        }
+        Some(self.struct_types.get(name).cloned().unwrap_or_else(|| {
+            Type::Map(Box::new(Type::Text), Box::new(Type::Any))
+        }))
     }
 
     fn check_typed_decl(&mut self, raw: &str, line: i64, _class: Option<&str>) {
@@ -483,8 +619,8 @@ impl Checker<'_> {
             let Some(first) = args.first() else {
                 continue;
             };
-            let name = first.trim();
-            if name.is_empty() || name.starts_with('!') || name.starts_with('@') {
+            let name = first.trim().trim_start_matches(['!', '?']);
+            if name.is_empty() || name.starts_with('@') {
                 continue;
             }
             if name.contains(['%', '$']) || !dotted_plain(name) {
@@ -1329,15 +1465,26 @@ fn provably_incompatible(declared: &Type, ret: &Type) -> Option<String> {
     }
     if matches!(
         ret,
-        Type::Any | Type::Json | Type::Optional(_) | Type::Union(_) | Type::Text
+        Type::Any | Type::Json | Type::Optional(_) | Type::Union(_)
     ) {
-        return None;
-    }
-    if matches!(declared, Type::Text) {
         return None;
     }
     let d = kind(declared);
     let r = kind(ret);
+    // 标量文本 / 数值 / 布尔在传参边界可转文本；列表、映射、结构体等结构化值不能当文本。
+    if matches!(declared, Type::Text) {
+        return match r {
+            Kind::List | Kind::Map => Some(format!(
+                "{} 与 {} 不兼容",
+                ret.display(),
+                declared.display()
+            )),
+            Kind::None => None,
+        };
+    }
+    if matches!(ret, Type::Text) {
+        return None;
+    }
     match (d, r) {
         (Kind::None, Kind::None) | (Kind::List, Kind::List) | (Kind::Map, Kind::Map) => None,
         _ => Some(format!(

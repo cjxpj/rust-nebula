@@ -1876,14 +1876,25 @@ pub(crate) fn build_dic_opts(
     check_match_blocks(&raw_lines, &enums, dic_path, &mut warnings);
 
     // 类型检查跟随本词库的类型策略（`//@严格类型` / 清单策略）：严格档下隐式转换按严格规则报告。
+    let sibling_sigs = if stack.package_class_sigs.is_empty() {
+        crate::runtime::dict::imports::sibling_class_sigs(dic_path)
+    } else {
+        crate::toolkit::precompile::typecheck::ExtraClassSigs::new()
+    };
+    let class_sigs = if sibling_sigs.is_empty() {
+        &stack.package_class_sigs
+    } else {
+        &sibling_sigs
+    };
     crate::lang::strict::with_types_strict(strict_types, || {
-        crate::toolkit::precompile::typecheck::check_build(
+        crate::toolkit::precompile::typecheck::check_build_with_class_sigs(
             &chajian_text,
             &dic_text,
             &class,
             &json_fields,
             dic_path,
             lines,
+            class_sigs,
             &mut warnings,
         )
     });

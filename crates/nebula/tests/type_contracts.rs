@@ -163,6 +163,85 @@ fn interface_return_type_checked_with_refinement() {
     );
 }
 
+/// T-G5：结构体 / JSON 对象变量传给文本参数时，预编译报 NEB0051。
+#[test]
+fn struct_variable_passed_to_text_param_is_warned() {
+    let warns = warnings(
+        "\n[JSON]载荷\n内容=?\n\n[函数]发 路径=文本 体=文本\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发 /x %体%$\n",
+    );
+    assert!(
+        has(&warns, "NEB0051", "参数「体」") && has(&warns, "NEB0051", "变量「体」"),
+        "结构体变量传给文本参数应告警: {warns:?}"
+    );
+    // 类方法（跨文件同名类调用）同样检查。
+    let method_warns = warnings(
+        "\n[JSON]载荷\n内容=?\n\n[函数:发送器]new\n\n[函数:发送器]请求 体=文本\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发送器.请求 %体%$\n",
+    );
+    assert!(
+        has(&method_warns, "NEB0051", "发送器.请求")
+            && has(&method_warns, "NEB0051", "参数「体」"),
+        "类方法实参应检查: {method_warns:?}"
+    );
+}
+
+/// T-G5：同包兄弟文件定义类方法时，实参检查仍能解析方法签名（含 `$!` 调用）。
+#[test]
+fn sibling_class_method_signature_is_checked() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("sibling");
+    let app = base.join("data");
+    let pkg = base.join("pkg");
+    let lib = pkg.join("测试库");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(lib.join("接口")).unwrap();
+    fs::write(lib.join("nebula.ini"), "名称 = 测试库\n版本 = 1.0.0\n").unwrap();
+    fs::write(
+        lib.join("接口").join("入口.n"),
+        "\n[函数:发送器]请求 路径=文本 体=文本\n%体%\n",
+    )
+    .unwrap();
+    let src = "\n[JSON]载荷\n内容=?\n\n[函数:发送器]发\n体:@载荷{\n    内容:hi\n}\n$!发送器.请求 /x %体%$\n";
+    let send = lib.join("接口").join("发送.n");
+    fs::write(&send, src).unwrap();
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
+    let warns = nebula::runtime::dict::runner::check_dic(&send.to_string_lossy(), src).expect("编译");
+    assert!(
+        has(&warns, "NEB0051", "发送器.请求")
+            && has(&warns, "NEB0051", "参数「体」")
+            && has(&warns, "NEB0051", "变量「体」"),
+        "兄弟文件类方法签名应参与实参检查: {warns:?}"
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// T-G5：结构体传给非文本参数或文本变量传给文本参数不误报。
+#[test]
+fn struct_variable_allowed_for_any_or_map_param() {
+    let any_param = warnings(
+        "\n[JSON]载荷\n内容=?\n\n[函数]发 路径=文本 体=任意\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发 /x %体%$\n",
+    );
+    assert!(
+        !has(&any_param, "NEB0051", "参数「体」"),
+        "任意参数不应告警: {any_param:?}"
+    );
+    let map_param = warnings(
+        "\n[JSON]载荷\n内容=?\n\n[函数]发 路径=文本 体=映射\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发 /x %体%$\n",
+    );
+    assert!(
+        !has(&map_param, "NEB0051", "参数「体」"),
+        "映射参数不应告警: {map_param:?}"
+    );
+    let text_var = warnings(
+        "\n[函数]发 路径=文本 体=文本\n%体%\n\n[函数]主\n体:abc\n$发 /x %体%$\n",
+    );
+    assert!(
+        !has(&text_var, "NEB0051", "参数「体」"),
+        "文本变量不应告警: {text_var:?}"
+    );
+}
+
 /// T2 迁移审计：只报告严格档下会失败的隐式转换点，宽松档默认行为不变。
 #[test]
 fn strict_audit_reports_implicit_conversion_sites() {
