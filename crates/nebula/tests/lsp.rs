@@ -117,7 +117,7 @@ fn initialize_reports_capabilities_and_exit() {
 #[test]
 fn did_open_publishes_diagnostics_for_bad_loop() {
     let mut server = nebula::toolkit::lsp::Server::new();
-    let note = open(&mut server, "\n[f]main\n循环:abc\n    X\n结束\n");
+    let note = open(&mut server, "\n[f]main\n循环:abc\n    X\n结尾\n");
     assert_eq!(note["method"], "textDocument/publishDiagnostics");
     let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
     assert!(!diagnostics.is_empty(), "应至少给出一条诊断");
@@ -138,7 +138,7 @@ fn did_open_publishes_diagnostics_for_bad_loop() {
 #[test]
 fn did_change_clears_previous_diagnostics() {
     let mut server = nebula::toolkit::lsp::Server::new();
-    open(&mut server, "\n[f]main\n循环:abc\n    X\n结束\n");
+    open(&mut server, "\n[f]main\n循环:abc\n    X\n结尾\n");
     let out = server.handle_json(json!({
         "jsonrpc": "2.0",
         "method": "textDocument/didChange",
@@ -155,7 +155,7 @@ fn did_change_clears_previous_diagnostics() {
 #[test]
 fn did_open_publishes_lint_rule_warnings() {
     let mut server = nebula::toolkit::lsp::Server::new();
-    let note = open(&mut server, "\n[f]main\ntry=错:\n    $计算 1 + 1$\n结束\n");
+    let note = open(&mut server, "\n[f]main\ntry=错:\n    $计算 1 + 1$\n结尾\n");
     let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
     let item = diagnostics
         .iter()
@@ -893,7 +893,7 @@ fn diagnostics_carry_quick_fix_for_json_shortcut() {
 #[test]
 fn diagnostics_carry_quick_fix_for_loop_zero_start() {
     let mut server = nebula::toolkit::lsp::Server::new();
-    let note = open(&mut server, "\n[f]m\n循环:i=0~3\n结束\n");
+    let note = open(&mut server, "\n[f]m\n循环:i=0~3\n结尾\n");
     let diagnostics = note["params"]["diagnostics"].as_array().unwrap();
     let diag = diagnostics
         .iter()

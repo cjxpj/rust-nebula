@@ -47,7 +47,7 @@ fn s04_struct_copy_is_independent_handle() {
 /// S-04 结构体 schema 随共享句柄共享：别名看到的字段类型约束一致，非法写入被拒绝并保持原值。
 #[test]
 fn s04_struct_schema_follows_shared_handle() {
-    let src = "\n[JSON]用户\n名=文本:无名\n\n[f]main\nu:@用户\nv:%u%\n$JSON设置 %v% 名 张三$\n读u=%u.名%\ntry=错:\n    $JSON设置 %u% 不存在 1$\n结束\n错信息=%错.信息%\n读v=%v.名%\n";
+    let src = "\n[JSON]用户\n名=文本:无名\n\n[f]main\nu:@用户\nv:%u%\n$JSON设置 %v% 名 张三$\n读u=%u.名%\ntry=错:\n    $JSON设置 %u% 不存在 1$\n结尾\n错信息=%错.信息%\n读v=%v.名%\n";
     let out = run_src(src);
     assert!(out.contains("读u=张三"), "{out:?}");
     assert!(out.contains("没有字段「不存在」"), "{out:?}");

@@ -346,21 +346,26 @@ impl Checker<'_> {
                     } else if a.op == crate::lang::syntax::AssignOp::Value {
                         // 结构化右值（`@结构体` / `@{}` / `[]`）不是标量文本，不按标量字面量校验。
                         let structured = self.infer_value_type(&a.value, &types);
-                        // 隐式写入：已知类型绑定的静态字面量写入按声明类型校验。
+                        // 隐式写入：已知类型绑定的静态字面量写入按声明类型校验；
+                        // 由 JSON解析 推断的动态 JSON 变量允许改写成普通文本。
                         if let Some(ty) = types.get(key).cloned() {
                             if structured.is_none() {
                                 if let Some(text) = static_text(&a.value) {
-                                    if let Err(err) = check_static(&text, &ty) {
-                                        self.warn(
-                                            code_for_error(&err),
-                                            line,
-                                            format!(
-                                                "变量「{}」类型标注不符：{}；实际值「{}」",
-                                                key,
-                                                err,
-                                                truncate(&text, 30)
-                                            ),
-                                        );
+                                    let inferred_json =
+                                        inferred.contains(key) && matches!(ty, Type::Json);
+                                    if !inferred_json {
+                                        if let Err(err) = check_static(&text, &ty) {
+                                            self.warn(
+                                                code_for_error(&err),
+                                                line,
+                                                format!(
+                                                    "变量「{}」类型标注不符：{}；实际值「{}」",
+                                                    key,
+                                                    err,
+                                                    truncate(&text, 30)
+                                                ),
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -513,6 +518,9 @@ impl Checker<'_> {
         if (name == "读配置" && argc == 1) || (name == "读配置文本" && argc == 2) {
             return Some(Type::Map(Box::new(Type::Text), Box::new(Type::Any)));
         }
+        if matches!(name, "JSON解析" | "json解析") {
+            return Some(self.infer_json_parse_type(&args[1..], types));
+        }
         if matches!(name, "JSON设置" | "JSON设置文本" | "JSON追加" | "JSON追加文本" | "JSON删") {
             let first = args.get(1)?.trim();
             if let Some(var) = exact_var_ref(first) {
@@ -531,6 +539,33 @@ impl Checker<'_> {
             }
         }
         None
+    }
+
+    /// `$JSON解析 %源% 键…$` 的结果类型：源类型已知时按字面键逐层取值；
+    /// 带键取值且来源未知时退回任意类型，整段解析或对象字段未知时按任意 JSON 处理。
+    fn infer_json_parse_type(&self, args: &[String], types: &HashMap<String, Type>) -> Type {
+        let Some(source) = args.first().map(|s| s.trim()) else {
+            return Type::Json;
+        };
+        let has_keys = args.len() > 1;
+        let Some(var) = exact_var_ref(source) else {
+            return if has_keys { Type::Any } else { Type::Json };
+        };
+        let Some(ty) = types.get(var) else {
+            return if has_keys { Type::Any } else { Type::Json };
+        };
+        let mut current = ty.clone();
+        for key in &args[1..] {
+            let key = key.trim();
+            if !crate::toolkit::precompile::checks::plain_json_key(key) {
+                return Type::Any;
+            }
+            let Some(next) = json_path_type(&current, key) else {
+                return Type::Any;
+            };
+            current = next;
+        }
+        current
     }
 
     fn check_typed_decl(&mut self, raw: &str, line: i64, _class: Option<&str>) {
@@ -1466,7 +1501,7 @@ fn starts_with_block_or_jump(t: &str) -> bool {
         "遍历",
         "条件循环",
         "匹配",
-        "结束",
+        "结尾",
         "try",
         "finally",
         "并发",
@@ -1489,6 +1524,32 @@ fn code_for_error(msg: &str) -> &'static str {
     }
 }
 
+/// 按字面键从已知类型逐层取值，用于 `$JSON解析$` 结果推断。
+fn json_path_type(ty: &Type, key: &str) -> Option<Type> {
+    let unknown_json = |t: &Type| match t {
+        Type::Any => Type::Json,
+        other => other.clone(),
+    };
+    match ty {
+        Type::Optional(inner) => json_path_type(inner, key),
+        Type::Record(fields) => fields
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, field_ty)| unknown_json(field_ty)),
+        Type::Map(_, value_ty) => Some(unknown_json(value_ty)),
+        Type::List(inner) => key.parse::<usize>().ok().map(|_| match inner.as_ref() {
+            Type::Any => Type::Any,
+            other => other.clone(),
+        }),
+        Type::Tuple(items) => key
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| items.get(i).cloned()),
+        Type::Json => Some(Type::Json),
+        _ => None,
+    }
+}
+
 fn provably_incompatible(declared: &Type, ret: &Type) -> Option<String> {
     if matches!(
         declared,
@@ -1496,9 +1557,18 @@ fn provably_incompatible(declared: &Type, ret: &Type) -> Option<String> {
     ) {
         return None;
     }
+    if matches!(ret, Type::Json) {
+        return matches!(declared, Type::Text).then(|| {
+            format!(
+                "{} 与 {} 不兼容",
+                ret.display(),
+                declared.display()
+            )
+        });
+    }
     if matches!(
         ret,
-        Type::Any | Type::Json | Type::Optional(_) | Type::Union(_)
+        Type::Any | Type::Optional(_) | Type::Union(_)
     ) {
         return None;
     }

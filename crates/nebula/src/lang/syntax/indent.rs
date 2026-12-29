@@ -20,7 +20,7 @@ pub(super) fn common_ws_len(a: &str, b: &str) -> usize {
 }
 
 /// 文本块去缩进量：所有非空正文行行首空白的公共前缀；
-/// 结束定界符有缩进时也参与（顶格的结束定界符不约束正文）。
+/// 结尾定界符有缩进时也参与（顶格的结尾定界符不约束正文）。
 pub(super) fn text_block_dedent_len(lines: &[(i64, String)], close_indent: &str) -> usize {
     let mut base: Option<&str> = None;
     for (_, line) in lines {
@@ -138,7 +138,7 @@ pub(crate) fn indent_loop_header(line: &str) -> Option<(String, &'static str)> {
     None
 }
 
-/// 可控异步 + 函数框块：`异步=变量:[函数]` … `结束`。
+/// 可控异步 + 函数框块：`异步=变量:[函数]` … `结尾`。
 ///
 /// 返回（任务变量名, `[函数]` 后面的参数文本）；不是该写法时返回 None。
 /// 与单行 `异步=变量:语句` 不同，这里按块收正文，创建的是「函数框任务」。
@@ -153,7 +153,7 @@ pub fn async_func_header(line: &str) -> Option<(String, String)> {
     Some((name.to_string(), params.to_string()))
 }
 
-/// 丢弃句柄的匿名任务块：`_#:[函数]` … `结束`；返回 `[函数]` 后面的参数文本。
+/// 丢弃句柄的匿名任务块：`_#:[函数]` … `结尾`；返回 `[函数]` 后面的参数文本。
 /// 任务创建后立即执行、不保留句柄，任务体不打印结果。
 pub fn discard_async_func_header(line: &str) -> Option<String> {
     let rest = line.trim().strip_prefix("_#:")?.trim();
@@ -166,7 +166,7 @@ pub fn discard_async_func_header(line: &str) -> Option<String> {
 /// 可控异步：`异步=变量:语句` / `异步=变量:函数名` 把任务对象存进变量，执行由对象方法触发。
 /// `=` 前只认类型关键字 `异步`；任务体直接写语句，不再带 `#:` 前缀。
 pub(crate) fn indent_async_assign(line: &str) -> Option<String> {
-    // `异步=变量:[函数] … 结束` 是块头，不能按单行任务体展开。
+    // `异步=变量:[函数] … 结尾` 是块头，不能按单行任务体展开。
     if async_func_header(line).is_some() {
         return None;
     }
@@ -304,7 +304,7 @@ pub(super) fn close_indent_frames(
     }
 }
 
-/// `结束` 风格块语法的叶子复制状态（文本框 / 原样 JSON / 值链）。
+/// `结尾` 风格块语法的叶子复制状态（文本框 / 原样 JSON / 值链）。
 pub(super) enum LeafCopy {
     Text(&'static str),
     Json(i32),

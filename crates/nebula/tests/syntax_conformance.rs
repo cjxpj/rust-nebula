@@ -77,8 +77,8 @@ fn any_entry_head_on_first_line_is_warned() {
 #[test]
 fn if_headers_reject_trailing_colon() {
     let cases = [
-        "\n[f]main\n如果:1==1:\n    命中\n结束\n",
-        "\n[f]main\n如果:1==1\n    甲\n否则如果:1==2:\n    乙\n结束\n",
+        "\n[f]main\n如果:1==1:\n    命中\n结尾\n",
+        "\n[f]main\n如果:1==1\n    甲\n否则如果:1==2:\n    乙\n结尾\n",
     ];
     for src in cases {
         let lines: Vec<String> = src.lines().map(str::to_string).collect();
@@ -94,11 +94,11 @@ fn if_headers_reject_trailing_colon() {
 #[test]
 fn loop_headers_reject_trailing_colon() {
     let cases = [
-        "\n[f]main\n循环:3:\n    甲\n结束\n",
-        "\n[f]main\n循环:i=3:\n    甲\n结束\n",
-        "\n[f]main\n遍历:键,值=%数据%:\n    甲\n结束\n",
-        "\n[f]main\n条件循环:1<2:\n    甲\n结束\n",
-        "\n[f]main\nlet 遍历:项=%数据%:\n    甲\n结束\n",
+        "\n[f]main\n循环:3:\n    甲\n结尾\n",
+        "\n[f]main\n循环:i=3:\n    甲\n结尾\n",
+        "\n[f]main\n遍历:键,值=%数据%:\n    甲\n结尾\n",
+        "\n[f]main\n条件循环:1<2:\n    甲\n结尾\n",
+        "\n[f]main\nlet 遍历:项=%数据%:\n    甲\n结尾\n",
     ];
     for src in cases {
         let lines: Vec<String> = src.lines().map(str::to_string).collect();
@@ -130,7 +130,7 @@ fn if_condition_spaces_are_warned() {
         w
     );
 
-    let w = warnings(&["[f]main", "条件循环:%轮% < %上限%", "    轮+:1", "结束", ""]);
+    let w = warnings(&["[f]main", "条件循环:%轮% < %上限%", "    轮+:1", "结尾", ""]);
     let d = w
         .iter()
         .find(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE)
@@ -144,7 +144,7 @@ fn if_condition_spaces_are_warned() {
             head,
             "    如果是:5",
             "        甲",
-            "结束",
+            "结尾",
             "",
         ])
     };
@@ -163,7 +163,7 @@ fn if_condition_spaces_are_warned() {
         w
     );
     for line in ["循环:i = 2", "遍历:i, 项=%数据%"] {
-        let w = warnings(&["[f]main", line, "    甲", "结束", ""]);
+        let w = warnings(&["[f]main", line, "    甲", "结尾", ""]);
         assert!(
             w.iter()
                 .any(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE),
@@ -175,7 +175,7 @@ fn if_condition_spaces_are_warned() {
         "循环:i=$计算 1 + 2$",
         "遍历:项=$分割 , %文%$",
     ] {
-        let w = warnings(&["[f]main", line, "    甲", "结束", ""]);
+        let w = warnings(&["[f]main", line, "    甲", "结尾", ""]);
         assert!(
             !w.iter()
                 .any(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE),
@@ -261,11 +261,11 @@ fn bracket_expression_spaces_skip_literals_and_raw_text() {
 
 #[test]
 fn if_blocks_only_accept_endif_closer() {
-    let w = warnings(&["[f]main", "如果:1==1", "    命中", "结束", ""]);
+    let w = warnings(&["[f]main", "如果:1==1", "    命中", "结尾", ""]);
     assert!(
         w.iter()
             .any(|w| w.level == "error" && w.text.contains("判断块只能用 `如果尾` 闭合")),
-        "`结束` 不应闭合判断块：{:?}",
+        "`结尾` 不应闭合判断块：{:?}",
         w.iter().map(|w| (&w.level, &w.text)).collect::<Vec<_>>()
     );
 
@@ -277,11 +277,11 @@ fn if_blocks_only_accept_endif_closer() {
         w.iter().map(|w| (&w.level, &w.text)).collect::<Vec<_>>()
     );
 
-    let w = warnings(&["[f]main", "循环:i=2", "    第%i%", "结束", ""]);
+    let w = warnings(&["[f]main", "循环:i=2", "    第%i%", "结尾", ""]);
     assert!(
         !w.iter()
             .any(|w| w.level == "error" && w.text.contains("判断块只能用")),
-        "`结束` 仍应闭合循环块：{:?}",
+        "`结尾` 仍应闭合循环块：{:?}",
         w.iter().map(|w| (&w.level, &w.text)).collect::<Vec<_>>()
     );
 }
@@ -304,9 +304,9 @@ fn assignment_operators_match_grammar() {
 }
 
 #[test]
-fn assignment_key_is_limited_to_32_bytes() {
-    let ok = "a".repeat(32);
-    let too_long = "a".repeat(33);
+fn assignment_key_is_limited_to_64_bytes() {
+    let ok = "a".repeat(64);
+    let too_long = "a".repeat(65);
     assert!(lex_assign(&format!("{}:v", ok)).is_some());
     assert!(lex_assign(&format!("{}:v", too_long)).is_none());
 }

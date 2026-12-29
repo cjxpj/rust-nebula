@@ -1,4 +1,5 @@
-$设置头部 Content-Type text/html;charset=UTF-8$
+.HTML类型:text/html;charset=UTF-8
+$设置头部 Content-Type %HTML类型%$
 H:$创建窗口 Nebula$
     $H.设置背景 深色$
 

@@ -85,7 +85,7 @@ monaco.languages.setLanguageConfiguration('nebula', {
   indentationRules: {
     increaseIndentPattern:
       /^\s*(?:(?:let|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:|事务:|提交:|#:|否则\s*$).*$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?@[\w%\u4e00-\u9fff]*[{\[]$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?[{\[]$/,
-    decreaseIndentPattern: /^\s*(?:如果尾|结束|[}\]])\s*$/,
+    decreaseIndentPattern: /^\s*(?:如果尾|结尾|[}\]])\s*$/,
   },
 })
 // ==================== 网页词库 .wn ====================
@@ -157,7 +157,7 @@ monaco.languages.setLanguageConfiguration('nebula-web', {
   indentationRules: {
     increaseIndentPattern:
       /<(?!\?|!|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)([A-Za-z][A-Za-z0-9-]*)(?=\s|>)[^>]*>(?!.*<\/\1>)|\{\{[#^>]|^\s*(?:(?:let|const)\s+)?(?:如果:|如果是:|否则如果:|匹配:|循环:|条件循环:|遍历:|try=|finally:).*$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?@[\w%\u4e00-\u9fff]*[{\[]$|^\s*(?:返回\s*)?(?:[^\s:]+\+?:)?[{\[]$/,
-    decreaseIndentPattern: /^\s*(<\/|\}\}|如果尾|结束|[}\]])/,
+    decreaseIndentPattern: /^\s*(<\/|\}\}|如果尾|结尾|[}\]])/,
   },
 })
 monaco.languages.setMonarchTokensProvider('nebula-web', buildNebulaWebTokenizer())
@@ -592,11 +592,11 @@ const DIC_BOX_ITEMS = [
   ['如果:', '判断框 / 无条件块（恒真）', '如果:${1:条件}'],
   ['否则如果:', '判断框的否则如果分支', '否则如果:${1:条件}'],
   ['否则', '判断框 / 匹配框的否则分支'],
-  ['结束', '闭合当前块（类似 Lua 的 end）'],
-  ['循环:', '次数循环（末尾用 结束 闭合）', '循环:${1:变量=次数}'],
-  ['遍历:', '遍历框（末尾用 结束 闭合）', '遍历:${1:键,值=数据}'],
-  ['条件循环:', '条件循环（无限 / while，末尾用 结束 闭合）', '条件循环:${1:条件}'],
-  ['try=变量:', '报错捕获框（正文缩进，末尾用 结束 闭合）', 'try=${1:变量}:'],
+  ['结尾', '闭合当前块（类似 Lua 的 end）'],
+  ['循环:', '次数循环（末尾用 结尾 闭合）', '循环:${1:变量=次数}'],
+  ['遍历:', '遍历框（末尾用 结尾 闭合）', '遍历:${1:键,值=数据}'],
+  ['条件循环:', '条件循环（无限 / while，末尾用 结尾 闭合）', '条件循环:${1:条件}'],
+  ['try=变量:', '报错捕获框（正文缩进，末尾用 结尾 闭合）', 'try=${1:变量}:'],
   ['finally:', '清理框（紧跟 try，成功 / 报错都执行一次）'],
   ['事务: 连接', '事务块（正文正常结束提交，报错 / 提前退出回滚）', '事务: ${1:%连接%}'],
   ['提交:', '事务提交成功后执行的分支'],

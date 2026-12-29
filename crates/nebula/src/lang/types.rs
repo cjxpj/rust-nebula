@@ -25,7 +25,7 @@ pub enum Type {
     Json,
     /// 枚举值：带 `枚举` 与 `变体` 两个非空文本字段的映射（`$枚举$` 的产物）。
     Enum,
-    /// 库作用域函数列表：具名函数表，只能通过 `//@注入` 写入。
+    /// 库作用域函数列表（类型写 `JSON{函数}`）：具名函数表，只能通过 `//@注入` 写入。
     FuncList,
     /// 多值返回：逗号分隔的多个类型，返回值须是 JSON 数组并逐项校验。
     Tuple(Vec<Type>),
@@ -38,6 +38,9 @@ pub enum Type {
     /// 泛型类型变量（函数头 `<T>` 声明）；未绑定前按任意类型处理。
     Var(String),
 }
+
+/// 库作用域函数列表的类型写法。
+pub const FUNC_LIST_TYPE: &str = "JSON{函数}";
 
 impl Type {
     /// 用户可读的类型名，用于错误信息。
@@ -66,7 +69,7 @@ impl Type {
             Type::Tuple(ts) => ts.iter().map(Type::display).collect::<Vec<_>>().join(", "),
             Type::Json => "JSON".to_string(),
             Type::Enum => "枚举".to_string(),
-            Type::FuncList => "函数列表".to_string(),
+            Type::FuncList => FUNC_LIST_TYPE.to_string(),
             Type::Result(inner) => {
                 if matches!(inner.as_ref(), Type::Any) {
                     "结果".to_string()
@@ -99,13 +102,8 @@ fn base_type(name: &str) -> Option<Type> {
         "字节" | "byte" | "bytes" | "Bytes" => Type::Bytes,
         "时间" | "time" | "Time" => Type::Time,
         "空" | "null" | "Null" => Type::Null,
-        "列表" | "数组" | "list" | "array" | "List" => Type::List(Box::new(Type::Any)),
-        "映射" | "对象" | "map" | "object" | "Map" => {
-            Type::Map(Box::new(Type::Text), Box::new(Type::Any))
-        }
         "JSON" | "json" | "Json" | "任意JSON" | "任意json" => Type::Json,
         "枚举" | "enum" | "Enum" => Type::Enum,
-        "函数列表" | "函数表" | "funclist" | "FuncList" => Type::FuncList,
         "结果" | "result" | "Result" => Type::Result(Box::new(Type::Any)),
         "错误" | "error" | "Error" => Type::Error,
         _ => return None,
@@ -224,12 +222,16 @@ pub fn parse_type_in(raw: &str, vars: &[String]) -> Result<Type, String> {
         return parse_record(&s[1..s.len() - 1], vars);
     }
     // `JSON{...}` / `JSON[...]`：显式声明 JSON 对象 / 数组类型，与 `{...}` / `[...]` 同义；
-    // `JSON{文本}` 是 `JSON{文本:文本}` 的简写（键固定为文本，括号内只写值类型）。
+    // `JSON{文本}` 是 `JSON{文本:文本}` 的简写（键固定为文本，括号内只写值类型）；
+    // `JSON{函数}` 是库作用域函数列表类型。
     for prefix in ["JSON", "json", "Json"] {
         if let Some(rest) = s.strip_prefix(prefix) {
             let rest = rest.trim_start();
             if rest.starts_with('{') && rest.ends_with('}') && rest.len() >= 2 {
                 let inner = rest[1..rest.len() - 1].trim();
+                if inner == "函数" {
+                    return Ok(Type::FuncList);
+                }
                 if !inner.is_empty() && split_once_top_level(inner, ':').is_none() {
                     let val = parse_type_in(inner, vars)?;
                     return Ok(Type::Map(Box::new(Type::Text), Box::new(val)));
@@ -340,6 +342,11 @@ fn expand_struct_refs(raw: &str, resolve: &dyn Fn(&str) -> Option<Type>) -> Resu
         i = next;
     }
     Ok(out)
+}
+
+/// 类型文本是否是库作用域函数列表（`JSON{函数}`）。
+pub fn is_func_list_type(raw: &str) -> bool {
+    matches!(parse_type(raw), Ok(Type::FuncList))
 }
 
 /// 类型表达式是否可能合法：允许 `@结构体` 引用，但不知道结构体定义时按空结构占位。
@@ -497,7 +504,7 @@ pub fn value_type_name(v: &Value) -> &'static str {
         Value::Tuple(_) => "参数组",
         Value::Map(m) if crate::runtime::core::value::is_func_list(v) => {
             let _ = m;
-            "函数列表"
+            FUNC_LIST_TYPE
         }
         Value::Map(_) => "映射",
         Value::Class(_) => "类",
@@ -547,7 +554,7 @@ pub fn value_kind(v: &Value) -> &'static str {
         Value::Bytes(_) => "字节",
         Value::List(_) => "列表",
         Value::Tuple(_) => "参数组",
-        Value::Map(_) if crate::runtime::core::value::is_func_list(v) => "函数列表",
+        Value::Map(_) if crate::runtime::core::value::is_func_list(v) => FUNC_LIST_TYPE,
         Value::Map(_) => "对象",
         Value::Class(_) => "面对象",
         Value::Func(_) => "函数",
@@ -1142,11 +1149,28 @@ mod tests {
             Type::List(Box::new(Type::Any))
         );
         assert!(matches!(parse_type("JSON{}").unwrap(), Type::Record(_)));
+        // 函数列表类型写 `JSON{函数}`，旧类型名不再接受。
+        assert_eq!(parse_type("JSON{函数}").unwrap(), Type::FuncList);
+        assert_eq!(Type::FuncList.display(), "JSON{函数}");
+        assert!(is_func_list_type("JSON{函数}"));
+        assert!(is_func_list_type(" JSON{ 函数 } "));
+        for old in ["函数列表", "函数表", "funclist", "FuncList"] {
+            assert!(parse_type(old).is_err(), "{old} 不应再被接受");
+            assert!(!is_func_list_type(old), "{old} 不应再被识别为函数列表类型");
+        }
         assert!(parse_type("未知").is_err());
         // 整数是唯一的数值细化类型；其余旧数值关键字（小数 / 浮点 等）仍不接受。
         assert_eq!(parse_type("整数").unwrap(), Type::Integer);
         assert_eq!(parse_type("整数").unwrap().display(), "整数");
         for old in ["浮点", "小数", "十进制", "定点", "int", "float", "decimal"] {
+            assert!(parse_type(old).is_err(), "{old} 不应再被接受");
+        }
+        // 旧映射类型关键字已移除，键值对象用 `JSON` / `JSON{文本:任意}` / `{文本:任意}`。
+        for old in ["映射", "对象", "map", "object", "Map"] {
+            assert!(parse_type(old).is_err(), "{old} 不应再被接受");
+        }
+        // 旧列表类型关键字已移除，数组类型用 `[类型]` / `[]` / `JSON[]`。
+        for old in ["列表", "数组", "list", "array", "List"] {
             assert!(parse_type(old).is_err(), "{old} 不应再被接受");
         }
     }

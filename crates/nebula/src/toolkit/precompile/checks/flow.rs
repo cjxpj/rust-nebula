@@ -220,7 +220,7 @@ pub(crate) fn check_finally_usage(
                     dic_path,
                     line_no,
                     1,
-                    "finally 必须紧跟在 `try` 块的 `结束` 之后（缩进写法要求与 try 同缩进），否则不会与 try 配对",
+                    "finally 必须紧跟在 `try` 块的 `结尾` 之后（缩进写法要求与 try 同缩进），否则不会与 try 配对",
                 ));
             }
             in_finally = true;
@@ -253,7 +253,7 @@ pub(crate) fn check_finally_usage(
 /// 匹配块静态检查：不可达分支（`NEB0040`）与枚举穷尽性（`NEB0081`），一次扫描。
 ///
 /// 直接在**原始源码行**上按块栈判定，不依赖 `normalize_indent_if` 生成的内部行标记：
-/// 块边界由 `结束` / `如果尾` 与分支缩进共同确定。穷尽性只处理能静态确定枚举名的匹配块
+/// 块边界由 `结尾` / `如果尾` 与分支缩进共同确定。穷尽性只处理能静态确定枚举名的匹配块
 /// （按赋值流追踪到的 `%X.变体%` 或变体名变量），任何一步不能确定就跳过，不做猜测。
 pub(crate) fn check_match_blocks(
     lines: &[String],
@@ -330,7 +330,7 @@ pub(crate) fn check_match_blocks(
             continue;
         }
         let indent = crate::lang::diagnostic::indent_column(raw).saturating_sub(1) as usize;
-        if t == "结束" {
+        if t == "结尾" {
             if let Some(Frame::Match(ctx)) = stack.pop() {
                 settle(ctx, warnings);
             }
@@ -468,7 +468,7 @@ pub(crate) fn check_match_blocks(
             stack.push(Frame::Other);
         }
     }
-    // 文件末尾未闭合的匹配块（缺 `结束` 不再报错）：仍然结算一次。
+    // 文件末尾未闭合的匹配块（缺 `结尾` 不再报错）：仍然结算一次。
     while let Some(frame) = stack.pop() {
         if let Frame::Match(ctx) = frame {
             settle(ctx, warnings);
@@ -502,7 +502,7 @@ type EnumFlow = HashMap<String, EnumFlowValue>;
 enum FlowFrameKind {
     /// 判断块：`如果:` / `否则如果:` / `否则` 共享一个 `如果尾`。
     If { has_else: bool },
-    /// 匹配块：`如果是:` / `否则` 共享一个 `结束`。
+    /// 匹配块：`如果是:` / `否则` 共享一个 `结尾`。
     Match,
     /// 循环 / try / 事务 / 函数框等：块体可能不执行，闭合时与进入前状态合并。
     Maybe,
@@ -721,7 +721,7 @@ fn close_if_frame(frames: &mut Vec<FlowFrame>, state: &mut EnumFlow) {
     }
 }
 
-/// `结束` 闭合最近的块。
+/// `结尾` 闭合最近的块。
 fn close_flow_frame(frames: &mut Vec<FlowFrame>, state: &mut EnumFlow) {
     let Some(mut frame) = frames.pop() else {
         return;
@@ -813,7 +813,7 @@ fn scan_enum_flow(
             }
             return;
         }
-        if let Some(n) = crate::lang::syntax::close_repeat(t, "结束") {
+        if let Some(n) = crate::lang::syntax::close_repeat(t, "结尾") {
             for _ in 0..n {
                 close_flow_frame(&mut frames, &mut state);
             }
@@ -892,7 +892,7 @@ fn scan_enum_flow(
     (targets, init_state)
 }
 
-/// 函数正文尾部（含后面只剩 `如果尾` / `结束` 闭合行的分支）是 `返回` / `return` 时告警。
+/// 函数正文尾部（含后面只剩 `如果尾` / `结尾` 闭合行的分支）是 `返回` / `return` 时告警。
 ///
 /// 函数走到正文末尾本来就会结束，并把累积的输出作为返回值带出：
 /// 末尾不带值的 `返回` 不改变结果；带值的 `返回 值` 也可以直接写成 `值` 输出行。
@@ -922,12 +922,12 @@ pub(crate) fn check_tail_return(
             code_lines.push(i);
         }
     });
-    // 跳过末尾连续闭合行（`如果尾` / `结束` 及折叠写法），找到函数主干最后一条语句。
+    // 跳过末尾连续闭合行（`如果尾` / `结尾` 及折叠写法），找到函数主干最后一条语句。
     let mut end = code_lines.len();
     while end > 0 {
         let t = texts[code_lines[end - 1]].trim();
         if crate::lang::syntax::close_repeat(t, "如果尾").is_some()
-            || crate::lang::syntax::close_repeat(t, "结束").is_some()
+            || crate::lang::syntax::close_repeat(t, "结尾").is_some()
         {
             end -= 1;
         } else {
@@ -1012,7 +1012,7 @@ pub(crate) fn check_tail_return(
     ));
 }
 
-/// 词条 / 文件末尾多余的 `如果尾` / `结束`：后面只剩空行 / 注释或直接到文件末尾时，
+/// 词条 / 文件末尾多余的 `如果尾` / `结尾`：后面只剩空行 / 注释或直接到文件末尾时，
 /// 空行（后接下一个词条头）与文件末尾都会隐式收尾尚未闭合的块，删掉闭合行结果一致。
 /// 闭合行后还有本词条正文语句时不报。
 pub(crate) fn check_tail_block_close(
@@ -1033,8 +1033,8 @@ pub(crate) fn check_tail_block_close(
         let t = raw.trim();
         let kind = if crate::lang::syntax::close_repeat(t, "如果尾").is_some() {
             "如果尾"
-        } else if crate::lang::syntax::close_repeat(t, "结束").is_some() {
-            "结束"
+        } else if crate::lang::syntax::close_repeat(t, "结尾").is_some() {
+            "结尾"
         } else {
             continue;
         };
@@ -1050,7 +1050,7 @@ pub(crate) fn check_tail_block_close(
                 continue;
             }
             if crate::lang::syntax::close_repeat(lt, "如果尾").is_some()
-                || crate::lang::syntax::close_repeat(lt, "结束").is_some()
+                || crate::lang::syntax::close_repeat(lt, "结尾").is_some()
             {
                 continue;
             }
@@ -1348,12 +1348,12 @@ mod tests {
     /// finally 必须紧跟 try；正常配对不报，孤立 finally 给出 NEB0038。
     #[test]
     fn finally_must_follow_try() {
-        let ok = "[f]main\ntry=错:\n    正文\n结束\nfinally:\n    清理\n结束\n";
+        let ok = "[f]main\ntry=错:\n    正文\n结尾\nfinally:\n    清理\n结尾\n";
         assert!(!has_code(
             &build(ok),
             crate::lang::diagnostic::code::FINALLY_USAGE
         ));
-        let bad = "[f]main\nfinally:\n    清理\n结束\n";
+        let bad = "[f]main\nfinally:\n    清理\n结尾\n";
         assert!(has_code(
             &build(bad),
             crate::lang::diagnostic::code::FINALLY_USAGE
@@ -1363,7 +1363,7 @@ mod tests {
     /// finally 内的返回不会改变外层结果，静态检查应提示。
     #[test]
     fn jump_in_finally_warns() {
-        let src = "[f]main\ntry=错:\n    正文\n结束\nfinally:\n    返回\n结束\n";
+        let src = "[f]main\ntry=错:\n    正文\n结尾\nfinally:\n    返回\n结尾\n";
         let w = build(src);
         let hits: Vec<&BuildWarning> = w
             .iter()

@@ -531,7 +531,7 @@ impl Value {
             return serde_json::Value::String("[循环]".to_string());
         }
         if is_func_list(self) {
-            return serde_json::Value::String("[函数列表]".to_string());
+            return serde_json::Value::String("[JSON{函数}]".to_string());
         }
         match self {
             Value::Null => serde_json::Value::Null,

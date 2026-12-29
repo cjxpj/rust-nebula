@@ -19,7 +19,7 @@ use crate::toolkit::precompile::checks::{
     check_bare_bracket_assign, check_block_before_return, check_bracket_spaces,
     check_calc_bracket_shortcut, check_compound_shortcut, check_cond_bracket_group,
     check_default_if_ternary,
-    check_empty_var_reads, check_finally_usage, check_func_box_header_space,
+    check_empty_quotes_assign, check_empty_var_reads, check_finally_usage, check_func_box_header_space,
     check_func_header_params, check_if_condition_spaces, check_import_outside_header,
     check_interface_impls, check_json_exists_in, check_json_member_shortcut,
     check_json_read_shortcut,
@@ -307,7 +307,7 @@ pub(crate) fn build_dic_opts(
     // 直接加载库内文件（自启动库、路由词库、单文件检查）时也要比对库根适配版本。
     stack.check_library_adapter(dic_path, dic_path);
     // 枚举穷尽性检查在文件末尾做（此时枚举表完整），但要用**原始**源码行：
-    // 块展开会重排缩进并把 `结束` 改写成注释，那份文本已经看不出分支结构。
+    // 块展开会重排缩进并把 `结尾` 改写成注释，那份文本已经看不出分支结构。
     let raw_lines: Vec<String> = lines.to_vec();
     // 源码行按原始行号取原文：块展开会丢弃注释 / 闭合行并重排缩进，不能再用下标回查原文。
     let source_line = |no: i64| -> &str {
@@ -318,9 +318,9 @@ pub(crate) fn build_dic_opts(
     };
     // 函数框头空格的检查要用原始行：展开阶段会把 `[函数]` 改写成内部标记并丢掉空格。
     check_func_box_header_space(&raw_lines, dic_path, &mut warnings);
-    // 文件末尾多余的闭合行（`如果尾` / `结束`）：文件末尾开着的块会自动收尾。
+    // 文件末尾多余的闭合行（`如果尾` / `结尾`）：文件末尾开着的块会自动收尾。
     check_tail_block_close(&raw_lines, dic_path, &mut warnings);
-    // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结束`），文件末尾缺失的闭合行按隐式收尾。
+    // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结尾`），文件末尾缺失的闭合行按隐式收尾。
     let expanded_end;
     let expanded_nums: Vec<i64>;
     let base_lines: &[String] = if crate::lang::syntax::has_block_syntax(lines) {
@@ -419,7 +419,7 @@ pub(crate) fn build_dic_opts(
     let mut local_injections: Vec<crate::runtime::core::model::FuncInjection> = Vec::new();
     // 头部 `$引入` 的别名 / 库名 → 库名映射，用于判定 `//@注册 C` / `//@注册 C.A`。
     let mut imported_lib_targets: HashMap<String, String> = HashMap::new();
-    // 本文件声明的库作用域函数列表变量：`.A=函数列表` / `pub .A=函数列表`。
+    // 本文件声明的库作用域函数列表变量：`.A=JSON{函数}` / `pub .A=JSON{函数}`。
     let mut func_list_vars: HashSet<String> = HashSet::new();
     for raw in lines.iter() {
         if let Some((v, _)) = crate::lang::syntax::lex_func_list_decl(raw) {
@@ -1738,6 +1738,8 @@ pub(crate) fn build_dic_opts(
     check_redundant_empty_decl(&raw_lines, dic_path, &mut warnings);
     // 默认值 + 非空覆盖块：`x:0` / `如果:%源%!=` / `x:%源%` / `如果尾` 可合并成 elvis 三目。
     check_default_if_ternary(&raw_lines, dic_path, &mut warnings);
+    // `变量:""` 的双引号只是普通字符：提示不是空文本，空值留空写 `变量:`。
+    check_empty_quotes_assign(&raw_lines, dic_path, &mut warnings);
     // 连续几行给不同变量赋同一个值：可合并成多值赋值 `甲,乙,丙:值`。
     check_same_value_assigns(&raw_lines, dic_path, &mut warnings);
     let has_ext = lines.iter().any(|l| {
@@ -2131,7 +2133,7 @@ fn library_public_vars(lib: &str) -> Option<HashSet<String>> {
     saw.then_some(out)
 }
 
-/// 目标库源码里函数列表变量（`.变量=函数列表` / `pub .变量=函数列表`）的可见性。
+/// 目标库源码里函数列表变量（`.变量=JSON{函数}` / `pub .变量=JSON{函数}`）的可见性。
 #[derive(PartialEq, Eq)]
 enum FuncListDecl {
     Public,
@@ -2243,14 +2245,14 @@ fn apply_injection_directives(
             if library_func_list_decl(lib, var) == FuncListDecl::Absent {
                 warn(format!(
                     "注入目标变量「{}.{}」必须是库作用域函数列表：目标库 {} 没有声明 `pub .{}={}`",
-                    lib_raw, var, lib, var, "函数列表"
+                    lib_raw, var, lib, var, crate::lang::types::FUNC_LIST_TYPE
                 ));
                 continue;
             }
             if library_func_list_decl(lib, var) == FuncListDecl::Private {
                 warn(format!(
                     "注入目标变量「{}.{}」是私有的，不能跨库注入：请在目标库写 `pub .{}={}` 声明公开",
-                    lib_raw, var, var, "函数列表"
+                    lib_raw, var, var, crate::lang::types::FUNC_LIST_TYPE
                 ));
                 continue;
             }
@@ -2289,7 +2291,11 @@ fn apply_injection_directives(
             if !declared_here && !declared_in_lib {
                 warn(format!(
                     "注入目标变量「{}」必须是库作用域函数列表：请先在库内写 `.{}={}`（跨库注入需写 `pub .{}={}` 公开）",
-                    target_raw, target_raw, "函数列表", target_raw, "函数列表"
+                    target_raw,
+                    target_raw,
+                    crate::lang::types::FUNC_LIST_TYPE,
+                    target_raw,
+                    crate::lang::types::FUNC_LIST_TYPE
                 ));
                 continue;
             }

@@ -479,7 +479,7 @@ impl FileSink {
                 limit: self.max,
             });
         }
-        // 先占全局预算再写盘；预算不足时整次请求按 413 结束。
+        // 先占全局预算再写盘；预算不足时整次请求按 413 结尾。
         self.budget.reserve(chunk.len() as u64)?;
         self.file.write_all(chunk)?;
         self.size = size;
@@ -646,7 +646,7 @@ impl<'a, R: Read> Scanner<'a, R> {
         Ok(out)
     }
 
-    /// 结束 boundary 后的 CRLF 可有可无；只在已经缓冲时消费，避免为等 epilogue 阻塞。
+    /// 结尾 boundary 后的 CRLF 可有可无；只在已经缓冲时消费，避免为等 epilogue 阻塞。
     fn skip_optional_crlf(&mut self) {
         if self.buf.starts_with(b"\r\n") {
             self.buf.drain(..2);

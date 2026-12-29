@@ -294,7 +294,7 @@ fn compound_dec_negative_count_reports_error() {
 a:[1,2]
 try=错:
     a-:-1
-结束
+结尾
 %a%|%错%
 "#;
     let out = run(src);

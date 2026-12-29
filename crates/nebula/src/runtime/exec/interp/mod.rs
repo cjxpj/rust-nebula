@@ -106,7 +106,7 @@ pub fn dic_run_instrs(ctx: &ExecCtx, instrs: &[Instr]) -> String {
     dic_run_instrs_inner(ctx, instrs, None)
 }
 
-/// 按函数 / 词条边界执行预编译指令：结束（含报错退出）时按 LIFO 运行 `结束执行`。
+/// 按函数 / 词条边界执行预编译指令：结尾（含报错退出）时按 LIFO 运行 `结束执行`。
 pub fn dic_run_instrs_boundary(ctx: &ExecCtx, instrs: &[Instr]) -> String {
     let scope = crate::runtime::exec::defer::enter();
     let out = dic_run_instrs_inner(ctx, instrs, None);

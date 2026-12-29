@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use crate::builtins::ui::image::{self, load_bundled_font};
 use crate::builtins::ui::model::{
-    Align, InputType, UiActionEvent, UiActionHandler, UiDoc, UiWidget,
+    Align, Background, InputType, UiActionEvent, UiActionHandler, UiDoc, UiWidget,
 };
 use crate::builtins::ui::style::Theme;
 
@@ -31,6 +31,14 @@ pub(crate) struct InputState {
     pub readonly: bool,
     pub disabled: bool,
     pub placeholder: String,
+}
+
+/// 无边框窗口右上角内置窗口控制按钮动作。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WindowCommand {
+    Minimize,
+    Maximize,
+    Close,
 }
 
 /// 键盘特殊键。
@@ -91,6 +99,50 @@ pub(crate) struct SoftUi {
     image_gen: u64,
     frame: Vec<u8>,
     dirty: bool,
+    window_buttons: Vec<(Rect, WindowCommand)>,
+    pointer: Option<(i32, i32)>,
+    hover_button: Option<WindowCommand>,
+    pressed_button: Option<WindowCommand>,
+    pending_command: Option<WindowCommand>,
+    window_maximized: bool,
+}
+
+/// 计算无边框不透明窗口右上角内置的三个窗口控制按钮（Windows 标题栏按钮）。
+fn window_buttons_for(doc: &UiDoc, width: i32) -> Vec<(Rect, WindowCommand)> {
+    if !cfg!(target_os = "windows")
+        || !doc.frameless
+        || doc.transparent
+        || width < 160
+    {
+        return Vec::new();
+    }
+    let w = 40;
+    let h = 28;
+    let gap = 2;
+    let right = 6;
+    let top = 4;
+    let total = w * 3 + gap * 2;
+    let x = (width - right - total).max(0);
+    let kinds = [
+        WindowCommand::Minimize,
+        WindowCommand::Maximize,
+        WindowCommand::Close,
+    ];
+    kinds
+        .iter()
+        .enumerate()
+        .map(|(i, kind)| {
+            (
+                Rect {
+                    x: x + i as i32 * (w + gap),
+                    y: top,
+                    w,
+                    h,
+                },
+                *kind,
+            )
+        })
+        .collect()
 }
 
 impl SoftUi {
@@ -99,6 +151,7 @@ impl SoftUi {
         let height = height.max(1);
         let theme = Theme::for_kind(doc.theme);
         let layout = build_layout(&doc, width, height);
+        let window_buttons = window_buttons_for(&doc, width);
         let mut ui = SoftUi {
             doc,
             width,
@@ -122,6 +175,12 @@ impl SoftUi {
             image_gen: image::generation(),
             frame: Vec::new(),
             dirty: true,
+            window_buttons,
+            pointer: None,
+            hover_button: None,
+            pressed_button: None,
+            pending_command: None,
+            window_maximized: false,
         };
         ui.sync_states(false);
         ui.render();
@@ -274,9 +333,31 @@ impl SoftUi {
 
     fn rebuild(&mut self, preserve: bool) {
         self.layout = build_layout(&self.doc, self.width, self.height);
+        self.window_buttons = window_buttons_for(&self.doc, self.width);
+        self.hover_button = None;
+        self.pressed_button = None;
+        self.pending_command = None;
         self.sync_states(preserve);
         self.clamp_scroll();
         self.dirty = true;
+    }
+
+    /// 取出待执行的窗口控制命令（最小化 / 最大化切换 / 关闭）。
+    pub fn take_window_command(&mut self) -> Option<WindowCommand> {
+        self.pending_command.take()
+    }
+
+    /// 同步窗口最大化状态，用于切换右上角最大化 / 还原按钮图标。
+    pub fn set_window_maximized(&mut self, on: bool) {
+        if self.window_maximized != on {
+            self.window_maximized = on;
+            self.dirty = true;
+        }
+    }
+
+    /// 坐标是否落在内置窗口控制按钮上（用于阻止拖动窗口抢占按钮点击）。
+    pub fn window_button_at(&self, x: i32, y: i32) -> bool {
+        self.window_buttons.iter().any(|(rect, _)| rect.contains(x, y))
     }
 
     fn sync_states(&mut self, preserve: bool) {
@@ -401,8 +482,112 @@ impl SoftUi {
         if let Some(key) = self.open_select.clone() {
             self.draw_select_popup(&mut painter, &key);
         }
+        self.draw_window_buttons(&mut painter);
         self.frame = painter.pixels;
         self.dirty = self.animating();
+    }
+
+    fn draw_window_buttons(&self, painter: &mut Painter) {
+        let page_bg = match &self.doc.background {
+            Some(Background::Solid(c)) => *c,
+            _ => self.theme.bg,
+        };
+        for (rect, kind) in &self.window_buttons {
+            let hovered = self.pointer.is_some_and(|(x, y)| rect.contains(x, y));
+            let pressed = hovered && self.pressed_button == Some(*kind);
+            let btn_bg = if *kind == WindowCommand::Close {
+                if pressed { 0xD93B4A } else { 0xF7DDE0 }
+            } else if pressed {
+                0xDDE1EC
+            } else {
+                0xEEF0F6
+            };
+            if hovered || pressed {
+                painter.fill_round(*rect, Some(Fill::Solid(btn_bg)), None, 0, 6, 1.0);
+            }
+            let color = if *kind == WindowCommand::Close && (hovered || pressed) {
+                0xFFFFFF
+            } else {
+                self.theme.text
+            };
+            let cx = rect.x + rect.w / 2;
+            let cy = rect.y + rect.h / 2;
+            match kind {
+                WindowCommand::Minimize => {
+                    painter.fill_rect(
+                        Rect {
+                            x: cx - 5,
+                            y: cy,
+                            w: 10,
+                            h: 1,
+                        },
+                        color,
+                        1.0,
+                    );
+                }
+                WindowCommand::Maximize => {
+                    if self.window_maximized {
+                        // 还原图标：两个错位的方框
+                        let front_bg = if hovered || pressed { btn_bg } else { page_bg };
+                        painter.fill_round(
+                            Rect {
+                                x: cx - 4,
+                                y: cy - 5,
+                                w: 7,
+                                h: 7,
+                            },
+                            None,
+                            Some(color),
+                            1,
+                            0,
+                            1.0,
+                        );
+                        painter.fill_round(
+                            Rect {
+                                x: cx - 4,
+                                y: cy - 2,
+                                w: 7,
+                                h: 7,
+                            },
+                            Some(Fill::Solid(front_bg)),
+                            Some(color),
+                            1,
+                            0,
+                            1.0,
+                        );
+                    } else {
+                        painter.fill_round(
+                            Rect {
+                                x: cx - 4,
+                                y: cy - 4,
+                                w: 8,
+                                h: 8,
+                            },
+                            None,
+                            Some(color),
+                            1,
+                            0,
+                            1.0,
+                        );
+                    }
+                }
+                WindowCommand::Close => {
+                    let op = TextOp {
+                        rect: *rect,
+                        text: "×".to_string(),
+                        size: 17,
+                        color,
+                        bold: false,
+                        underline: false,
+                        align: Align::Center,
+                        wrap: false,
+                        vcenter: true,
+                        clip: false,
+                    };
+                    painter.draw_text(&op, 1.0);
+                }
+            }
+        }
     }
 
     fn draw_checkbox(&self, painter: &mut Painter, cb: &CheckboxDef, scroll: i32) {
@@ -713,6 +898,21 @@ impl SoftUi {
 
     /// 鼠标按下；返回是否改变了界面状态。
     pub fn mouse_down(&mut self, x: i32, y: i32, handler: Option<&UiActionHandler>) -> bool {
+        self.pointer = Some((x, y));
+        let hovered = self
+            .window_buttons
+            .iter()
+            .find(|(rect, _)| rect.contains(x, y))
+            .map(|(_, kind)| *kind);
+        self.hover_button = hovered;
+        if let Some(kind) = hovered {
+            self.open_select = None;
+            self.pressed = None;
+            self.pressed_button = Some(kind);
+            self.pending_command = None;
+            self.dirty = true;
+            return true;
+        }
         let cy = y + self.scroll_y;
         // 下拉框弹层优先。
         if let Some(key) = self.open_select.clone() {
@@ -830,6 +1030,18 @@ impl SoftUi {
 
     /// 鼠标松开：派发点击 / 切换复选框 / 选中下拉项。
     pub fn mouse_up(&mut self, x: i32, y: i32, handler: Option<&UiActionHandler>) -> bool {
+        self.pointer = Some((x, y));
+        if let Some(kind) = self.pressed_button.take() {
+            self.dirty = true;
+            let inside = self
+                .window_buttons
+                .iter()
+                .any(|(rect, k)| *k == kind && rect.contains(x, y));
+            if inside {
+                self.pending_command = Some(kind);
+            }
+            return true;
+        }
         let cy = y + self.scroll_y;
         if self.dragging_scroll.take().is_some() {
             return true;
@@ -953,24 +1165,35 @@ impl SoftUi {
         }
     }
 
-    /// 鼠标移动（滑块 / 滚动条拖拽）；返回是否重绘。
+    /// 鼠标移动（滑块 / 滚动条拖拽 / 窗口按钮悬停）；返回是否重绘。
     pub fn mouse_move(&mut self, x: i32, y: i32) -> bool {
+        self.pointer = Some((x, y));
+        let hovered = self
+            .window_buttons
+            .iter()
+            .find(|(rect, _)| rect.contains(x, y))
+            .map(|(_, kind)| *kind);
+        let hover_changed = hovered != self.hover_button;
+        if hover_changed {
+            self.hover_button = hovered;
+            self.dirty = true;
+        }
         if let Some(name) = self.dragging_range.clone() {
             let _ = y;
-            return self.update_range_from_x(&name, x);
+            return self.update_range_from_x(&name, x) || hover_changed;
         }
-        let _ = x;
         let Some(grab) = self.dragging_scroll else {
-            return false;
+            return hover_changed;
         };
+        let _ = x;
         let max = self.max_scroll();
         if max <= 0 {
             self.dragging_scroll = None;
-            return false;
+            return hover_changed;
         }
         let (thumb_h, travel, _) = match self.scrollbar_metrics() {
             Some(v) => v,
-            None => return false,
+            None => return hover_changed,
         };
         let _ = thumb_h;
         let thumb_y = (y - grab).clamp(0, travel);
@@ -980,11 +1203,14 @@ impl SoftUi {
             self.dirty = true;
             return true;
         }
-        false
+        hover_changed
     }
 
     /// 当前坐标是否悬停在可点击控件上（用于手型光标）。
     pub fn hand_at(&self, x: i32, y: i32) -> bool {
+        if self.window_buttons.iter().any(|(rect, _)| rect.contains(x, y)) {
+            return true;
+        }
         let cy = y + self.scroll_y;
         for hit in self.layout.hits.iter().rev() {
             if !hit.rect.contains(x, cy) {

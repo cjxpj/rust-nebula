@@ -427,14 +427,14 @@ fn writer_source(db: &str, id: usize, rounds: usize) -> String {
         $库.执行 "update counter set n = n + 1 where id = 1"$
         $库.提交事务$
         成功+:1
-    结束
+    结尾
     如果:%错%
         末错:%错.信息%
         try=略:
             $库.回滚事务$
-        结束
+        结尾
     如果尾
-结束
+结尾
 $库.关闭$
 =成功%成功%|末错%末错%"#
     )

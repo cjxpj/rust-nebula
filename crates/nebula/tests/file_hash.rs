@@ -39,7 +39,7 @@ fn file_hash_reports_missing_file() {
     let out = run(r#"[f]main
 try=错:
     $读文件SHA256 不存在的文件-9f3a.txt$
-结束
+结尾
 %错.信息%
 "#);
     assert!(!out.trim().is_empty(), "{out}");

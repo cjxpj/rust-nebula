@@ -43,10 +43,10 @@ fn commit_block_runs_after_commit() {
 $连接.执行 "create table t(id integer primary key, 名字 text)"$
 事务: %连接%
     $连接.执行 "insert into t(名字) values(?)" 甲$
-结束
+结尾
 提交:
     提交块执行
-结束
+结尾
 状态:$连接.事务状态$
 行:$连接.查询 "select 名字 from t"$
 =状态%状态% 行%行%
@@ -67,10 +67,10 @@ $连接.执行 "create table t(id integer primary key, 名字 text)"$
 事务: %连接%
     $连接.执行 "insert into t(名字) values(?)" 乙$
     $报错 正文失败$
-结束
+结尾
 回滚 错误:
     捕获=%错误.信息%
-结束
+结尾
 数量:$连接.查询 "select count(*) as n from t"$
 =捕获%捕获% 尾部可以执行 数量%数量%
 "#,
@@ -91,9 +91,9 @@ try=外:
     事务: %连接%
         $连接.执行 "insert into t(id) values(1)"$
         $报错 正文失败$
-    结束
+    结尾
     不应执行
-结束
+结尾
 数量:$连接.查询 "select count(*) as n from t"$
 =外信息%外.信息% 数量%数量% 尾部
 "#,
@@ -114,11 +114,11 @@ $连接.执行 "create table t(id integer primary key)"$
 try=提交错:
     事务: %连接%
         $连接.执行 "insert into t(id) values(5)"$
-    结束
+    结尾
     提交:
         $报错 提交块失败$
-    结束
-结束
+    结尾
+结尾
 信息=%提交错.信息%
 数量:$连接.查询 "select count(*) as n from t"$
 =信息%信息% 数量%数量%
@@ -140,15 +140,15 @@ $连接.执行 "create table t(id integer primary key)"$
     事务: %连接%
         $连接.执行 "insert into t(id) values(2)"$
         $报错 内层失败$
-    结束
+    结尾
     回滚 内层错:
         内层捕获=%内层错.信息%
-    结束
+    结尾
     外层继续
-结束
+结尾
 提交:
     外层提交
-结束
+结尾
 数量:$连接.查询 "select count(*) as n from t"$
 =内层%内层捕获% 数量%数量%
 "#,
@@ -171,7 +171,7 @@ $连接.执行 "create table t(id integer primary key)"$
 事务: %连接%
     $连接.执行 "insert into t(id) values(8)"$
     返回
-结束
+结尾
 尾部不应出现
 "#
     ));
@@ -198,7 +198,7 @@ $连接.执行 "create table t(id integer primary key)"$
 事务: %连接%
     $连接.执行 "insert into t(id) values(9)"$
     返回
-结束
+结尾
 尾部不应出现
 "#
     ));

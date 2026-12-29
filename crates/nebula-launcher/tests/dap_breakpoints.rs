@@ -233,7 +233,7 @@ fn finish(mut adapter: Adapter, dir: &std::path::Path) {
 
 #[test]
 fn conditional_breakpoint_stops_only_when_true() {
-    let source = "\n[f]main\nx:2\n如果:%x%==2\n    条件命中\n结束\n尾\n";
+    let source = "\n[f]main\nx:2\n如果:%x%==2\n    条件命中\n结尾\n尾\n";
     let (mut adapter, dir, program) = start("cond-true", source);
     let items = set_breakpoints(
         &mut adapter,
@@ -251,7 +251,7 @@ fn conditional_breakpoint_stops_only_when_true() {
 
 #[test]
 fn false_condition_does_not_pause() {
-    let source = "\n[f]main\nx:1\n如果:%x%==2\n    不该停\n结束\n尾\n";
+    let source = "\n[f]main\nx:1\n如果:%x%==2\n    不该停\n结尾\n尾\n";
     let (mut adapter, dir, program) = start("cond-false", source);
     let items = set_breakpoints(
         &mut adapter,
@@ -345,7 +345,7 @@ fn exception_breakpoint_stops_with_text() {
 
 #[test]
 fn uncaught_filter_ignores_caught_errors() {
-    let source = "\n[f]main\ntry=错:\n    $选择通道 \"通道#9999\" 0$\n结束\n尾\n";
+    let source = "\n[f]main\ntry=错:\n    $选择通道 \"通道#9999\" 0$\n结尾\n尾\n";
     let (mut adapter, dir, _program) = start("uncaught", source);
     let (response, _) = adapter.request(
         "setExceptionBreakpoints",
@@ -444,7 +444,7 @@ fn legacy_lines_request_still_works() {
 
 #[test]
 fn function_breakpoint_resolves_to_first_executable_line() {
-    let source = "\n[函数]目标 参数1\n输出：函数内%参数1%\n尾\n\n[f]main\n$目标 甲$\n输出：结束\n";
+    let source = "\n[函数]目标 参数1\n输出：函数内%参数1%\n尾\n\n[f]main\n$目标 甲$\n输出：结尾\n";
     let (mut adapter, dir, _program) = start("func", source);
     let (response, _) = adapter.request(
         "setFunctionBreakpoints",
@@ -519,7 +519,7 @@ fn function_breakpoint_reports_missing_and_empty_names() {
 
 #[test]
 fn function_and_line_breakpoints_coexist() {
-    let source = "\n[函数]目标 参数1\n输出：函数内%参数1%\n尾\n\n[f]main\n$目标 甲$\n输出：结束\n";
+    let source = "\n[函数]目标 参数1\n输出：函数内%参数1%\n尾\n\n[f]main\n$目标 甲$\n输出：结尾\n";
     let (mut adapter, dir, program) = start("func-merge", source);
     let (response, _) = adapter.request(
         "setFunctionBreakpoints",

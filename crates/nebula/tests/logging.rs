@@ -35,7 +35,7 @@ fn json_lines_carry_level_tr_fields_and_trace_context() {
     let _g = gate();
     let dir = work_dir("日志json");
     let src = format!(
-        "[f]main\n文件:$设置日志文件 {dir}/app.log 1048576 3$\n格式:$设置日志格式 json$\n级别:$设置日志级别 info$\n追踪:$开始追踪 请求$\n片段:$开始Span 查询$\n写:$写日志 info 用户登录$\n结束:$结束Span$\n%追踪%|%片段%\n",
+        "[f]main\n文件:$设置日志文件 {dir}/app.log 1048576 3$\n格式:$设置日志格式 json$\n级别:$设置日志级别 info$\n追踪:$开始追踪 请求$\n片段:$开始Span 查询$\n写:$写日志 info 用户登录$\n结尾:$结束Span$\n%追踪%|%片段%\n",
         dir = dir.display()
     );
     let out = run(&src);
@@ -103,9 +103,9 @@ fn rotation_keeps_bounded_number_of_files() {
 #[test]
 fn unknown_level_and_format_are_rejected() {
     let _g = gate();
-    let out = run("[f]main\ntry=错:\n    $写日志 乱写 内容$\n    $报错 不应成功$\n结束\n%错%\n");
+    let out = run("[f]main\ntry=错:\n    $写日志 乱写 内容$\n    $报错 不应成功$\n结尾\n%错%\n");
     assert!(out.contains("未知日志级别"), "输出={out:?}");
-    let out = run("[f]main\ntry=错:\n    $设置日志格式 xml$\n    $报错 不应成功$\n结束\n%错%\n");
+    let out = run("[f]main\ntry=错:\n    $设置日志格式 xml$\n    $报错 不应成功$\n结尾\n%错%\n");
     assert!(out.contains("未知日志格式"), "输出={out:?}");
 }
 

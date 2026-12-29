@@ -21,7 +21,7 @@ fn monitor_records_running_dict_line_vars_and_resources() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("long_task.n");
-    let source = "\n[f]main\n计数:0\n条件循环:%计数%<40\n    计数+:1\n    说明:执行第%计数%次\n    $延迟 25$\n结束\n";
+    let source = "\n[f]main\n计数:0\n条件循环:%计数%<40\n    计数+:1\n    说明:执行第%计数%次\n    $延迟 25$\n结尾\n";
     std::fs::write(&path, source).unwrap();
 
     let on: serde_json::Value = serde_json::from_str(&run_builtin("开启运行监听")).expect("状态 JSON");
@@ -106,7 +106,7 @@ fn monitor_enabled_mid_run_keeps_single_run_without_helper_explosion() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("mid_run.n");
-    let source = "\n[f]main\n计数:0\n条件循环:%计数%<80\n    计数+:1\n    $辅助 %计数%$\n    $延迟 15$\n结束\n\n[函数]辅助 序号\n临时:%序号%\n";
+    let source = "\n[f]main\n计数:0\n条件循环:%计数%<80\n    计数+:1\n    $辅助 %计数%$\n    $延迟 15$\n结尾\n\n[函数]辅助 序号\n临时:%序号%\n";
     std::fs::write(&path, source).unwrap();
 
     let dic = nebula::NebulaDic::from_file(&path.to_string_lossy()).expect("加载词库");

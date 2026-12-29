@@ -54,7 +54,7 @@ fn create_json_missing_field_is_catchable_type_error() {
 [f]main
 try=错:
     $创建JSON 用户 {"名":"李四"}$
-结束
+结尾
 类型=%错.类型%
 "#;
     let out = run_src(src);
@@ -72,7 +72,7 @@ fn create_json_type_mismatch_is_catchable() {
 [f]main
 try=错:
     $创建JSON 用户 {"名":"李四","年龄":"十八"}$
-结束
+结尾
 类型=%错.类型%
 "#;
     let out = run_src(src);
@@ -89,7 +89,7 @@ fn create_json_rejects_invalid_json() {
 [f]main
 try=错:
     $创建JSON 用户 不是JSON$
-结束
+结尾
 信息=%错.信息%
 "#;
     let out = run_src(src);
@@ -103,7 +103,7 @@ fn create_json_unknown_struct_is_error() {
 [f]main
 try=错:
     $创建JSON 不存在 {"a":1}$
-结束
+结尾
 信息=%错.信息%
 "#;
     let out = run_src(src);
@@ -143,7 +143,7 @@ fn create_json_nested_missing_field_is_catchable() {
 [f]main
 try=错:
     $创建JSON 用户 {"名":"李四","地址":{}}$
-结束
+结尾
 类型=%错.类型%
 "#;
     let out = run_src(src);
@@ -205,7 +205,7 @@ fn create_json_inline_object_shape_rejects_non_object() {
 [f]main
 try=错:
     $创建JSON 上下文 {"私聊用户":"文本"}$
-结束
+结尾
 类型=%错.类型%
 "#;
     let out = run_src(src);
@@ -233,7 +233,7 @@ QQ=%u.成员.0.QQ%
 [f]main
 try=错:
     $创建JSON 上下文 {"成员":[1]}$
-结束
+结尾
 类型=%错.类型%
 "#;
     let out = run_src(bad);
@@ -267,7 +267,7 @@ u:$创建JSON 上下文 {"群":{"群号":"123","成员":[{"QQ":"1"}]}}$
 [f]main
 try=错:
     $创建JSON 上下文 {"群":{"群号":"123","成员":[1]}}$
-结束
+结尾
 类型=%错.类型%
 "#;
     let out = run_src(bad);
@@ -286,7 +286,7 @@ fn create_json_inline_shape_rejects_extra_keys() {
 [f]main
 try=错:
     $创建JSON 上下文 {"私聊用户":{"QQ":"1","额外":2}}$
-结束
+结尾
 类型=%错.类型%
 信息=%错.信息%
 "#;
@@ -305,7 +305,7 @@ fn create_json_rejects_extra_fields() {
 [f]main
 try=错:
     $创建JSON 用户 {"名":"李四","额外":1}$
-结束
+结尾
 类型=%错.类型%
 信息=%错.信息%
 "#;
@@ -326,7 +326,7 @@ fn created_struct_rejects_unknown_key_write() {
 u:$创建JSON 用户 {"名":"李四","年龄":20}$
 try=错:
     u.额外::1
-结束
+结尾
 类型=%错.类型%
 信息=%错.信息%
 %u%
@@ -352,7 +352,7 @@ fn struct_field_write_type_mismatch_is_catchable() {
 u:$创建JSON 用户 {"名":"李四","年龄":20}$
 try=错:
     u.年龄:十八
-结束
+结尾
 信息=%错.信息%
 年龄=%u.年龄%
 "#;
@@ -393,7 +393,7 @@ fn struct_positional_extra_arg_is_error() {
 [f]main
 try=错:
     u:@用户 张三 18 多出来
-结束
+结尾
 信息=%错.信息%
 存在=$存在变量 u$
 "#;
@@ -413,7 +413,7 @@ fn struct_positional_arg_type_mismatch_is_error() {
 [f]main
 try=错:
     u:@用户 张三 不是数值
-结束
+结尾
 信息=%错.信息%
 存在=$存在变量 u$
 "#;
@@ -437,7 +437,7 @@ try=错:
         名::李四
         不存在::1
     }
-结束
+结尾
 信息=%错.信息%
 "#;
     let out = run_src(src);
@@ -456,11 +456,11 @@ fn json_set_on_struct_validates_fields() {
 u:@用户 张三 18
 try=错:
     $JSON设置 %u% 不存在 1$
-结束
+结尾
 信息=%错.信息%
 try=错2:
     $JSON设置 %u% 年龄 不是数值$
-结束
+结尾
 年龄=%u.年龄%
 "#;
     let out = run_src(src);
@@ -480,11 +480,11 @@ fn struct_append_validates_field_and_element() {
 u:@用户 张三 []
 try=错:
     u.不存在+:1
-结束
+结尾
 信息1=%错.信息%
 try=错2:
     u.标签+:abc
-结束
+结尾
 信息2=%错2.信息%
 u.标签+:1
 %u.标签%
@@ -506,7 +506,7 @@ fn struct_field_cannot_be_deleted() {
 u:@用户 张三
 try=错:
     $JSON删 %u% 名$
-结束
+结尾
 信息=%错.信息%
 %u.名%
 "#;
@@ -527,7 +527,7 @@ fn typed_var_struct_enforces_fields() {
 let u=@用户:{"名":"李四","年龄":20}
 try=错:
     u.额外::1
-结束
+结尾
 信息=%错.信息%
 %u.名%
 "#;
@@ -551,7 +551,7 @@ fn struct_return_type_binds_real_struct() {
 u:$取用户$
 try=错:
     u.额外::1
-结束
+结尾
 信息=%错.信息%
 名=%u.名%
 "#;
@@ -575,11 +575,11 @@ fn nested_struct_write_validates() {
 u:$创建JSON 用户 {"名":"李四","地址":{"城市":"上海"}}$
 try=错:
     u.地址.不存在::1
-结束
+结尾
 信息1=%错.信息%
 try=错2:
     u.地址.城市:null
-结束
+结尾
 信息2=%错2.信息%
 城市=%u.地址.城市%
 "#;

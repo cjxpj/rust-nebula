@@ -29,7 +29,7 @@ fn execute_returns_task_object() {
 
 #[test]
 fn task_displays_placeholder_and_appends_to_array() {
-    let src = "[f]main\n列:[]\n异步=t:$计算 3 + 4$\n显示=%t%\n列+:%t%\n遍历:序号,项=%列%\n    任务:%项%\n    _:$任务.执行$\n    值:$任务.等待 2000$\n    结果:%值%\n结束\n显示=%显示% 值=%结果%\n";
+    let src = "[f]main\n列:[]\n异步=t:$计算 3 + 4$\n显示=%t%\n列+:%t%\n遍历:序号,项=%列%\n    任务:%项%\n    _:$任务.执行$\n    值:$任务.等待 2000$\n    结果:%值%\n结尾\n显示=%显示% 值=%结果%\n";
     let out = run_src(src);
     assert!(out.contains("显示=[任务]"), "output was {out:?}");
     assert!(out.contains("值=7"), "output was {out:?}");
@@ -38,7 +38,7 @@ fn task_displays_placeholder_and_appends_to_array() {
 
 #[test]
 fn task_string_no_longer_resolves_handle() {
-    let src = "[f]main\n异步=t:$计算 1 + 1$\n_:$t.执行$\n_:$t.等待 2000$\n文本:任务#1\ntry=错:\n    $文本.状态$\n结束\n错误=%错.信息%\n";
+    let src = "[f]main\n异步=t:$计算 1 + 1$\n_:$t.执行$\n_:$t.等待 2000$\n文本:任务#1\ntry=错:\n    $文本.状态$\n结尾\n错误=%错.信息%\n";
     let out = run_src(src);
     assert!(!out.contains("待执行") && !out.contains("成功"), "output was {out:?}");
     assert!(out.contains("任务") || out.contains("错误="), "output was {out:?}");
@@ -46,7 +46,7 @@ fn task_string_no_longer_resolves_handle() {
 
 #[test]
 fn wait_before_execute_reports_clear_error() {
-    let src = "[f]main\n异步=t:$计算 1 + 1$\ntry=错:\n    $t.等待 100$\n结束\n错误=%错.信息%\n状态=$t.状态$\n";
+    let src = "[f]main\n异步=t:$计算 1 + 1$\ntry=错:\n    $t.等待 100$\n结尾\n错误=%错.信息%\n状态=$t.状态$\n";
     let out = run_src(src);
     assert!(
         out.contains("错误=任务尚未执行：先调用 $任务.执行$"),
@@ -66,7 +66,7 @@ fn status_while_running_and_after_success() {
 
 #[test]
 fn wait_timeout_is_catchable_and_task_keeps_running() {
-    let src = "[f]main\n异步=t:$延迟 300$\n_:$t.执行$\ntry=错:\n    $t.等待 10$\n结束\n超时=%错.信息%\n值=$t.等待 2000$\n状态=$t.状态$\n";
+    let src = "[f]main\n异步=t:$延迟 300$\n_:$t.执行$\ntry=错:\n    $t.等待 10$\n结尾\n超时=%错.信息%\n值=$t.等待 2000$\n状态=$t.状态$\n";
     let out = run_src(src);
     assert!(
         out.contains("超时=超时：任务等待超过 10 ms"),
@@ -77,7 +77,7 @@ fn wait_timeout_is_catchable_and_task_keeps_running() {
 
 #[test]
 fn cancel_ends_the_wait_quickly() {
-    let src = "[f]main\n异步=t:$延迟 5000$\n_:$t.执行$\n取消=$t.取消$\ntry=错:\n    $t.等待 2000$\n结束\n状态=$t.状态$\n尾=完\n";
+    let src = "[f]main\n异步=t:$延迟 5000$\n_:$t.执行$\n取消=$t.取消$\ntry=错:\n    $t.等待 2000$\n结尾\n状态=$t.状态$\n尾=完\n";
     let started = Instant::now();
     let out = run_src(src);
     let elapsed = started.elapsed();
@@ -101,7 +101,7 @@ fn repeated_wait_reuses_cached_output() {
 
 #[test]
 fn execute_twice_is_rejected() {
-    let src = "[f]main\n异步=t:$计算 1 + 1$\n_:$t.执行$\ntry=错:\n    $t.执行$\n结束\n错误=%错.信息%\n";
+    let src = "[f]main\n异步=t:$计算 1 + 1$\n_:$t.执行$\ntry=错:\n    $t.执行$\n结尾\n错误=%错.信息%\n";
     let out = run_src(src);
     assert!(out.contains("错误=任务已执行"), "output was {out:?}");
     assert_eq!(out.matches("任务已执行").count(), 1, "output was {out:?}");
@@ -109,16 +109,16 @@ fn execute_twice_is_rejected() {
 
 #[test]
 fn legacy_hash_line_still_runs() {
-    let src = "[f]main\n值=1\n#: $计算 2 + 2$\n结果=结束\n";
+    let src = "[f]main\n值=1\n#: $计算 2 + 2$\n结果=结尾\n";
     let out = run_src(src);
-    assert!(out.contains("结果=结束"), "output was {out:?}");
+    assert!(out.contains("结果=结尾"), "output was {out:?}");
     assert!(!out.contains("任务#"), "output was {out:?}");
 }
 
 #[test]
 fn async_function_frame_block_runs_as_task() {
-    // `异步=t:[函数] … 结束`：块体享受函数框的闭包与完整块语法，执行仍由任务对象触发。
-    let src = "[f]main\n编号:7\n异步=t:[函数]\n    如果:%编号%>0\n        [%编号%+1]\n    如果尾\n结束\n状态1=$t.状态$\n_:$t.执行$\n值=$t.等待 2000$\n状态2=$t.状态$\n";
+    // `异步=t:[函数] … 结尾`：块体享受函数框的闭包与完整块语法，执行仍由任务对象触发。
+    let src = "[f]main\n编号:7\n异步=t:[函数]\n    如果:%编号%>0\n        [%编号%+1]\n    如果尾\n结尾\n状态1=$t.状态$\n_:$t.执行$\n值=$t.等待 2000$\n状态2=$t.状态$\n";
     let out = run_src(src);
     assert!(out.contains("状态1=待执行"), "output was {out:?}");
     assert!(out.contains("值=8"), "output was {out:?}");
@@ -128,15 +128,15 @@ fn async_function_frame_block_runs_as_task() {
 #[test]
 fn discard_async_line_runs_immediately() {
     // `_#:`：创建任务后立即执行、丢弃句柄；任务体照常运行，结果不回到调用方。
-    let src = "[f]main\n键:丢弃异步测试\n_#:$全局变量 %键% 已完成$\n值:\n循环:40\n    值=$全局变量 %键%$\n    如果:%值%==已完成\n        break\n    如果尾\n    $延迟 50$\n结束\n值%值%\n";
+    let src = "[f]main\n键:丢弃异步测试\n_#:$全局变量 %键% 已完成$\n值:\n循环:40\n    值=$全局变量 %键%$\n    如果:%值%==已完成\n        break\n    如果尾\n    $延迟 50$\n结尾\n值%值%\n";
     let out = run_src(src);
     assert!(out.contains("值=已完成"), "output was {out:?}");
 }
 
 #[test]
 fn discard_async_block_runs_immediately() {
-    // `_#:[函数] … 结束`：块体任务立即执行、丢弃句柄，任务体不打印结果。
-    let src = "[f]main\n键:丢弃异步块测试\n_#:[函数]\n    $全局变量 %键% 已完成$\n结束\n值:\n循环:40\n    值=$全局变量 %键%$\n    如果:%值%==已完成\n        break\n    如果尾\n    $延迟 50$\n结束\n值%值%\n";
+    // `_#:[函数] … 结尾`：块体任务立即执行、丢弃句柄，任务体不打印结果。
+    let src = "[f]main\n键:丢弃异步块测试\n_#:[函数]\n    $全局变量 %键% 已完成$\n结尾\n值:\n循环:40\n    值=$全局变量 %键%$\n    如果:%值%==已完成\n        break\n    如果尾\n    $延迟 50$\n结尾\n值%值%\n";
     let out = run_src(src);
     assert!(out.contains("值=已完成"), "output was {out:?}");
 }
@@ -144,7 +144,7 @@ fn discard_async_block_runs_immediately() {
 #[test]
 fn discard_async_block_keeps_later_entries() {
     // 块后的空行仍是词条边界：后续 `[函数]` 不能被并进 `_#:[函数]` 所在的词条。
-    let src = "[f]main\n$后置$\n\n[函数]触发\n_#:[函数]\n    $延迟 10$\n结束\n\n[函数]后置\n后置函数在\n";
+    let src = "[f]main\n$后置$\n\n[函数]触发\n_#:[函数]\n    $延迟 10$\n结尾\n\n[函数]后置\n后置函数在\n";
     let out = run_src(src);
     assert!(out.contains("后置函数在"), "后续词条被并进异步块: {out:?}");
 }

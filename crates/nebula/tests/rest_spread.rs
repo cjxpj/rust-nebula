@@ -57,7 +57,7 @@ fn spread_feeds_rest_param() {
 #[test]
 fn spread_keeps_structured_values() {
     let out = run(
-        "\n[f]main\n集:[{\"a\":1},{\"b\":2}]\nx:$取 ...%集%$\nx=%x%\n\n[函数]取 甲 乙\n一:$类型检查 %甲% 对象$\n二:$类型检查 %乙% 对象$\n%一%-%二%|\n",
+        "\n[f]main\n集:[{\"a\":1},{\"b\":2}]\nx:$取 ...%集%$\nx=%x%\n\n[函数]取 甲 乙\n一:$类型检查 %甲% JSON{}$\n二:$类型检查 %乙% JSON{}$\n%一%-%二%|\n",
     );
     assert_eq!(out, "x=true-true|", "got {out:?}");
     let nums = run(
@@ -83,7 +83,7 @@ fn rest_tuple_reads_like_array() {
 #[test]
 fn rest_tuple_iterates() {
     let out = run(
-        "\n[f]main\n$收 A B$\n\n[函数]收 ...余\n遍历:键,值=%余%\n%键%=%值%|\n结束\n",
+        "\n[f]main\n$收 A B$\n\n[函数]收 ...余\n遍历:键,值=%余%\n%键%=%值%|\n结尾\n",
     );
     assert_eq!(out, "0=A|1=B|", "got {out:?}");
 }

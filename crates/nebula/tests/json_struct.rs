@@ -23,7 +23,7 @@ fn json_struct_deep_equal_order_insensitive() {
     相等
 否则
     不等
-结束
+结尾
 ";
     assert_eq!(run_src(src).trim(), "相等");
 }
@@ -45,7 +45,7 @@ fn json_struct_deep_equal_differs() {
     相等
 否则
     不等
-结束
+结尾
 ";
     assert_eq!(run_src(src).trim(), "不等");
 }
@@ -160,7 +160,7 @@ v:$创建JSON 用户 {\"年龄\":18}$
 %v%
 try=错:
     w:$创建JSON 用户 {\"多余\":1}$
-结束
+结尾
 %错.信息%
 ";
     let out = run_src(src);
@@ -458,7 +458,7 @@ fn json_struct_copy_rejects_extra_args() {
 [f]main
 try=错:
     u:@用户 张三 多余
-结束
+结尾
 信息=%错.信息%
 %错.类型%
 ";
@@ -650,7 +650,7 @@ a.a+:@b{}
 fn json_struct_array_field_member_append_forms() {
     let src = "
 [JSON]a
-a=列表
+a=JSON[]
 
 [JSON]b
 a:a

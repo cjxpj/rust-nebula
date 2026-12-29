@@ -62,7 +62,7 @@ fn question_mark_at_top_level_entry_is_reported() {
 
 #[test]
 fn question_mark_in_function_box_is_allowed() {
-    let src = "\n[f]main\nf:[函数]\n    $?读取配置$\n结束\n\n[函数]读取配置 => 结果\n返回 $成功 ok$\n";
+    let src = "\n[f]main\nf:[函数]\n    $?读取配置$\n结尾\n\n[函数]读取配置 => 结果\n返回 $成功 ok$\n";
     let list = findings(src);
     assert!(
         !list.iter().any(|(code, _)| code == "NEB0125"),

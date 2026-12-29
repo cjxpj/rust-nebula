@@ -82,7 +82,7 @@
     },
     "block-close": {
       "name": "meta.block-tail.nebula",
-      "begin": "^(\\s*)(否则|如果尾|结束|返回|>跳过|>中断|>终止循环|>终止遍历)(?=\\s|$)",
+      "begin": "^(\\s*)(否则|如果尾|结尾|返回|>跳过|>中断|>终止循环|>终止遍历)(?=\\s|$)",
       "beginCaptures": { "2": { "name": "keyword.control.nebula" } },
       "end": "$",
       "patterns": [

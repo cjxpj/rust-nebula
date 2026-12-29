@@ -253,7 +253,7 @@ fn collect_defined_funcs(text: &str) -> HashSet<String> {
     set
 }
 
-/// 执行块内闭合行配对检查：判断块只认 `如果尾`，其它块用 `结束`。
+/// 执行块内闭合行配对检查：判断块只认 `如果尾`，其它块用 `结尾`。
 fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, String)>) {
     let mut stack: Vec<(usize, bool)> = Vec::new();
     for (no, line) in lines {
@@ -273,19 +273,19 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
                     }
                 }
             }
-        } else if let Some(count) = crate::lang::syntax::close_repeat(t, "结束") {
+        } else if let Some(count) = crate::lang::syntax::close_repeat(t, "结尾") {
             for _ in 0..count {
                 match stack.pop() {
                     Some((_, true)) => warns.push((
                         *no,
                         format!(
-                            "第 {} 行：判断块只能用 `如果尾` 闭合（`结束` 只闭合其它块）",
+                            "第 {} 行：判断块只能用 `如果尾` 闭合（`结尾` 只闭合其它块）",
                             no
                         ),
                     )),
                     Some((_, false)) => {}
                     None => {
-                        warns.push((*no, format!("第 {} 行：多余的 `结束`（没有打开的块）", no)));
+                        warns.push((*no, format!("第 {} 行：多余的 `结尾`（没有打开的块）", no)));
                         break;
                     }
                 }

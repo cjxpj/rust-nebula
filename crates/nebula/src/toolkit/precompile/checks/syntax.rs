@@ -1941,7 +1941,7 @@ $set:{"年龄":19}
         assert_eq!(json.len(), 2, "{:?}", json);
         assert!(json[0].contains("列+::%值%"), "{}", json[0]);
         assert!(json[1].contains("列+:%条%"), "{}", json[1]);
-        let bracket = hits("[函数]入口\ni:0\n条件循环:%i%<3\n    i:[%i%+1]\n结束\n");
+        let bracket = hits("[函数]入口\ni:0\n条件循环:%i%<3\n    i:[%i%+1]\n结尾\n");
         assert_eq!(bracket.len(), 1, "{:?}", bracket);
         assert!(bracket[0].contains("i+:1"), "{}", bracket[0]);
         let bracket_var = hits("[f]main\ni:0\n步:1\ni:[%i% + %步%]\n");
@@ -1954,7 +1954,7 @@ $set:{"年龄":19}
         assert!(hits("[f]main\nm:0\nn:$计算 %m% + 1$\n").is_empty());
     }
 
-    /// 块展开会折叠 `@{…}` 正文、改写 `结束`，行号必须仍按原始源码行报出。
+    /// 块展开会折叠 `@{…}` 正文、改写 `结尾`，行号必须仍按原始源码行报出。
     #[test]
     fn compound_assign_shortcut_reports_raw_line_after_block() {
         let src = "[函数]入口\n体:@{\n    a:1\n    b:2\n}\ni:0\ni:[%i%+1]\n";

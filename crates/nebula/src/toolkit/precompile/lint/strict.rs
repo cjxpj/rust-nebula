@@ -25,7 +25,7 @@ pub fn lint_text_strict(text: &str, web: bool) -> Vec<Finding> {
     out
 }
 
-/// 文本框跨到文件末尾仍未闭合：其间的 `如果尾` / `结束` 会被吞进文本，块永不收尾。
+/// 文本框跨到文件末尾仍未闭合：其间的 `如果尾` / `结尾` 会被吞进文本，块永不收尾。
 fn check_unclosed_textbox(lines: &[Line<'_>], out: &mut Vec<Finding>) {
     // 只认独占定界符行的闭合；行内 `"""` 是三引号字符串，不算文本框。
     let mut open: Option<usize> = None;
@@ -51,7 +51,7 @@ fn check_unclosed_textbox(lines: &[Line<'_>], out: &mut Vec<Finding>) {
                 line,
                 "T3-016",
                 0,
-                "文本框到文件末尾仍未闭合：`如果尾` / `结束` 会被吞进文本，块永不收尾且内容原样输出",
+                "文本框到文件末尾仍未闭合：`如果尾` / `结尾` 会被吞进文本，块永不收尾且内容原样输出",
             );
         }
     }
@@ -158,7 +158,23 @@ fn check_call_separators(lines: &[Line<'_>], out: &mut Vec<Finding>) {
 fn has_glued_separator(args: &str) -> bool {
     let chars: Vec<char> = args.chars().collect();
     let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
     for (i, ch) in chars.iter().enumerate() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if *ch == '\\' {
+                escaped = true;
+            } else if *ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        if matches!(ch, '"' | '\'') {
+            quote = Some(*ch);
+            continue;
+        }
         match ch {
             '{' | '[' => depth += 1,
             '}' | ']' => depth -= 1,
@@ -183,7 +199,9 @@ fn check_undefined_in_expr(lines: &[Line<'_>], out: &mut Vec<Finding>) {
         let code = line.code.trim();
         for (start, end) in bracket_spans(code) {
             for (offset, name) in percent_names(&code[start..end]) {
-                if defined.contains(name) {
+                if defined.contains(name)
+                    || crate::toolkit::precompile::checks::is_global_var(name)
+                {
                     continue;
                 }
                 add(
@@ -250,7 +268,7 @@ fn check_too_few_args(lines: &[Line<'_>], out: &mut Vec<Finding>) {
     }
 }
 
-/// 方括号区间 `[ ... ]`（嵌套按深度配对），返回 (起始, 结束) 字节下标。
+/// 方括号区间 `[ ... ]`（嵌套按深度配对），返回 (起始, 结尾) 字节下标。
 fn bracket_spans(code: &str) -> Vec<(usize, usize)> {
     let b = code.as_bytes();
     let mut out = Vec::new();
@@ -278,7 +296,7 @@ fn bracket_spans(code: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// 全篇定义过的名字：赋值行左值、函数形参、`let` 声明与判断初始化里的赋值。
+/// 全篇定义过的名字：赋值行左值、函数形参、`let` 声明、循环变量与判断初始化里的赋值。
 fn collect_defined_names(lines: &[Line<'_>]) -> HashSet<String> {
     let mut set = HashSet::new();
     for line in lines {
@@ -286,9 +304,9 @@ fn collect_defined_names(lines: &[Line<'_>]) -> HashSet<String> {
         if code.is_empty() {
             continue;
         }
-        // 赋值行左值：`名:…`
+        // 赋值行左值：`名:…`（模块作用域变量可带前导点 `.名:…`）。
         if let Some(pos) = code.find(':') {
-            let lhs = code[..pos].trim();
+            let lhs = code[..pos].trim().trim_start_matches('.');
             if crate::runtime::core::value::is_plain_render_name(lhs) {
                 set.insert(lhs.to_string());
             }
@@ -299,6 +317,24 @@ fn collect_defined_names(lines: &[Line<'_>]) -> HashSet<String> {
                 let key = key.trim().trim_start_matches('*');
                 if crate::runtime::core::value::is_plain_render_name(key) {
                     set.insert(key.to_string());
+                }
+            }
+        }
+        // 循环变量：`循环:i=…`、`遍历:键,值=…`。
+        for prefix in ["条件循环:", "循环:", "遍历:"] {
+            let Some(rest) = code.strip_prefix(prefix) else {
+                continue;
+            };
+            if prefix == "条件循环:" {
+                continue;
+            }
+            let Some((lhs, _)) = rest.split_once('=') else {
+                continue;
+            };
+            for part in lhs.split(',') {
+                let name = part.trim();
+                if crate::runtime::core::value::is_plain_render_name(name) {
+                    set.insert(name.to_string());
                 }
             }
         }
@@ -318,12 +354,12 @@ fn collect_defined_names(lines: &[Line<'_>]) -> HashSet<String> {
         let mut words = code.split_whitespace();
         let Some(first) = words.next() else { continue };
         let rest: Vec<&str> = words.collect();
-        // 函数头：`[函数]名 参数1 参数2`，参数可能带 `:默认值` 或 `=类型` 标注。
+        // 函数头：`[函数]名 参数1 参数2`，名可带别名（`名|别名`）或泛型参数（`名<T>`）。
         let head = match first.rfind(']') {
             Some(pos) => &first[pos + 1..],
             None => first.trim_start_matches('['),
         };
-        if is_name_like(head) {
+        if is_name_like(head) || is_aliased_head(head) {
             for p in &rest {
                 let p = p.split(['=', ':']).next().unwrap_or(p).trim();
                 if crate::runtime::core::value::is_plain_render_name(p) {
@@ -348,6 +384,16 @@ fn is_name_like(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
+/// 多名称函数头：`名|别名|别名`，可带 `<T>` 泛型后缀。
+fn is_aliased_head(s: &str) -> bool {
+    let base = s.split('<').next().unwrap_or(s);
+    let mut parts = base.split('|');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    is_name_like(first) && parts.all(is_name_like)
+}
+
 /// 本文件声明的固定参数个数函数：函数名 → 参数个数。
 fn collect_func_params<'a>(lines: &[Line<'a>]) -> HashMap<&'a str, usize> {
     const MARKERS: [&str; 5] = ["[公开函数]", "[函数]", "[内部]", "[系统]", "[私有函数]"];
@@ -369,7 +415,14 @@ fn collect_func_params<'a>(lines: &[Line<'a>]) -> HashMap<&'a str, usize> {
         let required = spec
             .names
             .iter()
-            .filter(|p| p.default.is_none())
+            .filter(|p| {
+                p.default.is_none()
+                    && !p
+                        .ty
+                        .as_deref()
+                        .and_then(|t| crate::lang::types::parse_type(t).ok())
+                        .is_some_and(|t| t.allows_missing())
+            })
             .count();
         map.insert(name, required);
     }
@@ -497,6 +550,9 @@ mod tests {
         assert_eq!(hits("$分割匹配 , 文本$\n", "T3-015"), 0);
         // JSON 字面量里的逗号是数据。
         assert_eq!(hits("$JSON解析 [1,2]$\n", "T3-015"), 0);
+        // 引号内的逗号 / 分号是值的一部分。
+        assert_eq!(hits("$断言 相等 %图% \"data:image/png;base64,\"\n", "T3-015"), 0);
+        assert_eq!(hits("$设置头部 Content-Type \"application/json;charset=UTF-8\"$\n", "T3-015"), 0);
     }
 
     #[test]
@@ -506,11 +562,21 @@ mod tests {
         assert_eq!(hits("如果:[%?未定义%==1]\n", "T3-018"), 0);
         // 赋值行左值算已定义。
         assert_eq!(hits("源:1\n如果:[%源%==1]\n", "T3-018"), 0);
+        // 循环变量、模块作用域变量、系统注入变量都算已定义。
+        assert_eq!(hits("循环:i=3\n如果:[%i%==1]\n", "T3-018"), 0);
+        assert_eq!(hits("遍历:键,值=%表%\n如果:[%键%==1]\n", "T3-018"), 0);
+        assert_eq!(hits(".开关:1\n如果:[%开关%==1]\n", "T3-018"), 0);
+        assert_eq!(hits("如果:[%群号%==1]\n", "T3-018"), 0);
+        // 多名称函数形参同样计入。
+        assert_eq!(hits("[公开函数]前进|forward 距离=数值\n如果:[%距离%==1]\n", "T3-018"), 0);
     }
 
     #[test]
     fn too_few_args_is_flagged() {
         let text = "[函数]加 甲 乙\n返回\n\n[函数]调用\n$加 1$\n";
         assert_eq!(hits(text, "T3-017"), 1);
+        // 可选类型参数可缺省。
+        let optional = "[函数]取 编号=文本?\n返回\n\n[函数]调用\n$取$\n";
+        assert_eq!(hits(optional, "T3-017"), 0);
     }
 }

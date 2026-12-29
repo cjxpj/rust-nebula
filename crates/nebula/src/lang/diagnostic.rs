@@ -106,7 +106,7 @@ pub mod code {
     pub const DUPLICATE_FUNCTION: &str = "NEB0112";
     /// 裸输出行紧跟无值 `返回`：可合并成 `返回 <输出>`。
     pub const OUTPUT_BEFORE_RETURN: &str = "NEB0113";
-    /// 文件末尾连续的 `如果尾` / `结束`：文件末尾开着的块会自动收尾，末尾闭合行多余。
+    /// 文件末尾连续的 `如果尾` / `结尾`：文件末尾开着的块会自动收尾，末尾闭合行多余。
     pub const TAIL_BLOCK_CLOSE: &str = "NEB0114";
     /// 跨库读取了目标库未公开（私有）的库作用域变量：运行期按未定义处理。
     pub const LIB_VAR_PRIVATE: &str = "NEB0115";
@@ -134,6 +134,8 @@ pub mod code {
     pub const LET_SHOULD_BE_CONST: &str = "NEB0127";
     /// `$...$` 里双引号包住的实参不含空格：双引号只用于保留空格，去掉即可。
     pub const REDUNDANT_QUOTES: &str = "NEB0128";
+    /// 赋值右侧只写了 `""`：裸赋值里双引号只是普通字符，不是空文本，空值留空写 `变量:`。
+    pub const EMPTY_QUOTES_ASSIGN: &str = "NEB0129";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -227,6 +229,7 @@ pub mod code {
         JSON_EXISTS_IN,
         LET_SHOULD_BE_CONST,
         REDUNDANT_QUOTES,
+        EMPTY_QUOTES_ASSIGN,
     ];
 }
 
@@ -339,14 +342,14 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::GENERIC, severity: Severity::Warning, title: "通用诊断", hint: "查看同条消息中的具体原因。" },
     CodeInfo { code: code::HEADER_ENTRY_DEF, severity: Severity::Warning, title: "头部词条定义", hint: "把词条移到头部之后的正文，避免被并入中间件。" },
     CodeInfo { code: code::TEXTBOX_JSON, severity: Severity::Warning, title: "文本框内容是 JSON", hint: "改用 `变量:{ … }` / `变量:[ … ]` 原样 JSON 框或 `变量:@{}` 结构块。" },
-    CodeInfo { code: code::LOOP_COUNT_REQUIRED, severity: Severity::Error, title: "循环缺少次数", hint: "写成 循环:i=次数，并用 结束 闭合。" },
+    CodeInfo { code: code::LOOP_COUNT_REQUIRED, severity: Severity::Error, title: "循环缺少次数", hint: "写成 循环:i=次数，并用 结尾 闭合。" },
     CodeInfo { code: code::UNCLOSED_DOLLAR, severity: Severity::Error, title: "未闭合的 $ 调用", hint: "补上结尾的 $；$...$ 不能跨行或嵌套。" },
     CodeInfo { code: code::RESOURCE_LOAD_FAILED, severity: Severity::Error, title: "资源加载失败", hint: "检查路径、权限与文件是否存在。" },
     CodeInfo { code: code::IMPORT_FAILED, severity: Severity::Error, title: "引入失败", hint: "检查 $引入 目标与库版本。" },
     CodeInfo { code: code::LIB_PRIVATE_CONFLICT, severity: Severity::Warning, title: "库私有成员冲突", hint: "重命名其中一个私有成员，或改用公开函数。" },
     CodeInfo { code: code::IMPORT_WARNING, severity: Severity::Warning, title: "引入警告", hint: "检查库依赖与引入链，必要时清理缓存重建。" },
     CodeInfo { code: code::IMPORT_ERROR, severity: Severity::Error, title: "引入错误", hint: "检查被引入词库的语法与依赖。" },
-    CodeInfo { code: code::INDENT_IF_INDENT, severity: Severity::Error, title: "块结构错误", hint: "如果块用 `如果尾` 闭合，其它块用 `结束`；`如果:` / `否则如果:` 的条件末尾不要再加冒号。" },
+    CodeInfo { code: code::INDENT_IF_INDENT, severity: Severity::Error, title: "块结构错误", hint: "如果块用 `如果尾` 闭合，其它块用 `结尾`；`如果:` / `否则如果:` 的条件末尾不要再加冒号。" },
     CodeInfo { code: code::UNDEFINED_VAR, severity: Severity::Warning, title: "未定义变量", hint: "先赋值再读取，或检查变量名拼写。" },
     CodeInfo { code: code::UNDEFINED_FUNC, severity: Severity::Warning, title: "未知函数", hint: "检查函数名/库是否引入，或用 $列出内置函数$ 查找。" },
     CodeInfo { code: code::INVALID_FUNC_PARAM, severity: Severity::Error, title: "函数参数不合法", hint: "参数用空格分隔：带类型写 `名=类型`，默认值写 `名:默认值`，同时写 `名=类型:默认值`；变长参数写末尾 `...名称` / `...名称=类型`。" },
@@ -362,7 +365,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::INVALID_ESCAPE, severity: Severity::Error, title: "非法转义", hint: "只支持反斜杠转义：双引号、反斜杠、n、t、r、0。" },
     CodeInfo { code: code::STRING_CALL, severity: Severity::Warning, title: "字符串内嵌调用", hint: "$...$ 不进入字符串；先求值到变量，再用 %变量% 或 + 拼接。" },
     CodeInfo { code: code::CALC_SEMANTICS, severity: Severity::Warning, title: "计算语义变更", hint: "符号表达式有标准优先级（先乘除后加减）；需要按参数顺序求值时拆成多次 $计算$。" },
-    CodeInfo { code: code::FINALLY_USAGE, severity: Severity::Warning, title: "finally 使用错误", hint: "finally: 必须紧跟在 `try=变量:` 块的 `结束` 之后（缩进写法要求同缩进）；finally 内的 返回/break 会覆盖原有结果，应放到 try 之后。" },
+    CodeInfo { code: code::FINALLY_USAGE, severity: Severity::Warning, title: "finally 使用错误", hint: "finally: 必须紧跟在 `try=变量:` 块的 `结尾` 之后（缩进写法要求同缩进）；finally 内的 返回/break 会覆盖原有结果，应放到 try 之后。" },
     CodeInfo { code: code::MODULE_ALIAS, severity: Severity::Error, title: "模块引入写法无效", hint: "绑定模块名统一写 `变量:$引入 目标$`；注入函数不支持赋予值。" },
     CodeInfo { code: code::UNREACHABLE_PATTERN, severity: Severity::Warning, title: "模式分支不可达", hint: "删除重复模式；通配 _ / 绑定 / 否则 之后不要再写分支。" },
     CodeInfo { code: code::LOOP_RANGE_REVERSED, severity: Severity::Error, title: "范围循环不会执行", hint: "循环:i=起始~终止 含起点、不含终点；起点大于等于终点时循环体一次都不执行，需要倒序请改写起点/终点或用 条件循环:。" },
@@ -385,10 +388,10 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::DECORATOR_INVALID, severity: Severity::Error, title: "装饰器用法无效", hint: "`@$名称 参数...$` 必须紧邻下一个顶层函数词条；装饰器不能用于 JSON 结构体、类方法，也不能再被装饰。" },
     CodeInfo { code: code::TYPE_METHOD_MISSING, severity: Severity::Error, title: "类型方法调用无效", hint: "`$变量.方法$` 不支持链式调用：先把中间结果赋给变量；方法名写错时会明确报错，取对象键请用 `%变量.键%`。" },
     CodeInfo { code: code::TYPE_METHOD_SHADOWED, severity: Severity::Warning, title: "类型方法与内置方法重名", hint: "内置类型方法优先且不可覆盖：请给自定义方法改名。" },
-    CodeInfo { code: code::REGISTER_INVALID, severity: Severity::Error, title: "注册用法无效", hint: "`//@注册 目标 [别名 名]`（`//@注入` 等价）必须紧邻顶层 `[函数]` / `[公开函数]`，把函数注册进库作用域函数列表变量（`变量` / `库.变量`）或已引入库的公开命名空间（`库`，可重命名）；多个库内可调用名写在函数头 `[f]a|b|c`。" },
+    CodeInfo { code: code::REGISTER_INVALID, severity: Severity::Error, title: "注册用法无效", hint: "`//@注册 目标 [别名 名]`（`//@注入` 等价）必须紧邻顶层 `[函数]` / `[公开函数]`，把函数注册进库作用域函数列表变量（`变量` / `库.变量`，类型写 `JSON{函数}`）或已引入库的公开命名空间（`库`，可重命名）；多个库内可调用名写在函数头 `[f]a|b|c`。" },
     CodeInfo { code: code::EMPTY_FUNCTION, severity: Severity::Warning, title: "空函数", hint: "函数头下一行是空行，空行会直接结束函数体；请在下一行开始写函数体，不需要实现时删除该函数或写一行注释。" },
-    CodeInfo { code: code::ENTRY_IN_BLOCK, severity: Severity::Warning, title: "块未闭合就遇到词条头", hint: "块没闭合且中间没有空行就写下一个词条头时，`[f]` / `[函数]` / `[测试]` 等词条会被整段并进块内，运行期不存在；请在词条头之前补上 `如果尾` 或 `结束`，或用空行分隔两个词条（空行后紧跟词条头时当前词条的块会自动收尾）。" },
-    CodeInfo { code: code::TAIL_RETURN, severity: Severity::Warning, title: "函数结尾返回多余", hint: "函数正文最后一行是 `返回` / `return`（带值或不带值）都是多余收尾：函数走到正文末尾本来就会结束，并把累积的输出作为返回值带出；无值 `返回` 不改变结果，直接删掉即可，带值 `返回 值` 可直接写 `值` 作为输出行。`返回` 位于末尾只剩 `如果尾` / `结束` 闭合行的分支内也同理。若正文只有一条无值 `返回`，它等价于空函数，应删除整个函数或写一行注释占位；循环 / 事务内的返回、后面还有语句的返回、以及块展开自动生成的返回都不报。" },
+    CodeInfo { code: code::ENTRY_IN_BLOCK, severity: Severity::Warning, title: "块未闭合就遇到词条头", hint: "块没闭合且中间没有空行就写下一个词条头时，`[f]` / `[函数]` / `[测试]` 等词条会被整段并进块内，运行期不存在；请在词条头之前补上 `如果尾` 或 `结尾`，或用空行分隔两个词条（空行后紧跟词条头时当前词条的块会自动收尾）。" },
+    CodeInfo { code: code::TAIL_RETURN, severity: Severity::Warning, title: "函数结尾返回多余", hint: "函数正文最后一行是 `返回` / `return`（带值或不带值）都是多余收尾：函数走到正文末尾本来就会结束，并把累积的输出作为返回值带出；无值 `返回` 不改变结果，直接删掉即可，带值 `返回 值` 可直接写 `值` 作为输出行。`返回` 位于末尾只剩 `如果尾` / `结尾` 闭合行的分支内也同理。若正文只有一条无值 `返回`，它等价于空函数，应删除整个函数或写一行注释占位；循环 / 事务内的返回、后面还有语句的返回、以及块展开自动生成的返回都不报。" },
     CodeInfo { code: code::LOOP_RANGE_MISSING_BOUND, severity: Severity::Error, title: "范围循环缺少边界", hint: "范围循环要写全 `循环:i=起始~终止`（含起点、不含终点），`~` 两边都不能空着；只写 `0~` 时终点缺省，运行时按 1 补成 `0~1`，实际只跑一轮（i=0），和预期区间完全不同。补全端点即可（如 `循环:i=0~%上%`）；范围写法与次数写法等价：`循环:i=0~%上%` 等同于 `循环:i=%上%`。" },
     CodeInfo { code: code::REDUNDANT_ASSIGN_OUTPUT, severity: Severity::Warning, title: "赋值只为输出", hint: "`$函数$` 单写一行就会输出返回值，省略变量名的结构块（`@名{ … }` / `@{ … }`）也会在块结束处输出实例：`a:$函数$` 或 `a:@名{ … }` 紧跟一行 `%a%` 时，可直接删掉变量名与这行输出；`a:%变量%` 紧跟 `%a%` 时只提示输出行可直接写 `%变量%`（赋值可能同时在写库状态，保留）。单行结构体复制 `a:@名` 没有等价输出写法，只有 `%a%` 后紧跟 `返回` 时提示合并成 `返回 @名{}`；带参数的 `a:@名 参数...` 可直接写 `@名 参数...`（裸行结构体实例会输出）。本词条前面已读过 `%a%`、或这个值在后面重新赋值前还会被读取（含复合赋值 `a+:值`、`a.字段:值`）时确实需要中转，不报；`%a%` 后紧跟 `返回` 时该分支已结束，可合并成 `返回 @{ … }` / `返回 @名{}` / `返回 $函数$` / `返回 %变量%`。" },
     CodeInfo { code: code::JSON_MEMBER_SHORTCUT, severity: Severity::Warning, title: "可用点路径赋值", hint: "`变量:$JSON设置 %变量% 键 值$` 可写成 `变量.键:值`；`$JSON设置文本` 对应 `变量.键::值`（按字符串写）。键是字面名时才提示，键来自 `%变量%` 的动态写法保持原样。" },
@@ -406,15 +409,15 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::EMPTY_VAR, severity: Severity::Warning, title: "无用变量", hint: "`变量:` 只是把它赋成空文本，本词条里之后再没赋过值，后面却整行输出 `%变量%`（或 `返回 %变量%`）：看到的永远只是空。删掉这个变量，失败 / 无内容的分支直接写 `返回`，函数末尾直接结束即可。`%变量%` 当空实参（`$临时读 键 %变量%$`）属于另一件事，不报；变量在别处赋过非空值也不报。" },
     CodeInfo { code: code::DEFAULT_IF_TERNARY, severity: Severity::Warning, title: "默认值可改用三目", hint: "`变量:0` 后紧跟 `如果:%源%!=` / `变量:%源%` / `如果尾` 时，源为空取默认、非空取源值，正好是 `[...]` 里的 elvis：合并成 `变量:[%源%?:0]`，四行变一行，空文本 / 缺失回退、其余原样取值（按文本）。只建议默认值写成标准 `0` 的兜底：源值文本 `\"0\"` 会被 elvis 当假而回退到 0，和原来「保留 0」输出一致；默认值为空文本 / 其它文本时两者可能不同，不提示。`0.0` / `00` / `0+1-1` / `\"0\"` 这些赋值原文可能被展示，也不当标准 0；源值是对象 / 列表（Map / List）时 `[...]` 会转成文本、不做结构复制，保持原写法。" },
     CodeInfo { code: code::REDUNDANT_EMPTY_DECL, severity: Severity::Warning, title: "多余的预赋值", hint: "`变量:` 的空声明下一行就重新赋值为非空（`变量:值`）：第一行只把变量重置为空、随即被覆盖，中间没有任何读取，属于多余的预赋值，直接删掉即可，输出与作用域都不变。下一行是复合赋值（`+:` / `-:` 等，会读旧值）、右值引用了同名变量（`%变量%` / `%变量.字段%`）、两行缩进不同（下一行可能在块里、不一定执行）、或声明用了显式 `let`（作用域可能受声明影响）时不提示。" },
-    CodeInfo { code: code::SAME_VALUE_ASSIGN, severity: Severity::Warning, title: "同值赋值可合并", hint: "连续几行给不同变量赋同一个值（`横:0` / `纵:0` / `宽:0` / `高:0`）时，可合并成一行多值赋值 `横,纵,宽,高:0`：右值只求值一次，每个变量都写入同一个值。右值整段是 `$调用$` 时写多键会变成 JSON 数组解构，含 `$` 的右值合并后会少求值一次，值链 / 结构块 / 文本框写法合并后会变语义，都不提示；空声明（`甲:` / `乙:`）常用于预留变量，也不提示；`[JSON]` 结构体正文与结构块 / JSON 块正文里的 `键:值` 不是赋值，不提示。" },
+    CodeInfo { code: code::SAME_VALUE_ASSIGN, severity: Severity::Warning, title: "同值赋值可合并", hint: "连续几行给不同变量赋同一个值（`横:0` / `纵:0` / `宽:0` / `高:0`）时，可合并成一行多值赋值 `横,纵,宽,高:0`：右值只求值一次，每个变量都写入同一个值；库作用域声明同理（`.甲:0` / `.乙:0` 合并成 `.甲,.乙:0`，`pub .` / `pub const .` 写法按原前缀合并）；每个变量名 ≤ 64 字节，合并后合计长度不额外限制。右值整段是 `$调用$` 时写多键会变成 JSON 数组解构，含 `$` 的右值合并后会少求值一次，值链 / 结构块 / 文本框写法合并后会变语义，都不提示；空声明（`甲:` / `乙:`）常用于预留变量，也不提示；`[JSON]` 结构体正文与结构块 / JSON 块正文里的 `键:值` 不是赋值，不提示。" },
     CodeInfo { code: code::STRUCT_COPY_APPEND_BLOCK, severity: Severity::Warning, title: "结构体可改追加块", hint: "`let 项:@名`（含空实例 `let 项:@名{}`）复制结构体后逐字段赋 `项.键:值` / `项.键::值`，最后用 `列+:%项%` 整体追加进数组：可合并成追加对象块 `列+:@名{ … }`——块内直接写 `键:值` / `键::值`（省略变量名），闭合处把复制好的实例追加进数组，少一次 JSON 读写。字段值里读了这个变量本身、变量在追加后还会被用、字段写入与追加不同缩进（可能在分支里）、结构体未声明、追加的不是纯变量引用时都不提示。带参数的 `库:@名 参数...` 紧跟 `果+:%库%` 时，可直接写 `果+:@名 参数...`，同样省掉中间变量。" },
     CodeInfo { code: code::NESTED_IF_MERGE, severity: Severity::Warning, title: "嵌套判断可合并", hint: "外层判断 `如果:a` 的块体只有一条缩进更深的 `如果:b`、两层都没有 `否则` / `否则如果` 时，等价于 `如果:a&&b`：合并后少一层缩进和一条 `如果尾`。条件里含 `||` / `|` / 方括号 / 括号 / 三目 / `$调用$` 时不提示：合并会改变运算符优先级、方括号求值路径，或让原本不执行的条件被提前求值；外层块体还有别的语句、或内层 `如果尾` 后不是紧跟外层 `如果尾` 时也不提示。" },
     CodeInfo { code: code::STRUCT_BLOCK_FIELD_MERGE, severity: Severity::Warning, title: "字段写入可并进结构块", hint: "`变量:@名` / `变量:@名{}` 复制出实例后连续写同一个变量的字段——`变量.键:值` / `变量.键::值`，以及 `类名.成员:%变量%` 之后对成员的 `$JSON设置` / `$JSON设置文本`——这些字段可以直接写进建对象的结构块 `变量:@名{ … }`：块内直接写 `键:值` / `键::值`（省略变量名），少一次 JSON 读写。只统计同一缩进、紧邻的连续写入；空实例 `变量:@名{}` 与裸复制 `变量:@名` 后只写一处字段也提示；字段值里读了这个变量本身、结构块正文、复制行带 `let` / `const` 声明前缀时都不提示；写完紧跟 `列+:%变量%` 时，结构体已声明交给「结构体可改追加块」（NEB0109），否则按追加对象块写法提示。" },
     CodeInfo { code: code::DUPLICATE_FUNCTION, severity: Severity::Warning, title: "函数重复定义", hint: "同一个词库文件里同名顶层 `[函数]` / `[公开函数]` 只保留先定义的那份（函数表按定义顺序查找），后面的定义不会生效：删除或重命名重复的函数；多名称可写在函数头 `[f]a|b|c`。`[广播函数]` 同名会全部执行，不在检查范围。" },
     CodeInfo { code: code::OUTPUT_BEFORE_RETURN, severity: Severity::Warning, title: "裸输出可并入返回", hint: "单独一行的 `$函数$` 或带参数的结构体实例 `@名 参数...` 紧跟无值 `返回`：输出行先输出、`返回` 再把输出当返回值带出，可合并成 `返回 <输出>` 并删掉 `返回` 行，少一行也不依赖「输出即返回值」这条隐式规则。函数正文末尾那条 `返回` 归 NEB0090（建议整行删掉）、`返回 值`、`%变量%` 裸输出（交给 NEB0092）、匿名结构块（交给 NEB0097）都不报；同一词条上方已有别的裸输出行时 `返回` 本来就在带出上方输出，也不报。" },
-    CodeInfo { code: code::TAIL_BLOCK_CLOSE, severity: Severity::Warning, title: "词条 / 文件末尾多余的闭合行", hint: "词条末尾（空行后紧跟下一个词条头）和文件末尾仍开着的块按隐式收尾处理：末尾连续的 `如果尾` / `结束`（含 `如果尾xN` / `结束xN` 折叠写法）可以省略，删掉后块体会延伸到空行 / 文件末尾，结果一致。闭合行后还有本词条正文语句时不能省略，不报。" },
+    CodeInfo { code: code::TAIL_BLOCK_CLOSE, severity: Severity::Warning, title: "词条 / 文件末尾多余的闭合行", hint: "词条末尾（空行后紧跟下一个词条头）和文件末尾仍开着的块按隐式收尾处理：末尾连续的 `如果尾` / `结尾`（含 `如果尾xN` / `结尾xN` 折叠写法）可以省略，删掉后块体会延伸到空行 / 文件末尾，结果一致。闭合行后还有本词条正文语句时不能省略，不报。" },
     CodeInfo { code: code::LIB_VAR_PRIVATE, severity: Severity::Warning, title: "跨库读取私有库变量", hint: "库作用域变量默认私有：跨库读取需要在目标库用 `pub .变量:值` 声明公开（变量函数则写 `[公开变量]名`）；私有变量在运行期按未定义处理，读取结果为空、不会暴露原值。" },
-    CodeInfo { code: code::LIB_VAR_DECL, severity: Severity::Error, title: "库作用域变量声明无效", hint: "公开库作用域变量写 `pub .变量:值`（可复合赋值或带类型标注），公开且锁定的库常量写 `pub const .变量:值`（初始化后不可再改写）；`let .变量` 不支持；`pub` 后必须跟 `.变量` 或 `const .变量`；函数列表只能写 `pub .变量=函数列表`。同一变量不能先以私有方式声明再写公开声明。" },
+    CodeInfo { code: code::LIB_VAR_DECL, severity: Severity::Error, title: "库作用域变量声明无效", hint: "公开库作用域变量写 `pub .变量:值`（可复合赋值或带类型标注），公开且锁定的库常量写 `pub const .变量:值`（初始化后不可再改写）；`let .变量` 不支持；`pub` 后必须跟 `.变量` 或 `const .变量`；函数列表只能写 `pub .变量=JSON{函数}`。同一变量不能先以私有方式声明再写公开声明。" },
     CodeInfo { code: code::CALC_TO_BRACKET, severity: Severity::Warning, title: "`$计算` 可改用方括号", hint: "`$计算` 的运算符是固定写法（不是 `%变量%`）时，表达式可直接写 `[...]`：如 `$计算 %a% + 1$` 写成 `[%a%+1]`；中文运算符可换成对应符号（`加/减/乘/除/除余/幂/按位与/按位或/异或/左移/右移` 对应 `+ - * / % ^ & | 异或 << >>`）。`整除` / `根号` / `四舍五入` 没有等价的方括号写法，不提示；运算符由 `%变量%` 决定时才保留 `$计算$`。" },
     CodeInfo { code: code::REDUNDANT_APPEND_ASSIGN, severity: Severity::Warning, title: "赋值只用于追加", hint: "`项:{…}` / `项:[…]` 单行内联 JSON 值赋值后，下一行只用 `列+:%项%` 把它整体追加进数组时，可直接写 `列+:{…}` / `列+:[…]`，省掉中间变量。变量在本词条里前面已读过、追加之后还会被读取、两行缩进不同（追加可能在分支里）、右值含 `$` 调用 / `@` 结构体 / 值链 / 文本框、或值不是单行 JSON 对象 / 数组时不提示；结构体复制追加交给 NEB0109，不重复报。" },
     CodeInfo { code: code::REDUNDANT_COND_ASSIGN, severity: Severity::Warning, title: "赋值只用于条件", hint: "`差:[%今%-%刷%]` 这类方括号算术赋值后，下一行判断 `如果:%差%<120` 只读这一次时，可直接把算式写进条件 `如果:[%今%-%刷%]<120`，删掉中间变量。只认单行 `[…]` 算术表达式（不含 `$` 调用、不是单个变量引用）、下一行是同缩进的 `如果:` / `否则如果:` / `条件循环:` 且 `%变量%` 在条件里恰好读一次并参与比较；变量在本词条里前面写过 / 读过、条件之后还会被读取、声明在模块作用域（顶层 / `[f]初始化`）、条件只是裸 `%变量%` 判断时不提示。" },
@@ -426,6 +429,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::JSON_EXISTS_IN, severity: Severity::Warning, title: "`$JSON存在` 可改用 `in`", hint: "条件里判断对象的顶层键是否存在时可直接写 `键 in %对象%`（否定写 `!(键 in %对象%)`）；`$JSON存在 %对象% 键$` 后紧跟 `如果:%变量%==true`（或 `==false` / `!=true`）时也可合并成这一条条件，省掉中间变量。只提示字面单层键（字母、数字、下划线，不含 `.`）：`$JSON存在` 会把键按 `.` 拆成路径，路径判断仍保留 `$JSON存在 对象 键.路径$`。" },
     CodeInfo { code: code::LET_SHOULD_BE_CONST, severity: Severity::Warning, title: "`let` 可改用 `const`", hint: "`let 变量:值` 赋值后在本词条内从未被再次赋值、复合赋值、写字段或 JSON 改写，说明绑定不需要可变：推荐改为 `const 变量:值`，初始化后即锁定，避免之后被误改。变量只声明为空（`let 变量:`）、位于顶层 / `[f]初始化`（库作用域可能被其它词条或库内其它文件改写）、文件含 `$执行词库$` 时不提示。" },
     CodeInfo { code: code::REDUNDANT_QUOTES, severity: Severity::Warning, title: "多余的双引号", hint: "`$...$` 里的双引号只用于把含空格的整段包成一个实参（`$函数 \"含 空格\"$`），引号本身不进值；实参（含具名实参 `名:\"值\"`）里没有空格时去掉双引号写法完全等价。空引号 `\"\"`、含 `$` / `\\` / `\"` / `[` / `]` / 原始字面量等特殊字符的实参不提示。" },
+    CodeInfo { code: code::EMPTY_QUOTES_ASSIGN, severity: Severity::Warning, title: "`\"\"` 不是空文本", hint: "Nebula 的裸赋值没有字符串语法：`变量:\"\"` 里的双引号只是普通字符，赋的是两个引号字符，不是空文本。要空值直接留空写 `变量:`；需要字符串字面量时写在 `[...]` 里（如 `变量:[\"\"]`）；确实要两个引号字符则写 `变量::\"\"` 原样文本。`[...]` 里、`@{}` 对象块正文、`[JSON]` 结构体字段默认值中的 `\"\"` 不提示。" },
 ];
 
 /// 按诊断码查静态元信息。

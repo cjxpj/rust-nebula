@@ -265,7 +265,7 @@ pub(super) fn make_func_box(
 }
 
 pub(super) fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums: &[i64]) -> String {
-    // `_#:[函数] … 结束`：函数框任务立即执行、丢弃句柄，任务体不打印结果。
+    // `_#:[函数] … 结尾`：函数框任务立即执行、丢弃句柄，任务体不打印结果。
     if let Some(params) = crate::lang::syntax::discard_async_func_header(text) {
         let key = "__丢弃异步任务";
         let f = make_func_box(ctx, key, &params, lines, line_nums);
@@ -275,7 +275,7 @@ pub(super) fn func_block(ctx: &ExecCtx, text: &str, lines: &[String], line_nums:
         ctx.val.scope.remove_key(key);
         return String::new();
     }
-    // `异步=变量:[函数] … 结束`：块体先做成函数框，再包成任务对象；调用 `.执行` 才运行。
+    // `异步=变量:[函数] … 结尾`：块体先做成函数框，再包成任务对象；调用 `.执行` 才运行。
     if let Some((name, params)) = crate::lang::syntax::async_func_header(text) {
         let f = make_func_box(ctx, &name, &params, lines, line_nums);
         ctx.val.scope.set(&name, Value::Func(Arc::new(f)));

@@ -31,7 +31,7 @@ fn named_param_keeps_positional_placeholder() {
 /// 函数框反复调用使用同一份编译缓存，结果互不串味；`%触发词%` 与普通函数一致（函数名 + 实参）。
 #[test]
 fn func_box_reused_after_compile_cache() {
-    let src = "\n[f]main\n框:[函数]\n    你好%触发词%\n结束\n$框 甲$\n$框 乙$\n";
+    let src = "\n[f]main\n框:[函数]\n    你好%触发词%\n结尾\n$框 甲$\n$框 乙$\n";
     let out = dic_run(&build(src), "main");
     assert_eq!(out, "你好框 甲你好框 乙", "got {:?}", out);
 }
@@ -106,17 +106,17 @@ fn func_header_param_syntax_diagnostics() {
 /// 函数框头与函数头一样做参数语法 / 返回类型 / 实参个数检查。
 #[test]
 fn func_box_header_diagnostics() {
-    let invalid = build("\n[f]main\n框:[函数]2\n    %参数1%\n结束\n$框 1$\n");
+    let invalid = build("\n[f]main\n框:[函数]2\n    %参数1%\n结尾\n$框 1$\n");
     let codes: Vec<_> = invalid.data.warnings.iter().map(|w| w.code.as_str()).collect();
     assert!(codes.contains(&"NEB0018"), "{codes:?}");
     // 非法参数写法不参与实参个数检查。
     assert!(!codes.contains(&"NEB0021"), "{codes:?}");
 
-    let too_many = build("\n[f]main\n框:[函数]甲 乙\n    %甲%\n结束\n$框 1 2 3$\n");
+    let too_many = build("\n[f]main\n框:[函数]甲 乙\n    %甲%\n结尾\n$框 1 2 3$\n");
     let codes: Vec<_> = too_many.data.warnings.iter().map(|w| w.code.as_str()).collect();
     assert!(codes.contains(&"NEB0021"), "{codes:?}");
 
-    let unknown_ret = build("\n[f]main\n框:[函数] => 未知类型\n    好\n结束\n$框$\n");
+    let unknown_ret = build("\n[f]main\n框:[函数] => 未知类型\n    好\n结尾\n$框$\n");
     assert!(
         unknown_ret.data.warnings.iter().any(|w| w.code == "NEB0052"),
         "{:?}",
@@ -128,7 +128,7 @@ fn func_box_header_diagnostics() {
             .collect::<Vec<_>>()
     );
 
-    let missing_ret = build("\n[f]main\n框:[函数] =>\n    好\n结束\n$框$\n");
+    let missing_ret = build("\n[f]main\n框:[函数] =>\n    好\n结尾\n$框$\n");
     assert!(
         missing_ret.data.warnings.iter().any(|w| w.code == "NEB0056"),
         "{:?}",
@@ -141,7 +141,7 @@ fn func_box_header_diagnostics() {
     );
 
     // `[函数]` 后不能加空格；空参数与行尾空白不报。
-    let spaced = build("\n[f]main\n框:[函数] 甲\n    %甲%\n结束\n$框 1$\n");
+    let spaced = build("\n[f]main\n框:[函数] 甲\n    %甲%\n结尾\n$框 1$\n");
     assert!(
         spaced.data.warnings.iter().any(|w| {
             w.code == "NEB0018" && w.text.contains("[函数]` 后不要加空格")
@@ -154,20 +154,20 @@ fn func_box_header_diagnostics() {
             .map(|w| (&w.code, &w.text))
             .collect::<Vec<_>>()
     );
-    let tight = build("\n[f]main\n框:[函数]甲\n    %甲%\n结束\n$框 1$\n");
+    let tight = build("\n[f]main\n框:[函数]甲\n    %甲%\n结尾\n$框 1$\n");
     assert!(!tight
         .data
         .warnings
         .iter()
         .any(|w| w.text.contains("不要加空格")));
-    let empty = build("\n[f]main\n框:[函数]\n    好\n结束\n$框$\n");
+    let empty = build("\n[f]main\n框:[函数]\n    好\n结尾\n$框$\n");
     assert!(!empty
         .data
         .warnings
         .iter()
         .any(|w| w.text.contains("不要加空格")));
     // 无参数、只写 `=>` 返回类型允许留空格。
-    let only_ret = build("\n[f]main\n框:[函数] => 数值\n    1\n结束\n$框$\n");
+    let only_ret = build("\n[f]main\n框:[函数] => 数值\n    1\n结尾\n$框$\n");
     assert!(!only_ret
         .data
         .warnings
@@ -465,7 +465,7 @@ fn tail_empty_return_does_not_warn_on_real_returns() {
     for src in [
         "\n[f]main\n如果:1==1\n    返回\n如果尾\n尾\n",
         "\n[f]main\n如果:1==1\n    返回 甲\n如果尾\n尾\n",
-        "\n[f]main\n循环:i=3\n    如果:%i%==2\n        返回\n    如果尾\n结束\n尾\n",
+        "\n[f]main\n循环:i=3\n    如果:%i%==2\n        返回\n    如果尾\n结尾\n尾\n",
         "\n[函数]子\n返回\n不该执行\n\n[f]main\n$子$\n",
     ] {
         let d = build(src);
@@ -494,7 +494,7 @@ fn tail_return_line_points_to_source_line() {
     assert_eq!(hits[0].line, 8, "应指向原始源码的 `返回` 行：{:?}", hits[0]);
 }
 
-/// 末尾分支内的 `返回`（后面只剩 `如果尾` / `结束` 闭合行）同样是多余收尾：空返回与带值返回都报 NEB0090。
+/// 末尾分支内的 `返回`（后面只剩 `如果尾` / `结尾` 闭合行）同样是多余收尾：空返回与带值返回都报 NEB0090。
 #[test]
 fn tail_return_inside_trailing_block_warns() {
     for (src, needle) in [
@@ -504,7 +504,7 @@ fn tail_return_inside_trailing_block_warns() {
             "\n[f]a\n如果:1==1\n    如果:1==1\n        返回\n    如果尾\n如果尾\n",
             "多余",
         ),
-        ("\n[f]a\n匹配:1\n    如果是:1\n        返回\n结束\n", "多余"),
+        ("\n[f]a\n匹配:1\n    如果是:1\n        返回\n结尾\n", "多余"),
     ] {
         let d = build(src);
         let hits: Vec<_> = d
@@ -522,10 +522,10 @@ fn tail_return_inside_trailing_block_warns() {
 #[test]
 fn tail_return_inside_loop_or_tx_does_not_warn() {
     for src in [
-        "\n[f]a\n循环:i=3\n    返回\n结束\n",
-        "\n[f]a\n循环:i=3\n    返回 甲\n结束\n",
-        "\n[f]a\n循环:i=3\n    如果:1==1\n        返回\n    如果尾\n结束\n",
-        "\n[f]a\n事务: 连接\n    返回\n结束\n",
+        "\n[f]a\n循环:i=3\n    返回\n结尾\n",
+        "\n[f]a\n循环:i=3\n    返回 甲\n结尾\n",
+        "\n[f]a\n循环:i=3\n    如果:1==1\n        返回\n    如果尾\n结尾\n",
+        "\n[f]a\n事务: 连接\n    返回\n结尾\n",
         "\n[f]a\n如果:1==1\n    返回\n如果尾\n尾\n",
     ] {
         let d = build(src);
@@ -539,7 +539,7 @@ fn tail_return_inside_loop_or_tx_does_not_warn() {
     }
 }
 
-/// 文件末尾连续的 `如果尾` / `结束` 多余：文件末尾开着的块会自动收尾（NEB0114），删除后结果一致。
+/// 文件末尾连续的 `如果尾` / `结尾` 多余：文件末尾开着的块会自动收尾（NEB0114），删除后结果一致。
 #[test]
 fn tail_block_close_warns() {
     let src = "\n[f]main\nx:1\n如果:%x%==1\n    文\n如果尾\n";
@@ -561,7 +561,7 @@ fn tail_block_close_warns() {
         "省略末尾 `如果尾` 输出应一致"
     );
 
-    let src = "\n[f]main\n循环:i=2\n    %i%\n结束\n";
+    let src = "\n[f]main\n循环:i=2\n    %i%\n结尾\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -569,15 +569,15 @@ fn tail_block_close_warns() {
         .iter()
         .filter(|w| w.code == "NEB0114")
         .collect();
-    assert_eq!(hits.len(), 1, "末尾 `结束` 应报一次：{:?}", d.data.warnings);
-    assert_eq!(hits[0].line, 5, "应指向 `结束` 行：{:?}", hits[0]);
-    assert!(hits[0].text.contains("结束"), "{}", hits[0].text);
+    assert_eq!(hits.len(), 1, "末尾 `结尾` 应报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 5, "应指向 `结尾` 行：{:?}", hits[0]);
+    assert!(hits[0].text.contains("结尾"), "{}", hits[0].text);
 
     let no_close = "\n[f]main\n循环:i=2\n    %i%\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(no_close), "main"),
-        "省略末尾 `结束` 输出应一致"
+        "省略末尾 `结尾` 输出应一致"
     );
 }
 
@@ -1119,7 +1119,7 @@ fn output_before_return_skips() {
 /// `上2:[%图数%]` + `循环:j=0~%上2%`：方括号不算算术，中间变量只当上界，告警 NEB0095 并给出内联写法。
 #[test]
 fn bare_bracket_assign_warns_when_only_loop_bound() {
-    let src = "\n[f]main\n图数:3\n上2:[%图数%]\n循环:j=0~%上2%\n次+:%j%\n结束\n%次%\n";
+    let src = "\n[f]main\n图数:3\n上2:[%图数%]\n循环:j=0~%上2%\n次+:%j%\n结尾\n%次%\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -1137,7 +1137,7 @@ fn bare_bracket_assign_warns_when_only_loop_bound() {
     );
 
     // 删掉中间变量后输出应一致（起点是 0，顺手写成次数写法）。
-    let merged = "\n[f]main\n图数:3\n循环:j=%图数%\n次+:%j%\n结束\n%次%\n";
+    let merged = "\n[f]main\n图数:3\n循环:j=%图数%\n次+:%j%\n结尾\n%次%\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(merged), "main"),
@@ -1171,9 +1171,9 @@ fn bare_bracket_assign_general_and_negatives() {
 
     for src in [
         // 真的算术：两条路径都会求值
-        "\n[f]main\n数:3\n上2:[%数%+0]\n循环:j=0~%上2%\n结束\n",
+        "\n[f]main\n数:3\n上2:[%数%+0]\n循环:j=0~%上2%\n结尾\n",
         // 裸变量，没方括号
-        "\n[f]main\n数:3\n上2:%数%\n循环:j=0~%上2%\n结束\n",
+        "\n[f]main\n数:3\n上2:%数%\n循环:j=0~%上2%\n结尾\n",
         // `::` 原样文本：方括号是有意保留的
         "\n[f]main\n数:3\n上2::[%数%]\n%上2%\n",
         // 常量方括号，没有变量引用
@@ -1199,7 +1199,7 @@ fn bare_bracket_assign_general_and_negatives() {
 /// `循环:j=0~%图数%` 起点写死 0：与次数写法等价，告警 NEB0096 并给出次数写法。
 #[test]
 fn loop_zero_start_warns() {
-    let src = "\n[f]main\n图数:3\n循环:j=0~%图数%\n次+:%j%\n结束\n%次%\n";
+    let src = "\n[f]main\n图数:3\n循环:j=0~%图数%\n次+:%j%\n结尾\n%次%\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -1217,7 +1217,7 @@ fn loop_zero_start_warns() {
     );
 
     // 次数写法与原范围写法输出一致。
-    let count = "\n[f]main\n图数:3\n循环:j=%图数%\n次+:%j%\n结束\n%次%\n";
+    let count = "\n[f]main\n图数:3\n循环:j=%图数%\n次+:%j%\n结尾\n%次%\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(count), "main"),
@@ -1230,15 +1230,15 @@ fn loop_zero_start_warns() {
 fn loop_zero_start_skips() {
     for src in [
         // 起点不是 0：范围写法才是必需的
-        "\n[f]main\n上:3\n循环:j=2~%上%\n结束\n",
+        "\n[f]main\n上:3\n循环:j=2~%上%\n结尾\n",
         // 缺终点：NEB0091
-        "\n[f]main\n循环:j=0~\n结束\n",
+        "\n[f]main\n循环:j=0~\n结尾\n",
         // 倒序：NEB0041
-        "\n[f]main\n循环:j=0~-1\n结束\n",
+        "\n[f]main\n循环:j=0~-1\n结尾\n",
         // 终点 0：NEB0041 / NEB0046 的地盘
-        "\n[f]main\n循环:j=0~0\n结束\n",
+        "\n[f]main\n循环:j=0~0\n结尾\n",
         // 本来就是次数写法
-        "\n[f]main\n循环:j=3\n结束\n",
+        "\n[f]main\n循环:j=3\n结尾\n",
     ] {
         let d = build(src);
         let hits: Vec<_> = d
@@ -1435,7 +1435,7 @@ fn cond_bracket_group_warns() {
     assert_eq!(hits[0].line, 6, "{:?}", hits[0]);
 
     // `条件循环:` 同样认，去掉方括号后输出一致。
-    let looped = "\n[f]main\nn:0\n条件循环:[%n%<2]\nn:[%n%+1]\n次+:%n%\n结束\n%次%\n";
+    let looped = "\n[f]main\nn:0\n条件循环:[%n%<2]\nn:[%n%+1]\n次+:%n%\n结尾\n%次%\n";
     let d = build(looped);
     let hits: Vec<_> = d
         .data
@@ -1445,7 +1445,7 @@ fn cond_bracket_group_warns() {
         .collect();
     assert_eq!(hits.len(), 1, "条件循环 也要报：{:?}", hits);
     assert_eq!(hits[0].line, 4, "{:?}", hits[0]);
-    let plain_loop = "\n[f]main\nn:0\n条件循环:%n%<2\nn:[%n%+1]\n次+:%n%\n结束\n%次%\n";
+    let plain_loop = "\n[f]main\nn:0\n条件循环:%n%<2\nn:[%n%+1]\n次+:%n%\n结尾\n%次%\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(plain_loop), "main"),
@@ -1910,11 +1910,11 @@ fn same_value_assigns_warn() {
     assert_eq!(dic_run(&build(merged), "main"), dic_run(&d, "main"));
 }
 
-/// 不同值 / 缩进不同 / 右值含调用 / 结构体与结构块正文 / 键名超长时不报 NEB0108。
+/// 不同值 / 缩进不同 / 右值含调用 / 结构体与结构块正文 / 变量名超长时不报 NEB0108。
 #[test]
 fn same_value_assigns_no_false_positive() {
-    let long_key = "甲".repeat(10);
-    let long_key2 = "乙".repeat(10);
+    let long_key = "甲".repeat(22);
+    let long_key2 = "乙".repeat(22);
     let long = format!("\n[f]main\n{long_key}:0\n{long_key2}:0\n");
     let cases = [
         ("不同值", "\n[f]main\n横:0\n纵:1\n%横%%纵%\n".to_string()),
@@ -1951,7 +1951,7 @@ fn same_value_assigns_no_false_positive() {
             "\n[f]main\n点:@{\n    信息:{\n        \"城市\":\"北京\"\n    }\n    横:0\n    纵:0\n}\n%点%\n"
                 .to_string(),
         ),
-        ("键名超长", long),
+        ("变量名超长", long),
     ];
     for (label, src) in cases {
         let d = build(&src);
@@ -1961,12 +1961,54 @@ fn same_value_assigns_no_false_positive() {
             d.data.warnings
         );
     }
+
+    // 每个变量名 ≤ 64 字节时，合计长度不再限制：长键名也能合并并给出提示。
+    let key_a = "甲".repeat(21);
+    let key_b = "乙".repeat(21);
+    let long_ok = format!("\n[f]main\n{key_a}:0\n{key_b}:0\n%{key_a}%|%{key_b}%\n");
+    let d = build(&long_ok);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0108")
+        .collect();
+    assert_eq!(hits.len(), 1, "长键名应按单变量名限制且给出合并提示：{:?}", d.data.warnings);
+    assert!(
+        hits[0].text.contains(&format!("{key_a},{key_b}:0")),
+        "建议文案应给出合并写法：{:?}",
+        hits[0]
+    );
+    let merged = format!("\n[f]main\n{key_a},{key_b}:0\n%{key_a}%|%{key_b}%\n");
+    assert_eq!(dic_run(&build(&merged), "main"), dic_run(&d, "main"));
+}
+
+/// 连续几行 `.变量:0` 提示合并成 `.甲,.乙:0`，合并写法与原写法输出一致。
+#[test]
+fn dot_same_value_assigns_warn() {
+    let src = "\n[f]main\n.甲:0\n.乙:0\n%甲%|%乙%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0108")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 3, "应指向第一行：{:?}", hits[0]);
+    assert!(
+        hits[0].text.contains(".甲,.乙:0"),
+        "建议文案应带前导点：{:?}",
+        hits[0]
+    );
+    let merged = "\n[f]main\n.甲,.乙:0\n%甲%|%乙%\n";
+    assert_eq!(dic_run(&build(merged), "main"), dic_run(&d, "main"));
 }
 
 /// `let 项:@甲` + `项.键::值` + `列+:%项%`：可合并成追加对象块 `列+:@甲{ … }`（NEB0109）。
 #[test]
 fn struct_copy_append_block_warns() {
-    let src = "\n[JSON]插件目标\nid?=\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    let 项:@插件目标\n    项.id::%编号%\n    列+:%项%\n结束\n%列%\n";
+    let src = "\n[JSON]插件目标\nid?=\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    let 项:@插件目标\n    项.id::%编号%\n    列+:%项%\n结尾\n%列%\n";
     let d = build(src);
     let hits: Vec<_> = d
         .data
@@ -1983,7 +2025,7 @@ fn struct_copy_append_block_warns() {
     );
 
     // 合并成追加块后输出应一致。
-    let merged = "\n[JSON]插件目标\nid?=\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    列+:@插件目标{\n        id::%编号%\n    }\n结束\n%列%\n";
+    let merged = "\n[JSON]插件目标\nid?=\n\n[f]main\n列:[]\n名单:[\"a\",\"b\"]\n遍历:i,编号=%名单%\n    列+:@插件目标{\n        id::%编号%\n    }\n结尾\n%列%\n";
     assert_eq!(
         dic_run(&d, "main"),
         dic_run(&build(merged), "main"),

@@ -48,7 +48,7 @@ fn dsl_timeout_is_reported_as_result() {
 
 #[test]
 fn dsl_rejects_bad_options() {
-    let out = run("[f]main\ntry=错:\n    $启动进程 cmd [] {\"未知\":1}$\n结束\n%错%\n");
+    let out = run("[f]main\ntry=错:\n    $启动进程 cmd [] {\"未知\":1}$\n结尾\n%错%\n");
     assert!(out.contains("未知选项"), "输出={out:?}");
 }
 
@@ -60,7 +60,7 @@ fn sandbox_blocks_process_start_by_default() {
     sb.enable();
     sandbox::set_sandbox(sb);
 
-    let src = "[f]main\ntry=错:\n    $启动进程 cmd$\n结束\n%错%\n";
+    let src = "[f]main\ntry=错:\n    $启动进程 cmd$\n结尾\n%错%\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
 
@@ -111,7 +111,7 @@ fn kill_process_stops_child() {
 fn kill_process_refuses_engine_itself() {
     let pid = std::process::id();
     let out = run(&format!(
-        "[f]main\ntry=错:\n    $结束进程 {pid}$\n结束\n%错.信息%\n"
+        "[f]main\ntry=错:\n    $结束进程 {pid}$\n结尾\n%错.信息%\n"
     ));
     assert!(out.contains("不能结束引擎自身"), "输出={out:?}");
 }

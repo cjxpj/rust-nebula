@@ -27,13 +27,13 @@ fn call_func_list_value(
         Some(_) => Value::Str(handle_func_error(
             ctx,
             display,
-            &format!("函数列表「{}」的索引「{}」不是函数", list_name, index),
+            &format!("JSON{{函数}}「{}」的索引「{}」不是函数", list_name, index),
             capture_err,
         )),
         None => Value::Str(handle_func_error(
             ctx,
             display,
-            &format!("函数列表「{}」中不存在函数：{}", list_name, index),
+            &format!("JSON{{函数}}「{}」中不存在函数：{}", list_name, index),
             capture_err,
         )),
     }
@@ -73,7 +73,7 @@ pub(super) fn try_injected_call(
                     name,
                     &format!(
                         "库「{}」没有函数列表变量「{}」（请确认库已初始化并声明 `.{}={}`）",
-                        lib, var, var, "函数列表"
+                        lib, var, var, crate::lang::types::FUNC_LIST_TYPE
                     ),
                     capture_err,
                 )));
@@ -86,7 +86,7 @@ pub(super) fn try_injected_call(
                     name,
                     &format!(
                         "库「{}」的函数列表变量「{}」是私有的，不能跨库调用（请在库内用 `pub .{}={}` 声明公开）",
-                        lib, var, var, "函数列表"
+                        lib, var, var, crate::lang::types::FUNC_LIST_TYPE
                     ),
                     capture_err,
                 )));
@@ -95,7 +95,12 @@ pub(super) fn try_injected_call(
                 return Some(Value::Str(handle_func_error(
                     ctx,
                     name,
-                    &format!("库「{}」的变量「{}」不是函数列表类型", lib, var),
+                    &format!(
+                        "库「{}」的变量「{}」不是 {} 类型",
+                        lib,
+                        var,
+                        crate::lang::types::FUNC_LIST_TYPE
+                    ),
                     capture_err,
                 )));
             }

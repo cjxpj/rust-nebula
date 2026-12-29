@@ -241,7 +241,7 @@ impl BlockTracker {
                 }
             }
         }
-        if let Some(count) = close_repeat(line, "结束") {
+        if let Some(count) = close_repeat(line, "结尾") {
             for _ in 0..count {
                 match self.stack.last() {
                     Some(BlockFrame::ExplicitLoop(_)) => {

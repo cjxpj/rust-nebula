@@ -28,14 +28,14 @@ fn nested_struct_blocks_are_indented() {
 /// 结构块嵌在缩进块里：块头的层级来自源码缩进，块体再深一层。
 #[test]
 fn struct_block_inside_indent_block() {
-    let src = "[f]main\n如果:%开关%\n 数据:@{\n 名字:甲\n }\n结束\n";
+    let src = "[f]main\n如果:%开关%\n 数据:@{\n 名字:甲\n }\n结尾\n";
     let want = "\
 [f]main
 如果:%开关%
     数据:@{
         名字:甲
     }
-结束
+结尾
 ";
     assert_eq!(format_dic(src), want);
 }

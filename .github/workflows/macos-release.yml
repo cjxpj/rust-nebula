@@ -16,15 +16,10 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            asset: nebula-macos-arm64
-          - target: x86_64-apple-darwin
-            asset: nebula-macos-x64
+    # arm64 托管 runner（macos-latest / macos-15）池容量紧张，曾因排队超时拿不到机器被取消；
+    # 统一用 Intel runner，在一次 job 内交叉编译 x64 与 arm64（Apple clang 原生支持 -arch 切换），
+    # 同时只占用一个 runner 名额。
+    runs-on: macos-15-intel
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -34,7 +29,7 @@ jobs:
         with:
           # jit 依赖 Cranelift 0.136（需 1.96+）；跟随当前稳定版 1.100.1
           toolchain: 1.100.1
-          targets: ${{ matrix.target }}
+          targets: x86_64-apple-darwin, aarch64-apple-darwin
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -55,22 +50,37 @@ jobs:
           npm run build:panel
 
       - name: Build and package
-        run: bash build/mac.sh "${{ matrix.target }}" "dist/mac/${{ matrix.asset }}"
+        run: |
+          for spec in "x86_64-apple-darwin:nebula-macos-x64" "aarch64-apple-darwin:nebula-macos-arm64"; do
+            target="${spec%%:*}"
+            asset="${spec##*:}"
+            bash build/mac.sh "$target" "dist/mac/$asset"
+          done
 
       - name: Verify embedded bundle
         run: |
-          asset="dist/mac/${{ matrix.asset }}"
-          printf 'NEBULABUNDLE-V2\000' > /tmp/nebula-magic
-          tail -c 16 "$asset" > /tmp/nebula-tail
-          cmp /tmp/nebula-magic /tmp/nebula-tail
-          payload_len=$(od -A n -t u8 -j $(( $(stat -f%z "$asset") - 25 )) -N 8 "$asset" | tr -d ' ')
-          echo "bundle payload: $payload_len bytes"
-          test "$payload_len" -gt 3000000
-          chmod +x "$asset"
-          "$asset" --help
+          check_asset() {
+            local asset="$1" arch="$2"
+            printf 'NEBULABUNDLE-V2\000' > /tmp/nebula-magic
+            tail -c 16 "$asset" > /tmp/nebula-tail
+            cmp /tmp/nebula-magic /tmp/nebula-tail
+            local payload_len
+            payload_len=$(od -A n -t u8 -j $(( $(stat -f%z "$asset") - 25 )) -N 8 "$asset" | tr -d ' ')
+            echo "$asset bundle payload: $payload_len bytes"
+            test "$payload_len" -gt 3000000
+            lipo -archs "$asset" | grep -qw "$arch"
+            chmod +x "$asset"
+            # 非宿主架构无法在本机执行，只做结构校验
+            if [ "$arch" = "$(uname -m)" ]; then
+              "$asset" --help > /dev/null
+            fi
+          }
+          check_asset dist/mac/nebula-macos-x64 x86_64
+          check_asset dist/mac/nebula-macos-arm64 arm64
 
       - name: Upload to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
-        run: gh release upload "$TAG" "dist/mac/${{ matrix.asset }}" --clobber
+        run: |
+          gh release upload "$TAG" dist/mac/nebula-macos-x64 dist/mac/nebula-macos-arm64 --clobber

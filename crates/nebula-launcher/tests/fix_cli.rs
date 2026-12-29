@@ -78,7 +78,7 @@ fn json_lists_applied_fixes() {
 fn cascading_warnings_fix_in_one_run() {
     let dir = temp_dir("cascade");
     let path = dir.join("a.n");
-    write(&path, "\n[f]m\n如果:[$检查$==true]\n结束\n");
+    write(&path, "\n[f]m\n如果:[$检查$==true]\n结尾\n");
     let out = run(&[path.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let text = std::fs::read_to_string(&path).unwrap();

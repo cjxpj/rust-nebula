@@ -35,7 +35,7 @@ fn write_lib(base: &Path, name: &str, main: &str) {
     fs::write(root.join("main.n"), main).unwrap();
 }
 
-/// 库内 `.a=函数列表` + `//@注册 a 别名 第二`：函数按索引写入库作用域函数列表，库内 `$a.第二$` 调用。
+/// 库内 `.a=JSON{函数}` + `//@注册 a 别名 第二`：函数按索引写入库作用域函数列表，库内 `$a.第二$` 调用。
 #[test]
 fn inject_into_local_library_func_list() {
     let _g = serial();
@@ -43,7 +43,7 @@ fn inject_into_local_library_func_list() {
     write_lib(
         &base,
         "InjLocal",
-        "\n[f]初始化\n.a=函数列表\n\n//@注册 a 别名 第二\n[f]a\nok\n\n[公开函数]b\n$a.第二$\n",
+        "\n[f]初始化\n.a=JSON{函数}\n\n//@注册 a 别名 第二\n[f]a\nok\n\n[公开函数]b\n$a.第二$\n",
     );
     let d = NebulaDic::from_text("t.n", "*:$引入 InjLocal$\n\n[f]main\n$b$\n");
     assert!(
@@ -59,7 +59,7 @@ fn inject_into_local_library_func_list() {
 fn inject_into_library_public_namespace() {
     let _g = serial();
     let base = setup("lib");
-    write_lib(&base, "InjC1", "\n[f]初始化\n.A=函数列表\n");
+    write_lib(&base, "InjC1", "\n[f]初始化\n.A=JSON{函数}\n");
     write_lib(
         &base,
         "InjA1",
@@ -87,7 +87,7 @@ fn inject_into_library_public_namespace() {
 fn inject_into_target_library_func_list() {
     let _g = serial();
     let base = setup("list");
-    write_lib(&base, "InjC2", "\n[f]初始化\npub .A=函数列表\n");
+    write_lib(&base, "InjC2", "\n[f]初始化\npub .A=JSON{函数}\n");
     write_lib(&base, "InjA2", "$引入 InjC2$\n\n//注入 InjC2.A\n[f]a\nok\n");
     write_lib(
         &base,
@@ -114,7 +114,7 @@ fn injected_function_uses_provider_library_scope() {
     write_lib(
         &base,
         "InjScopeC",
-        "\n[f]初始化\npub .A=函数列表\npub .计数:100\n\n[公开函数]C计数\n%计数%\n",
+        "\n[f]初始化\npub .A=JSON{函数}\npub .计数:100\n\n[公开函数]C计数\n%计数%\n",
     );
     write_lib(
         &base,
@@ -158,7 +158,7 @@ fn inject_target_must_be_func_list_var() {
         .data
         .warnings
         .iter()
-        .find(|w| w.level == "error" && w.text.contains("函数列表"));
+        .find(|w| w.level == "error" && w.text.contains("JSON{函数}"));
     assert!(hit.is_some(), "expected func-list error, got: {:?}", d.data.warnings);
 }
 
@@ -170,7 +170,7 @@ fn injection_metadata_survives_serialization() {
     write_lib(
         &base,
         "InjSer",
-        "\n[f]初始化\n.a=函数列表\n\n//@注入 a\n[f]a\nok\n",
+        "\n[f]初始化\n.a=JSON{函数}\n\n//@注入 a\n[f]a\nok\n",
     );
     let d = NebulaDic::from_text("t.n", "*:$引入 InjSer$\n\n[f]main\nok\n");
     assert_eq!(d.data.injections.len(), 1);
@@ -189,7 +189,7 @@ fn injection_metadata_survives_serialization() {
 fn inject_local_target_requires_library_scope() {
     let d = NebulaDic::from_text(
         "t.n",
-        "\n.a=函数列表\n\n//@注入 a\n[f]a\nok\n\n[f]main\n$a.a$\n",
+        "\n.a=JSON{函数}\n\n//@注入 a\n[f]a\nok\n\n[f]main\n$a.a$\n",
     );
     let hit = d
         .data

@@ -71,7 +71,7 @@ fn variant_payload_and_match() {
         走了成功分支
     否则
         走了失败分支
-结束
+结尾
 "#);
     assert!(out.contains("变成功"), "{out}");
     assert!(out.contains("载荷[\"42\"]"), "{out}");
@@ -119,19 +119,19 @@ fn construction_errors_are_explicit() {
 [f]main
 try=错1:
     $枚举 不存在 红$
-结束
+结尾
 一:%错1.信息%
 try=错2:
     $枚举 结果 未知$
-结束
+结尾
 二:%错2.信息%
 try=错3:
     $枚举 结果 成功$
-结束
+结尾
 三:%错3.信息%
 try=错4:
     $枚举 结果 成功 甲 乙$
-结束
+结尾
 四:%错4.信息%
 一%一%|二%二%|三%三%|四%四%
 "#);
@@ -272,7 +272,7 @@ fn exhaustive_enum_match_is_clean() {
         好
     如果是:失败
         坏
-结束
+结尾
 "#);
     assert!(ws.is_empty(), "{ws:?}");
 }
@@ -291,7 +291,7 @@ fn incomplete_enum_match_warns_missing_variant() {
 匹配:%值.变体%
     如果是:成功
         好
-结束
+结尾
 "#);
     assert_eq!(ws.len(), 1, "{ws:?}");
     assert!(ws[0].contains("失败"), "{ws:?}");
@@ -313,7 +313,7 @@ fn enum_match_with_default_is_clean() {
         好
     否则
         其它
-结束
+结尾
 "#);
     assert!(ws.is_empty(), "{ws:?}");
 }
@@ -333,7 +333,7 @@ fn enum_match_with_wildcard_is_clean() {
         好
     如果是:_
         其它
-结束
+结尾
 "#);
     assert!(ws.is_empty(), "{ws:?}");
 }
@@ -351,7 +351,7 @@ fn non_variant_match_target_is_not_checked() {
 匹配:%值%
     如果是:成功
         好
-结束
+结尾
 "#);
     assert!(ws.is_empty(), "{ws:?}");
 }
@@ -374,7 +374,7 @@ fn reassigned_enum_variable_uses_latest_type() {
 匹配:%值.变体%
     如果是:成功
         好
-结束
+结尾
 "#);
     assert!(ws.is_empty(), "{ws:?}");
 }
@@ -394,7 +394,7 @@ fn foreign_branch_value_is_not_checked() {
         好
     如果是:别的文本
         别的
-结束
+结尾
 "#);
     assert!(ws.is_empty(), "{ws:?}");
 }
@@ -416,12 +416,12 @@ fn nested_if_inside_branch_is_not_a_branch() {
         如果尾
     如果是:失败
         坏
-结束
+结尾
 "#);
     assert!(ws.is_empty(), "{ws:?}");
 }
 
-/// 15. 分支体内嵌套循环（用 `结束` 闭合）后，匹配块仍能正常结算。
+/// 15. 分支体内嵌套循环（用 `结尾` 闭合）后，匹配块仍能正常结算。
 #[test]
 fn nested_loop_inside_branch_keeps_match_context() {
     let ws = enum_match_warnings(r#"
@@ -436,10 +436,10 @@ fn nested_loop_inside_branch_keeps_match_context() {
     如果是:成功
         循环:i=2
             一次
-        结束
+        结尾
     如果是:失败
         坏
-结束
+结尾
 "#);
     assert_eq!(ws.len(), 1, "{ws:?}");
     assert!(ws[0].contains("超时"), "{ws:?}");
@@ -459,7 +459,7 @@ fn variant_alias_match_is_checked() {
 匹配:%变%
     如果是:成功
         好
-结束
+结尾
 "#);
     assert_eq!(ws.len(), 1, "{ws:?}");
     assert!(ws[0].contains("失败"), "{ws:?}");
@@ -479,7 +479,7 @@ fn enum_alias_and_member_path_are_tracked() {
 匹配:%对象.状态.变体%
     如果是:开启
         好
-结束
+结尾
 "#);
     assert_eq!(dotted.len(), 1, "{dotted:?}");
     assert!(dotted[0].contains("关闭"), "{dotted:?}");
@@ -495,7 +495,7 @@ fn enum_alias_and_member_path_are_tracked() {
 匹配:%副本.变体%
     如果是:开启
         好
-结束
+结尾
 "#);
     assert_eq!(copied.len(), 1, "{copied:?}");
     assert!(copied[0].contains("关闭"), "{copied:?}");
@@ -515,7 +515,7 @@ fn reassignment_and_mutation_invalidate_enum_type() {
 匹配:%值.变体%
     如果是:成功
         好
-结束
+结尾
 "#);
     assert!(plain.is_empty(), "{plain:?}");
 
@@ -530,7 +530,7 @@ fn reassignment_and_mutation_invalidate_enum_type() {
 匹配:%值.变体%
     如果是:成功
         好
-结束
+结尾
 "#);
     assert!(member.is_empty(), "{member:?}");
 
@@ -545,7 +545,7 @@ $JSON设置 %值% 变体 普通文本$
 匹配:%值.变体%
     如果是:成功
         好
-结束
+结尾
 "#);
     assert!(json.is_empty(), "{json:?}");
 }
@@ -567,7 +567,7 @@ fn branch_merge_keeps_only_consistent_types() {
 匹配:%值.变体%
     如果是:成功
         好
-结束
+结尾
 "#);
     assert_eq!(same.len(), 1, "{same:?}");
     assert!(same[0].contains("失败"), "{same:?}");
@@ -584,7 +584,7 @@ fn branch_merge_keeps_only_consistent_types() {
 匹配:%值.变体%
     如果是:成功
         好
-结束
+结尾
 "#);
     assert!(missing_else.is_empty(), "{missing_else:?}");
 
@@ -606,7 +606,7 @@ fn branch_merge_keeps_only_consistent_types() {
 匹配:%值.变体%
     如果是:成功
         好
-结束
+结尾
 "#);
     assert!(mixed.is_empty(), "{mixed:?}");
 }
@@ -628,14 +628,14 @@ fn entries_have_independent_enum_scopes() {
 匹配:%值.变体%
     如果是:成功
         好
-结束
+结尾
 
 [f]乙
 值:$枚举 颜色 红$
 匹配:%值.变体%
     如果是:红
         好
-结束
+结尾
 "#);
     assert_eq!(ws.len(), 2, "{ws:?}");
     assert!(ws.iter().any(|t| t.contains("失败")), "{ws:?}");
@@ -657,7 +657,7 @@ fn init_module_enum_vars_are_visible_to_other_entries() {
 匹配:%当前.变体%
     如果是:成功
         好
-结束
+结尾
 "#);
     assert_eq!(ws.len(), 1, "{ws:?}");
     assert!(ws[0].contains("失败"), "{ws:?}");
@@ -675,7 +675,7 @@ fn init_module_enum_vars_are_visible_to_other_entries() {
 匹配:%当前.变体%
     如果是:成功
         好
-结束
+结尾
 "#);
     assert!(shadowed.is_empty(), "{shadowed:?}");
 }

@@ -141,8 +141,9 @@ pub fn apply_injections(data: &BuildValue) -> Vec<String> {
                     .or_else(|| lib_name_of_path(entry.source_path.as_ref()));
                 let Some(lib) = lib else {
                     errors.push(format!(
-                        "注入失败：函数「{}」不属于任何库，库作用域函数列表只能在库内使用",
-                        entry.trigger
+                        "注入失败：函数「{}」不属于任何库，库作用域函数列表（{}）只能在库内使用",
+                        entry.trigger,
+                        crate::lang::types::FUNC_LIST_TYPE
                     ));
                     continue;
                 };
@@ -180,19 +181,19 @@ fn insert_func_list_entry(
     let Some(cur) = module.get_raw(var) else {
         return Err(format!(
             "注入失败：库「{}」没有函数列表变量「{}」（请在库内写 `.{}={}` 或 `pub .{}={}` 声明）",
-            lib, var, var, "函数列表", var, "函数列表"
+            lib, var, var, crate::lang::types::FUNC_LIST_TYPE, var, crate::lang::types::FUNC_LIST_TYPE
         ));
     };
     if require_public && !module.is_public_var(var) {
         return Err(format!(
             "注入失败：库「{}」的函数列表变量「{}」是私有的，不能跨库注入（请在目标库写 `pub .{}={}` 声明公开）",
-            lib, var, var, "函数列表"
+            lib, var, var, crate::lang::types::FUNC_LIST_TYPE
         ));
     }
     if !is_func_list(&cur) {
         return Err(format!(
-            "注入失败：库「{}」的变量「{}」不是函数列表类型（只能注入库作用域函数列表变量）",
-            lib, var
+            "注入失败：库「{}」的变量「{}」不是 {} 类型（只能注入库作用域函数列表变量）",
+            lib, var, crate::lang::types::FUNC_LIST_TYPE
         ));
     }
     if let Some(existing) = func_list_get(&cur, index) {
@@ -215,8 +216,8 @@ fn insert_func_list_entry(
         let item = Value::Func(crate::runtime::core::model::FuncBox::from_entry(entry));
         let Some(next) = func_list_insert(&cur, index, item) else {
             return Err(format!(
-                "注入失败：库「{}」的变量「{}」不是函数列表类型",
-                lib, var
+                "注入失败：库「{}」的变量「{}」不是 {} 类型",
+                lib, var, crate::lang::types::FUNC_LIST_TYPE
             ));
         };
         module.set_raw(var, next);
@@ -225,8 +226,8 @@ fn insert_func_list_entry(
     let item = Value::Func(crate::runtime::core::model::FuncBox::from_entry(entry));
     let Some(next) = func_list_insert(&cur, index, item) else {
         return Err(format!(
-            "注入失败：库「{}」的变量「{}」不是函数列表类型",
-            lib, var
+            "注入失败：库「{}」的变量「{}」不是 {} 类型",
+            lib, var, crate::lang::types::FUNC_LIST_TYPE
         ));
     };
     module.set_raw(var, next);

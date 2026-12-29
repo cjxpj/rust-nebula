@@ -227,11 +227,11 @@ fn struct_variable_allowed_for_any_or_map_param() {
         "任意参数不应告警: {any_param:?}"
     );
     let map_param = warnings(
-        "\n[JSON]载荷\n内容?=\n\n[函数]发 路径=文本 体=映射\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发 /x %体%$\n",
+        "\n[JSON]载荷\n内容?=\n\n[函数]发 路径=文本 体=JSON\n%体%\n\n[函数]主\n体:@载荷{\n    内容:hi\n}\n$发 /x %体%$\n",
     );
     assert!(
         !has(&map_param, "NEB0051", "参数「体」"),
-        "映射参数不应告警: {map_param:?}"
+        "JSON 参数不应告警: {map_param:?}"
     );
     let text_var = warnings(
         "\n[函数]发 路径=文本 体=文本\n%体%\n\n[函数]主\n体:abc\n$发 /x %体%$\n",
@@ -286,6 +286,41 @@ fn config_map_value_passed_to_text_param_is_warned() {
     assert!(
         !has(&list, "NEB0051", "参数「值」"),
         "JSON追加沿用列表输入，不应误报为映射: {list:?}"
+    );
+}
+
+/// T-G5：`$JSON解析$` 结果类型加入静态推断：动态来源传给文本参数报 NEB0051，
+/// 已知结构体的文本字段不误报。
+#[test]
+fn json_parse_value_passed_to_text_param_is_warned() {
+    let bad = warnings(
+        "\n[函数]发 值=文本\n%值%\n\n[函数]取 配=JSON\n原:$JSON解析 %配% open$\n$发 %原%$\n",
+    );
+    assert!(
+        has(&bad, "NEB0051", "参数「值」") && has(&bad, "NEB0051", "变量「原」"),
+        "JSON解析结果传给文本参数应告警: {bad:?}"
+    );
+    let whole = warnings(
+        "\n[函数]发 值=文本\n%值%\n\n[函数]取 输入\n原:$JSON解析 %输入$\n$发 %原%$\n",
+    );
+    assert!(
+        has(&whole, "NEB0051", "参数「值」"),
+        "整段 JSON解析 结果传给文本参数应告警: {whole:?}"
+    );
+    let known_text = warnings(
+        "\n[JSON]用户\n名=文本:无名\n\n[函数]发 值=文本\n%值%\n\n[函数]主\nu:@用户\n名:$JSON解析 %u% 名$\n$发 %名%$\n",
+    );
+    assert!(
+        !has(&known_text, "NEB0051", "参数「值」"),
+        "已知结构体文本字段不应误报: {known_text:?}"
+    );
+    // 面板保存配置的原始错误形态：JSON 布尔字段传给文本形参。
+    let panel = warnings(
+        "\n[函数]布尔值 文本=文本 默认=文本\n%文本%\n\n[函数]存QQ 请求数据=JSON\n配:$JSON解析 %请求数据% config$\n原:$JSON解析 %配% open$\n开:$布尔值 %原% false$\n",
+    );
+    assert!(
+        has(&panel, "NEB0051", "调用「布尔值」参数「文本」类型不符"),
+        "面板配置布尔值传给文本参数应告警: {panel:?}"
     );
 }
 

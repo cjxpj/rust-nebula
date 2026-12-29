@@ -21,7 +21,7 @@ fn typed_assign_and_const() {
 #[test]
 fn typed_mismatch_is_catchable_and_not_written() {
     let src =
-        "\n[f]main\ntry=错:\n    let a=数值:abc\n结束\n信息=%错.信息%\n存在=$存在变量 a$\n";
+        "\n[f]main\ntry=错:\n    let a=数值:abc\n结尾\n信息=%错.信息%\n存在=$存在变量 a$\n";
     let out = run_src(src);
     assert!(
         out.contains("信息=变量「a」期望 数值，实际 文本"),
@@ -111,16 +111,16 @@ fn typed_multiline_anon_struct_block_declares_type() {
 fn typed_multiline_anon_struct_block_checks_writes() {
     let base = "\n[f]main\na=@{\n键=文本\n键2=任意\n键3=@[文本]\n}\n";
     let bad_field = format!(
-        "{base}try=错:\n    a:{{\"键\":\"甲\",\"键2\":1,\"键3\":[\"x\",2]}}\n结束\n%错.信息%\n"
+        "{base}try=错:\n    a:{{\"键\":\"甲\",\"键2\":1,\"键3\":[\"x\",2]}}\n结尾\n%错.信息%\n"
     );
     let out = run_src(&bad_field);
     assert!(out.contains("字段「键3」[1]"), "output was {out:?}");
     assert!(out.contains("期望 文本"), "output was {out:?}");
-    let missing = format!("{base}try=错:\n    a:{{\"键\":\"甲\"}}\n结束\n%错.信息%\n");
+    let missing = format!("{base}try=错:\n    a:{{\"键\":\"甲\"}}\n结尾\n%错.信息%\n");
     let out = run_src(&missing);
     assert!(out.contains("字段「键2」缺少"), "output was {out:?}");
     let extra = format!(
-        "{base}try=错:\n    a:{{\"键\":\"甲\",\"键2\":1,\"键3\":[],\"多\":1}}\n结束\n%错.信息%\n"
+        "{base}try=错:\n    a:{{\"键\":\"甲\",\"键2\":1,\"键3\":[],\"多\":1}}\n结尾\n%错.信息%\n"
     );
     let out = run_src(&extra);
     assert!(out.contains("多余字段「多」"), "output was {out:?}");
@@ -129,11 +129,11 @@ fn typed_multiline_anon_struct_block_checks_writes() {
 /// `键?=` 可缺省字段：`[JSON]` 正文与多行匿名结构块都支持，缺字段通过、类型不符报错。
 #[test]
 fn optional_key_question_eq_decl() {
-    let src = "\n[JSON]用户\n名?=文本\n年龄?=\n\n[f]main\nu:@用户\nu.名:甲\n%u%\ntry=错:\n    v:@用户\n    v.名:{\"x\":1}\n结束\n%错.信息%\n";
+    let src = "\n[JSON]用户\n名?=文本\n年龄?=\n\n[f]main\nu:@用户\nu.名:甲\n%u%\ntry=错:\n    v:@用户\n    v.名:{\"x\":1}\n结尾\n%错.信息%\n";
     let out = run_src(src);
     assert!(out.contains("{\"名\":\"甲\"}") || out.contains("{\"名\": \"甲\"}"), "缺可选字段应通过: {out:?}");
     assert!(out.contains("字段「名」"), "类型不符应报错: {out:?}");
-    let src2 = "\n[f]main\nlet a=@{\n名?=文本\n}\ntry=错:\n    a:{\"名\":1}\n结束\n%错.信息%\n";
+    let src2 = "\n[f]main\nlet a=@{\n名?=文本\n}\ntry=错:\n    a:{\"名\":1}\n结尾\n%错.信息%\n";
     let out = run_src(src2);
     assert!(out.contains("字段「名」"), "多行块 `键?=类型` 应校验: {out:?}");
 }
@@ -168,7 +168,7 @@ fn removed_optional_forms_report_hint() {
 /// 变量级可空头 `a?=@{`：null 值放行，非空值按字段校验。
 #[test]
 fn optional_variable_multiline_head() {
-    let src = "\n[f]main\na?=@{\n名=文本\n}\na:null\n存在=$存在变量 a$\ntry=错:\n    a:{\"名\":1}\n结束\n%错.信息%\n";
+    let src = "\n[f]main\na?=@{\n名=文本\n}\na:null\n存在=$存在变量 a$\ntry=错:\n    a:{\"名\":1}\n结尾\n%错.信息%\n";
     let out = run_src(src);
     assert!(out.contains("存在=true"), "null 应放行: {out:?}");
     assert!(out.contains("字段「名」"), "非空值应按字段校验: {out:?}");
@@ -177,7 +177,7 @@ fn optional_variable_multiline_head() {
 /// 闭合行 `}:值` 的值按声明类型逐字段校验：空对象缺必填字段报错，可空字段放行。
 #[test]
 fn typed_multiline_block_close_value_is_checked() {
-    let missing = "\n[f]main\ntry=错:\n    a=@{\n    a=文本\n    }:{}\n结束\n信息=%错.信息%\n";
+    let missing = "\n[f]main\ntry=错:\n    a=@{\n    a=文本\n    }:{}\n结尾\n信息=%错.信息%\n";
     let out = run_src(missing);
     assert!(
         out.contains("信息=变量「a」字段「a」缺少，期望 文本"),
@@ -202,7 +202,7 @@ fn typed_multiline_anon_struct_block_forms() {
 /// `[JSON]` 内联结构声明块里的 `@[文本]` 字段类型按列表逐项校验。
 #[test]
 fn json_inline_shape_array_field_is_checked() {
-    let src = "\n[JSON]项\nn=@[文本]\n\n[f]main\nx=@项:{\"n\":[\"a\"]}\n好=%x.n%\ntry=错:\n    y=@项:{\"n\":[\"a\",1]}\n结束\n%错.信息%\n";
+    let src = "\n[JSON]项\nn=@[文本]\n\n[f]main\nx=@项:{\"n\":[\"a\"]}\n好=%x.n%\ntry=错:\n    y=@项:{\"n\":[\"a\",1]}\n结尾\n%错.信息%\n";
     let out = run_src(src);
     assert!(out.contains("好=[\"a\"]"), "output was {out:?}");
     assert!(out.contains("期望 文本"), "output was {out:?}");
@@ -211,7 +211,7 @@ fn json_inline_shape_array_field_is_checked() {
 /// `[JSON]` 内联结构声明块 `a=@{ 键=文本 ... }` 支持 `任意` 与 `@[文本]` 字段类型。
 #[test]
 fn json_inline_nested_shape_block_accepts_new_types() {
-    let src = "\n[JSON]数据\na=@{\n键=文本\n键2=任意\n键3=@[文本]\n}\n\n[f]main\n%数据%\nx=@数据:{\"a\":{\"键\":\"甲\",\"键2\":1,\"键3\":[\"x\"]}}\n%x.a.键3%\ntry=错:\n    y=@数据:{\"a\":{\"键\":1,\"键2\":1,\"键3\":[]}}\n结束\n%错.信息%\n";
+    let src = "\n[JSON]数据\na=@{\n键=文本\n键2=任意\n键3=@[文本]\n}\n\n[f]main\n%数据%\nx=@数据:{\"a\":{\"键\":\"甲\",\"键2\":1,\"键3\":[\"x\"]}}\n%x.a.键3%\ntry=错:\n    y=@数据:{\"a\":{\"键\":1,\"键2\":1,\"键3\":[]}}\n结尾\n%错.信息%\n";
     let out = run_src(src);
     assert!(out.contains("{}"), "output was {out:?}");
     assert!(out.contains("[\"x\"]"), "output was {out:?}");
@@ -221,7 +221,7 @@ fn json_inline_nested_shape_block_accepts_new_types() {
 /// 多行匿名结构类型块嵌套字段在校验时按嵌套结构逐项检查。
 #[test]
 fn typed_multiline_anon_struct_nested_checks() {
-    let src = "\n[f]main\na=@{\n信息=@{\n名=文本\n}\n标签=@[文本]\n}\ntry=错:\n    a:{\"信息\":{\"名\":1},\"标签\":[]}\n结束\n%错.信息%\n";
+    let src = "\n[f]main\na=@{\n信息=@{\n名=文本\n}\n标签=@[文本]\n}\ntry=错:\n    a:{\"信息\":{\"名\":1},\"标签\":[]}\n结尾\n%错.信息%\n";
     let out = run_src(src);
     assert!(out.contains("字段「信息」字段「名」"), "output was {out:?}");
 }
@@ -229,7 +229,7 @@ fn typed_multiline_anon_struct_nested_checks() {
 /// 多行匿名结构类型块带值时挂接 schema：后续字段写入按声明校验并拒绝未知字段。
 #[test]
 fn typed_multiline_anon_struct_block_field_writes_are_checked() {
-    let src = "\n[f]main\nlet a=@{\n    键=文本\n    键3=@[文本]\n}:{\"键\":\"甲\",\"键3\":[\"x\"]}\na.键:乙\na.键3+:y\n%a.键%|%a.键3%\ntry=错:\n    a.不存在:1\n结束\n%错.信息%\n";
+    let src = "\n[f]main\nlet a=@{\n    键=文本\n    键3=@[文本]\n}:{\"键\":\"甲\",\"键3\":[\"x\"]}\na.键:乙\na.键3+:y\n%a.键%|%a.键3%\ntry=错:\n    a.不存在:1\n结尾\n%错.信息%\n";
     let out = run_src(src);
     assert!(out.contains("乙|[\"x\",\"y\"]"), "output was {out:?}");
     assert!(out.contains("没有字段「不存在」"), "output was {out:?}");
@@ -238,7 +238,7 @@ fn typed_multiline_anon_struct_block_field_writes_are_checked() {
 /// 结构体数组元素类型不符时抛可捕获的类型错误，变量不写入。
 #[test]
 fn typed_decl_struct_array_rejects_bad_item() {
-    let src = "\n[JSON]a\na=文本\n\n[f]main\ntry=错:\n    列=@a[]:[{\"a\":1}]\n结束\n信息=%错.信息%\n存在=$存在变量 列$\n";
+    let src = "\n[JSON]a\na=文本\n\n[f]main\ntry=错:\n    列=@a[]:[{\"a\":1}]\n结尾\n信息=%错.信息%\n存在=$存在变量 列$\n";
     let out = run_src(src);
     assert!(out.contains("变量「列」"), "output was {out:?}");
     assert!(out.contains("存在=false"), "output was {out:?}");

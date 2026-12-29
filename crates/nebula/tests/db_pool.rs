@@ -68,7 +68,7 @@ $连接.提交事务$
         (out, started.elapsed())
     });
 
-    // 线程 B：稍后打开同一个库并做一次小查询；若句柄表锁仍包住整个查询，这里会等 A 结束。
+    // 线程 B：稍后打开同一个库并做一次小查询；若句柄表锁仍包住整个查询，这里会等 A 结尾。
     std::thread::sleep(Duration::from_millis(300));
     let fast_started = Instant::now();
     let fast_out = run(&format!(

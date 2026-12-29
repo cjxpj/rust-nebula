@@ -710,7 +710,7 @@ mod tests {
     fn undefined_func_warns_for_unknown_only() {
         let src = r#"框:[函数]
 
-    结束
+    结尾
     [函数]已知
     好
 

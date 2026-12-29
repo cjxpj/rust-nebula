@@ -68,7 +68,7 @@ fn mysql_lib_registers_namespace_on_its_own() {
 try=错:
     $MySQL.连接 用户 密码 127.0.0.1:1 disabled %空%$
     没抛出
-结束
+结尾
 %错.信息%
 "#,
     ) else {

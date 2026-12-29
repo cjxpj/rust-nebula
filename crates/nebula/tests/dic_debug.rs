@@ -67,7 +67,7 @@ fn web_check_ignores_unclosed_tail_block_and_reports_unknown_func() {
     let _ = std::fs::remove_file(&p);
     assert!(
         !warns.iter().any(|w| w.contains("未闭合")),
-        "执行块末尾省略 `结束` 不应报未闭合，warns={:?}",
+        "执行块末尾省略 `结尾` 不应报未闭合，warns={:?}",
         warns
     );
     assert!(

@@ -58,7 +58,7 @@ $回调 2$
 
 #[test]
 fn function_value_self_recursion_is_bounded() {
-    let src = "\n[f]main\n自身:[函数]\n    $自身$\n结束\n$自身$\n";
+    let src = "\n[f]main\n自身:[函数]\n    $自身$\n结尾\n$自身$\n";
     let out = run_src(src);
     let expect = format!(
         "函数调用层级超过上限 {}",
@@ -69,7 +69,7 @@ fn function_value_self_recursion_is_bounded() {
 
 #[test]
 fn function_value_mutual_recursion_is_bounded() {
-    let src = "\n[f]main\n甲:[函数]\n    $乙$\n结束\n乙:[函数]\n    $甲$\n结束\n$甲$\n";
+    let src = "\n[f]main\n甲:[函数]\n    $乙$\n结尾\n乙:[函数]\n    $甲$\n结尾\n$甲$\n";
     let out = run_src(src);
     let expect = format!(
         "函数调用层级超过上限 {}",
@@ -84,7 +84,7 @@ fn function_box_header_declares_named_params() {
 [f]main
 赋予值:[函数]甲 乙
     %甲%|%乙%|%参数1%|%参数2%
-结束
+结尾
 $赋予值 一 二$
 
 ";
@@ -97,7 +97,7 @@ fn function_box_missing_positional_args_are_empty() {
 [f]main
 回:[函数]甲 乙
     %甲%|%乙%|%参数1%|%参数2%
-结束
+结尾
 $回 一$
 
 ";
@@ -110,7 +110,7 @@ fn function_box_meta_vars_match_function() {
 [f]main
 回:[函数]甲
     %参数0%|%括号0%|%括号1%|%触发%|%触发词%
-结束
+结尾
 $回 一$
 
 ";
@@ -123,10 +123,10 @@ fn function_box_extra_args_error_when_params_declared() {
 [f]main
 回:[函数]甲
     %参数1%
-结束
+结尾
 try=错:
     $回 一 二$
-结束
+结尾
 信息=%错.信息%
 
 ";
@@ -137,7 +137,7 @@ try=错:
 [f]main
 回:[函数]
     %参数1%|%参数2%
-结束
+结尾
 $回 一 二$
 ";
     assert_eq!(run_src(loose), "一|二");
@@ -149,10 +149,10 @@ fn function_box_return_type_is_checked() {
 [f]main
 回:[函数] => 数值
     坏
-结束
+结尾
 try=错:
     $回$
-结束
+结尾
 类型=%错.类型% 信息=%错.信息%
 
 ";
@@ -165,7 +165,7 @@ try=错:
 [f]main
 回:[函数]甲=数值 => 数值
     [%甲%+1]
-结束
+结尾
 $回 1$
 ";
     assert_eq!(run_src(good), "2");
@@ -180,7 +180,7 @@ fn function_box_return_type_accepts_json_struct() {
 [f]main
 回:[函数] => 用户
     {\"名\":\"李四\"}
-结束
+结尾
 $回$
 
 ";
@@ -194,7 +194,7 @@ fn function_box_generic_params() {
 [f]main
 回:[函数]<T> 甲=T 乙=T => T
     %甲%|%乙%
-结束
+结尾
 $回 一 二$
 
 ";
@@ -207,7 +207,7 @@ fn function_box_header_params_support_defaults_and_named_args() {
 [f]main
 赋予值:[函数]甲 乙:默认乙
 %甲%|%乙%
-结束
+结尾
 $赋予值 一$
 $赋予值 乙:二$
 
@@ -221,10 +221,10 @@ fn function_box_header_params_are_type_checked() {
 [f]main
 赋予值:[函数]甲=数值
 %甲%
-结束
+结尾
 try=错:
     $赋予值 你好$
-结束
+结尾
 类型=%错.类型%
 信息=%错.信息%
 

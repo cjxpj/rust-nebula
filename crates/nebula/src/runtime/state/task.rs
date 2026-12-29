@@ -53,6 +53,8 @@ pub struct TaskOutcome {
     pub status: i64,
     pub output: String,
     pub error: String,
+    /// 未捕获错误的展示文本（带位置信息，用于静默任务失败时打印）。
+    pub report: String,
 }
 
 impl TaskOutcome {
@@ -61,14 +63,26 @@ impl TaskOutcome {
             status: SUCCESS,
             output,
             error: String::new(),
+            report: String::new(),
         }
     }
 
     pub fn failed(error: impl Into<String>) -> TaskOutcome {
+        let error = error.into();
+        TaskOutcome {
+            status: FAILED,
+            output: String::new(),
+            report: error.clone(),
+            error,
+        }
+    }
+
+    pub fn failed_with_report(error: impl Into<String>, report: impl Into<String>) -> TaskOutcome {
         TaskOutcome {
             status: FAILED,
             output: String::new(),
             error: error.into(),
+            report: report.into(),
         }
     }
 
@@ -77,6 +91,7 @@ impl TaskOutcome {
             status: CANCELLED,
             output: String::new(),
             error: "任务已取消".to_string(),
+            report: String::new(),
         }
     }
 }
@@ -85,6 +100,9 @@ struct Inner {
     status: i64,
     output: String,
     error: String,
+    report: String,
+    /// 是否已有调用方通过 `等待` 取走过结果（已观察到的失败不再重复打印）。
+    observed: bool,
     joiner: Option<std::thread::JoinHandle<()>>,
     /// 尚未执行时保存任务体；执行或取消后取走。
     body: Option<Box<dyn FnOnce() -> TaskOutcome + Send>>,
@@ -116,6 +134,8 @@ impl TaskHandle {
                 status: PENDING,
                 output: String::new(),
                 error: String::new(),
+                report: String::new(),
+                observed: false,
                 joiner: None,
                 body: Some(body),
             }),
@@ -195,12 +215,17 @@ impl TaskHandle {
         let submitted = crate::runtime::state::pool::submit_global(move || {
             // panic 也要把结果写回句柄，否则等待者会一直挂着。
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
-                Ok(outcome) => me.finish(outcome.status, outcome.output, outcome.error),
-                Err(payload) => me.finish(FAILED, String::new(), panic_text(payload)),
+                Ok(outcome) => {
+                    me.finish(outcome.status, outcome.output, outcome.error, outcome.report)
+                }
+                Err(payload) => {
+                    let msg = panic_text(payload);
+                    me.finish(FAILED, String::new(), msg.clone(), msg);
+                }
             }
         });
         if let Err(e) = submitted {
-            self.finish(FAILED, String::new(), e.clone());
+            self.finish(FAILED, String::new(), e.clone(), e.clone());
             return Err(e);
         }
         Ok(())
@@ -217,6 +242,10 @@ impl TaskHandle {
         loop {
             if inner.status != RUNNING {
                 let status = inner.status;
+                if status == FAILED {
+                    // 调用方已通过等待读取失败，不再按未观察错误重复打印。
+                    inner.observed = true;
+                }
                 let output = inner.output.clone();
                 let error = inner.error.clone();
                 let joiner = inner.joiner.take();
@@ -225,7 +254,7 @@ impl TaskHandle {
                 if let Some(joiner) = joiner {
                     if let Err(payload) = joiner.join() {
                         let msg = panic_text(payload);
-                        self.finish(FAILED, String::new(), msg.clone());
+                        self.finish(FAILED, String::new(), msg.clone(), msg.clone());
                         if self.status() == FAILED {
                             return Err(if self.error().is_empty() {
                                 msg
@@ -266,12 +295,13 @@ impl TaskHandle {
     }
 
     /// 只在仍处于运行态时写终态；先到者胜，后到的结果丢弃。
-    fn finish(&self, status: i64, output: String, error: String) {
+    fn finish(&self, status: i64, output: String, error: String, report: String) {
         let mut inner = self.lock();
         if inner.status == RUNNING {
             inner.status = status;
             inner.output = output;
             inner.error = error;
+            inner.report = report;
         }
         drop(inner);
         self.done.notify_all();
@@ -279,6 +309,27 @@ impl TaskHandle {
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Drop for TaskHandle {
+    fn drop(&mut self) {
+        let text = {
+            let inner = self.lock();
+            if inner.status != FAILED || inner.observed {
+                return;
+            }
+            if !inner.report.trim().is_empty() {
+                inner.report.clone()
+            } else {
+                inner.error.clone()
+            }
+        };
+        let text = text.trim_end();
+        if text.is_empty() {
+            return;
+        }
+        println!("[未捕获错误] {text}");
     }
 }
 

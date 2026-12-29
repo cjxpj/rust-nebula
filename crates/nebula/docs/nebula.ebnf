@@ -5,7 +5,7 @@
  * 词库是**布局敏感**的面向行语言：
  *   - 块外的空行是头部 / 词条的分隔符；
  *   - 块内（任意框）允许空行，空行属于块内容；
- *   - 块头用冒号写法（`关键字:头`），每个结构块用一行闭合行收尾（判断块 `如果尾`、其它块 `结束`）；文件末尾仍开着的块按隐式收尾，可以不补；
+ *   - 块头用冒号写法（`关键字:头`），每个结构块用一行闭合行收尾（判断块 `如果尾`、其它块 `结尾`）；文件末尾仍开着的块按隐式收尾，可以不补；
  *   - 缩进只影响排版，不决定块边界（见 if_block / loop_block）；
  *
  * 记号：
@@ -77,7 +77,8 @@ import          = "$引入 " target "$"                     (* 默认：只绑�
 assignment      = new_assignment | typed_assignment | comma_ok_assertion
                 | [ decl_kw ] key assign_op value
                 | [ decl_kw ] key { "," key } ":" value ;
-                  (* 多值赋值：右值整段 `$调用$` 按 JSON 数组解构，其余右值同值多赋 *)
+                  (* 多值赋值：右值整段 `$调用$` 按 JSON 数组解构，其余右值同值多赋；
+                     库作用域声明也支持：`.甲,.乙:值` / `pub .甲,.乙:值` / `pub const .甲,.乙:值`，每个名字前都写 `.` *)
 new_assignment  = [ decl_kw ] key ":new $" name { " " argument } "$" ;
 typed_assignment = [ decl_kw ] key "=" type ":" value ;
                   (* 带类型标注：`let 名=数值:1`；省略 `let` 时 `名=数值:1` 等价 `let`；
@@ -91,8 +92,8 @@ decl_kw         = "let "                            (* 本帧 / 块级作用域�
 (* 库作用域变量：`.变量:值` / 顶层与 [f]初始化 隐式赋值写库模块，默认私有（仅本库与子包可读写）。
    `pub .变量:值`（可复合赋值与带类型标注）写入库模块并标记公开，跨库可用 `%库名.变量%` 读取；
    `pub const .变量:值`（可带类型标注）声明公开且锁定的库常量，写入库模块并标记公开，初始化后后续写入被忽略；
-   `pub .变量=函数列表` 声明公开函数列表，跨库可 `//@注入 库名.变量` 注入与 `$库名.变量.索引$` 调用；
-   `.变量=函数列表` 为私有函数列表。`let .变量` 不支持。 *)
+   `pub .变量=JSON{函数}` 声明公开函数列表（类型 `JSON{函数}`），跨库可 `//@注入 库名.变量` 注入与 `$库名.变量.索引$` 调用；
+   `.变量=JSON{函数}` 为私有函数列表。`let .变量` 不支持。 *)
 assign_op       = "+::"     (* 原样文本追加（$JSON追加文本$ 对应写法） *)
                 | "-:"      (* 数值自减 *)
                 | "+:"      (* 数值自增 / 字符串追加 / JSON 追加 *)
@@ -101,7 +102,7 @@ assign_op       = "+::"     (* 原样文本追加（$JSON追加文本$ 对应写
                 | "::"      (* 原样文本 *)
                 | ":" ;     (* 普通赋值 *)
 key             = identifier { identifier | dyn_segment } ;
-                  (* ≤ 32 字节；可为空（`:值` 按输出处理）；声明式额外允许 `%变量%` 动态段 *)
+                  (* ≤ 64 字节；可为空（`:值` 按输出处理）；声明式额外允许 `%变量%` 动态段 *)
 dyn_segment     = "%" line_text "%" ;
 (* 可控异步：`异步=变量:语句` / `异步=变量:函数名` 只创建任务对象，`$变量.执行$` 时才运行。
    匿名异步直接写整行 `#: 语句`（不产生任务对象，也不写 `异步=#:`）。 *)
@@ -128,7 +129,7 @@ block           = if_block
                 | tx_commit_block
                 | tx_rollback_block ;
 
-(* 结构块用闭合行收尾：判断块只认 `如果尾`，其它块用 `结束`；文件末尾仍开着的块按隐式收尾，不必补闭合行；缩进只影响排版，不决定块边界。
+(* 结构块用闭合行收尾：判断块只认 `如果尾`，其它块用 `结尾`；文件末尾仍开着的块按隐式收尾，不必补闭合行；缩进只影响排版，不决定块边界。
    叶子块（文本框 / 原样 JSON / 值链）用各自定界符，不写闭合行。
    `否则如果:` / `否则` 是同一判断块内的分支；匹配块的分支写 `如果是:值` / `否则`。 *)
 
@@ -140,29 +141,29 @@ if_init  = assignment ";" ;
 
 match_block = "匹配:" value LF
               { ( "如果是:" value | "否则" ) LF { body_line } }
-              "结束" ;
+              "结尾" ;
 
-(* 循环类框：`循环:头` / `遍历:头` / `条件循环:条件`，正文后写 `结束`。
+(* 循环类框：`循环:头` / `遍历:头` / `条件循环:条件`，正文后写 `结尾`。
    `循环:` 必须给出明确次数；`条件循环:条件` 等价 while，裸 `条件循环:` 为无限循环。
    循环变量统一按 `let` 语义绑定在循环自有的块级作用域。 *)
 loop_decl       = "let " ;
 loop_block = ( [ loop_decl ] "循环:" loop_head
              | [ loop_decl ] "遍历:" value
              | [ loop_decl ] "条件循环:" [ condition ] )
-             LF { body_line } "结束" ;
+             LF { body_line } "结尾" ;
 
-(* 测试 / 清理框：`try=变量:` … `结束`；`finally:` … `结束`。 *)
-try_block = "try=" key ":" LF { body_line } "结束" ;
-finally_block = "finally:" LF { body_line } "结束" ;
+(* 测试 / 清理框：`try=变量:` … `结尾`；`finally:` … `结尾`。 *)
+try_block = "try=" key ":" LF { body_line } "结尾" ;
+finally_block = "finally:" LF { body_line } "结尾" ;
 
-(* 函数框：`变量:[函数]` … `结束`；`[函数]` 后可写 `<T>` 泛型、命名参数与 `=> 返回类型`，规则同函数头。
+(* 函数框：`变量:[函数]` … `结尾`；`[函数]` 后可写 `<T>` 泛型、命名参数与 `=> 返回类型`，规则同函数头。
    定义后用 `$变量$` 调用，异步用 `#:$变量$`。 *)
-func_block = key ":[函数]" [ "<" name { "," name } ">" ] [ " " param ] [ " => " line_text ] LF { body_line } "结束" ;
+func_block = key ":[函数]" [ "<" name { "," name } ">" ] [ " " param ] [ " => " line_text ] LF { body_line } "结尾" ;
 
-(* 事务块：正文正常结束自动提交，报错 / `返回` 自动回滚；三个块各自用 `结束` 收尾。 *)
-tx_block = "事务:" line_text LF { body_line } "结束" ;
-tx_commit_block = "提交:" LF { body_line } "结束" ;
-tx_rollback_block = "回滚 " key ":" LF { body_line } "结束" ;
+(* 事务块：正文正常结束自动提交，报错 / `返回` 自动回滚；三个块各自用 `结尾` 收尾。 *)
+tx_block = "事务:" line_text LF { body_line } "结尾" ;
+tx_commit_block = "提交:" LF { body_line } "结尾" ;
+tx_rollback_block = "回滚 " key ":" LF { body_line } "结尾" ;
 
 loop_head       = integer                             (* 循环:10 *)
                 | identifier "=" integer              (* 循环:i=3 *)
@@ -292,7 +293,7 @@ category        = "函数" | "装饰器" | "公开函数" | "广播函数" | "JS
 class           = identifier ;
 param           = line_text ;                       (* 命名参数：名 / 名:默认值 / 名=类型 / 名=类型:默认值，空格分隔，末项可 ... *)
 
-identifier      = { utf8_letter | digit | "_" } ;    (* 变量名 / 函数名，≤ 32 字节 *)
+identifier      = { utf8_letter | digit | "_" } ;    (* 变量名 / 函数名，≤ 64 字节 *)
 integer         = [ "-" ] digit { digit } ;
 float           = [ "-" ] digit { digit } "." digit { digit } ;
 

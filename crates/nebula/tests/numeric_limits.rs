@@ -25,13 +25,13 @@ fn integer_overflow_no_longer_errors() {
 
 #[test]
 fn multiply_overflow_is_not_reported() {
-    let out = run("\n[f]main\na:9223372036854775807\ntry=错:\n    a*:2\n结束\n%a%|%错%\n");
+    let out = run("\n[f]main\na:9223372036854775807\ntry=错:\n    a*:2\n结尾\n%a%|%错%\n");
     assert!(out.starts_with("18446744073709551614|"), "输出={out:?}");
 }
 
 #[test]
 fn division_by_zero_is_reported() {
-    let out = run("\n[f]main\na:10\ntry=错:\n    a/:0\n结束\n%错%\n");
+    let out = run("\n[f]main\na:10\ntry=错:\n    a/:0\n结尾\n%错%\n");
     assert!(out.contains("除零"), "输出={out:?}");
 }
 

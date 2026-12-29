@@ -551,7 +551,7 @@ pub fn start_scheduler() {
 }
 
 /// 停止调度线程并等待退出（停机钩子调用）：置停止标志后 join，最多等待
-/// 当前一次 tick 结束；幂等，未启动或重复调用为空操作。
+/// 当前一次 tick 结尾；幂等，未启动或重复调用为空操作。
 pub fn stop_scheduler() {
     let handle = {
         let mut slot = scheduler_slot().lock().unwrap_or_else(|e| e.into_inner());

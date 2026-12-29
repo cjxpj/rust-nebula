@@ -51,7 +51,7 @@ fn async_val_chain_block_is_fire_and_forget() {
 fn async_exec_func_block_is_fire_and_forget() {
     init();
     assert_eq!(
-        run_body(&["函数框:[函数]", "let r:1", "结束", "#:$函数框$", "尾部"]),
+        run_body(&["函数框:[函数]", "let r:1", "结尾", "#:$函数框$", "尾部"]),
         "尾部"
     );
 }
@@ -371,7 +371,7 @@ fn decl_const_locks_against_reassignment() {
 #[test]
 fn let_in_if_block_does_not_leak() {
     init();
-    let src = "\n[f]main\n如果:\n    let a:1\n    块内 %a%\n结束\n块外 %a%\n";
+    let src = "\n[f]main\n如果:\n    let a:1\n    块内 %a%\n结尾\n块外 %a%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "块内 1块外 %a%");
 }
@@ -380,7 +380,7 @@ fn let_in_if_block_does_not_leak() {
 #[test]
 fn let_in_loop_body_does_not_leak() {
     init();
-    let src = "\n[f]main\n循环:i=1~3\n    let t:%i%\n    %t%\n结束\n外 %t%\n";
+    let src = "\n[f]main\n循环:i=1~3\n    let t:%i%\n    %t%\n结尾\n外 %t%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "12外 %t%");
 }
@@ -389,7 +389,7 @@ fn let_in_loop_body_does_not_leak() {
 #[test]
 fn let_in_block_shadows_outer() {
     init();
-    let src = "\n[f]main\nlet a:outer\n如果:\n    let a:inner\n    %a%\n结束\n%a%\n";
+    let src = "\n[f]main\nlet a:outer\n如果:\n    let a:inner\n    %a%\n结尾\n%a%\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "innerouter");
 }
@@ -398,7 +398,7 @@ fn let_in_block_shadows_outer() {
 #[test]
 fn nested_block_reads_outer_let() {
     init();
-    let src = "\n[f]main\n如果:\n    let a:外层\n    如果:\n        let b:内层\n        %a%%b%\n    结束\n结束\n";
+    let src = "\n[f]main\n如果:\n    let a:外层\n    如果:\n        let b:内层\n        %a%%b%\n    结尾\n结尾\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "外层内层");
 }
@@ -408,7 +408,7 @@ fn nested_block_reads_outer_let() {
 fn nested_block_assigns_outer_let() {
     init();
     let src =
-        "\n[f]main\n如果:\n    let a:原值\n    如果:\n        let b:1\n        a:改后\n    结束\n    %a%\n结束\n";
+        "\n[f]main\n如果:\n    let a:原值\n    如果:\n        let b:1\n        a:改后\n    结尾\n    %a%\n结尾\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "改后");
 }
@@ -417,7 +417,7 @@ fn nested_block_assigns_outer_let() {
 #[test]
 fn function_frame_ignores_caller_locals() {
     init();
-    let src = "\n[函数]看\n%x%\n\n[f]main\n如果:\n    let x:调用方\n    $看$\n结束\n";
+    let src = "\n[函数]看\n%x%\n\n[f]main\n如果:\n    let x:调用方\n    $看$\n结尾\n";
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(dic_run(&d, "main"), "%x%");
 }

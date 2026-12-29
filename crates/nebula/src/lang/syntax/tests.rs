@@ -76,6 +76,36 @@ fn lex_assign_multi_value() {
 }
 
 #[test]
+fn lex_dot_assign_multi_value() {
+    let a = lex_dot_assign(".甲,.乙:0").unwrap();
+    assert_eq!(a.op, AssignOp::Value);
+    assert_eq!(a.key, "甲,乙");
+    assert_eq!(a.value, "0");
+    let d = lex_dot_assign(".甲,.乙:$两值$").unwrap();
+    assert_eq!(d.key, "甲,乙");
+    let p = lex_assign("pub .甲,.乙:0").unwrap();
+    assert!(p.lib_scope);
+    assert_eq!(p.key, "甲,乙");
+    // 每个变量名 ≤ 64 字节即可，多键合计长度不限制。
+    let k1 = "甲".repeat(21);
+    let k2 = "乙".repeat(21);
+    assert!(lex_dot_assign(&format!(".{},{}:0", k1, k2)).is_some());
+    assert!(lex_assign(&format!("{},{}:0", k1, k2)).is_some());
+    // 单个变量名超过 64 字节时整行不解析。
+    let long = "甲".repeat(22);
+    assert!(lex_assign(&format!("{},{}:0", long, k2)).is_none());
+    assert!(lex_dot_assign(&format!(".{}.{}:0", long, k2)).is_none());
+    let a64 = "a".repeat(64);
+    let a65 = "a".repeat(65);
+    assert!(lex_assign(&format!("{}:0", a64)).is_some());
+    assert!(lex_assign(&format!("{}:0", a65)).is_none());
+    assert!(lex_assign(&format!("{},乙:0", a65)).is_none());
+    // 逗号后不是纯变量名时不算多值赋值。
+    assert!(lex_dot_assign(".甲, 乙:0").is_none());
+    assert!(lex_dot_assign(".甲,乙+:1").is_none());
+}
+
+#[test]
 fn lex_assign_comma_ok_type_assertion() {
     let a = lex_assign("原,ok=JSON:$db_读 panel opui$").unwrap();
     assert_eq!(a.op, AssignOp::Value);
@@ -105,9 +135,9 @@ fn lex_assign_rejects_non_assignment() {
     assert!(lex_assign("普通文本").is_none());
     assert!(lex_assign("$调用 参数$").is_none());
     assert!(lex_assign("").is_none());
-    let long = "a".repeat(33);
+    let long = "a".repeat(super::assign::MAX_ASSIGN_KEY_BYTES + 1);
     assert!(lex_assign(&format!("{}:值", long)).is_none());
-    let ok = "a".repeat(32);
+    let ok = "a".repeat(super::assign::MAX_ASSIGN_KEY_BYTES);
     assert!(lex_assign(&format!("{}:值", ok)).is_some());
 }
 

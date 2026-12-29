@@ -71,7 +71,7 @@ $设置头部 Content-Type application/json;charset=UTF-8$
     $写文件 public/上传/%名称% %字节%$
     片段:{"name":"%名称%"}
     结果:$JSON追加 %结果% %片段%$
-结束
+结尾
 {"code":0,"files":%结果%}
 ```
 

@@ -34,7 +34,7 @@ true
 
 #[test]
 fn invalid_return_is_type_error_catchable_by_try() {
-    let src = "\n[f]main\ntry=错:\n    $坏值$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]坏值 => 数值\n坏\n";
+    let src = "\n[f]main\ntry=错:\n    $坏值$\n结尾\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]坏值 => 数值\n坏\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "应抛类型错误: {out:?}");
     assert!(out.contains("函数「坏值」"), "错误应含函数名: {out:?}");
@@ -63,7 +63,7 @@ $取用户 1$
 
 #[test]
 fn function_value_call_is_checked() {
-    let src = "\n[f]main\nf:%函数@坏值%\ntry=错:\n    $f$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]坏值 => 数值\n坏\n";
+    let src = "\n[f]main\nf:%函数@坏值%\ntry=错:\n    $f$\n结尾\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]坏值 => 数值\n坏\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "函数值调用应校验返回类型: {out:?}");
     assert!(out.contains("函数「f」"), "错误应含被调值名: {out:?}");
@@ -71,7 +71,7 @@ fn function_value_call_is_checked() {
 
 #[test]
 fn class_method_return_is_checked() {
-    let src = "\n[f]main\nu:new $用户 张三$\n好=$u.读$\ntry=错:\n    $u.坏方法$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数:用户]new 参数1\n用户.名:%参数1%\n\n[函数:用户]读 => 文本\n%用户.名%\n\n[函数:用户]坏方法 => 数值\n坏\n";
+    let src = "\n[f]main\nu:new $用户 张三$\n好=$u.读$\ntry=错:\n    $u.坏方法$\n结尾\n类型=%错.类型%\n信息=%错.信息%\n\n[函数:用户]new 参数1\n用户.名:%参数1%\n\n[函数:用户]读 => 文本\n%用户.名%\n\n[函数:用户]坏方法 => 数值\n坏\n";
     let out = run_src(src);
     assert!(out.contains("好=张三"), "合法方法返回应通过: {out:?}");
     assert!(out.contains("类型=类型"), "方法返回不符应为类型错误: {out:?}");
@@ -96,7 +96,7 @@ fn multi_value_return_destructures() {
 /// 返回类型不符时不写入任何解构变量。
 #[test]
 fn invalid_return_does_not_write_multi_values() {
-    let src = "\n[f]main\n首:初始\n值:初始\ntry=错:\n    首,值:$拆分坏 abc$\n结束\n类型=%错.类型%\n首=[%首%] 值=[%值%]\n\n[函数]拆分坏 文本=文本 => [数值]\n[\"坏\"]\n";
+    let src = "\n[f]main\n首:初始\n值:初始\ntry=错:\n    首,值:$拆分坏 abc$\n结尾\n类型=%错.类型%\n首=[%首%] 值=[%值%]\n\n[函数]拆分坏 文本=文本 => [数值]\n[\"坏\"]\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "应抛类型错误: {out:?}");
     assert!(
@@ -123,7 +123,7 @@ x,y:$a$
 /// `=> 文本, 数值`：返回类型用逗号声明多值，按 JSON 数组逐项校验。
 #[test]
 fn multi_return_type_annotation_is_checked() {
-    let src = "\n[f]main\n首,数值:$拆分 abc$\n首=%首% 数值=%数值%\ntry=错:\n    $拆分坏 abc$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]拆分 文本=文本 => 文本, 数值\n[\"首\",2]\n\n[函数]拆分坏 文本=文本 => 文本, 数值\n[\"首\",\"坏\"]\n";
+    let src = "\n[f]main\n首,数值:$拆分 abc$\n首=%首% 数值=%数值%\ntry=错:\n    $拆分坏 abc$\n结尾\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]拆分 文本=文本 => 文本, 数值\n[\"首\",2]\n\n[函数]拆分坏 文本=文本 => 文本, 数值\n[\"首\",\"坏\"]\n";
     let out = run_src(src);
     assert!(out.contains("首=首 数值=2"), "多值返回应通过类型校验: {out:?}");
     assert!(out.contains("类型=类型"), "第 2 项类型不符应报类型错误: {out:?}");
@@ -153,7 +153,7 @@ fn multi_return_struct_type_requires_prior_declaration() {
 /// 多值解构要求返回 JSON 数组，否则抛出可 try 捕获的类型错误。
 #[test]
 fn multi_value_return_requires_json_array() {
-    let src = "\n[f]main\ntry=错:\n    a,b:$单值$\n结束\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]单值\n你好\n";
+    let src = "\n[f]main\ntry=错:\n    a,b:$单值$\n结尾\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]单值\n你好\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "非数组返回应为类型错误: {out:?}");
     assert!(out.contains("JSON 数组"), "错误应提示需要 JSON 数组: {out:?}");
@@ -176,7 +176,7 @@ a,b,c:$两值$
 
 #[test]
 fn empty_text_passes_text_but_fails_int() {
-    let src = "\n[f]main\na:$空文本$\n空=[%a%]\ntry=错:\n    $空整数$\n结束\n类型=%错.类型%\n\n[函数]空文本 名=文本? => 文本\n%名%\n\n[函数]空整数 名=文本? => 数值\n%名%\n";
+    let src = "\n[f]main\na:$空文本$\n空=[%a%]\ntry=错:\n    $空整数$\n结尾\n类型=%错.类型%\n\n[函数]空文本 名=文本? => 文本\n%名%\n\n[函数]空整数 名=文本? => 数值\n%名%\n";
     let out = run_src(src);
     assert!(out.contains("空=[]"), "空文本应通过文本类型: {out:?}");
     assert!(out.contains("类型=类型"), "空文本不应通过整数类型: {out:?}");
@@ -184,7 +184,7 @@ fn empty_text_passes_text_but_fails_int() {
 
 #[test]
 fn short_public_function_annotation_is_checked() {
-    let src = "\n[f]main\n$小写$\ntry=错:\n    $坏小写$\n结束\n信息=%错.信息%\n\n[g]小写 => 数值\n5\n\n[g]坏小写 => 数值\n坏\n";
+    let src = "\n[f]main\n$小写$\ntry=错:\n    $坏小写$\n结尾\n信息=%错.信息%\n\n[g]小写 => 数值\n5\n\n[g]坏小写 => 数值\n坏\n";
     let out = run_src(src);
     assert!(out.contains("5"), "短写 [g] 公开函数应可用: {out:?}");
     assert!(out.contains("返回值不符"), "短写函数也应校验返回: {out:?}");
@@ -193,7 +193,7 @@ fn short_public_function_annotation_is_checked() {
 /// 匿名结构返回类型：`=> @{名:文本, 年龄:数值}` 按字段校验；可嵌套。
 #[test]
 fn anonymous_struct_return_type_is_checked() {
-    let src = "\n[f]main\n$取$\ntry=错:\n    $取坏$\n结束\n信息=%错.信息%\n\n[函数]取 => @{名:文本, 年龄:数值, 详情:@{城市:文本}}\n@{\n名:甲\n年龄:18\n详情:@{\n城市:北京\n}\n}\n\n[函数]取坏 => @{名:文本, 年龄:数值}\n@{\n名:甲\n年龄:文本值\n}\n";
+    let src = "\n[f]main\n$取$\ntry=错:\n    $取坏$\n结尾\n信息=%错.信息%\n\n[函数]取 => @{名:文本, 年龄:数值, 详情:@{城市:文本}}\n@{\n名:甲\n年龄:18\n详情:@{\n城市:北京\n}\n}\n\n[函数]取坏 => @{名:文本, 年龄:数值}\n@{\n名:甲\n年龄:文本值\n}\n";
     let out = run_src(src);
     assert!(out.contains("\"年龄\":18"), "合法匿名结构返回值应通过: {out:?}");
     assert!(out.contains("字段「年龄」"), "字段类型不符应报错: {out:?}");
@@ -395,7 +395,7 @@ a=%a.a% c=%a.c%
 /// `=> JSON`：返回值必须是合法 JSON。
 #[test]
 fn json_return_type_requires_valid_json() {
-    let src = "\n[f]main\na:$对象$\nb:$列表$\n对象=%a%\n列表=%b%\ntry=错:\n    $文本$\n结束\n类型=%错.类型%\n\n[函数]对象 => JSON\n{\"a\":1}\n\n[函数]列表 => JSON\n[1,2,3]\n\n[函数]文本 => JSON\n你好\n";
+    let src = "\n[f]main\na:$对象$\nb:$列表$\n对象=%a%\n列表=%b%\ntry=错:\n    $文本$\n结尾\n类型=%错.类型%\n\n[函数]对象 => JSON\n{\"a\":1}\n\n[函数]列表 => JSON\n[1,2,3]\n\n[函数]文本 => JSON\n你好\n";
     let out = run_src(src);
     assert!(out.contains("对象={\"a\":1}"), "对象应通过 JSON 返回类型: {out:?}");
     assert!(out.contains("列表=[1,2,3]"), "数组应通过 JSON 返回类型: {out:?}");
@@ -405,7 +405,7 @@ fn json_return_type_requires_valid_json() {
 /// `=> 结构体名`：按 `[JSON]名称` 的字段默认值推断类型并校验返回。
 #[test]
 fn named_struct_return_type_is_checked() {
-    let src = "\n[JSON]用户\n名=文本:张三\n年龄:18\n\n[f]main\nu:$取用户$\n名=%u.名%\ntry=错:\n    $坏用户$\n结束\n类型=%错.类型%\n\n[函数]取用户 => 用户\n{\"名\":\"李四\",\"年龄\":20}\n\n[函数]坏用户 => 用户\n{\"名\":\"李四\"}\n";
+    let src = "\n[JSON]用户\n名=文本:张三\n年龄:18\n\n[f]main\nu:$取用户$\n名=%u.名%\ntry=错:\n    $坏用户$\n结尾\n类型=%错.类型%\n\n[函数]取用户 => 用户\n{\"名\":\"李四\",\"年龄\":20}\n\n[函数]坏用户 => 用户\n{\"名\":\"李四\"}\n";
     let out = run_src(src);
     assert!(out.contains("名=李四"), "结构体返回应通过校验: {out:?}");
     assert!(out.contains("类型=类型"), "缺字段应报类型错误: {out:?}");
@@ -428,7 +428,7 @@ u:$取用户$
 城市=%u.地址.城市%
 try=错:
     $坏地址$
-结束
+结尾
 类型=%错.类型%
 
 [函数]取用户 => 用户

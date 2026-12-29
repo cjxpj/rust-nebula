@@ -99,7 +99,7 @@ pub fn fixes(path: &str, text: &str) -> Result<Vec<Fix>, String> {
 struct BlockFix {
     /// 块头 `try=X:` 的行号（1 起算）。
     line: i64,
-    /// 收尾 `结束` 的行号（1 起算）。
+    /// 收尾 `结尾` 的行号（1 起算）。
     end_line: i64,
     /// 块头原文（去首尾空白），套用时用来确认行号没有错位。
     header: String,
@@ -256,7 +256,7 @@ fn collect_try_blocks(text: &str) -> Vec<BlockFix> {
     out
 }
 
-/// 套用 T3-010 块修正：替换 `try=` … `结束`，并在词条范围内把后续读取改名成 `%报错…%`。
+/// 套用 T3-010 块修正：替换 `try=` … `结尾`，并在词条范围内把后续读取改名成 `%报错…%`。
 fn apply_blocks(text: &str, blocks: &[BlockFix]) -> (String, Vec<Fix>) {
     let src: Vec<&str> = text.split('\n').collect();
     let mut out: Vec<String> = Vec::with_capacity(src.len());
@@ -292,7 +292,7 @@ fn is_ident(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// try 块的收尾：同缩进的第一条非空行，必须正好是 `结束`。
+/// try 块的收尾：同缩进的第一条非空行，必须正好是 `结尾`。
 fn try_block_close(lines: &[&str], start: usize, base: usize) -> Option<usize> {
     for (k, raw) in lines.iter().enumerate().skip(start + 1) {
         if raw.trim().is_empty() {
@@ -303,7 +303,7 @@ fn try_block_close(lines: &[&str], start: usize, base: usize) -> Option<usize> {
             return None;
         }
         if indent == base {
-            return (raw.trim() == "结束").then_some(k);
+            return (raw.trim() == "结尾").then_some(k);
         }
     }
     None
@@ -543,9 +543,9 @@ mod tests {
 
     #[test]
     fn applies_cascading_fixes_in_one_pass() {
-        let src = "\n[f]m\n如果:[$检查$==true]\n结束\n";
+        let src = "\n[f]m\n如果:[$检查$==true]\n结尾\n";
         let (fixed, applied) = fix_text("a.n", src).unwrap();
-        assert_eq!(fixed, "\n[f]m\n如果:$检查$\n结束\n");
+        assert_eq!(fixed, "\n[f]m\n如果:$检查$\n结尾\n");
         assert_eq!(applied.len(), 2, "应先去掉方括号，再去掉 ==true");
     }
 
@@ -561,7 +561,7 @@ mod tests {
     /// T3-010：单调用 try 块折叠成 `$!`，后续 `%错…%` 同步改名成 `%报错…%`。
     #[test]
     fn folds_single_call_try_and_renames_error_var() {
-        let src = "\n[函数]甲\n果:\ntry=错:\n    果:$计算 1 + 1$\n结束\n如果:%错%!=\n    息:%错.信息%\n如果尾\n%果%\n";
+        let src = "\n[函数]甲\n果:\ntry=错:\n    果:$计算 1 + 1$\n结尾\n如果:%错%!=\n    息:%错.信息%\n如果尾\n%果%\n";
         let (fixed, applied) = fix_text("a.n", src).unwrap();
         assert_eq!(
             fixed,
@@ -577,7 +577,7 @@ mod tests {
     /// 不同词条的 try 块可以一起折叠（`%报错%` 是调用帧局部的）。
     #[test]
     fn folds_try_in_each_entry() {
-        let src = "\n[函数]甲\ntry=错:\n    $计算 1 + 1$\n结束\n如果:%错%!=\n    %错%\n如果尾\n\n[函数]乙\ntry=错:\n    $计算 2 + 2$\n结束\n如果:%错%!=\n    %错%\n如果尾\n";
+        let src = "\n[函数]甲\ntry=错:\n    $计算 1 + 1$\n结尾\n如果:%错%!=\n    %错%\n如果尾\n\n[函数]乙\ntry=错:\n    $计算 2 + 2$\n结尾\n如果:%错%!=\n    %错%\n如果尾\n";
         let (fixed, applied) = fix_text("a.n", src).unwrap();
         assert_eq!(applied.len(), 2, "{fixed}");
         assert!(!fixed.contains("try="), "{fixed}");
@@ -587,7 +587,7 @@ mod tests {
     /// 同一词条里前一个 `%报错%` 已经在块前消费完时，后面的 try 块也能继续折叠。
     #[test]
     fn folds_later_try_after_error_consumed() {
-        let src = "\n[函数]甲\ntry=错:\n    $计算 1 + 1$\n结束\n如果:%错%!=\n    %错%\n如果尾\ntry=错2:\n    $计算 2 + 2$\n结束\n如果:%错2%!=\n    %错2%\n如果尾\n";
+        let src = "\n[函数]甲\ntry=错:\n    $计算 1 + 1$\n结尾\n如果:%错%!=\n    %错%\n如果尾\ntry=错2:\n    $计算 2 + 2$\n结尾\n如果:%错2%!=\n    %错2%\n如果尾\n";
         let (fixed, applied) = fix_text("a.n", src).unwrap();
         assert_eq!(applied.len(), 2, "{fixed}");
         assert!(!fixed.contains("try="), "{fixed}");
@@ -596,7 +596,7 @@ mod tests {
     /// 同一词条里两个 try 复用同名错误变量：各自折叠，按赋值边界分别改名。
     #[test]
     fn folds_repeated_try_var_in_one_entry() {
-        let src = "\n[函数]甲\ntry=错:\n    $计算 1 + 1$\n结束\n如果:%错%!=\n    %错%\n如果尾\ntry=错:\n    $计算 2 + 2$\n结束\n如果:%错%!=\n    %错%\n如果尾\n";
+        let src = "\n[函数]甲\ntry=错:\n    $计算 1 + 1$\n结尾\n如果:%错%!=\n    %错%\n如果尾\ntry=错:\n    $计算 2 + 2$\n结尾\n如果:%错%!=\n    %错%\n如果尾\n";
         let (fixed, applied) = fix_text("a.n", src).unwrap();
         assert_eq!(applied.len(), 2, "{fixed}");
         assert!(!fixed.contains("try="), "{fixed}");
@@ -606,16 +606,16 @@ mod tests {
     /// 块里的注释保留在原位置；带 `finally:`、或条件分支里重新赋值时保持原样。
     #[test]
     fn keeps_comments_and_skips_unsafe_try_folds() {
-        let commented = "\n[函数]甲\ntry=错:\n    // 调一下\n    $计算 1 + 1$\n结束\n";
+        let commented = "\n[函数]甲\ntry=错:\n    // 调一下\n    $计算 1 + 1$\n结尾\n";
         let (fixed, applied) = fix_text("a.n", commented).unwrap();
         assert_eq!(applied.len(), 1, "{fixed}");
         assert_eq!(fixed, "\n[函数]甲\n// 调一下\n$!计算 1 + 1$\n");
 
-        let finally_src = "\n[函数]甲\ntry=错:\n    $计算 1 + 1$\n结束\nfinally:\n    $计算 0$\n结束\n";
+        let finally_src = "\n[函数]甲\ntry=错:\n    $计算 1 + 1$\n结尾\nfinally:\n    $计算 0$\n结尾\n";
         let (fixed, applied) = fix_text("a.n", finally_src).unwrap();
         assert!(applied.is_empty(), "{fixed}");
 
-        let conditional = "\n[函数]甲\ntry=错:\n    $计算 1 + 1$\n结束\n如果:1\n    错:别的\n如果尾\n如果:%错%!=\n    %错%\n如果尾\n";
+        let conditional = "\n[函数]甲\ntry=错:\n    $计算 1 + 1$\n结尾\n如果:1\n    错:别的\n如果尾\n如果:%错%!=\n    %错%\n如果尾\n";
         let (fixed, applied) = fix_text("a.n", conditional).unwrap();
         assert!(applied.is_empty(), "{fixed}");
     }

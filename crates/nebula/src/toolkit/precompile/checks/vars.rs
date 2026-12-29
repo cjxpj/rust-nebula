@@ -110,13 +110,20 @@ pub(crate) fn loop_head_of(t: &str) -> Option<(&'static str, &str)> {
     None
 }
 
-/// 库作用域赋值键：`.变量:值` 或 `pub .变量:值` / `pub const .变量:值`（剥掉前导点）；非该形式返回 None。
-pub(crate) fn dot_assign_key(t: &str) -> Option<String> {
-    if let Some(a) = crate::lang::syntax::lex_dot_assign(t) {
-        return Some(a.key);
-    }
-    let a = crate::lang::syntax::lex_assign(t)?;
-    a.lib_scope.then_some(a.key)
+/// 库作用域赋值键：`.变量:值` 或 `pub .变量:值` / `pub const .变量:值`（剥掉前导点，多值赋值按逗号拆开）。
+pub(crate) fn dot_assign_keys(t: &str) -> Vec<String> {
+    let a = match crate::lang::syntax::lex_dot_assign(t) {
+        Some(a) => a,
+        None => match crate::lang::syntax::lex_assign(t) {
+            Some(a) if a.lib_scope => a,
+            _ => return Vec::new(),
+        },
+    };
+    a.key
+        .split(',')
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .collect()
 }
 
 pub(crate) fn collect_var_scope(lines: &[String]) -> VarScope {
@@ -216,7 +223,7 @@ pub(crate) fn collect_var_scope(lines: &[String]) -> VarScope {
                 }
             }
         }
-        if let Some(key) = dot_assign_key(t) {
+        for key in dot_assign_keys(t) {
             s.declare(&key);
         }
     });
@@ -575,17 +582,19 @@ pub(crate) fn check_lib_var_decls(
                 );
             }
         }
-        // 函数列表会被注入写入，只能用 `pub .变量=函数列表` 公开。
+        // 函数列表会被注入写入，只能用 `pub .变量=JSON{函数}` 公开。
         if t.starts_with("pub const ")
             && t.split_once('=')
-                .is_some_and(|(_, rhs)| rhs.trim() == "函数列表")
+                .is_some_and(|(_, rhs)| crate::lang::types::is_func_list_type(rhs))
         {
             warn(
                 warnings,
                 idx,
                 raw,
-                "公开函数列表请写 `pub .变量=函数列表`（`pub const .` 会锁定，注入无法写入）"
-                    .to_string(),
+                format!(
+                    "公开函数列表请写 `pub .变量={}`（`pub const .` 会锁定，注入无法写入）",
+                    crate::lang::types::FUNC_LIST_TYPE
+                ),
             );
             continue;
         }
@@ -614,19 +623,34 @@ pub(crate) fn check_lib_var_decls(
             continue;
         }
         if let Some(a) = crate::lang::syntax::lex_assign(t) {
-            if a.key.is_empty() || a.key.contains(',') || !crate::runtime::core::value::is_static_var_name(&a.key) {
+            let keys: Vec<String> = a
+                .key
+                .split(',')
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty())
+                .collect();
+            if keys.is_empty()
+                || !keys
+                    .iter()
+                    .all(|k| crate::runtime::core::value::is_static_var_name(k))
+            {
                 continue;
             }
             if a.lib_scope {
-                public.entry(a.key).or_insert(idx);
+                for key in keys {
+                    public.entry(key).or_insert(idx);
+                }
             } else if a.decl == crate::lang::syntax::Decl::None && in_module_decl_scope(idx) {
-                private.entry(a.key).or_insert(idx);
+                for key in keys {
+                    private.entry(key).or_insert(idx);
+                }
             }
             continue;
         }
-        if let Some(a) = crate::lang::syntax::lex_dot_assign(t) {
-            if in_module_decl_scope(idx) {
-                private.entry(a.key).or_insert(idx);
+        let dot_keys = dot_assign_keys(t);
+        if !dot_keys.is_empty() && in_module_decl_scope(idx) {
+            for key in dot_keys {
+                private.entry(key).or_insert(idx);
             }
         }
     }
@@ -915,11 +939,80 @@ pub(crate) fn check_redundant_empty_decl(
     });
 }
 
-/// 同值连续赋值的一行：变量名、右值原文、声明关键字、缩进列。
+/// `变量:""` 的双引号不是字符串语法（NEB0129）：裸赋值里双引号只是普通字符，
+/// 赋的是两个引号字符，不是空文本。空值留空写 `变量:`，确实要两个引号字符写 `变量::""`。
+/// `[...]` 字符串字面量、`@{}` 对象块正文与 `[JSON]` 字段默认值不检查。
+pub(crate) fn check_empty_quotes_assign(
+    lines: &[String],
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let code = code_lines(lines);
+    let mut in_json = false;
+    let mut data_blocks: Vec<DataBlock> = Vec::new();
+    for (idx, t) in &code {
+        if let Some(block) = data_blocks.last_mut() {
+            if block.feed(t) {
+                data_blocks.pop();
+                continue;
+            }
+        }
+        if !data_blocks.is_empty() {
+            if matches!(data_blocks.last(), Some(DataBlock::Brace(_))) {
+                if let Some(nested) = data_block_open(t) {
+                    data_blocks.push(nested);
+                }
+            }
+            continue;
+        }
+        if t.starts_with('[') {
+            let (category, _, _, _) = crate::lang::syntax::parse_trigger_prefix(t);
+            in_json = matches!(category.as_str(), "JSON" | "公开JSON");
+            continue;
+        }
+        if let Some(block) = data_block_open(t) {
+            data_blocks.push(block);
+            continue;
+        }
+        if in_json {
+            continue;
+        }
+        let Some(a) = crate::lang::syntax::lex_assign(t) else {
+            continue;
+        };
+        if a.op != crate::lang::syntax::AssignOp::Value || a.value.trim() != "\"\"" {
+            continue;
+        }
+        let key = a.key.trim();
+        if key.is_empty() || is_block_key(key) {
+            continue;
+        }
+        let raw = &lines[*idx];
+        let col = raw
+            .rfind("\"\"")
+            .map(|p| crate::lang::diagnostic::column_at(raw, p))
+            .unwrap_or_else(|| crate::lang::diagnostic::indent_column(raw));
+        let empty_form = t.strip_suffix("\"\"").unwrap_or(t).trim_end();
+        warnings.push(BuildWarning::new(
+            crate::lang::diagnostic::code::EMPTY_QUOTES_ASSIGN,
+            "warning",
+            dic_path,
+            (*idx + 1) as i64,
+            col,
+            format!(
+                "`{t}` 里的双引号不是字符串语法：裸赋值时双引号只是普通字符，这样赋的是两个引号字符 `\"\"`，不是空文本；要空值请留空写 `{empty_form}`，确实要两个引号字符写 `{key}::\"\"`"
+            ),
+        ));
+    }
+}
+
+/// 同值连续赋值的一行：变量名、右值原文、声明关键字、库作用域前缀、缩进列。
 pub(crate) struct SameValueAssign {
     pub(crate) key: String,
     pub(crate) value: String,
     pub(crate) decl: crate::lang::syntax::Decl,
+    /// 合并后的写法前缀：`.` / `pub .` / `pub const .`，普通赋值为空串。
+    pub(crate) prefix: &'static str,
     pub(crate) indent: i64,
 }
 
@@ -975,7 +1068,7 @@ pub(crate) fn data_block_open(t: &str) -> Option<DataBlock> {
     None
 }
 
-/// 同值赋值的候选行：普通赋值、单变量名、右值是纯值（不含调用 / 值链 / 结构复制）。
+/// 同值赋值的候选行：普通赋值 / 库作用域声明（`.变量`、`pub .变量`）、单变量名、右值是纯值（不含调用 / 值链 / 结构复制）。
 pub(crate) fn same_value_assign_part(t: &str, indent: i64) -> Option<SameValueAssign> {
     // 块开启行（如果 / 循环 / 匹配 / 事务 / 函数框 / 值链 / 文本框…）不是赋值。
     if crate::lang::syntax::block_open(t).is_some()
@@ -984,7 +1077,21 @@ pub(crate) fn same_value_assign_part(t: &str, indent: i64) -> Option<SameValueAs
     {
         return None;
     }
-    let a = crate::lang::syntax::lex_assign(t)?;
+    let (a, prefix) = match crate::lang::syntax::lex_assign(t) {
+        Some(a) => {
+            let prefix = if a.lib_scope {
+                if a.decl == crate::lang::syntax::Decl::Const {
+                    "pub const ."
+                } else {
+                    "pub ."
+                }
+            } else {
+                ""
+            };
+            (a, prefix)
+        }
+        None => (crate::lang::syntax::lex_dot_assign(t)?, "."),
+    };
     if a.op != crate::lang::syntax::AssignOp::Value {
         return None;
     }
@@ -1012,6 +1119,7 @@ pub(crate) fn same_value_assign_part(t: &str, indent: i64) -> Option<SameValueAs
         key: key.to_string(),
         value: a.value,
         decl: a.decl,
+        prefix,
         indent,
     })
 }
@@ -1025,9 +1133,9 @@ pub(crate) fn same_value_assign_part(t: &str, indent: i64) -> Option<SameValueAs
 /// 高:0
 /// ```
 ///
-/// 等价于多值赋值 `横,纵,宽,高:0`（右值只求值一次）。只认相邻代码行、同缩进、
-/// 同声明关键字、右值原文相同；右值含 `$` / `>>>`、以 `@` / `#:` / 文本框开头、
-/// 或本身是块开启行时不提示：合并后会改求值次数或语义。
+/// 等价于多值赋值 `横,纵,宽,高:0`（右值只求值一次）；库作用域声明合并成 `.横,.纵:0` / `pub .横,.纵:0`。
+/// 只认相邻代码行、同缩进、同声明关键字与同前缀、右值原文相同；右值含 `$` / `>>>`、
+/// 以 `@` / `#:` / 文本框开头、或本身是块开启行时不提示：合并后会改求值次数或语义。
 /// `[JSON]` 结构体正文、结构块 / 原样 JSON 块 / 值链正文里的 `键:值` 不是赋值，整段跳过。
 pub(crate) fn check_same_value_assigns(
     lines: &[String],
@@ -1082,6 +1190,7 @@ pub(crate) fn check_same_value_assigns(
             if *idx != candidates[end - 1].0 + 1
                 || cur.value != first.value
                 || cur.decl != first.decl
+                || cur.prefix != first.prefix
                 || cur.indent != first.indent
                 || keys.contains(&cur.key.as_str())
             {
@@ -1090,9 +1199,15 @@ pub(crate) fn check_same_value_assigns(
             keys.push(cur.key.as_str());
             end += 1;
         }
-        let merged_key = keys.join(",");
-        // 合并后的键名同样受 `变量名 ≤ 32 字节` 限制。
-        if keys.len() >= 2 && merged_key.len() <= 32 {
+        // 合并后的每个变量名都 ≤ 64 字节（解析阶段已校验），合计长度不再限制。
+        if keys.len() >= 2 {
+            let head = first.prefix.trim_end_matches('.');
+            let mark = if first.prefix.is_empty() { "" } else { "." };
+            let merged = keys
+                .iter()
+                .map(|k| format!("{mark}{k}"))
+                .collect::<Vec<_>>()
+                .join(",");
             warnings.push(BuildWarning::new(
                 crate::lang::diagnostic::code::SAME_VALUE_ASSIGN,
                 "warning",
@@ -1100,9 +1215,10 @@ pub(crate) fn check_same_value_assigns(
                 (*start + 1) as i64,
                 first.indent,
                 format!(
-                    "连续 {} 行给不同变量赋同一个值：可合并成一行 `{}:{}`",
+                    "连续 {} 行给不同变量赋同一个值：可合并成一行 `{}{}:{}`",
                     keys.len(),
-                    merged_key,
+                    head,
+                    merged,
                     first.value
                 ),
             ));
@@ -1126,9 +1242,11 @@ pub(crate) fn module_scope_keys(lines: &[String]) -> HashSet<String> {
     for line in &lines[..first_head] {
         let t = line.trim();
         if let Some(a) = crate::lang::syntax::lex_assign(t) {
-            keys.insert(a.key.trim().to_string());
+            for key in a.key.split(',').map(str::trim).filter(|k| !k.is_empty()) {
+                keys.insert(key.to_string());
+            }
         }
-        if let Some(key) = dot_assign_key(t) {
+        for key in dot_assign_keys(t) {
             keys.insert(key);
         }
     }
@@ -1143,9 +1261,11 @@ pub(crate) fn module_scope_keys(lines: &[String]) -> HashSet<String> {
         for line in &lines[head + 1..end] {
             let t = line.trim();
             if let Some(a) = crate::lang::syntax::lex_assign(t) {
-                keys.insert(a.key.trim().to_string());
+                for key in a.key.split(',').map(str::trim).filter(|k| !k.is_empty()) {
+                    keys.insert(key.to_string());
+                }
             }
-            if let Some(key) = dot_assign_key(t) {
+            for key in dot_assign_keys(t) {
                 keys.insert(key);
             }
         }
@@ -1184,8 +1304,9 @@ pub(crate) fn line_writes_var(t: &str, name: &str) -> bool {
     if t.is_empty() {
         return false;
     }
-    if let Some(key) = dot_assign_key(t) {
-        return key == name;
+    let dot_keys = dot_assign_keys(t);
+    if !dot_keys.is_empty() {
+        return dot_keys.iter().any(|k| k == name);
     }
     if crate::lang::syntax::json_member_write_path(t).is_some_and(|(base, ..)| base == name) {
         return true;
@@ -1237,7 +1358,11 @@ pub(crate) fn line_writes_var(t: &str, name: &str) -> bool {
             _ => {}
         }
     }
-    crate::lang::syntax::lex_assign(t).is_some_and(|a| a.key.trim() == name)
+    crate::lang::syntax::lex_assign(t).is_some_and(|a| {
+        a.key
+            .split(',')
+            .any(|k| k.trim() == name)
+    })
 }
 
 #[cfg(test)]
@@ -1468,5 +1593,31 @@ robot?=
                 .collect();
             assert!(false_positives.is_empty(), "{rel}: {false_positives:?}");
         }
+    }
+
+    /// `变量:""` 的双引号只是普通字符：提示不是空文本、空值留空；字符串字面量与数据块不误报。
+    #[test]
+    fn empty_quotes_assign_warns_and_suggests_blank() {
+        let hits = |src: &str| -> Vec<BuildWarning> {
+            build(src)
+                .into_iter()
+                .filter(|w| w.code == crate::lang::diagnostic::code::EMPTY_QUOTES_ASSIGN)
+                .collect()
+        };
+        let warn = hits("[f]main\n甲:\"\"\nlet 乙=文本:\"\"\n丙: \"\"\n");
+        assert_eq!(
+            warn.len(),
+            3,
+            "{:?}",
+            warn.iter().map(|w| &w.text).collect::<Vec<_>>()
+        );
+        assert!(warn[0].text.contains("`甲:\"\"`"), "{}", warn[0].text);
+        assert!(warn[0].text.contains("写 `甲:`"), "{}", warn[0].text);
+        assert_eq!(warn[0].line, 2);
+        assert_eq!(warn[0].column, 3, "列号应指向双引号：{:?}", warn[0]);
+        assert!(warn[1].text.contains("`let 乙=文本:`"), "{}", warn[1].text);
+
+        let skip = "[f]main\n空:[\"\"]\n空白:\" \"\n文本:\"abc\"\n原样::\"\"\n[函数]取\n@{\n    键:\"\"\n}\n[JSON]结构\n键:\"\"\n";
+        assert!(hits(skip).is_empty(), "{:?}", hits(skip));
     }
 }

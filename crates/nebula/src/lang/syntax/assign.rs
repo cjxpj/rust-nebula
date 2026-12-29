@@ -135,6 +135,9 @@ pub fn json_member_append_path(text: &str) -> Option<(&str, Vec<&str>, usize, bo
     Some((base, path, value_at, str_))
 }
 
+/// 单个赋值变量名的最大 UTF-8 字节数。
+pub const MAX_ASSIGN_KEY_BYTES: usize = 64;
+
 /// 赋值行词法：变量名:值 / +:值 / +::值 / -:值 / *:值 / /:值 / ::值，以及声明式 let / const 前缀。
 pub fn lex_assign(text: &str) -> Option<Assign> {
     if text.is_empty() {
@@ -161,11 +164,19 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
             (decl, body, false)
         }
     };
-    // `pub .变量=函数列表` 交给 lex_func_list_decl 处理，不当作类型标注。
+    // 公开库作用域多值声明 `pub .甲,.乙:值`：后续键可带前导点，剥掉后按普通多值赋值解析。
+    let normalized_dot;
+    let body = if lib_scope && body.contains(',') {
+        normalized_dot = normalize_dot_multi_keys(body)?;
+        normalized_dot.as_str()
+    } else {
+        body
+    };
+    // `pub .变量=JSON{函数}` 交给 lex_func_list_decl 处理，不当作类型标注。
     if lib_scope
         && body
             .split_once('=')
-            .is_some_and(|(_, rhs)| rhs.trim() == "函数列表")
+            .is_some_and(|(_, rhs)| crate::lang::types::is_func_list_type(rhs))
     {
         return None;
     }
@@ -193,10 +204,11 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
     if i >= body.len() {
         return None;
     }
-    if i > 32 {
+    let key = body[..i].to_string();
+    // 变量名 ≤ 64 字节：单键按整键算，多值赋值按每个变量名分别算（合计可超过 64）。
+    if !key.contains(',') && i > MAX_ASSIGN_KEY_BYTES {
         return None;
     }
-    let key = body[..i].to_string();
     let rest = &body[i..];
     let (op, value) = if let Some(v) = rest.strip_prefix("-:") {
         (AssignOp::Dec, v)
@@ -223,7 +235,9 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
     if key.contains(',') {
         let keys_ok = key.split(',').all(|k| {
             let k = k.trim();
-            !k.is_empty() && k.chars().all(|c| c.is_alphanumeric() || c == '_')
+            !k.is_empty()
+                && k.len() <= MAX_ASSIGN_KEY_BYTES
+                && k.chars().all(|c| c.is_alphanumeric() || c == '_')
         });
         if op != AssignOp::Value || !keys_ok {
             return None;
@@ -240,7 +254,7 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
     })
 }
 
-/// `.变量=函数列表`（私有）/ `pub .变量=函数列表`（公开）：声明库作用域函数列表变量，返回变量名与是否公开。
+/// `.变量=JSON{函数}`（私有）/ `pub .变量=JSON{函数}`（公开）：声明库作用域函数列表变量，返回变量名与是否公开。
 pub fn lex_func_list_decl(text: &str) -> Option<(String, bool)> {
     let t = text.trim();
     let (body, public) = if let Some(rest) = t.strip_prefix("pub ") {
@@ -262,17 +276,59 @@ pub fn lex_func_list_decl(text: &str) -> Option<(String, bool)> {
     {
         return None;
     }
-    (rhs.trim() == "函数列表").then(|| (name.to_string(), public))
+    crate::lang::types::is_func_list_type(rhs).then(|| (name.to_string(), public))
 }
 
-/// `.变量:值` 形式的库作用域赋值：剥掉前导点后按普通赋值解析（只认隐式赋值，不含成员路径）。
+/// 剥掉多值库作用域声明里后续键的前导点：`甲,.乙,.丙:值` → `甲,乙,丙:值`。
+/// 首个键的前导点已由调用方剥掉；后续每个键允许带一个点。
+fn normalize_dot_multi_keys(body: &str) -> Option<String> {
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    let mut out = String::with_capacity(body.len());
+    let mut index = 0usize;
+    loop {
+        if index > 0 && bytes.get(i) == Some(&b'.') {
+            i += 1;
+        }
+        let k = scan_key_prefix_dyn(&body[i..], false);
+        if k == 0 {
+            return None;
+        }
+        out.push_str(&body[i..i + k]);
+        i += k;
+        index += 1;
+        match bytes.get(i) {
+            Some(b',') => {
+                out.push(',');
+                i += 1;
+            }
+            Some(b':') | Some(b'+') | Some(b'-') | Some(b'*') | Some(b'/') | None => {
+                out.push_str(&body[i..]);
+                return Some(out);
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// `.变量:值` 形式的库作用域赋值：剥掉前导点后按普通赋值解析（只认隐式赋值，不含成员路径）；
+/// 支持多值赋值 `.甲,.乙:值`（每个键都必须写前导点）。
 pub fn lex_dot_assign(text: &str) -> Option<Assign> {
     let body = text.strip_prefix('.')?;
-    let a = lex_assign(body)?;
-    if a.decl != Decl::None || a.ty.is_some() || !crate::runtime::core::value::is_static_var_name(&a.key) {
+    let normalized = if body.contains(',') {
+        normalize_dot_multi_keys(body)?
+    } else {
+        body.to_string()
+    };
+    let a = lex_assign(&normalized)?;
+    if a.decl != Decl::None || a.ty.is_some() {
         return None;
     }
-    Some(a)
+    let keys_ok = a
+        .key
+        .split(',')
+        .all(|k| crate::runtime::core::value::is_static_var_name(k.trim()));
+    keys_ok.then_some(a)
 }
 
 /// 识别 `new $类名 参数...$` 右值：返回整段 `$...$`（运行期按普通调用切分参数）。

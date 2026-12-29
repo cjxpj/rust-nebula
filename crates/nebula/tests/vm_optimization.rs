@@ -146,7 +146,7 @@ fn out_lower_inline_cache_hits() {
     init();
     mir::set_enabled(true);
     let before = inline_cache::stats();
-    let src = "\n[f]main\nx:7\n循环:i=20\n    %x%\n结束";
+    let src = "\n[f]main\nx:7\n循环:i=20\n    %x%\n结尾";
     let d = NebulaDic::from_text("out_ic.n", src);
     assert_eq!(dic_run(&d, "main"), "7".repeat(20));
     assert!(
@@ -261,7 +261,7 @@ fn call_inline_cache_hits_and_invalidates() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     init();
     mir::set_enabled(true);
-    let src = "\n[函数]加一 参数1\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环:i=20\n    a:$加一 %a%$\n结束\n%a%";
+    let src = "\n[函数]加一 参数1\nr:[%参数1%+1]\n%r%\n\n[f]main\na:0\n循环:i=20\n    a:$加一 %a%$\n结尾\n%a%";
     let before = inline_cache::stats();
     let mut d = NebulaDic::from_text("ic_test.n", src);
     assert_eq!(dic_run(&d, "main"), "20");
@@ -291,7 +291,7 @@ fn mir_locals_are_jitted_and_deopt_on_large_input() {
     use nebula::runtime::exec::jit;
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     init();
-    let src = "\n[函数]算 参数1\nx:[%参数1%+1]\ny:[%x%*2]\nr:[%y%-1]\n%r%\n\n[f]main\na:0\n循环:i=300\n    a:$算 3$\n结束\na:$算 9223372036854775807$\n%a%";
+    let src = "\n[函数]算 参数1\nx:[%参数1%+1]\ny:[%x%*2]\nr:[%y%-1]\n%r%\n\n[f]main\na:0\n循环:i=300\n    a:$算 3$\n结尾\na:$算 9223372036854775807$\n%a%";
     let d = NebulaDic::from_text("jit_mir_locals.n", src);
     let hot = dic_run(&d, "main");
     assert!(d.jit_compiled() > 0, "MIR 纯数值函数应被 JIT 编译");

@@ -136,7 +136,7 @@ fn secret_supports_files_without_leaking_values() {
     )
     .unwrap();
     let src = format!(
-        "[f]main\na:$配置密钥 {} token$\nb:$配置密钥 {} api$\ntry=错:\n    $配置密钥 {} bad$\n结束\n%错%\n%a%|%b%",
+        "[f]main\na:$配置密钥 {} token$\nb:$配置密钥 {} api$\ntry=错:\n    $配置密钥 {} bad$\n结尾\n%错%\n%a%|%b%",
         file.display(),
         file.display(),
         file.display()
@@ -222,7 +222,7 @@ fn sandbox_blocks_config_reads_outside_allowed_dirs() {
     sandbox::set_sandbox(sb);
 
     let src = format!(
-        "[f]main\ntry=错:\n    $读配置 {} a$\n结束\n%错%\n",
+        "[f]main\ntry=错:\n    $读配置 {} a$\n结尾\n%错%\n",
         file.display()
     );
     let d = NebulaDic::from_text("config_sandbox.n", &src);

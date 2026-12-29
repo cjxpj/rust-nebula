@@ -27,32 +27,32 @@ fn lowering_golden_suite() {
     assert_out("问候:你好\n\n[f]main\n输出：%问候%\n", "输出：你好");
     assert_out("\n[f]main\na%i%b\n", "a%i%b");
     assert_out("\n[f]main\n纯文本\n", "纯文本");
-    assert_out("\n[f]main\n循环:i=3\n    第%i%次,\n结束\n", "第0次,第1次,第2次,");
+    assert_out("\n[f]main\n循环:i=3\n    第%i%次,\n结尾\n", "第0次,第1次,第2次,");
     assert_out(
-        "\n[f]main\n循环:i=4\n    内前=%i%\n结束\n",
+        "\n[f]main\n循环:i=4\n    内前=%i%\n结尾\n",
         "内前=0内前=1内前=2内前=3",
     );
     assert_out("\n[f]main\n<%不存在%>\n", "<%不存在%>");
     assert_out("\n[f]main\n%val1%%空格%x\n", "% x");
     assert_out("\n[f]main\nj:{\"a\":1}\n%j%\n", "{\"a\":1}");
-    assert_out("\n[f]main\n如果:[1+2*3]==7\n    对\n否则\n    错\n结束\n", "对");
+    assert_out("\n[f]main\n如果:[1+2*3]==7\n    对\n否则\n    错\n结尾\n", "对");
     assert_out(
-        "\n[f]main\nx:1\n如果:%x%<[1+1]\n    小\n否则\n    大\n结束\n",
+        "\n[f]main\nx:1\n如果:%x%<[1+1]\n    小\n否则\n    大\n结尾\n",
         "小",
     );
-    assert_out("\n[f]main\n如果:[1+9-4]==6\n    命中\n结束\n", "命中");
+    assert_out("\n[f]main\n如果:[1+9-4]==6\n    命中\n结尾\n", "命中");
     assert_out("\n[f]main\n如果:[1+2*3]==7\n对\n如果尾\n", "对");
     assert_out(
         "\n[f]main\n如果:[1]==2\n甲\n否则\n乙\n如果尾\n",
         "乙",
     );
-    assert_out("\n[f]main\n循环:i=[2+3]\n    %i%-\n结束\n", "0-1-2-3-4-");
+    assert_out("\n[f]main\n循环:i=[2+3]\n    %i%-\n结尾\n", "0-1-2-3-4-");
     assert_out(
-        "\n[f]main\n循环:o=2\n    A%o%\n    循环:j=2\n        B%j%\n    结束\n结束\n",
+        "\n[f]main\n循环:o=2\n    A%o%\n    循环:j=2\n        B%j%\n    结尾\n结尾\n",
         "A0B0B1A1B0B1",
     );
     assert_out(
-        "\n[f]main\nn:0\n条件循环:[3-3]==0\n    n+:1\n    >中断\n结束\n",
+        "\n[f]main\nn:0\n条件循环:[3-3]==0\n    n+:1\n    >中断\n结尾\n",
         "",
     );
     assert_out("\n[f]main\n$计算 [1+2] 加 3$\n", "6");

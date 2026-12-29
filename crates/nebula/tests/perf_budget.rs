@@ -21,7 +21,7 @@ fn dispatch_loop_stays_within_budget() {
 a:0
 循环:i=100000
     a+:1
-结束
+结尾
 %a%
 "#,
     );

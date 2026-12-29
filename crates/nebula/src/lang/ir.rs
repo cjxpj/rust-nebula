@@ -198,7 +198,7 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 } else {
                     lines.push(format!("{}如果:{}", pad, s.cond.trim_end_matches(':')));
                 }
-                // 块统一用 `结束` 收尾，正文缩进只影响排版。
+                // 块统一用 `结尾` 收尾，正文缩进只影响排版。
                 lines.extend(block_body(&s.do_, indent + 1));
                 for e in &s.elifs {
                     lines.push(format!("{}否则如果:{}", pad, e.cond.trim_end_matches(':')));
@@ -208,7 +208,7 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                     lines.push(format!("{}否则", pad));
                     lines.extend(block_body(&s.else_, indent + 1));
                 }
-                lines.push(format!("{}结束", pad));
+                lines.push(format!("{}结尾", pad));
             }
             "match" => {
                 lines.push(format!("{}匹配:{}", pad, s.expr));
@@ -222,7 +222,7 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                     lines.push(format!("{}否则", branch_pad));
                     lines.extend(block_body(&s.def, indent + 2));
                 }
-                lines.push(format!("{}结束", pad));
+                lines.push(format!("{}结尾", pad));
             }
             "loopCount" => {
                 let head = if s.var.is_empty() {
@@ -232,22 +232,22 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 };
                 lines.push(format!("{}{}", pad, head));
                 lines.extend(block_body(&s.body, indent + 1));
-                lines.push(format!("{}结束", pad));
+                lines.push(format!("{}结尾", pad));
             }
             "loopRange" => {
                 lines.push(format!("{}循环:{}={}~{}", pad, s.var, s.from, s.to));
                 lines.extend(block_body(&s.body, indent + 1));
-                lines.push(format!("{}结束", pad));
+                lines.push(format!("{}结尾", pad));
             }
             "loopWhile" => {
                 lines.push(format!("{}条件循环:{}", pad, s.cond));
                 lines.extend(block_body(&s.body, indent + 1));
-                lines.push(format!("{}结束", pad));
+                lines.push(format!("{}结尾", pad));
             }
             "loopForever" => {
                 lines.push(format!("{}条件循环:", pad));
                 lines.extend(block_body(&s.body, indent + 1));
-                lines.push(format!("{}结束", pad));
+                lines.push(format!("{}结尾", pad));
             }
             "foreach" => {
                 let head = if s.mode == "kv" {
@@ -257,7 +257,7 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
                 };
                 lines.push(format!("{}遍历:{}={}", pad, head, s.target));
                 lines.extend(block_body(&s.body, indent + 1));
-                lines.push(format!("{}结束", pad));
+                lines.push(format!("{}结尾", pad));
             }
             "break" => lines.push(format!("{}>中断", pad)),
             "continue" => lines.push(format!("{}>跳过", pad)),
@@ -283,7 +283,7 @@ fn stmts_to_lines(stmts: &[IrStmt], indent: usize) -> Vec<String> {
             "try" => {
                 lines.push(format!("{}try={}:", pad, s.name));
                 lines.extend(block_body(&s.body, indent + 1));
-                lines.push(format!("{}结束", pad));
+                lines.push(format!("{}结尾", pad));
             }
             _ => {}
         }

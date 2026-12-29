@@ -264,7 +264,7 @@ fn json_read_inside_loop_after_outer_assign_is_not_warned() {
 路:$JSON解析 %体% path$
 循环:i=2
     用:%路%
-结束
+结尾
 ",
     );
     assert!(msgs.is_empty(), "跨缩进的循环读取不应报: {msgs:?}");
@@ -297,7 +297,7 @@ fn json_read_same_indent_inside_loop_is_warned() {
 循环:i=2
     路:$JSON解析 %体% path$
     用:%路%
-结束
+结尾
 ",
     );
     assert_eq!(msgs.len(), 1, "同层循环内应报一条: {msgs:?}");

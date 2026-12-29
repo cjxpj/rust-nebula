@@ -37,7 +37,7 @@ fn bang_call_captures_error_without_aborting() {
 #[test]
 fn try_catches_throw_but_not_result_failure() {
     let _g = serial();
-    let src = "[f]main\ntry=错:\n    f:$失败 业务 没货$\n结束\n成功=%f.成功%|捕获=%错%|\n";
+    let src = "[f]main\ntry=错:\n    f:$失败 业务 没货$\n结尾\n成功=%f.成功%|捕获=%错%|\n";
     let out = run_src(src);
     assert!(out.contains("成功=false"), "output was {out:?}");
     // `$失败` 是普通值，不会进入 catch；catch 变量保持空串
@@ -47,7 +47,7 @@ fn try_catches_throw_but_not_result_failure() {
 #[test]
 fn result_failure_can_be_thrown_and_caught() {
     let _g = serial();
-    let src = "[f]main\ntry=错:\n    f:$失败 业务 没货$\n    e:%f.错误%\n    $抛出 %e%$\n结束\n类型=%错.类型% 信息=%错.信息%\n";
+    let src = "[f]main\ntry=错:\n    f:$失败 业务 没货$\n    e:%f.错误%\n    $抛出 %e%$\n结尾\n类型=%错.类型% 信息=%错.信息%\n";
     let out = run_src(src);
     assert!(out.contains("类型=业务"), "output was {out:?}");
     assert!(out.contains("信息=没货"), "output was {out:?}");
@@ -56,7 +56,7 @@ fn result_failure_can_be_thrown_and_caught() {
 #[test]
 fn task_failure_is_reported_through_wait() {
     let _g = serial();
-    let src = "[f]main\n异步=t:$失败方$\n_:$t.执行$\ntry=错:\n    $t.等待 2000$\n结束\n状态=$t.状态$\n错误=%错.信息%\n\n[函数]失败方\n$抛出 业务 任务失败$\n";
+    let src = "[f]main\n异步=t:$失败方$\n_:$t.执行$\ntry=错:\n    $t.等待 2000$\n结尾\n状态=$t.状态$\n错误=%错.信息%\n\n[函数]失败方\n$抛出 业务 任务失败$\n";
     let out = run_src(src);
     assert!(out.contains("状态=失败"), "output was {out:?}");
     assert!(out.contains("任务失败"), "output was {out:?}");
@@ -65,7 +65,7 @@ fn task_failure_is_reported_through_wait() {
 #[test]
 fn defer_cleanup_still_runs_on_error() {
     let _g = serial();
-    let src = "[f]main\ntry=错:\n    结束执行 清理\n    $报错 出错$\n结束\n捕获=%错.信息%\n";
+    let src = "[f]main\ntry=错:\n    结束执行 清理\n    $报错 出错$\n结尾\n捕获=%错.信息%\n";
     let out = run_src(src);
     assert!(out.contains("清理"), "output was {out:?}");
     assert!(out.contains("捕获=出错"), "output was {out:?}");
@@ -109,7 +109,7 @@ fn host_uncaught_callback_ignores_caught_errors() {
             *bucket.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         })),
     });
-    let out = run_src("[f]main\ntry=错:\n    $报错 被捕获$\n结束\n%错.信息%\n");
+    let out = run_src("[f]main\ntry=错:\n    $报错 被捕获$\n结尾\n%错.信息%\n");
     assert!(out.contains("被捕获"), "output was {out:?}");
     assert_eq!(*seen.lock().unwrap_or_else(|e| e.into_inner()), 0);
     drop(engine);
@@ -119,7 +119,7 @@ fn host_uncaught_callback_ignores_caught_errors() {
 #[test]
 fn error_kind_aliases_are_normalized() {
     let _g = serial();
-    let src = "[f]main\ntry=错:\n    $抛出 type 类型问题$\n结束\n%错.类型%\n";
+    let src = "[f]main\ntry=错:\n    $抛出 type 类型问题$\n结尾\n%错.类型%\n";
     let out = run_src(src);
     assert!(out.contains("类型"), "output was {out:?}");
 }
@@ -127,7 +127,7 @@ fn error_kind_aliases_are_normalized() {
 #[test]
 fn custom_error_kinds_remain_open() {
     let _g = serial();
-    let src = "[f]main\ntry=错:\n    $抛出 我的业务 自定义$\n结束\n%错.类型%\n";
+    let src = "[f]main\ntry=错:\n    $抛出 我的业务 自定义$\n结尾\n%错.类型%\n";
     let out = run_src(src);
     assert!(out.contains("我的业务"), "output was {out:?}");
 }

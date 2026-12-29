@@ -69,7 +69,7 @@ fn comparison_yields_boolean_text() {
 
 #[test]
 fn comparison_works_in_if_block() {
-    let src = "\n[f]main\n如果:[1 < 2]\n    对\n否则\n    错\n结束\n";
+    let src = "\n[f]main\n如果:[1 < 2]\n    对\n否则\n    错\n结尾\n";
     let out = run(src, "main");
     assert!(out.contains("对") && !out.contains("错"), "输出={out:?}");
 }

@@ -95,12 +95,12 @@ fn transaction_errors_are_typed() {
 连接:$打开数据库 "sqlite" :内存:$
 try=错:
     $连接.提交事务$
-结束
+结尾
 类型=%错.类型%
 信息=%错.信息%
 try=坏名:
     $连接.保存点 1bad$
-结束
+结尾
 坏信息=%坏名.信息%
 =类型%类型% 信息%信息% 坏信息%坏信息%"#,
     );
@@ -118,7 +118,7 @@ $连接.执行 "create table p(id integer primary key)"$
 $连接.执行 "create table c(pid integer references p(id))"$
 try=错:
     $连接.执行 "insert into c(pid) values(1)"$
-结束
+结尾
 类型=%错.类型%
 =类型%类型%"#,
     );
@@ -183,7 +183,7 @@ $连接.迁移 "{}"$
 连接:$打开数据库 "sqlite" "{}"$
 try=错:
     $连接.迁移 "{}"$
-结束
+结尾
 信息=%错.信息%
 =信息%信息%"#,
         dsl_path(&db),
@@ -208,7 +208,7 @@ fn failed_migration_rolls_back() {
 连接:$打开数据库 "sqlite" "{}"$
 try=错:
     $连接.迁移 "{}"$
-结束
+结尾
 信息=%错.信息%
 表:$连接.查询 "select count(*) as n from sqlite_master where type='table' and name='half'"$
 记录:$连接.查询 "select count(*) as n from _nebula_migrations"$
@@ -258,7 +258,7 @@ $连接.开始事务$
 $连接.执行 "insert into c(pid) values(1)"$
 try=错:
     $连接.提交事务$
-结束
+结尾
 失败:%错.信息%
 状态:$连接.事务状态$
 $连接.开始事务$

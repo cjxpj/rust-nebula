@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 const { connect } = require('./dap-client');
 
-// 行号（1 起）：1 空行、2 [f]main、3 甲:0、4 循环、5 甲+:1、6 乙:…、7 结束、8 你好、9 结果。
+// 行号（1 起）：1 空行、2 [f]main、3 甲:0、4 循环、5 甲+:1、6 乙:…、7 结尾、8 你好、9 结果。
 const FLOW_SAMPLE = [
   '',
   '[f]main',
@@ -17,7 +17,7 @@ const FLOW_SAMPLE = [
   '循环:i=3',
   '    甲+:1',
   '    乙:[%甲%*10]',
-  '结束',
+  '结尾',
   '你好，%乙%',
   '结果:%甲%',
   '',

@@ -224,7 +224,7 @@ fn structured_run_result_reports_ok_error_and_caught() {
     let _g = serial();
     let h = NebulaHostCreate(std::ptr::null());
     let path = cs("result.n");
-    let text = cs("\n[f]main\n成功输出\n\n[f]另\n$抛出 业务 库存不足 {\"商品\":\"A\"}$\n\n[f]捕获\ntry=错:\n    $抛出 业务 临时失败$\n结束\n已处理=%错.信息%\n");
+    let text = cs("\n[f]main\n成功输出\n\n[f]另\n$抛出 业务 库存不足 {\"商品\":\"A\"}$\n\n[f]捕获\ntry=错:\n    $抛出 业务 临时失败$\n结尾\n已处理=%错.信息%\n");
     assert_eq!(NebulaHostCompile(h, path.as_ptr(), text.as_ptr()), 1);
 
     let ok = take_json(NebulaHostRunResult(h, cs("main").as_ptr()));
@@ -346,7 +346,7 @@ fn callback_overflow_is_explicit_in_structured_result() {
         1
     );
     let path = cs("overflow.n");
-    let text = cs("\n[f]main\n$小缓冲.超长$\n\n[f]负二\n$小缓冲.负二$\n\n[f]捕获\ntry=错:\n    $小缓冲.超长$\n结束\n捕获=%错.信息%\n");
+    let text = cs("\n[f]main\n$小缓冲.超长$\n\n[f]负二\n$小缓冲.负二$\n\n[f]捕获\ntry=错:\n    $小缓冲.超长$\n结尾\n捕获=%错.信息%\n");
     assert_eq!(NebulaHostCompile(h, path.as_ptr(), text.as_ptr()), 1);
 
     let r = take_json(NebulaHostRunResult(h, cs("main").as_ptr()));

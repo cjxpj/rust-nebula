@@ -40,15 +40,15 @@ fn strict_check_promotes_silent_warnings() {
 #[test]
 fn strict_implicit_assignment_stays_in_block() {
     init();
-    let let_src = "\n[f]main\n如果:1\n    let x:1\n结束\n%x%\n";
+    let let_src = "\n[f]main\n如果:1\n    let x:1\n结尾\n%x%\n";
     assert_eq!(dic_run(&build(let_src), "main"), "%x%", "let 应受块级作用域限制");
-    let src = "\n[f]main\n如果:1\n    x:1\n结束\n%x%\n";
+    let src = "\n[f]main\n如果:1\n    x:1\n结尾\n%x%\n";
     assert_eq!(dic_run(&build(src), "main"), "1");
     let out = nebula::lang::strict::with_thread_enabled(true, || dic_run(&build(src), "main"));
     assert_eq!(out, "%x%", "严格模式下块内隐式变量不应泄漏到块外");
 
     // 循环体同理：严格模式下不能因为循环快路径而丢掉块作用域。
-    let loop_src = "\n[f]main\n循环:i=3\n    x:1\n结束\n%x%\n";
+    let loop_src = "\n[f]main\n循环:i=3\n    x:1\n结尾\n%x%\n";
     assert_eq!(dic_run(&build(loop_src), "main"), "1");
     let out = nebula::lang::strict::with_thread_enabled(true, || dic_run(&build(loop_src), "main"));
     assert_eq!(out, "%x%", "严格模式下循环体内的隐式变量不应泄漏到循环外");

@@ -1,7 +1,7 @@
 use super::*;
 
-/// 「Nebula2」归一化：源码用 `如果尾` / `结束` 闭合块——先展开闭合行，再把缩进块改写为内部行内框标记。
-/// 判断块只认 `如果尾`，其它块只认 `结束`。文件末尾仍开着的块按隐式收尾处理。
+/// 「Nebula2」归一化：源码用 `如果尾` / `结尾` 闭合块——先展开闭合行，再把缩进块改写为内部行内框标记。
+/// 判断块只认 `如果尾`，其它块只认 `结尾`。文件末尾仍开着的块按隐式收尾处理。
 pub fn normalize_indent_if(
     lines: &[String],
     line_nums: &[i64],
@@ -14,7 +14,7 @@ pub fn normalize_indent_if(
     normalize_expanded_if(&expanded, line_nums, fallback_line, expand_issues)
 }
 
-/// 已展开过 `结束` 的源码归一化（调用方已自行调用 `expand_end_blocks`，避免重复展开）。
+/// 已展开过 `结尾` 的源码归一化（调用方已自行调用 `expand_end_blocks`，避免重复展开）。
 pub(crate) fn normalize_expanded_if(
     lines: &[String],
     line_nums: &[i64],

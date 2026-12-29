@@ -28,7 +28,7 @@ fn xml_parse_reports_broken_tags() {
     let out = run(r#"[f]main
 try=错:
     $XML解析 <根><项></根>$
-结束
+结尾
 %错.信息%
 "#);
     assert!(out.contains("XML 解析失败"), "{out}");
@@ -59,7 +59,7 @@ fn toml_generate_rejects_null() {
     let out = run(r#"[f]main
 try=错:
     $TOML生成 {"a":null}$
-结束
+结尾
 %错.信息%
 "#);
     assert!(out.contains("null"), "{out}");

@@ -15,7 +15,7 @@ fn run_src(src: &str) -> String {
 /// S-01 循环变量：循环体每轮复用同一块级绑定（值被覆盖），结束后不可见。
 #[test]
 fn s01_loop_var_binding_is_reused_and_scoped_to_loop() {
-    let src = "\n[f]main\n循环:i=3\n    当轮=%i%\n结束\n存在=$存在变量 i$\n";
+    let src = "\n[f]main\n循环:i=3\n    当轮=%i%\n结尾\n存在=$存在变量 i$\n";
     let out = run_src(src);
     assert!(
         out.contains("当轮=0") && out.contains("当轮=1") && out.contains("当轮=2"),
@@ -27,7 +27,7 @@ fn s01_loop_var_binding_is_reused_and_scoped_to_loop() {
 /// S-01 循环体里每轮新建函数框：按定义时快照捕获当轮局部值，后续轮次覆盖循环变量不影响已建闭包。
 #[test]
 fn s01_function_box_in_loop_snapshots_round_value() {
-    let src = "\n[f]main\n存0:\n存1:\n存2:\n循环:i=3\n    当轮=%i%\n    内:[函数]\n        轮=%当轮%\n    结束\n    如果:%i%==0\n        存0:%内%\n    结束\n    如果:%i%==1\n        存1:%内%\n    结束\n    如果:%i%==2\n        存2:%内%\n    结束\n结束\n$存0$\n$存1 0$\n$存2 0$\n";
+    let src = "\n[f]main\n存0:\n存1:\n存2:\n循环:i=3\n    当轮=%i%\n    内:[函数]\n        轮=%当轮%\n    结尾\n    如果:%i%==0\n        存0:%内%\n    结尾\n    如果:%i%==1\n        存1:%内%\n    结尾\n    如果:%i%==2\n        存2:%内%\n    结尾\n结尾\n$存0$\n$存1 0$\n$存2 0$\n";
     let out = run_src(src);
     assert!(out.contains("轮=0"), "第一轮闭包应快照当轮值: {out:?}");
     assert!(out.contains("轮=1"), "第二轮闭包应快照当轮值: {out:?}");
@@ -113,7 +113,7 @@ fn s02_event_run_uses_module_scope_not_caller_locals() {
 /// S-03 `try=错:` 错误绑定在当前作用域可见：块结束后仍可读；嵌套 try 重绑定后外层再覆盖。
 #[test]
 fn s03_error_binding_survives_block_and_is_rebound_by_nested_try() {
-    let src = "\n[f]main\ntry=错:\n    如果:1==1\n        $报错 内层错误$\n    结束\n结束\n内层后=%错.信息%\ntry=错:\n    $报错 外层错误$\n结束\n外层后=%错.信息%\n";
+    let src = "\n[f]main\ntry=错:\n    如果:1==1\n        $报错 内层错误$\n    结尾\n结尾\n内层后=%错.信息%\ntry=错:\n    $报错 外层错误$\n结尾\n外层后=%错.信息%\n";
     let out = run_src(src);
     assert!(out.contains("内层后=内层错误"), "块结束后错误绑定仍可见: {out:?}");
     assert!(out.contains("外层后=外层错误"), "重复 try 应重绑定错误变量: {out:?}");

@@ -90,7 +90,7 @@ fn member_raw_text_assign_keeps_literal() {
 /// 实例方法解析缓存：重复调用 / 继承链 / 未命中（含 ! 捕获错误）语义不变。
 #[test]
 fn method_resolution_cache_keeps_semantics() {
-    let src = "\n[函数:玩家]new 参数1\n玩家.名字:%参数1%\n\n[函数:玩家]介绍\n我是%玩家.名字%\n\n[继承:勇者]玩家\n\n[函数:勇者]介绍\n勇者%勇者.名字%\n\n[f]main\np:new $玩家 甲$\n循环:i=3\n    $p.介绍$\n结束\nh:new $勇者 乙$\n$h.介绍$\n$!p.不存在$\n错误=%报错%\n";
+    let src = "\n[函数:玩家]new 参数1\n玩家.名字:%参数1%\n\n[函数:玩家]介绍\n我是%玩家.名字%\n\n[继承:勇者]玩家\n\n[函数:勇者]介绍\n勇者%勇者.名字%\n\n[f]main\np:new $玩家 甲$\n循环:i=3\n    $p.介绍$\n结尾\nh:new $勇者 乙$\n$h.介绍$\n$!p.不存在$\n错误=%报错%\n";
     let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
     assert_eq!(out.matches("我是甲").count(), 3, "重复调用应一致: {out}");

@@ -316,7 +316,7 @@ fn lib_scope_vars_default_private_and_public_with_var_dot() {
     let _ = fs::remove_dir_all(&base);
 }
 
-/// 声明写法校验：`let .变量` / `pub const .变量=函数列表` / 非法 `pub` / 同一文件公开与私有重复声明报错。
+/// 声明写法校验：`let .变量` / `pub const .变量=JSON{函数}` / 非法 `pub` / 同一文件公开与私有重复声明报错。
 #[test]
 fn lib_var_decl_errors() {
     let _g = serial();
@@ -341,11 +341,11 @@ fn lib_var_decl_errors() {
     );
     let const_list = NebulaDic::from_text(
         "pkg/常量表/main.n",
-        "\n[f]初始化\npub const .A=函数列表\n",
+        "\n[f]初始化\npub const .A=JSON{函数}\n",
     );
     assert!(
         const_list.data.warnings.iter().any(|w| w.code == "NEB0116" && w.level == "error"),
-        "pub const .A=函数列表 应报 NEB0116：{:?}",
+        "pub const .A=JSON{{函数}} 应报 NEB0116：{:?}",
         const_list.data.warnings
     );
     for bad in ["let .计数:1", "pub 计数:1", "pub const 计数:1"] {
@@ -412,7 +412,7 @@ fn private_func_list_blocks_cross_lib_injection() {
     fs::create_dir_all(&app).unwrap();
     fs::create_dir_all(&target).unwrap();
     fs::create_dir_all(&injector).unwrap();
-    fs::write(target.join("main.n"), "\n[f]初始化\n.A=函数列表\n").unwrap();
+    fs::write(target.join("main.n"), "\n[f]初始化\n.A=JSON{函数}\n").unwrap();
     fs::write(
         injector.join("main.n"),
         "$引入 私表$\n\n//@注入 私表.A\n[f]a\nok\n",

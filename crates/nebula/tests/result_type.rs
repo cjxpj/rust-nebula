@@ -24,7 +24,7 @@ fn failed_value_access_reports_type_error_value() {
 
 #[test]
 fn failure_from_error_object_reuses_fields() {
-    let src = "[f]main\ntry=错:\n    $抛出 网络 连接超时 {\"主机\":\"a\"}$\n结束\nf:$失败 %错%$\n%f.成功%/%f.错误.类型%/%f.错误.详情.主机%\n";
+    let src = "[f]main\ntry=错:\n    $抛出 网络 连接超时 {\"主机\":\"a\"}$\n结尾\nf:$失败 %错%$\n%f.成功%/%f.错误.类型%/%f.错误.详情.主机%\n";
     let out = run_src(src);
     assert!(out.contains("false/网络/a"), "output was {out:?}");
 }
@@ -53,14 +53,14 @@ fn question_mark_on_non_result_is_type_error() {
 
 #[test]
 fn question_mark_at_top_level_is_rejected() {
-    let src = "[f]main\ntry=错:\n    $?成功方$\n结束\n错误=%错.信息%\n\n[函数]成功方 => 结果\n返回 $成功 1$\n";
+    let src = "[f]main\ntry=错:\n    $?成功方$\n结尾\n错误=%错.信息%\n\n[函数]成功方 => 结果\n返回 $成功 1$\n";
     let out = run_src(src);
     assert!(out.contains("? 只能出现在函数"), "output was {out:?}");
 }
 
 #[test]
 fn question_mark_runs_finally_and_skips_try_catch() {
-    let src = "[f]main\n$全局变量 清理执行 否$\nr:$调用方$\nok=%r.成功%/%r.错误.信息%/%清理执行%\n\n[函数]调用方 => 结果\ntry=错:\n    $?失败方$\n结束\nfinally:\n    $全局变量 清理执行 是$\n结束\n返回 $成功 不应$\n\n[函数]失败方 => 结果\n返回 $失败 业务 失败$\n";
+    let src = "[f]main\n$全局变量 清理执行 否$\nr:$调用方$\nok=%r.成功%/%r.错误.信息%/%清理执行%\n\n[函数]调用方 => 结果\ntry=错:\n    $?失败方$\n结尾\nfinally:\n    $全局变量 清理执行 是$\n结尾\n返回 $成功 不应$\n\n[函数]失败方 => 结果\n返回 $失败 业务 失败$\n";
     let out = run_src(src);
     assert!(out.contains("ok=false/失败/是"), "output was {out:?}");
     assert!(!out.contains("不应"), "output was {out:?}");
@@ -68,7 +68,7 @@ fn question_mark_runs_finally_and_skips_try_catch() {
 
 #[test]
 fn result_return_type_rejects_non_result() {
-    let src = "[f]main\ntry=错:\n    $调用方$\n结束\n%错%\n\n[函数]调用方 => 结果\n普通文本\n";
+    let src = "[f]main\ntry=错:\n    $调用方$\n结尾\n%错%\n\n[函数]调用方 => 结果\n普通文本\n";
     let out = run_src(src);
     assert!(out.contains("返回值不符"), "output was {out:?}");
     assert!(out.contains("结果"), "output was {out:?}");
@@ -76,14 +76,14 @@ fn result_return_type_rejects_non_result() {
 
 #[test]
 fn question_mark_in_non_result_function_is_rejected() {
-    let src = "[f]main\ntry=错:\n    $调用方$\n结束\n%错%\n\n[函数]调用方 => 文本\n$?失败方$\n\n[函数]失败方 => 结果\n返回 $失败 业务 坏$\n";
+    let src = "[f]main\ntry=错:\n    $调用方$\n结尾\n%错%\n\n[函数]调用方 => 文本\n$?失败方$\n\n[函数]失败方 => 结果\n返回 $失败 业务 坏$\n";
     let out = run_src(src);
     assert!(out.contains("不能用 ? 返回失败结果"), "output was {out:?}");
 }
 
 #[test]
 fn result_passed_through_function_values() {
-    let src = "[f]main\nf:[函数] => 结果\n    $?失败方$\n    返回 $成功 不应\n结束\nr:$f$\n%r.成功%/%r.错误.信息%\n\n[函数]失败方 => 结果\n返回 $失败 业务 坏$\n";
+    let src = "[f]main\nf:[函数] => 结果\n    $?失败方$\n    返回 $成功 不应\n结尾\nr:$f$\n%r.成功%/%r.错误.信息%\n\n[函数]失败方 => 结果\n返回 $失败 业务 坏$\n";
     let out = run_src(src);
     assert!(out.contains("false/坏"), "output was {out:?}");
     assert!(!out.contains("不应"), "output was {out:?}");

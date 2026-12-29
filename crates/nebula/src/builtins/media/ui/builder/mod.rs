@@ -162,7 +162,7 @@ pub(crate) fn new_window_state(title: String, anchor: Option<WindowPlacement>) -
         body_animation: None,
         anchor,
         position: None,
-        frameless: false,
+        frameless: true,
         topmost: false,
         transparent: false,
         draggable: false,

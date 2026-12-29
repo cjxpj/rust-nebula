@@ -276,7 +276,7 @@ fn function_pointer_respects_private_visibility() {
 fn function_value_callback_keeps_library_owner() {
     write_lib(
         "VisCb",
-        "\n[函数]私有工具 值\n来自私有%值%\n\n[公开函数]取\n回:%函数@私有工具%\n甲:$数组映射 [9] %回%$\n框:[函数]\n    $私有工具 %参数1%$\n结束\n乙:$数组映射 [9] %框%$\n%甲%|%乙%\n",
+        "\n[函数]私有工具 值\n来自私有%值%\n\n[公开函数]取\n回:%函数@私有工具%\n甲:$数组映射 [9] %回%$\n框:[函数]\n    $私有工具 %参数1%$\n结尾\n乙:$数组映射 [9] %框%$\n%甲%|%乙%\n",
     );
     let d = NebulaDic::from_text("t.n", "*:$引入 VisCb$\n\n[f]main\n$取$\n");
     let out = dic_run(&d, "main");

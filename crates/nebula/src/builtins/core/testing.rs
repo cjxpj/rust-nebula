@@ -116,7 +116,7 @@ pub fn register() {
     // 断言抛错 函数框：验证回调执行时产生错误（抛出 / 内置失败）。
     reg("断言抛错", 2, false, |d| {
         let Value::Func(f) = d.inputs.get(1).unwrap_or(&Value::Null) else {
-            return Err(err("断言抛错 需要函数框参数（[函数] … 结束）"));
+            return Err(err("断言抛错 需要函数框参数（[函数] … 结尾）"));
         };
         let expect = d.inputs.string(2);
         match crate::runtime::exec::interp::call_func_value(&d.dic, &d.v, f, Vec::new()) {

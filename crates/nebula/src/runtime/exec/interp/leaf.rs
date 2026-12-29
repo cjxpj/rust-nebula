@@ -1,6 +1,7 @@
 use super::*;
 
 /// 写入库作用域变量（`.变量:值` / `pub .变量:值` / `pub const .变量:值`）：public 标记公开，lock 写入后锁定。
+/// 多值赋值（`.甲,.乙:值` / `pub .甲,.乙:值`）：右值求值一次后写入每个变量；右值整段 `$调用$` 时按 JSON 数组解构。
 fn run_module_assign(
     ctx: &ExecCtx,
     line: i64,
@@ -13,11 +14,23 @@ fn run_module_assign(
         .scope
         .nearest_module()
         .unwrap_or_else(|| ctx.val.root());
+    let keys: Vec<&str> = a
+        .key
+        .split(',')
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .collect();
+    if keys.is_empty() {
+        return false;
+    }
+    let multi = keys.len() > 1;
     // 复合赋值以库作用域里的当前值为起点。
-    if matches!(
-        a.op,
-        AssignOp::Dec | AssignOp::Inc | AssignOp::IncRawText | AssignOp::Mul | AssignOp::Div
-    ) {
+    if !multi
+        && matches!(
+            a.op,
+            AssignOp::Dec | AssignOp::Inc | AssignOp::IncRawText | AssignOp::Mul | AssignOp::Div
+        )
+    {
         if let Some(cur) = module.get(&a.key) {
             ctx.val.scope.set(MEMBER_TEMP, cur);
         }
@@ -33,27 +46,68 @@ fn run_module_assign(
     let v = ctx.val.get(MEMBER_TEMP).unwrap_or(Value::Null);
     ctx.val.scope.remove_key(MEMBER_TEMP);
     module.remove_key(MEMBER_TEMP);
-    if !module.is_locked(&a.key) {
+    let values: Vec<Value> = if multi {
+        let raw = a.value.trim();
+        if raw.len() > 2 && raw.starts_with('$') && raw.ends_with('$') {
+            let items = match &v {
+                Value::List(l) => Some(l.snapshot()),
+                Value::Tuple(l) => Some((**l).clone()),
+                Value::Str(s) => match is_json_result(s) {
+                    Some(Value::List(l)) => Some(l.snapshot()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some(items) = items else {
+                let mut actual = any_to_string(&v);
+                if actual.chars().count() > 40 {
+                    actual = actual.chars().take(40).collect::<String>() + "…";
+                }
+                handle_func_error(
+                    ctx,
+                    "多值返回",
+                    &crate::lang::types::encode_error(&format!(
+                        "多值解构需要函数返回 JSON 数组，实际值「{}」",
+                        actual
+                    )),
+                    false,
+                );
+                return false;
+            };
+            keys.iter()
+                .enumerate()
+                .map(|(i, _)| Value::Str(items.get(i).map(any_to_string).unwrap_or_default()))
+                .collect()
+        } else {
+            vec![v; keys.len()]
+        }
+    } else {
+        vec![v]
+    };
+    for (key, val) in keys.iter().zip(values) {
+        if module.is_locked(key) {
+            continue;
+        }
         // 库作用域变量声明过类型时，后续写入按声明类型校验（T-G2）。
-        if let Some(ty) = module.own_var_type(&a.key) {
+        if let Some(ty) = module.own_var_type(key) {
             if !matches!(&*ty, crate::lang::types::Type::Any) {
-                if let Err(e) = crate::lang::types::check_value(&v, &ty) {
+                if let Err(e) = crate::lang::types::check_value(&val, &ty) {
                     handle_func_error(
                         ctx,
-                        &a.key,
-                        &crate::lang::types::encode_error(&format!("变量「{}」{}", a.key, e)),
+                        key,
+                        &crate::lang::types::encode_error(&format!("变量「{}」{}", key, e)),
                         false,
                     );
                     return false;
                 }
             }
         }
-        module.set_raw(&a.key, v);
+        module.set_raw(key, val);
         if public {
-            module.mark_public_var(&a.key);
+            module.mark_public_var(key);
         }
         if lock {
-            module.set_lock(&a.key, true);
+            module.set_lock(key, true);
         }
     }
     true
@@ -169,7 +223,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         return res;
     }
 
-    // `.变量=函数列表`（私有）/ `pub .变量=函数列表`（公开）：声明库作用域函数列表变量。
+    // `.变量=JSON{函数}`（私有）/ `pub .变量=JSON{函数}`（公开）：声明库作用域函数列表变量。
     if let Some((var, public)) = crate::lang::syntax::lex_func_list_decl(text) {
         let module = ctx
             .val
@@ -724,11 +778,18 @@ pub(super) fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) -> A
                     Some(Value::Str(s)) if !s.is_empty() => s,
                     _ => String::new(),
                 };
-                return crate::runtime::state::task::TaskOutcome::failed(if error.is_empty() {
+                let error = if error.is_empty() {
                     "任务执行失败".to_string()
                 } else {
                     error
-                });
+                };
+                let formatted = child.output.get();
+                let report = if formatted.trim().is_empty() {
+                    error.clone()
+                } else {
+                    formatted.trim_end().to_string()
+                };
+                return crate::runtime::state::task::TaskOutcome::failed_with_report(error, report);
             }
             let mut out = any_to_string(&child.val.scope.get("#").unwrap_or(Value::Null));
             out.push_str(&defer_out);

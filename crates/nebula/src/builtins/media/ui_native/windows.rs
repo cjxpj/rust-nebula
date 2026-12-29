@@ -21,9 +21,10 @@ use windows_sys::core::BOOL;
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
     CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, EnumDisplayMonitors, GetDC,
-    GetMonitorInfoW, InvalidateRect, ReleaseDC, ScreenToClient, SelectObject, SetBkColor,
-    SetTextColor, StretchDIBits, UpdateWindow, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
+    GetMonitorInfoW, InvalidateRect, MonitorFromWindow, ReleaseDC, ScreenToClient, SelectObject,
+    SetBkColor, SetTextColor, StretchDIBits, UpdateWindow, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    MONITOR_DEFAULTTONEAREST,
     DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FF_DONTCARE, FW_NORMAL, HBRUSH, HDC, HFONT,
     HGDIOBJ, HMONITOR, MONITORINFO, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY,
 };
@@ -42,23 +43,25 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, GetForegroundWindow, GetParent,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindow, LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW,
-    PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetCursor,
-    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-    SwitchToThisWindow,
-    SystemParametersInfoW, TranslateMessage, UpdateLayeredWindow, CREATESTRUCTW, CS_HREDRAW,
-    CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, ES_PASSWORD, GWLP_USERDATA, HTCLIENT, ICONINFO,
-    ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, KillTimer, MINMAXINFO, MONITORINFOF_PRIMARY, MSG,
-    MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SPI_GETWORKAREA,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, SW_SHOWNOACTIVATE, ULW_ALPHA,
+    GetWindowThreadProcessId, IsWindow, IsZoomed, KillTimer, LoadCursorW, MsgWaitForMultipleObjectsEx,
+    PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetCursor,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, ShowWindow, SwitchToThisWindow,
+    SystemParametersInfoW, TranslateMessage, UpdateLayeredWindow, CREATESTRUCTW,
+    CS_HREDRAW, CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, ES_PASSWORD, GWLP_USERDATA, HTCLIENT,
+    ICONINFO, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, MINMAXINFO, MONITORINFOF_PRIMARY, MSG,
+    MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SIZE_MAXIMIZED, SIZE_MINIMIZED,
+    SPI_GETWORKAREA,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, SW_MAXIMIZE, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOWNOACTIVATE, ULW_ALPHA,
     WM_APP,
     WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
     WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_QUIT, WM_RBUTTONUP,
     WM_SETCURSOR, WM_SETFONT, WM_TIMER,
-    WM_SETICON, WM_SIZE, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
-    WS_VSCROLL,
+    WM_SETICON, WM_SIZE, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::base::error::Result;
@@ -67,7 +70,7 @@ use crate::builtins::ui::model::{
     ImageData, InputType, UiActionHandler, UiDoc, WindowDirection, WindowPlacement,
 };
 
-use super::engine::{FocusedInput, Key, SoftUi};
+use super::engine::{FocusedInput, Key, SoftUi, WindowCommand};
 
 const ES_MULTILINE: u32 = 0x0004;
 const ES_AUTOVSCROLL: u32 = 0x0040;
@@ -416,7 +419,8 @@ fn run_window(
         let dpi = GetDpiForSystem().max(96);
         let scale = dpi as f32 / 96.0;
         let style = if frameless {
-            WS_POPUP
+            // 带最小化 / 最大化样式，交给 Windows 原生窗口动画（最小化 / 还原 / 最大化）。
+            WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
         } else {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
         };
@@ -428,7 +432,11 @@ fn run_window(
             ex_style |= WS_EX_TOPMOST;
         }
         if frameless {
-            ex_style |= WS_EX_TOOLWINDOW;
+            if transparent || topmost {
+                ex_style |= WS_EX_TOOLWINDOW;
+            } else {
+                ex_style |= WS_EX_APPWINDOW;
+            }
         }
         let mut rc = RECT {
             left: 0,
@@ -514,7 +522,7 @@ fn run_window(
         );
         apply_icon(hwnd, ctx);
         sync_edit(hwnd, ctx);
-        if frameless {
+        if frameless && topmost {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         } else {
             ShowWindow(hwnd, SW_SHOW);
@@ -621,14 +629,21 @@ fn run_window(
                 InvalidateRect(hwnd, std::ptr::null(), 0);
                 UpdateWindow(hwnd);
             }
-            // 阻塞等待新消息 / 命令唤醒（最多 8ms）：不再固定睡 8ms 才处理更新
-            MsgWaitForMultipleObjectsEx(
-                0,
-                std::ptr::null(),
-                8,
-                QS_ALLINPUT,
-                MWMO_INPUTAVAILABLE,
-            );
+            if ctx.ui.animating() {
+                // 界面内容动画按显示器刷新率逐帧上屏。
+                if !wait_vsync() {
+                    std::thread::sleep(Duration::from_millis(8));
+                }
+            } else {
+                // 空闲等待新消息 / 命令唤醒（最多 8ms）。
+                MsgWaitForMultipleObjectsEx(
+                    0,
+                    std::ptr::null(),
+                    8,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                );
+            }
         }
         alive.store(false, Ordering::SeqCst);
         // WinCtx 由窗口线程自己回收，避免 WM_NCDESTROY 释放后线程循环再访问悬垂指针。
@@ -709,6 +724,11 @@ unsafe extern "system" fn wnd_proc(
     let ctx = &mut *ptr;
     match msg {
         WM_SIZE => {
+            if wparam == SIZE_MINIMIZED as usize {
+                return 0;
+            }
+            ctx.ui
+                .set_window_maximized(wparam == SIZE_MAXIMIZED as usize);
             let (cw, ch) = client_size(hwnd);
             let _ = cw;
             let _ = ch;
@@ -748,6 +768,22 @@ unsafe extern "system" fn wnd_proc(
             let min = if ctx.frameless { 16 } else { 360 };
             info.ptMinTrackSize.x = min;
             info.ptMinTrackSize.y = if ctx.frameless { 16 } else { 240 };
+            // 最大化限制在所在显示器的工作区（不遮住任务栏）。
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if !mon.is_null() {
+                let mut mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    rcMonitor: RECT::default(),
+                    rcWork: RECT::default(),
+                    dwFlags: 0,
+                };
+                if GetMonitorInfoW(mon, &mut mi) != 0 {
+                    info.ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
+                    info.ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
+                    info.ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
+                    info.ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+                }
+            }
             0
         }
         WM_PAINT => {
@@ -838,7 +874,7 @@ unsafe extern "system" fn wnd_proc(
             super::input::set_pointer_down(ctx.id, true);
             let handler = ctx.action.clone();
             ctx.ui.emit_window_event("按下", x, y, Some(&handler));
-            if ctx.draggable {
+            if ctx.draggable && !ctx.ui.window_button_at(x, y) {
                 let mut pt = POINT::default();
                 GetCursorPos(&mut pt);
                 let mut wr = RECT::default();
@@ -905,6 +941,23 @@ unsafe extern "system" fn wnd_proc(
             }
             let handler = ctx.action.clone();
             ctx.ui.mouse_up(x, y, Some(&handler));
+            if let Some(cmd) = ctx.ui.take_window_command() {
+                match cmd {
+                    WindowCommand::Minimize => {
+                        ShowWindow(hwnd, SW_MINIMIZE);
+                    }
+                    WindowCommand::Maximize => {
+                        if IsZoomed(hwnd) != 0 {
+                            ShowWindow(hwnd, SW_RESTORE);
+                        } else {
+                            ShowWindow(hwnd, SW_MAXIMIZE);
+                        }
+                    }
+                    WindowCommand::Close => {
+                        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                    }
+                }
+            }
             ReleaseCapture();
             sync_edit(hwnd, ctx);
             InvalidateRect(hwnd, std::ptr::null(), 0);

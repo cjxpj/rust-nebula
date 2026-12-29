@@ -51,7 +51,7 @@ fn interpolation_and_modulo_coexist() {
 /// 条件里的 `[...]` 与赋值使用同一套求值。
 #[test]
 fn bracket_condition_uses_same_engine() {
-    let src = "\n[f]main\na:5\n如果:[%a% % 2]==1\n    奇数\n否则\n    偶数\n结束\n如果:[%a% % 2]==0\n    错\n否则\n    对\n结束\n";
+    let src = "\n[f]main\na:5\n如果:[%a% % 2]==1\n    奇数\n否则\n    偶数\n结尾\n如果:[%a% % 2]==0\n    错\n否则\n    对\n结尾\n";
     let out = run_src(src);
     assert!(out.contains("奇数"), "output was {out:?}");
     assert!(out.contains("对"), "output was {out:?}");

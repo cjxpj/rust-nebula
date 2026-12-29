@@ -95,13 +95,13 @@ pub const RULES: &[Rule] = &[
     Rule {
         code: "T3-011",
         title: "一次性任务可改用 _#:",
-        help: "任务对象只执行一次且丢弃句柄时，用 `_#:语句` 或 `_#:[函数]` … `结束` 更直接；任务体同样不打印结果。",
+        help: "任务对象只执行一次且丢弃句柄时，用 `_#:语句` 或 `_#:[函数]` … `结尾` 更直接；任务体同样不打印结果。",
         severity: Severity::Warning,
     },
     Rule {
         code: "T3-012",
         title: "同变量连续如果判断可改用匹配",
-        help: "连续多个「如果:%变量%==值」块判断同一变量时，改用「匹配:%变量%」块：分支写「如果是:值」，末尾只写一个「结束」。",
+        help: "连续多个「如果:%变量%==值」块判断同一变量时，改用「匹配:%变量%」块：分支写「如果是:值」，末尾只写一个「结尾」。",
         severity: Severity::Warning,
     },
     Rule {
@@ -119,7 +119,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         code: "T3-016",
         title: "文本框未闭合",
-        help: "`\"\"\"` / `'''` 文本框跨到文件末尾仍未闭合：其间的 `如果尾` / `结束` 会被吞进文本，块永不收尾且全部内容原样输出。补上独立的闭合定界符行。",
+        help: "`\"\"\"` / `'''` 文本框跨到文件末尾仍未闭合：其间的 `如果尾` / `结尾` 会被吞进文本，块永不收尾且全部内容原样输出。补上独立的闭合定界符行。",
         severity: Severity::Warning,
     },
     Rule {
@@ -481,7 +481,7 @@ fn check_result_rules(lines: &[Line<'_>], out: &mut Vec<Finding>) {
                 );
             }
         }
-        if trimmed == "结束" && box_depth > 0 {
+        if trimmed == "结尾" && box_depth > 0 {
             box_depth -= 1;
         }
     }
@@ -902,7 +902,7 @@ fn check_swallowed_errors(lines: &[Line<'_>], out: &mut Vec<Finding>) {
         }
         let needle = format!("%{}", var);
         let used = body.iter().any(|l| l.code.contains(&needle));
-        // 结束 之后常见「先搭结果对象、再判断错误」的写法：向后略过几行继续找错误变量，
+        // 结尾 之后常见「先搭结果对象、再判断错误」的写法：向后略过几行继续找错误变量，
         // 遇到空行（词条 / 块边界）即停止，避免把远处的无关引用当成已处理。
         let handled_after = lines
             .iter()
@@ -1001,7 +1001,7 @@ fn check_one_shot_task(lines: &[Line<'_>], out: &mut Vec<Finding>) {
             continue;
         }
         let message = if is_block {
-            format!("任务对象 `{name}` 只执行一次且丢弃句柄，可改用 `_#:[函数]` … `结束`。")
+            format!("任务对象 `{name}` 只执行一次且丢弃句柄，可改用 `_#:[函数]` … `结尾`。")
         } else {
             format!("任务对象 `{name}` 只执行一次且丢弃句柄，可改用 `_#:语句`。")
         };
@@ -1347,23 +1347,23 @@ mod tests {
     fn recursion_without_control_is_flagged() {
         let text = "[函数]f\n    $f$\n";
         assert!(codes(text).contains(&"T3-005"));
-        let guarded = "如果:%n% > 0\n    [函数]f\n        如果:%n% > 0\n            $f$\n        结束\n结束\n";
+        let guarded = "如果:%n% > 0\n    [函数]f\n        如果:%n% > 0\n            $f$\n        结尾\n结尾\n";
         assert!(!codes(guarded).contains(&"T3-005"));
     }
 
     #[test]
     fn swallowed_try_is_flagged() {
-        let text = "[f]main\n    try=错:\n        $执行 %a%$\n        $执行 %b%$\n    结束\n";
+        let text = "[f]main\n    try=错:\n        $执行 %a%$\n        $执行 %b%$\n    结尾\n";
         assert!(codes(text).contains(&"T3-006"));
         let handled =
-            "[f]main\n    try=错:\n        $执行 %a%$\n        $执行 %b%$\n    结束\n    如果:%错%!=\n        a:%错.信息%\n    结束\n";
+            "[f]main\n    try=错:\n        $执行 %a%$\n        $执行 %b%$\n    结尾\n    如果:%错%!=\n        a:%错.信息%\n    结尾\n";
         assert!(!codes(handled).contains(&"T3-006"));
     }
 
     /// 单行函数调用的 try 是「尽力而为」写法，不再提示吞错。
     #[test]
     fn single_call_try_is_not_flagged() {
-        let text = "[f]main\n    try=错:\n        $关闭连接$\n    结束\n";
+        let text = "[f]main\n    try=错:\n        $关闭连接$\n    结尾\n";
         assert!(!codes(text).contains(&"T3-006"));
     }
 
@@ -1385,18 +1385,18 @@ mod tests {
 
     #[test]
     fn single_call_try_suggests_bang_call() {
-        assert!(codes("try=错:\n    $计算 1 + 1$\n结束\n").contains(&"T3-010"));
-        assert!(codes("try=错列:\n    列:$JSON解析 %索% libs$\n结束\n").contains(&"T3-010"));
+        assert!(codes("try=错:\n    $计算 1 + 1$\n结尾\n").contains(&"T3-010"));
+        assert!(codes("try=错列:\n    列:$JSON解析 %索% libs$\n结尾\n").contains(&"T3-010"));
         // 多条语句、非调用语句、已经是 $! 都不提示。
-        assert!(!codes("try=错:\n    a:1\n    b:2\n结束\n").contains(&"T3-010"));
-        assert!(!codes("try=错:\n    a:1\n结束\n").contains(&"T3-010"));
-        assert!(!codes("try=错:\n    列:$!JSON解析 %索% libs$\n结束\n").contains(&"T3-010"));
+        assert!(!codes("try=错:\n    a:1\n    b:2\n结尾\n").contains(&"T3-010"));
+        assert!(!codes("try=错:\n    a:1\n结尾\n").contains(&"T3-010"));
+        assert!(!codes("try=错:\n    列:$!JSON解析 %索% libs$\n结尾\n").contains(&"T3-010"));
     }
 
     #[test]
     fn one_shot_task_suggests_discard_async() {
         assert!(codes("异步=t:$计算 1 + 1$\n_:$t.执行$\n").contains(&"T3-011"));
-        assert!(codes("异步=包:[函数]\n    果:$计算 1 + 1$\n结束\n_:$包.执行$\n").contains(&"T3-011"));
+        assert!(codes("异步=包:[函数]\n    果:$计算 1 + 1$\n结尾\n_:$包.执行$\n").contains(&"T3-011"));
         // 有等待 / 取消 / 查状态时不提示。
         assert!(!codes("异步=t:$计算 1 + 1$\n_:$t.执行$\n$t.等待 1000$\n").contains(&"T3-011"));
         // 执行前还有其它语句：不是紧邻的一次性写法。
@@ -1436,14 +1436,14 @@ mod tests {
     #[test]
     fn try_error_checked_after_block_is_not_swallowed() {
         let text =
-            "[f]main\n    try=错:\n        $下载文件 %a% %b%\n    结束\n    如果:%错%==\n        a:1\n    结束\n";
+            "[f]main\n    try=错:\n        $下载文件 %a% %b%\n    结尾\n    如果:%错%==\n        a:1\n    结尾\n";
         assert!(!codes(text).contains(&"T3-006"));
     }
 
-    /// `结束` 后先搭结果对象、再判断错误变量，也是已处理；不要误报吞错。
+    /// `结尾` 后先搭结果对象、再判断错误变量，也是已处理；不要误报吞错。
     #[test]
     fn try_error_checked_after_setup_lines_is_not_swallowed() {
-        let text = "[f]main\n    try=错:\n        $启动进程 %a% %b%\n    结束\n    果:@{\n        command:%a%\n    }\n    如果:%错%!=\n        果.status:error\n    否则\n        果.status:ok\n    如果尾\n";
+        let text = "[f]main\n    try=错:\n        $启动进程 %a% %b%\n    结尾\n    果:@{\n        command:%a%\n    }\n    如果:%错%!=\n        果.status:error\n    否则\n        果.status:ok\n    如果尾\n";
         assert!(!codes(text).contains(&"T3-006"));
     }
 

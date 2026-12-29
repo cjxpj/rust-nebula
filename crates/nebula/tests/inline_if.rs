@@ -52,14 +52,14 @@ fn explicit_nested_if_without_indent() {
 
 #[test]
 fn explicit_match_block_without_indent() {
-    let src = "[f]main\nx:2\n匹配:%x%\n如果是:1\n一\n如果是:2\n二\n否则\n其他\n结束\n尾部\n";
+    let src = "[f]main\nx:2\n匹配:%x%\n如果是:1\n一\n如果是:2\n二\n否则\n其他\n结尾\n尾部\n";
     assert_eq!(run_src(src), "二尾部");
 }
 
 /// `匹配:` 分支体里更深缩进的 `如果:` 是嵌套块，不是下一个分支。
 #[test]
 fn explicit_match_branch_nested_if() {
-    let src = "[f]main\nx:1\ny:0\n匹配:%x%\n    如果是:1\n        如果:%y%==0\n            内\n        如果尾\n    否则\n        外\n结束\n尾部\n";
+    let src = "[f]main\nx:1\ny:0\n匹配:%x%\n    如果是:1\n        如果:%y%==0\n            内\n        如果尾\n    否则\n        外\n结尾\n尾部\n";
     assert_eq!(run_src(src), "内尾部");
 }
 
@@ -68,15 +68,15 @@ fn explicit_match_branch_nested_if() {
 #[test]
 fn match_branch_nested_if_else_keeps_following_statements() {
     // 命中分支、嵌套 if 为真：走真分支，if 之后的 `尾` 仍执行，匹配兜底不执行。
-    let src = "[f]main\nx:1\ny:0\n匹配:%x%\n    如果是:1\n        如果:%y%==0\n            内\n        否则\n            错\n        如果尾\n        尾\n    否则\n        外\n结束\n";
+    let src = "[f]main\nx:1\ny:0\n匹配:%x%\n    如果是:1\n        如果:%y%==0\n            内\n        否则\n            错\n        如果尾\n        尾\n    否则\n        外\n结尾\n";
     assert_eq!(run_src(src), "内尾");
 
     // 嵌套 if 为假：走嵌套 else，if 之后的 `尾` 仍执行。
-    let src = "[f]main\nx:1\ny:1\n匹配:%x%\n    如果是:1\n        如果:%y%==0\n            内\n        否则\n            否\n        如果尾\n        尾\n    否则\n        外\n结束\n";
+    let src = "[f]main\nx:1\ny:1\n匹配:%x%\n    如果是:1\n        如果:%y%==0\n            内\n        否则\n            否\n        如果尾\n        尾\n    否则\n        外\n结尾\n";
     assert_eq!(run_src(src), "否尾");
 
     // 匹配未命中：兜底分支照常执行，嵌套 if 不参与。
-    let src = "[f]main\nx:2\ny:0\n匹配:%x%\n    如果是:1\n        如果:%y%==0\n            内\n        否则\n            否\n        如果尾\n        尾\n    否则\n        外\n结束\n";
+    let src = "[f]main\nx:2\ny:0\n匹配:%x%\n    如果是:1\n        如果:%y%==0\n            内\n        否则\n            否\n        如果尾\n        尾\n    否则\n        外\n结尾\n";
     assert_eq!(run_src(src), "外");
 }
 
@@ -86,7 +86,7 @@ fn match_named_variable_assignment_is_not_match_block() {
     let src = "[f]main\n匹配:命中\n如果:%匹配%!=null\n是\n如果尾\n尾部\n";
     assert_eq!(run_src(src), "是尾部");
 
-    let src = "\n[f]main\n循环:i=2\n    匹配:命中\n    如果:%匹配%!=null\n        第%i%次\n    如果尾\n结束\n";
+    let src = "\n[f]main\n循环:i=2\n    匹配:命中\n    如果:%匹配%!=null\n        第%i%次\n    如果尾\n结尾\n";
     assert_eq!(run_src(src), "第0次第1次");
     let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
     assert!(
@@ -99,7 +99,7 @@ fn match_named_variable_assignment_is_not_match_block() {
     );
 }
 
-/// 非缩进匹配块在函数末尾省略 `结束`，后面注释夹着下一个函数；
+/// 非缩进匹配块在函数末尾省略 `结尾`，后面注释夹着下一个函数；
 /// 下一个函数里同缩进的 `如果尾` 不能被误判为这个匹配块的闭合（否则整段匹配被当成赋值）。
 #[test]
 fn unindented_match_tail_not_closed_by_later_if_tail() {
@@ -109,7 +109,7 @@ fn unindented_match_tail_not_closed_by_later_if_tail() {
 
 #[test]
 fn explicit_try_finally_without_indent() {
-    let src = "[f]main\ntry=错:\n$报错 出错了$\n结束\nfinally:\n清理\n结束\n尾部\n";
+    let src = "[f]main\ntry=错:\n$报错 出错了$\n结尾\nfinally:\n清理\n结尾\n尾部\n";
     let out = run_src(src);
     assert!(out.contains("清理"), "out={out:?}");
     assert!(out.contains("尾部"), "out={out:?}");
@@ -123,7 +123,7 @@ fn explicit_try_finally_without_indent() {
 
 #[test]
 fn explicit_func_block_without_indent() {
-    let src = "[f]main\n问候:[函数]\n你好\n结束\n$问候$\n";
+    let src = "[f]main\n问候:[函数]\n你好\n结尾\n$问候$\n";
     assert_eq!(run_src(src), "你好");
 }
 
@@ -133,22 +133,22 @@ fn explicit_if_blank_line_stays_in_block() {
     assert_eq!(run_src(src), "甲乙尾部");
 }
 
-/// 旧版非缩进循环框：正文不缩进，用 `结束` / `结束` 闭合。
+/// 旧版非缩进循环框：正文不缩进，用 `结尾` / `结尾` 闭合。
 #[test]
 fn explicit_loop_block_without_indent() {
-    let src = "[f]main\n循环:i=3\n第%i%次\n结束\n尾部\n";
+    let src = "[f]main\n循环:i=3\n第%i%次\n结尾\n尾部\n";
     assert_eq!(run_src(src), "第0次第1次第2次尾部");
 }
 
 #[test]
 fn explicit_foreach_block_without_indent() {
-    let src = "[f]main\n数据::[\"a\",\"b\"]\n遍历:k,v=%数据%\n%v%\n结束\n尾部\n";
+    let src = "[f]main\n数据::[\"a\",\"b\"]\n遍历:k,v=%数据%\n%v%\n结尾\n尾部\n";
     assert_eq!(run_src(src), "ab尾部");
 }
 
 #[test]
 fn explicit_condition_loop_without_indent() {
-    let src = "[f]main\nn:0\n条件循环:%n%<3\nn+:1\n结束\n%n%\n";
+    let src = "[f]main\nn:0\n条件循环:%n%<3\nn+:1\n结尾\n%n%\n";
     assert_eq!(run_src(src), "3");
 }
 
@@ -259,7 +259,7 @@ fn if_nested_blocks() {
 
 #[test]
 fn if_inside_loop() {
-    let src = "[f]main\n循环:i=4\n    如果:%i%==2\n        命中\n    如果尾\n    %i%\n结束\n";
+    let src = "[f]main\n循环:i=4\n    如果:%i%==2\n        命中\n    如果尾\n    %i%\n结尾\n";
     assert_eq!(run_src(src), "01命中23");
 }
 
@@ -271,7 +271,7 @@ fn if_return_stops_entry() {
 
 #[test]
 fn return_at_branch_end_halts_instead_of_continuing_loop() {
-    let src = "\n[f]main\n循环:i=5\n    第%i%\n    如果:%i%==2\n        返回\n    如果尾\n结束\n尾部\n";
+    let src = "\n[f]main\n循环:i=5\n    第%i%\n    如果:%i%==2\n        返回\n    如果尾\n结尾\n尾部\n";
     assert_eq!(run_src(src), "第0第1第2");
 }
 
@@ -290,21 +290,21 @@ fn indented_comments_are_not_output() {
 #[test]
 fn try_block() {
     nebula::init();
-    let src = "[f]main\ntry=错:\n    $报错 出错了$\n    不应输出\n结束\n尾部\n捕获=%错%|尾\n";
+    let src = "[f]main\ntry=错:\n    $报错 出错了$\n    不应输出\n结尾\n尾部\n捕获=%错%|尾\n";
     assert_eq!(run_src(src), "尾部捕获=出错了|尾");
 }
 
 #[test]
 fn try_then_if_block() {
     nebula::init();
-    let src = "[f]main\ntry=错:\n    $报错 内层$\n结束\n后续\n如果:\n    命中\n如果尾\n尾部\n捕获=%错%|尾\n";
+    let src = "[f]main\ntry=错:\n    $报错 内层$\n结尾\n后续\n如果:\n    命中\n如果尾\n尾部\n捕获=%错%|尾\n";
     assert_eq!(run_src(src), "后续命中尾部捕获=内层|尾");
 }
 
 #[test]
 fn formatter_keeps_try_block() {
     nebula::init();
-    let src = "\n[f]main\ntry=错:\n    语句\n结束\n尾部\n";
+    let src = "\n[f]main\ntry=错:\n    语句\n结尾\n尾部\n";
     let formatted = nebula::toolkit::format::format_dic(src);
     assert!(formatted.contains("    语句"), "formatted: {formatted:?}");
     assert_eq!(run_src(&formatted), "语句尾部");
@@ -313,19 +313,19 @@ fn formatter_keeps_try_block() {
 
 #[test]
 fn loop_block() {
-    let src = "\n[f]main\n结果:\n循环:i=3\n    结果:%结果%%i%\n结束\n尾部\n%结果%\n";
+    let src = "\n[f]main\n结果:\n循环:i=3\n    结果:%结果%%i%\n结尾\n尾部\n%结果%\n";
     assert_eq!(run_src(src), "尾部012");
 }
 
 #[test]
 fn nested_loop_block() {
-    let src = "[f]main\n结果:\n循环:外=1~3\n    循环:内=1~3\n        结果:%结果%%外%%内%\n    结束\n结束\n尾部\n%结果%\n";
+    let src = "[f]main\n结果:\n循环:外=1~3\n    循环:内=1~3\n        结果:%结果%%外%%内%\n    结尾\n结尾\n尾部\n%结果%\n";
     assert_eq!(run_src(src), "尾部11122122");
 }
 
 #[test]
 fn formatter_keeps_loop_block() {
-    let src = "\n[f]main\n结果:\n循环:i=2\n    结果:%结果%%i%\n结束\n尾部\n%结果%\n";
+    let src = "\n[f]main\n结果:\n循环:i=2\n    结果:%结果%%i%\n结尾\n尾部\n%结果%\n";
     let formatted = nebula::toolkit::format::format_dic(src);
     assert!(
         formatted.contains("    结果:%结果%%i%"),
@@ -337,37 +337,37 @@ fn formatter_keeps_loop_block() {
 
 #[test]
 fn foreach_block() {
-    let src = "\n[f]main\n数据::[\"a\",\"b\"]\n遍历:k,v=%数据%\n    %v%\n结束\n尾部\n";
+    let src = "\n[f]main\n数据::[\"a\",\"b\"]\n遍历:k,v=%数据%\n    %v%\n结尾\n尾部\n";
     assert_eq!(run_src(src), "ab尾部");
 }
 
 #[test]
 fn while_block() {
-    let src = "[f]main\ni:0\n结果:\n条件循环:%i%<3\n    i:$计算 %i% + 1$\n    结果:%结果%%i%\n结束\n尾部\n%结果%\n";
+    let src = "[f]main\ni:0\n结果:\n条件循环:%i%<3\n    i:$计算 %i% + 1$\n    结果:%结果%%i%\n结尾\n尾部\n%结果%\n";
     assert_eq!(run_src(src), "尾部123");
 }
 
 #[test]
 fn dead_loop_block() {
-    let src = "[f]main\ni:0\n结果:\n条件循环:\n    i:$计算 %i% + 1$\n    结果:%结果%%i%\n    如果:%i%>=3\n        >终止循环\n    如果尾\n结束\n尾部\n%结果%\n";
+    let src = "[f]main\ni:0\n结果:\n条件循环:\n    i:$计算 %i% + 1$\n    结果:%结果%%i%\n    如果:%i%>=3\n        >终止循环\n    如果尾\n结尾\n尾部\n%结果%\n";
     assert_eq!(run_src(src), "尾部123");
 }
 
 #[test]
 fn func_block() {
-    let src = "\n[f]main\n问候:[函数]\n    你好%触发词%\n结束\n$问候 世界$\n";
+    let src = "\n[f]main\n问候:[函数]\n    你好%触发词%\n结尾\n$问候 世界$\n";
     assert_eq!(run_src(src), "你好问候 世界");
 }
 
 #[test]
 fn async_func_call() {
-    let src = "\n[f]main\n问候:[函数]\n    你好\n结束\n#:$问候$\n尾部\n";
+    let src = "\n[f]main\n问候:[函数]\n    你好\n结尾\n#:$问候$\n尾部\n";
     assert_eq!(run_src(src), "尾部");
 }
 
 #[test]
 fn formatter_keeps_json_and_func_blocks() {
-    let src = "[f]main\nobj:{\n    \"x\": 1\n}\n结果:[函数]\n    甲\n结束\n%obj%|$结果$\n";
+    let src = "[f]main\nobj:{\n    \"x\": 1\n}\n结果:[函数]\n    甲\n结尾\n%obj%|$结果$\n";
     let formatted = nebula::toolkit::format::format_dic(src);
     assert!(formatted.contains("    \"x\": 1"), "formatted: {formatted:?}");
     assert!(formatted.contains("    甲"), "formatted: {formatted:?}");
@@ -383,10 +383,10 @@ fn false_skips_block() {
 
 #[test]
 fn dead_loop_with_counter() {
-    let src = "[f]main\ni:0\n条件循环:\n    i:$计算 %i% + 1$\n    第%i%轮\n    如果:%i% >= 3\n        >终止循环\n    如果尾\n结束\n";
+    let src = "[f]main\ni:0\n条件循环:\n    i:$计算 %i% + 1$\n    第%i%轮\n    如果:%i% >= 3\n        >终止循环\n    如果尾\n结尾\n";
     assert_eq!(run_src(src), "第1轮第2轮第3轮");
 
-    let src = "\n[f]main\n开关:false\n条件循环:%开关%\n    不应输出\n结束\n";
+    let src = "\n[f]main\n开关:false\n条件循环:%开关%\n    不应输出\n结尾\n";
     assert_eq!(run_src(src), "");
 }
 
@@ -470,10 +470,10 @@ fn folded_if_close_fullwidth() {
     assert_eq!(run_src(src), "甲乙尾部");
 }
 
-/// 折叠闭合：`结束xN` 等于连写 N 个 `结束`。
+/// 折叠闭合：`结尾xN` 等于连写 N 个 `结尾`。
 #[test]
 fn folded_end_close() {
-    let src = "\n[f]main\n循环:i=2\n    循环:j=2\n        循环:k=2\n            %i%%j%%k%\n        结束x3\n尾部\n";
+    let src = "\n[f]main\n循环:i=2\n    循环:j=2\n        循环:k=2\n            %i%%j%%k%\n        结尾x3\n尾部\n";
     assert_eq!(run_src(src), "000001010011100101110111尾部");
 }
 
@@ -565,7 +565,7 @@ fn trailing_block_without_closer_is_implicitly_closed() {
     let warns = nebula::runtime::dict::runner::check_dic("t.n", src).unwrap();
     assert!(
         !warns.iter().any(|w| w.code == "NEB0011"),
-        "文件末尾省略 `结束` 不应报块结构错误，实际：{:?}",
+        "文件末尾省略 `结尾` 不应报块结构错误，实际：{:?}",
         warns
             .iter()
             .map(|w| (&w.code, &w.level, &w.text))
