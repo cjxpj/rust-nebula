@@ -88,7 +88,7 @@ fn app_sleep(d: &mut DicInputs) -> Result<Value> {
             _ => return Err(err("传入参数要为毫秒")),
         }
     };
-    crate::security::quota::sleep_ms(ms).map_err(|e| err(e))?;
+    crate::security::quota::sleep_ms(ms).map_err(err)?;
     Ok(Value::Str(String::new()))
 }
 

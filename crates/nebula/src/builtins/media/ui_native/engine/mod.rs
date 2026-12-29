@@ -1272,16 +1272,15 @@ pub(crate) fn open_url(url: &str) {
     if !allowed {
         return;
     }
-    if url.starts_with("http://") || url.starts_with("https://") {
-        if crate::security::capability::check(
+    if (url.starts_with("http://") || url.starts_with("https://"))
+        && crate::security::capability::check(
             crate::security::capability::Cap::UiBrowser,
             url,
             "创建窗口.显示",
         )
         .is_err()
-        {
-            return;
-        }
+    {
+        return;
     }
     #[cfg(windows)]
     {
@@ -1331,9 +1330,11 @@ mod tests {
 
     #[test]
     fn soft_ui_input_edit_and_collect() {
-        let mut input = UiInput::default();
-        input.name = "主机".to_string();
-        input.placeholder = "请输入".to_string();
+        let input = UiInput {
+            name: "主机".to_string(),
+            placeholder: "请输入".to_string(),
+            ..Default::default()
+        };
         let _ = InputType::Text;
         let doc = UiDoc {
             theme: ThemeKind::Dark,
@@ -1371,8 +1372,10 @@ mod tests {
 
     #[test]
     fn soft_ui_textarea_multiline() {
-        let mut input = UiInput::default();
-        input.name = "查询".to_string();
+        let input = UiInput {
+            name: "查询".to_string(),
+            ..Default::default()
+        };
         let mut ta = node(UiKind::Textarea);
         ta.input = Some(input);
         ta.style.height = Some(140);

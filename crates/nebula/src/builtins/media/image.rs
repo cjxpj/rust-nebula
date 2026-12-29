@@ -126,9 +126,7 @@ fn parse_color(v: Option<&Value>) -> Option<Rgba<u8>> {
                     _ => None,
                 }
             };
-            if item(2).is_none() {
-                return None;
-            }
+            item(2)?;
             let comp = |i: usize, d: u8| -> u8 {
                 match item(i) {
                     Some(Value::Number(n)) => {
@@ -363,7 +361,12 @@ pub(crate) fn canvas_image_data(
     }
     let raw = g.img.as_raw();
     let mut bgra = vec![0u8; raw.len()];
-    for (dst, px) in bgra.chunks_exact_mut(4).zip(raw.chunks_exact(4)) {
+    for (dst, px) in bgra
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(raw.as_chunks::<4>().0)
+    {
         dst[0] = px[2];
         dst[1] = px[1];
         dst[2] = px[0];
@@ -586,20 +589,13 @@ fn overlay_rgba(base: &mut RgbaImage, top: &RgbaImage, ox: i64, oy: i64, alpha: 
             let dst_start = base_row + ox as usize * 4;
             let dst_len = tw_usz * 4;
             let dst_row = &mut base_raw[dst_start..dst_start + dst_len];
-            let mut all_zero = true;
-            for chunk in dst_row.chunks_exact(4) {
-                if chunk[3] != 0 {
-                    all_zero = false;
-                    break;
-                }
-            }
-            if all_zero {
+            if dst_row.as_chunks::<4>().0.iter().all(|chunk| chunk[3] == 0) {
                 dst_row.copy_from_slice(&top_raw[top_row..top_row + dst_len]);
                 continue;
             }
         }
         for x in 0..tw {
-            let dx = ox + x as i64;
+            let dx = ox + x;
             if dx < 0 || dx >= bw {
                 continue;
             }
@@ -909,9 +905,11 @@ fn canvas_font(custom: &Option<Arc<[u8]>>) -> crate::base::error::Result<FontRef
     }
 }
 
+type YaheiFonts = (Arc<[u8]>, Option<Arc<[u8]>>);
+
 /// 系统字体对（常规 + 粗体）：缓存读取 Windows 微软雅黑 msyh.ttc / msyhbd.ttc；不存在返回 None。
-fn system_yahei() -> Option<(Arc<[u8]>, Option<Arc<[u8]>>)> {
-    static CACHE: OnceLock<Option<(Arc<[u8]>, Option<Arc<[u8]>>)>> = OnceLock::new();
+fn system_yahei() -> Option<YaheiFonts> {
+    static CACHE: OnceLock<Option<YaheiFonts>> = OnceLock::new();
     CACHE
         .get_or_init(|| {
             let windir = std::env::var("WINDIR")
@@ -1088,8 +1086,8 @@ fn draw_text_into(
         if let Some(outlined) = scaled.outline_glyph(glyph) {
             let bounds = outlined.px_bounds();
             outlined.draw(|gx, gy, cov| {
-                let px = bounds.min.x as f32 + gx as f32;
-                let py = bounds.min.y as f32 + gy as f32;
+                let px = bounds.min.x + gx as f32;
+                let py = bounds.min.y + gy as f32;
                 let sx = px + italic_dx(cy, py, italic);
                 if styled {
                     for &(ox, oy) in &offsets {
@@ -1148,7 +1146,7 @@ fn draw_text_gradient_into(
             let bounds = outlined.px_bounds();
             outlined.draw(|gx, gy, cov| {
                 let px = bounds.min.x as f64 + gx as f64;
-                let py = bounds.min.y as f32 + gy as f32;
+                let py = bounds.min.y + gy as f32;
                 let sx = px as f32 + italic_dx(cy, py, italic);
                 let t = ((sx as f64 - x) / total_w) as f32;
                 let col = gradient_at(stops, t);
@@ -1235,8 +1233,8 @@ fn draw_wrapped_text(
             let bounds = outlined.px_bounds();
             let baseline = cy as f32 + ascent;
             outlined.draw(|gx, gy, cov| {
-                let px = bounds.min.x as f32 + gx as f32;
-                let py = bounds.min.y as f32 + gy as f32;
+                let px = bounds.min.x + gx as f32;
+                let py = bounds.min.y + gy as f32;
                 let sx = px + italic_dx(baseline, py, italic);
                 if styled {
                     for &(ox, oy) in &offsets {
@@ -1300,8 +1298,10 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                 out[0..4].copy_from_slice(&w.to_le_bytes());
                 out[4..8].copy_from_slice(&h.to_le_bytes());
                 for (dst, px) in out[8..]
-                    .chunks_exact_mut(4)
-                    .zip(g.img.as_raw().chunks_exact(4))
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(g.img.as_raw().as_chunks::<4>().0)
                 {
                     dst[0] = px[2];
                     dst[1] = px[1];
@@ -1383,7 +1383,7 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                 } else if color[0] == color[1] && color[1] == color[2] && color[2] == color[3] {
                     raw.fill(color[0]);
                 } else {
-                    for px in raw.chunks_exact_mut(4) {
+                    for px in raw.as_chunks_mut::<4>().0.iter_mut() {
                         px.copy_from_slice(&color.0);
                     }
                 }
@@ -1664,8 +1664,8 @@ fn make_canvas_class(canvas: Arc<Mutex<Canvas>>) -> Value {
                         &font,
                         size,
                         &text,
-                        pad as f64,
-                        pad as f64 + ascent as f64,
+                        pad,
+                        pad + ascent as f64,
                         color,
                         weight,
                         italic,
@@ -2521,6 +2521,7 @@ fn rounded_rect_points(x: f64, y: f64, w: f64, h: f64, radii: [f64; 4]) -> Vec<(
     pts
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_rounded_rect(
     img: &mut RgbaImage,
     x: f64,
@@ -2554,6 +2555,7 @@ fn draw_rounded_rect_gradient(
     fill_polygon_gradient(img, &pts, x, x + w, stops);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_ellipse(
     img: &mut RgbaImage,
     x1: f64,
@@ -2581,6 +2583,7 @@ fn draw_ellipse(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_pie(
     img: &mut RgbaImage,
     cx: f64,
@@ -3028,6 +3031,7 @@ fn encode_gif(frames: &[(RgbaImage, i32)]) -> crate::base::error::Result<Vec<u8>
     Ok(buf)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_dashed_line(
     img: &mut RgbaImage,
     x0: i64,

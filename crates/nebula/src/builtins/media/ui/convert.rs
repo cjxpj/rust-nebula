@@ -53,9 +53,11 @@ pub(crate) fn build_ui_doc(st: &HtmlState) -> UiDoc {
     }
     if let Some(data) = &st.image {
         // 实时画面按原始像素尺寸占位，避免被普通图片的 640 高度上限缩放。
-        let mut style = UiStyle::default();
-        style.width = Some(data.width.min(i32::MAX as u32) as i32);
-        style.height = Some(data.height.min(i32::MAX as u32) as i32);
+        let style = UiStyle {
+            width: Some(data.width.min(i32::MAX as u32) as i32),
+            height: Some(data.height.min(i32::MAX as u32) as i32),
+            ..UiStyle::default()
+        };
         doc.widgets.push(UiWidget {
             kind: UiKind::Image,
             style,
@@ -91,7 +93,7 @@ fn doc_theme(st: &HtmlState) -> ThemeKind {
 }
 
 fn class_flags(classes: &[&str], style: &mut UiStyle) {
-    let has = |c: &str| classes.iter().any(|x| *x == c);
+    let has = |c: &str| classes.contains(&c);
     style.muted = has("nebula-muted");
     style.flat = has("nebula-flat");
     style.hero = has("nebula-hero");
@@ -177,7 +179,7 @@ fn convert_node(
     class_flags(&classes, &mut style);
     let _ = &style;
     let tag = node.tag.as_str();
-    let has = |c: &str| classes.iter().any(|x| *x == c);
+    let has = |c: &str| classes.contains(&c);
 
     let mut widget = match tag {
         "h1" => text_widget(TextKind::H1, node, &classes),
@@ -319,7 +321,7 @@ fn convert_input(node: &HtmlNode, classes: &[&str]) -> UiWidget {
     }
     let _ = classes;
     let mut input_type = super::model::InputType::parse(typ);
-    if input_type == super::model::InputType::Text && classes.iter().any(|c| *c == "nebula-password") {
+    if input_type == super::model::InputType::Text && classes.contains(&"nebula-password") {
         input_type = super::model::InputType::Password;
     }
     UiWidget {
@@ -434,7 +436,7 @@ fn convert_progress(node: &HtmlNode) -> UiWidget {
 }
 
 fn convert_items(st: &HtmlState, node: &HtmlNode, classes: &[&str]) -> UiWidget {
-    let has = |c: &str| classes.iter().any(|x| *x == c);
+    let has = |c: &str| classes.contains(&c);
     let kind = if has("nebula-tabs") {
         UiKind::Tabs
     } else {
@@ -453,7 +455,7 @@ fn convert_items(st: &HtmlState, node: &HtmlNode, classes: &[&str]) -> UiWidget 
         if child.tag != "button" {
             continue;
         }
-        if node_classes(child).iter().any(|c| *c == active_class) {
+        if node_classes(child).contains(&active_class) {
             selected = child.text.clone();
         }
         if action.is_none() {

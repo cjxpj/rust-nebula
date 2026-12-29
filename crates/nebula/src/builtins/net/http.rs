@@ -117,7 +117,7 @@ pub fn register() {
 
     reg("get", 2, false, |d| {
         // `$get$` 取全部查询参数；`$get 键$` 取单个（读不到返回空串）；`$get 键 默认值$` 带缺省值。
-        if d.inputs.len() == 0 {
+        if d.inputs.is_empty() {
             return Ok(Value::Str(query_all_json()));
         }
         let key = d.inputs.string(1);
@@ -138,7 +138,7 @@ pub fn register() {
 
     reg("post", 2, false, |d| {
         // `$post$` 取全部表单 / JSON 字段；`$post 键$` / `$post 键 默认值$` 与 get 一致。
-        if d.inputs.len() == 0 {
+        if d.inputs.is_empty() {
             return Ok(Value::Str(form_all_json()));
         }
         let key = d.inputs.string(1);
@@ -612,6 +612,7 @@ fn isolation_allow_paths() -> Vec<String> {
 /// worker 进程由 worker_client 的常驻池管理（默认 4 个、空闲回收、崩溃重建），
 /// 因此复用进程时也不能依赖 worker 里的任何残留状态：每个请求都重新加载词库并注入
 /// 变量，隔离执行仍只回输出文本，不回传变量表。
+#[allow(clippy::too_many_arguments)]
 fn run_child_isolated(
     trigger: &str,
     mode: &str,
@@ -688,6 +689,7 @@ fn run_child_isolated(
 }
 
 /// 以指定执行模式运行一个子词库（数据/文件共用）： - mode：独立 / 继承 / 继承函数 / 互通（未知按「独立」处理）；内部 表示以 [内部]触发词 执行； - base_p：继承 / 互通 的变量来源（调用方局部变量表；自动引入库的
+#[allow(clippy::too_many_arguments)]
 fn run_child(
     d: &DicInputs,
     dic: Option<NebulaDic>,
@@ -1225,15 +1227,12 @@ fn create_runner(d: &DicInputs) -> Value {
             Arc::new(move |d: &mut DicInputs| {
                 // 单参数写 `{…}` 对象时一次写入整张变量表；其余写法仍按「变量名 值」写单个变量。
                 if d.inputs.len() == 1 {
-                    match batch_var_pairs(&d.inputs.get_cloned(1))? {
-                        Some(pairs) => {
-                            let mut g = vars.lock().unwrap();
-                            for (k, v) in pairs {
-                                g.insert(k, v);
-                            }
-                            return Ok(Value::Str(String::new()));
+                    if let Some(pairs) = batch_var_pairs(&d.inputs.get_cloned(1))? {
+                        let mut g = vars.lock().unwrap();
+                        for (k, v) in pairs {
+                            g.insert(k, v);
                         }
-                        None => {}
+                        return Ok(Value::Str(String::new()));
                     }
                 }
                 let name = d.inputs.string(1);
@@ -1535,6 +1534,7 @@ fn apply_imports(
 
 /// 执行器面对象的 执行 / 执行文件 / 执行事件 统一入口：读取当前模式与黑白名单后运行，
 /// 返回带 结果 / 变量 两个闭包函数的结果面对象。
+#[allow(clippy::too_many_arguments)]
 fn run_runner(
     d: &mut DicInputs,
     local: &Arc<Val>,
@@ -1559,7 +1559,7 @@ fn run_runner(
     let base_p = caller_p.cloned().unwrap_or_else(|| d.v.scope.clone());
     // 一键隔离关闭路径时，函数名单也失去意义；两者都开才下发名单。
     let path_sandbox = path_sandbox_on(local);
-    let sandbox = (path_sandbox && function_sandbox_on(local)).then(|| (blocked, allowed));
+    let sandbox = (path_sandbox && function_sandbox_on(local)).then_some((blocked, allowed));
     let depth = local.get_int("调用深度");
     let _depth = (depth > 0).then(|| crate::security::quota::enter_depth_limit(depth as usize));
     // 进程执行 / 高危内置由词库在执行器上显式放行，沙箱开启时同样生效。

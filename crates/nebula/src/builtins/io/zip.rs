@@ -493,7 +493,7 @@ fn add_files(
         let large = f.metadata().map(|m| needs_zip64(m.len())).unwrap_or(false);
         writer
             .start_file(name, opts.large_file(large))
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+            .map_err(|e| io::Error::other(e.to_string()))?;
         io::copy(&mut f, writer)?;
     }
     Ok(())
@@ -509,7 +509,7 @@ fn add_texts(
         let large = needs_zip64(text.len() as u64);
         writer
             .start_file(name, opts.large_file(large))
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+            .map_err(|e| io::Error::other(e.to_string()))?;
         writer.write_all(text.as_bytes())?;
     }
     Ok(())
@@ -796,7 +796,7 @@ pub(crate) fn extract_entry_capped(
 /// 解压单个条目。
 fn extract_entry(zip_path: &str, entry: &str, dest: &str) -> Result<()> {
     let limits = limits();
-    extract_entry_capped(zip_path, entry, dest, &limits).map_err(|e| err(e))?;
+    extract_entry_capped(zip_path, entry, dest, &limits).map_err(err)?;
     Ok(())
 }
 

@@ -156,6 +156,7 @@ fn create_channel(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// 从参数里收集通道对象：支持多个通道参数、列表 / 参数组，以及末尾可选超时毫秒。
+#[allow(clippy::type_complexity)]
 fn select_args(d: &DicInputs) -> Result<(Vec<(Value, Arc<Channel>)>, Timeout)> {
     let count = d.inputs.len();
     if count == 0 {

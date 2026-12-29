@@ -34,7 +34,7 @@ fn decorator_owner(dic_path: &str) -> Option<String> {
 pub(crate) fn apply_decorators(
     dic_path: &str,
     chajian_text: &mut HashMap<String, Vec<Arc<BuildDic>>>,
-    dic_text: &mut Vec<Arc<BuildDic>>,
+    dic_text: &mut [Arc<BuildDic>],
     warnings: &mut Vec<BuildWarning>,
 ) -> Vec<(Option<String>, String, Vec<String>)> {
     let mut jobs: Vec<Arc<BuildDic>> = Vec::new();
@@ -57,7 +57,7 @@ pub(crate) fn apply_decorators(
     // 临时词库只包含当前文件已解析的条目；`[f]初始化` 先在同一作用域里执行一次，
     // 装饰器据此取得 `f:[]` 这类模块变量。
     let mut bv = BuildValue::new();
-    bv.dic = dic_text.clone();
+    bv.dic = dic_text.to_vec();
     bv.dic_funcs = chajian_text.clone();
     let dic = crate::runtime::dict::runner::NebulaDic::from_build_value(dic_path, bv);
     crate::runtime::dict::runner::decorator_scope(&dic);

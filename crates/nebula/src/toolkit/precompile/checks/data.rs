@@ -637,9 +637,7 @@ pub(crate) fn json_read_once_line(
                 crate::lang::syntax::AssignOp::Value
                 | crate::lang::syntax::AssignOp::RawText
                 | crate::lang::syntax::AssignOp::New => {
-                    if read_idx.is_none() {
-                        return None;
-                    }
+                    read_idx?;
                 }
                 // 复合赋值先读旧值，无法简单内联。
                 _ => return None,

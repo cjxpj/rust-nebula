@@ -239,7 +239,7 @@ mod tests {
     fn zero_capacity_is_unbounded() {
         let channel = create(0);
         for i in 0..100 {
-            assert_eq!(channel.try_send(i.to_string()).unwrap(), true);
+            assert!(channel.try_send(i.to_string()).unwrap());
         }
         assert_eq!(channel.len(), 100);
     }
@@ -247,8 +247,8 @@ mod tests {
     #[test]
     fn full_channel_rejects_try_send() {
         let channel = create(1);
-        assert_eq!(channel.try_send("甲".to_string()).unwrap(), true);
-        assert_eq!(channel.try_send("乙".to_string()).unwrap(), false);
+        assert!(channel.try_send("甲".to_string()).unwrap());
+        assert!(!channel.try_send("乙".to_string()).unwrap());
         assert_eq!(channel.len(), 1);
     }
 

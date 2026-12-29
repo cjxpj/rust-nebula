@@ -37,11 +37,8 @@ fn cache() -> &'static Mutex<Cache> {
 }
 
 fn lock_cache() -> Option<std::sync::MutexGuard<'static, Cache>> {
-    match cache().lock() {
-        Ok(g) => Some(g),
-        // 缓存锁被毒化时退化为不缓存，仍然继续编译，不能因此拒绝服务。
-        Err(_) => None,
-    }
+    // 缓存锁被毒化时退化为不缓存，仍然继续编译，不能因此拒绝服务。
+    cache().lock().ok()
 }
 
 /// 检查模式长度；语法错误由 compile 返回。

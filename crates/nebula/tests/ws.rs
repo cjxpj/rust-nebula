@@ -412,8 +412,8 @@ fn ws_conn_frame_roundtrip_all_opcodes_and_lengths() {
     let mut c = TestClient::connect(port, "/");
     c.send(0x1, b"hello");
     c.send(0x2, b"bin");
-    c.send(0x1, &vec![b'a'; 125]);
-    c.send(0x1, &vec![b'b'; 126]);
+    c.send(0x1, &[b'a'; 125]);
+    c.send(0x1, &[b'b'; 126]);
     c.send(0x1, &vec![b'c'; 65535]);
     c.send(0x1, &vec![b'd'; 65536]);
     c.send(0x9, b"pp");

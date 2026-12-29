@@ -85,14 +85,11 @@ fn build_dic_from_value(j: &serde_json::Value, code: Option<String>) -> BuildDic
             .unwrap_or("")
             .to_string(),
         trigger_line: j.get("trigger_line").and_then(|v| v.as_i64()).unwrap_or(0),
-        owner: j
-            .get("owner")
-            .and_then(|v| v.as_str())
-            .map(|s| Arc::<str>::from(s)),
+        owner: j.get("owner").and_then(|v| v.as_str()).map(Arc::<str>::from),
         source_lib: j
             .get("source_lib")
             .and_then(|v| v.as_str())
-            .map(|s| Arc::<str>::from(s)),
+            .map(Arc::<str>::from),
         source_path: Arc::<str>::from(j.get("source_path").and_then(|v| v.as_str()).unwrap_or("")),
         private: j.get("private").and_then(|v| v.as_bool()).unwrap_or(false),
         auto_import: j
@@ -1044,6 +1041,6 @@ pub fn list_dic_cache() -> Vec<DicCacheItem> {
         item.size = total_size as i64;
         items.push(item);
     }
-    items.sort_by(|a, b| b.mod_time.cmp(&a.mod_time));
+    items.sort_by_key(|a| std::cmp::Reverse(a.mod_time));
     items
 }

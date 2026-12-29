@@ -336,7 +336,7 @@ pub fn to_safe_i64(v: &BigDecimal) -> Option<i64> {
     }
     // scale > 0 表示带小数位；快速路径只处理整数（调用方会回退精确 BigDecimal 路径）。
     // scale < -15 时值至少 1e16，已超过安全整数上界。
-    if scale > 0 || scale < -15 {
+    if !(-15..=0).contains(&scale) {
         return None;
     }
     let exp = (-scale) as u32;
@@ -422,7 +422,9 @@ pub fn to_i64_checked(v: &Value, min: i64, max: i64) -> Result<i64, String> {
     let Some(x) = as_number_coerced(v) else {
         return Err(err());
     };
-    if !x.is_integer() || x < BigDecimal::from(min) || x > BigDecimal::from(max) {
+    let min_v = BigDecimal::from(min);
+    let max_v = BigDecimal::from(max);
+    if !x.is_integer() || x < min_v || x > max_v {
         return Err(err());
     }
     x.to_i64().ok_or_else(err)
@@ -440,11 +442,9 @@ pub fn to_usize_checked(v: &Value) -> Result<usize, String> {
     let Some(x) = as_number_coerced(v) else {
         return Err(err());
     };
-    if !x.is_integer()
-        || x.is_negative()
-        || x > BigDecimal::from(MAX_SAFE_INT_I64)
-        || x > BigDecimal::from(usize::MAX as u64)
-    {
+    let max_safe = BigDecimal::from(MAX_SAFE_INT_I64);
+    let max_usize = BigDecimal::from(usize::MAX as u64);
+    if !x.is_integer() || x.is_negative() || x > max_safe || x > max_usize {
         return Err(err());
     }
     x.to_usize().ok_or_else(err)

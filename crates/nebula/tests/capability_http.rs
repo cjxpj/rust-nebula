@@ -2,7 +2,7 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -102,7 +102,7 @@ fn write_secret(tag: &str) -> (PathBuf, PathBuf) {
     (secret, allowed)
 }
 
-fn read_policy(base: &PathBuf) -> CapPolicy {
+fn read_policy(base: &Path) -> CapPolicy {
     CapPolicy::new(CapMode::Enforce).with_layer(
         CapLayer::new(Layer::Manifest).allow(Cap::FsRead, &base.join("allowed").to_string_lossy()),
     )

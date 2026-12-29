@@ -93,7 +93,7 @@ impl HitCondition {
         match *self {
             HitCondition::Exact(n) => hits == n,
             HitCondition::AtLeast(n) => hits >= n,
-            HitCondition::Modulo(n) => n > 0 && hits % n == 0,
+            HitCondition::Modulo(n) => n > 0 && hits.is_multiple_of(n),
         }
     }
 }
@@ -614,7 +614,7 @@ pub fn breakpoints() -> Vec<Breakpoint> {
                     path: file.display.clone(),
                     line,
                     condition: entry.condition.clone(),
-                    hit_condition: entry.hit.clone(),
+                    hit_condition: entry.hit,
                     log_message: entry.log_message.clone(),
                     hits: entry.hits,
                 });
@@ -871,7 +871,7 @@ pub fn on_line_with(path: &str, line: i64, host: Option<&dyn PauseHost>) {
         let condition = entry.condition.clone();
         let hit = entry.hit;
         let log_message = entry.log_message.clone();
-        if hit.map_or(true, |h| h.matches(hits)) {
+        if hit.is_none_or(|h| h.matches(hits)) {
             let cond_ok = match condition.as_deref() {
                 Some(expr) => match host.map(|h| h.evaluate(expr)) {
                     Some(Ok(value)) => value.text.trim() == "真",

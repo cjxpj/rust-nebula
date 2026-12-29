@@ -305,7 +305,7 @@ pub(crate) fn build_layout(doc: &UiDoc, width: i32, height: i32) -> LayoutResult
 
 impl Lay {
     /// 组件内在宽度（行布局分配用）。
-    pub(crate) fn intrinsic_width(&self, widget: &UiWidget, ctx: &Ctx) -> i32 {
+    pub(crate) fn intrinsic_width(&self, widget: &UiWidget) -> i32 {
         let st = &widget.style;
         if st.hidden {
             return 0;
@@ -387,7 +387,7 @@ impl Lay {
                             let total: i32 = widget
                                 .children
                                 .iter()
-                                .map(|child| self.intrinsic_width(child, ctx))
+                                .map(|child| self.intrinsic_width(child))
                                 .sum();
                             total
                                 + gap * (widget.children.len().saturating_sub(1) as i32)
@@ -397,7 +397,7 @@ impl Lay {
                             let max_child = widget
                                 .children
                                 .iter()
-                                .map(|child| self.intrinsic_width(child, ctx))
+                                .map(|child| self.intrinsic_width(child))
                                 .max()
                                 .unwrap_or(120);
                             (max_child * 3 + gap * 2 + pad_x * 2).min(960)
@@ -406,7 +406,7 @@ impl Lay {
                             let max_child = widget
                                 .children
                                 .iter()
-                                .map(|child| self.intrinsic_width(child, ctx))
+                                .map(|child| self.intrinsic_width(child))
                                 .max()
                                 .unwrap_or(160);
                             (max_child + pad_x * 2).min(max_w.max(160))
@@ -415,7 +415,7 @@ impl Lay {
                             let max_child = widget
                                 .children
                                 .iter()
-                                .map(|child| self.intrinsic_width(child, ctx))
+                                .map(|child| self.intrinsic_width(child))
                                 .max()
                                 .unwrap_or(80);
                             let mut w = max_child + pad_x * 2;
@@ -803,7 +803,7 @@ impl Lay {
         let width = if st.grow > 0.0 || st.width.is_some() {
             avail_w.max(20)
         } else {
-            avail_w.min(320).max(120)
+            avail_w.clamp(120, 320)
         };
         let height = st.height.unwrap_or((m.line_h + 18).max(36));
         let left = match ctx.effective_align(widget) {
@@ -880,7 +880,7 @@ impl Lay {
         let width = if st.grow > 0.0 || st.width.is_some() {
             avail_w.max(20)
         } else {
-            avail_w.min(320).max(120)
+            avail_w.clamp(120, 320)
         };
         let height = st.height.unwrap_or(24).clamp(12, 80);
         let left = match ctx.effective_align(widget) {

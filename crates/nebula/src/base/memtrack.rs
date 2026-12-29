@@ -110,6 +110,6 @@ mod tests {
     #[test]
     fn switch_defaults_to_the_setting() {
         // 不改变全局状态，只确认默认值与 settings 一致（默认关闭）。
-        assert!(!settings::MEM_TRACK_ALLOCS);
+        const { assert!(!settings::MEM_TRACK_ALLOCS) };
     }
 }

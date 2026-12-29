@@ -56,6 +56,7 @@ fn read_key(name: &str, value: Option<&str>) -> Result<Option<Vec<u8>>, String> 
 }
 
 fn keys() -> Result<std::sync::Arc<Keys>, String> {
+    #[allow(clippy::type_complexity)]
     static CACHE: OnceLock<Mutex<Option<(String, String, std::sync::Arc<Keys>)>>> = OnceLock::new();
     let current_raw = crate::host::settings::session_key().unwrap_or_default();
     let old_raw = crate::host::settings::session_key_old().unwrap_or_default();

@@ -74,7 +74,7 @@ fn rand_normal(d: &mut DicInputs) -> Result<Value> {
 /// 指数分布：参数 λ（率参数），均值 1/λ。
 fn rand_exp_dist(d: &mut DicInputs) -> Result<Value> {
     let mut lambda = 1.0f64;
-    if d.inputs.len() >= 1 && !d.inputs.string(1).trim().is_empty() {
+    if !d.inputs.is_empty() && !d.inputs.string(1).trim().is_empty() {
         let v = d.inputs.float_checked(1).map_err(crate::builtins::err)?;
         if v <= 0.0 {
             return Err(crate::builtins::err("指数分布：λ 必须大于 0"));

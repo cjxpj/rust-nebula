@@ -12,6 +12,7 @@ pub struct Entry {
 }
 
 /// 读取启动器自身尾部的内嵌包；没有追加包时返回 None。
+#[allow(clippy::type_complexity)]
 pub fn read_self() -> Result<Option<(Vec<u8>, Vec<Entry>)>, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let data = std::fs::read(&exe).map_err(|e| format!("读取自身失败：{e}"))?;
@@ -44,6 +45,7 @@ pub fn dev_entries() -> Vec<Entry> {
 }
 
 /// 从给定字节中解析尾部包（测试 / 工具复用）。
+#[allow(clippy::type_complexity)]
 pub fn parse(data: &[u8]) -> Result<Option<(Vec<u8>, Vec<Entry>)>, String> {
     if data.len() < FOOTER_LEN + 1 {
         return Ok(None);

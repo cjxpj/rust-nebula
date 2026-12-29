@@ -297,6 +297,7 @@ fn snapshot(
     snapshot_limited(name, value, depth, this, &mut SnapLimits::default_dap())
 }
 
+#[allow(clippy::only_used_in_recursion)]
 fn snapshot_limited(
     name: &str,
     value: &Value,

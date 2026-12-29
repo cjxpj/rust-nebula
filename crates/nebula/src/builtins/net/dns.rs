@@ -188,7 +188,7 @@ fn dns_host_of(raw: &str) -> String {
     if let Some(i) = s.find("://") {
         s = s[i + 3..].to_string();
     }
-    if let Some(i) = s.find(|c| c == '/' || c == '?' || c == '#') {
+    if let Some(i) = s.find(['/', '?', '#']) {
         s = s[..i].to_string();
     }
     if let Some(i) = s.rfind('@') {

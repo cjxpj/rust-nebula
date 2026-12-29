@@ -84,9 +84,9 @@ thread_local! {
     static RESP_HEADERS: std::cell::RefCell<HashMap<String, String>> = std::cell::RefCell::new(HashMap::new());
     static RESP_COOKIES: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
     static RESP_STATUS: std::cell::Cell<u16> = const { std::cell::Cell::new(0) };
-    static RESP_BODY: std::cell::RefCell<Option<Vec<u8>>> = std::cell::RefCell::new(None);
+    static RESP_BODY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
     /// 静态文件流式正文；与 RESP_BODY 互斥，优先由 write_response 消费。
-    static RESP_FILE: std::cell::RefCell<Option<StaticResponseFile>> = std::cell::RefCell::new(None);
+    static RESP_FILE: std::cell::RefCell<Option<StaticResponseFile>> = const { std::cell::RefCell::new(None) };
 }
 
 thread_local! {

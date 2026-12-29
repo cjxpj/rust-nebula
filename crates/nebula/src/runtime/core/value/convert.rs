@@ -40,10 +40,7 @@ pub fn any_to_string(v: &Value) -> String {
         Value::Error(e) => e.text(),
         Value::Result(r) => r.text(),
         Value::Tuple(items) => tuple_text(items),
-        _ => match serde_json::to_string(&value_to_json(v)) {
-            Ok(s) => s,
-            Err(_) => String::new(),
-        },
+        _ => serde_json::to_string(&value_to_json(v)).unwrap_or_default(),
     }
 }
 

@@ -118,6 +118,7 @@ fn remove_tree_force(path: &Path) -> std::io::Result<()> {
             if let Ok(meta) = std::fs::symlink_metadata(path) {
                 if meta.permissions().readonly() {
                     let mut perms = meta.permissions();
+                    #[allow(clippy::permissions_set_readonly_false)]
                     perms.set_readonly(false);
                     let _ = std::fs::set_permissions(path, perms);
                 }

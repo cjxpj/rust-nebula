@@ -590,9 +590,7 @@ fn mir_numeric_program(
     let mut param_slots: Vec<u32> = Vec::new();
     let mut param_positions: Vec<usize> = Vec::new();
     for pos in used_params {
-        let Some((&slot, _)) = param_map.iter().find(|(_, &p)| p == pos) else {
-            return None;
-        };
+        let (&slot, _) = param_map.iter().find(|(_, &p)| p == pos)?;
         param_slots.push(slot);
         param_positions.push(pos);
     }

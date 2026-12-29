@@ -33,9 +33,9 @@ impl Lay {
             intrinsic[i] = intrinsic[i].max(self.width_of(font_size, col) + pad_x * 2);
         }
         for row in &table.rows {
-            for i in 0..cols {
+            for (i, slot) in intrinsic.iter_mut().enumerate() {
                 let text = row.get(i).map(String::as_str).unwrap_or("");
-                intrinsic[i] = intrinsic[i].max(self.width_of(font_size, text) + pad_x * 2);
+                *slot = (*slot).max(self.width_of(font_size, text) + pad_x * 2);
             }
         }
         let total: i32 = intrinsic.iter().sum::<i32>().max(1);
@@ -128,8 +128,7 @@ impl Lay {
             for (r, row) in table.rows.iter().enumerate() {
                 let ry = y + header_h + r as i32 * row_h;
                 let mut cx = x;
-                for i in 0..cols {
-                    let w = widths[i];
+                for (i, &w) in widths.iter().enumerate() {
                     let raw = row.get(i).map(String::as_str).unwrap_or("");
                     if !raw.is_empty() {
                         let is_null = raw.trim().eq_ignore_ascii_case("NULL");

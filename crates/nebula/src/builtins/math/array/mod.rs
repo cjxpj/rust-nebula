@@ -434,7 +434,7 @@ pub(super) fn resolve_shape(total: usize, dims: &[i64]) -> Result<Vec<usize>> {
         if total == 0 {
             out[i] = 0;
         } else {
-            if known == 0 || total % known != 0 {
+            if known == 0 || !total.is_multiple_of(known) {
                 return Err(err("数组元素总数与目标形状不匹配"));
             }
             out[i] = total / known;
@@ -806,10 +806,7 @@ pub(super) fn slice_indices(
             s += len_i;
         }
         s = s.clamp(-1, len_i - 1);
-        let mut e = match stop {
-            Some(v) => v,
-            None => -1,
-        };
+        let mut e = stop.unwrap_or(-1);
         if e < 0 && stop.is_some() {
             e += len_i;
         }

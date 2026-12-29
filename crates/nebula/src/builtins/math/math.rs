@@ -42,32 +42,29 @@ fn parse_decimal_list(d: &DicInputs) -> Result<Vec<BigDecimal>, crate::base::err
             }
             return Ok(out);
         }
-        match d.inputs.get(1) {
-            Some(Value::Str(s)) => {
-                let s = s.trim();
-                if s.starts_with('[') {
-                    if let Ok(arr) = serde_json::from_str::<Vec<J>>(s) {
-                        let mut out = Vec::with_capacity(arr.len());
-                        for v in arr {
-                            match v {
-                                J::Number(n) => {
-                                    if let Some(d) = number::from_json(&n) {
-                                        out.push(d);
-                                    }
+        if let Some(Value::Str(s)) = d.inputs.get(1) {
+            let s = s.trim();
+            if s.starts_with('[') {
+                if let Ok(arr) = serde_json::from_str::<Vec<J>>(s) {
+                    let mut out = Vec::with_capacity(arr.len());
+                    for v in arr {
+                        match v {
+                            J::Number(n) => {
+                                if let Some(d) = number::from_json(&n) {
+                                    out.push(d);
                                 }
-                                J::String(st) => {
-                                    if let Some(d) = number::parse(&st) {
-                                        out.push(d);
-                                    }
-                                }
-                                _ => {}
                             }
+                            J::String(st) => {
+                                if let Some(d) = number::parse(&st) {
+                                    out.push(d);
+                                }
+                            }
+                            _ => {}
                         }
-                        return Ok(out);
                     }
+                    return Ok(out);
                 }
             }
-            _ => {}
         }
     }
     let mut out = Vec::with_capacity(d.inputs.len());
@@ -104,6 +101,7 @@ fn format_complex(re: f64, im: f64) -> String {
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn complex_args(
     d: &DicInputs,
 ) -> Result<((f64, f64), (f64, f64)), crate::base::error::EngineError> {
@@ -189,7 +187,7 @@ fn npv_at(rate: &BigDecimal, flows: &[BigDecimal]) -> Result<BigDecimal, String>
     let mut denom = BigDecimal::from(1);
     let mut sum = BigDecimal::zero();
     for cf in flows {
-        denom = denom * &base;
+        denom *= &base;
         sum += number::div(cf, &denom)?;
     }
     Ok(sum)
@@ -209,7 +207,7 @@ fn irr_at(flows: &[BigDecimal]) -> Result<BigDecimal, String> {
         let mut sum = BigDecimal::zero();
         for (t, cf) in flows.iter().enumerate() {
             if t > 0 {
-                denom = denom * &base;
+                denom *= &base;
             }
             sum += number::div(cf, &denom)?;
         }
@@ -1039,21 +1037,20 @@ pub fn register() {
                 aug.swap(i, piv);
             }
             let div = aug[i][i].clone();
-            for k in 0..(2 * n) {
-                aug[i][k] = number::div(&aug[i][k], &div).map_err(super::err)?;
+            for slot in &mut aug[i] {
+                *slot = number::div(slot, &div).map_err(super::err)?;
             }
             let row_i = aug[i].clone();
-            for j in 0..n {
+            for (j, row_j) in aug.iter_mut().enumerate() {
                 if j == i {
                     continue;
                 }
-                let f = aug[j][i].clone();
+                let f = row_j[i].clone();
                 if f.is_zero() {
                     continue;
                 }
                 for k in 0..(2 * n) {
-                    let sub = &f * &row_i[k];
-                    aug[j][k] = &aug[j][k] - sub;
+                    row_j[k] = &row_j[k] - &f * &row_i[k];
                 }
             }
         }

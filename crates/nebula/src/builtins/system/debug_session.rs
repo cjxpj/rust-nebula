@@ -204,7 +204,7 @@ fn file_name(path: &str) -> String {
 
 fn hex_decode(raw: &str) -> Result<Vec<u8>, String> {
     let text = raw.trim();
-    if text.len() % 2 != 0 || text.len() > MAX_PAYLOAD_BYTES {
+    if !text.len().is_multiple_of(2) || text.len() > MAX_PAYLOAD_BYTES {
         return Err("调试命令编码长度不合法".to_string());
     }
     let mut out = Vec::with_capacity(text.len() / 2);

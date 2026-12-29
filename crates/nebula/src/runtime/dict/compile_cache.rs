@@ -407,9 +407,7 @@ pub fn lookup(path: &str, main_hash: &str) -> Option<Arc<BuildValue>> {
     let mut persist = None;
     let mut promoted = false;
     let data = {
-        let Some(e) = g.entries.get_mut(&key) else {
-            return None;
-        };
+        let e = g.entries.get_mut(&key)?;
         e.last_used = now;
         if now.secs_since(e.window_start) > cfg.ttl.as_secs_f64() {
             e.window_start = now;

@@ -29,13 +29,13 @@ fn split_root(s: &str) -> (String, &str) {
     if b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic() {
         let prefix = &s[..2];
         let rest = &s[2..];
-        if rest.starts_with('/') {
-            return (format!("{prefix}/"), &rest[1..]);
+        if let Some(rest) = rest.strip_prefix('/') {
+            return (format!("{prefix}/"), rest);
         }
         return (prefix.to_string(), rest);
     }
-    if s.starts_with('/') {
-        return ("/".to_string(), &s[1..]);
+    if let Some(rest) = s.strip_prefix('/') {
+        return ("/".to_string(), rest);
     }
     (String::new(), s)
 }
@@ -139,7 +139,7 @@ fn parent(d: &mut DicInputs) -> Result<Value, E> {
 
 /// `路径规范`：消解 `.` / `..`、统一分隔符、去尾部斜杠。
 fn canonical(d: &mut DicInputs) -> Result<Value, E> {
-    if d.inputs.len() < 1 {
+    if d.inputs.is_empty() {
         return Err(err("路径规范 缺少路径参数"));
     }
     Ok(Value::Str(lexical_normalize(&normalize_sep(

@@ -299,7 +299,7 @@ pub fn intern_availability(values: &[Availability]) -> &'static [Availability] {
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(found) = guard.get(values) {
-        return *found;
+        return found;
     }
     let leaked: &'static [Availability] = Box::leak(values.to_vec().into_boxed_slice());
     guard.insert(values.to_vec(), leaked);
@@ -312,7 +312,7 @@ pub fn intern_caps(values: &[CapUse]) -> &'static [CapUse] {
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(found) = guard.get(values) {
-        return *found;
+        return found;
     }
     let leaked: &'static [CapUse] = Box::leak(values.to_vec().into_boxed_slice());
     guard.insert(values.to_vec(), leaked);
@@ -325,7 +325,7 @@ pub fn intern_arg_indexes(values: &[u8]) -> &'static [u8] {
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(found) = guard.get(values) {
-        return *found;
+        return found;
     }
     let leaked: &'static [u8] = Box::leak(values.to_vec().into_boxed_slice());
     guard.insert(values.to_vec(), leaked);

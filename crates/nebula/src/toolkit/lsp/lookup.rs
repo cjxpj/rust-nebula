@@ -50,7 +50,7 @@ impl Server {
             if crate::runtime::dict::imports::is_within(root, lib)
                 && best
                     .as_ref()
-                    .map_or(true, |cur| root.as_os_str().len() > cur.as_os_str().len())
+                    .is_none_or(|cur| root.as_os_str().len() > cur.as_os_str().len())
             {
                 best = Some(root.clone());
             }

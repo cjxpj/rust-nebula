@@ -59,8 +59,9 @@ impl IntoNumber for usize {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub enum Value {
+    #[default]
     Null,
     Bool(bool),
     Number(bigdecimal::BigDecimal),
@@ -414,6 +415,7 @@ pub enum PtrRef {
     Func {
         file: String,
         trigger: String,
+        #[allow(clippy::type_complexity)]
         cache: Arc<Mutex<Option<(String, Arc<crate::runtime::core::model::BuildValue>)>>>,
     },
 }
@@ -471,7 +473,9 @@ impl PtrRef {
     }
 
     /// 按词库文件共享的函数指针编译缓存。
+    #[allow(clippy::type_complexity)]
     pub fn shared_cache(file: &str) -> Arc<Mutex<Option<(String, Arc<crate::runtime::core::model::BuildValue>)>>> {
+        #[allow(clippy::type_complexity)]
         static MAP: OnceLock<
             Mutex<HashMap<String, Weak<Mutex<Option<(String, Arc<crate::runtime::core::model::BuildValue>)>>>>>,
         > = OnceLock::new();
@@ -605,12 +609,6 @@ pub fn func_list_insert(v: &Value, key: &str, item: Value) -> Option<Value> {
     }
 }
 
-impl Default for Value {
-    fn default() -> Self {
-        Value::Null
-    }
-}
-
 /// 解引用一个值：变量指针返回其目标的当前值；其它值返回 None。
 pub fn value_deref(v: &Value) -> Option<Value> {
     match v {
@@ -694,6 +692,7 @@ struct ValCold {
     obj: Mutex<HashMap<String, Value>>,
     objlock: Mutex<HashSet<String>>,
     once: Mutex<HashSet<String>>,
+    #[allow(clippy::type_complexity)]
     class: Mutex<Option<Arc<HashMap<String, Arc<Val>>>>>,
     self_class: Mutex<Option<Arc<crate::runtime::core::model::ClassInstance>>>,
     class_name: Mutex<Option<String>>,
@@ -704,6 +703,7 @@ struct ValCold {
     assign_parent: Mutex<Option<Weak<Val>>>,
     scopes: Mutex<Vec<Arc<Val>>>,
     /// 库名 → 库模块作用域：只供 `%库名.变量%` 显式读取，不参与裸名查找。
+    #[allow(clippy::type_complexity)]
     modules: Mutex<Option<Arc<Vec<(String, Arc<Val>)>>>>,
     /// 库模块里显式公开的变量名（`pub .变量` 声明）；默认私有。
     public_vars: Mutex<HashSet<String>>,

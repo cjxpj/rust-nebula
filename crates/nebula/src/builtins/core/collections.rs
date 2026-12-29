@@ -25,7 +25,7 @@ fn number_list(d: &DicInputs, i: usize) -> Result<Vec<f64>, E> {
         Some(Value::Null) | None => Vec::new(),
         _ => return Err(err(format!("参数 {} 需要 JSON 数组", i))),
     };
-    Ok(values.iter().map(|x| util_f64(x)).collect())
+    Ok(values.iter().map(util_f64).collect())
 }
 
 /// 数组 → JSON 数组文本（保留整数形态）。
@@ -172,7 +172,6 @@ fn ordered_insert(d: &DicInputs) -> Result<Value, E> {
 
 /// 队列 / 堆句柄：JSON 对象文本 `{"类型":"队列","数据":[...]}`。
 /// 这里用数组文本承载，配合专门的出队/入队函数返回结果与余量。
-
 /// `队列创建`：返回空队列 JSON。
 fn queue_new(_d: &mut DicInputs) -> Result<Value, E> {
     Ok(Value::Str("{\"类型\":\"队列\",\"数据\":[]}".to_string()))

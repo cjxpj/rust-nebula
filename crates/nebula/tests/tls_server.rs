@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -40,7 +40,7 @@ fn free_port() -> u16 {
         .port()
 }
 
-fn write_dic(dir: &PathBuf, cert: &PathBuf, key: &PathBuf, extra: &str) -> String {
+fn write_dic(dir: &Path, cert: &Path, key: &Path, extra: &str) -> String {
     let port = free_port();
     let src = format!(
         "tls:$创建服务器 127.0.0.1:{}$\ncert:$tls.加载证书 {} {}$\nproto:$tls.设置协议 TLS1.2 TLS1.3$\n{}start:$tls.启动$\n%cert%|%proto%|%start%\n",

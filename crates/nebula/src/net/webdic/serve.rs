@@ -47,7 +47,7 @@ pub fn serve_with_router(
             bv.my_func = ctx.funcs.clone();
         }
         let out = with_web_ctx(ctx.clone(), || dic_run(dic, url_path));
-        return Some(ctx.into_response(out, false));
+        return Some(ctx.to_response(out, false));
     }
     serve_web_dic(url_path, req)
 }
@@ -112,7 +112,7 @@ pub fn serve_with_route_func(
             return resp;
         }
     };
-    ctx.into_response(body, false)
+    ctx.to_response(body, false)
 }
 
 /// 以请求上下文执行一个 .n 词库文件（触发词默认 main，即执行 [f]main）。

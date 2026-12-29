@@ -463,10 +463,12 @@ fn host_reports_missing_program() {
 fn settings_defaults_are_safe() {
     let _g = serial();
     reset_env();
-    assert!(!nebula::host::settings::EXT_HOST);
-    assert!(!nebula::host::settings::ALLOW_EXTENSIONS);
-    assert!(!nebula::host::settings::EXT_ALLOW_UNSIGNED);
-    assert!(nebula::host::settings::EXT_HOST_MAX_RESTARTS <= 1);
-    assert!(nebula::host::settings::EXT_HOST_TIMEOUT_MS >= 1_000);
+    const {
+        assert!(!nebula::host::settings::EXT_HOST);
+        assert!(!nebula::host::settings::ALLOW_EXTENSIONS);
+        assert!(!nebula::host::settings::EXT_ALLOW_UNSIGNED);
+        assert!(nebula::host::settings::EXT_HOST_MAX_RESTARTS <= 1);
+        assert!(nebula::host::settings::EXT_HOST_TIMEOUT_MS >= 1_000);
+    }
     reset_env();
 }

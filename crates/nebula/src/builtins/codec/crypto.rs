@@ -45,7 +45,7 @@ fn hex_encode(data: &[u8]) -> String {
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
     let s = s.trim();
     let bytes = s.as_bytes();
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 2);
@@ -126,7 +126,7 @@ fn check_iv(iv: &[u8]) -> Result<(), String> {
 fn pkcs7_pad(data: &[u8]) -> Vec<u8> {
     let padding = AES_BLOCK - (data.len() % AES_BLOCK);
     let mut v = data.to_vec();
-    v.extend(std::iter::repeat(padding as u8).take(padding));
+    v.extend(std::iter::repeat_n(padding as u8, padding));
     v
 }
 
@@ -134,7 +134,7 @@ fn pkcs7_pad(data: &[u8]) -> Vec<u8> {
 fn cbc_encrypt_raw(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, String> {
     let cipher = Aes::new(key)?;
     check_iv(iv)?;
-    if plaintext.len() % AES_BLOCK != 0 {
+    if !plaintext.len().is_multiple_of(AES_BLOCK) {
         return Err("明文长度必须是块大小的整数倍（NoPadding）".to_string());
     }
     let mut data = plaintext.to_vec();
@@ -153,7 +153,7 @@ fn cbc_encrypt_raw(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, S
 fn cbc_decrypt_raw(key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, String> {
     let cipher = Aes::new(key)?;
     check_iv(iv)?;
-    if ciphertext.len() < AES_BLOCK || ciphertext.len() % AES_BLOCK != 0 {
+    if ciphertext.len() < AES_BLOCK || !ciphertext.len().is_multiple_of(AES_BLOCK) {
         return Err("密文长度必须是块大小的整数倍".to_string());
     }
     let mut data = ciphertext.to_vec();
@@ -197,7 +197,7 @@ fn ecb_encrypt(key: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, String> {
 /// AES-ECB 解密（PKCS7 去填充），返回原始明文字节。
 fn ecb_decrypt(key: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, String> {
     let cipher = Aes::new(key)?;
-    if ciphertext.is_empty() || ciphertext.len() % AES_BLOCK != 0 {
+    if ciphertext.is_empty() || !ciphertext.len().is_multiple_of(AES_BLOCK) {
         return Err("密文长度必须是块大小的整数倍".to_string());
     }
     let mut data = ciphertext.to_vec();
@@ -222,7 +222,7 @@ fn cbc_decrypt(key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Result<String, Strin
     if ciphertext.len() < AES_BLOCK {
         return Err("密文太短".to_string());
     }
-    if ciphertext.len() % AES_BLOCK != 0 {
+    if !ciphertext.len().is_multiple_of(AES_BLOCK) {
         return Err("密文长度必须是块大小的整数倍".to_string());
     }
     let mut data = ciphertext.to_vec();

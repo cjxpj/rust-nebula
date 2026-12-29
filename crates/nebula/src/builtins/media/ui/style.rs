@@ -344,6 +344,7 @@ impl StyleSheet {
         inline_style: Option<&str>,
     ) -> UiStyle {
         let mut style = UiStyle::default();
+        #[allow(clippy::type_complexity)]
         let mut matched: Vec<(u32, usize, &[(String, String)])> = Vec::new();
         for (order, rule) in self.rules.iter().enumerate() {
             let mut spec = 0u32;
@@ -733,7 +734,7 @@ pub(crate) fn html_style_class(name: &str) -> String {
 /// 从内置类名解析面板类型。
 pub(crate) fn panel_kind_from(classes: &[&str]) -> super::model::PanelKind {
     use super::model::PanelKind::*;
-    let has = |c: &str| classes.iter().any(|x| *x == c);
+    let has = |c: &str| classes.contains(&c);
     if has("nebula-page") {
         Page
     } else if has("nebula-fullscreen") {
@@ -773,7 +774,7 @@ pub(crate) fn panel_kind_from(classes: &[&str]) -> super::model::PanelKind {
 
 /// 从内置类名解析按钮样式。
 pub(crate) fn button_kind_from(classes: &[&str]) -> ButtonKind {
-    let has = |c: &str| classes.iter().any(|x| *x == c);
+    let has = |c: &str| classes.contains(&c);
     if has("nebula-btn-primary") {
         ButtonKind::Primary
     } else if has("nebula-btn-secondary") {

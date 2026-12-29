@@ -313,7 +313,7 @@ pub fn program_dir_for_path(path: &Path) -> Option<PathBuf> {
         {
             return dir
                 .parent()
-                .map(|p| normalize_abs(p));
+                .map(normalize_abs);
         }
         cur = dir.parent();
         depth += 1;
@@ -591,7 +591,7 @@ pub(crate) fn component_eq(left: &std::ffi::OsStr, right: &std::ffi::OsStr) -> b
     {
         let l = left.to_string_lossy();
         let r = right.to_string_lossy();
-        return l.eq_ignore_ascii_case(&r);
+        l.eq_ignore_ascii_case(&r)
     }
     #[cfg(not(windows))]
     {

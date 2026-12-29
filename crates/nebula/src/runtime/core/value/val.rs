@@ -229,8 +229,8 @@ impl Val {
             if f.has_locked && f.locked.contains(&id) {
                 return true;
             }
-            if f.vals.contains_key(&id) {
-                f.vals.insert(id, val.clone());
+            if let std::collections::hash_map::Entry::Occupied(mut e) = f.vals.entry(id) {
+                e.insert(val.clone());
                 return true;
             }
         }
@@ -389,8 +389,8 @@ impl Val {
             if f.has_locked && f.locked.contains(&id) {
                 return true;
             }
-            if f.vals.contains_key(&id) {
-                f.vals.insert(id, val.clone());
+            if let std::collections::hash_map::Entry::Occupied(mut e) = f.vals.entry(id) {
+                e.insert(val.clone());
                 return true;
             }
         }

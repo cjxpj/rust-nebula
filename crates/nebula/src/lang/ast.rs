@@ -48,7 +48,7 @@ pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
         (i + 1) as i64
     };
 
-    fn push_node(roots: &mut Vec<Node>, stack: &mut Vec<Frame>, node: Node) {
+    fn push_node(roots: &mut Vec<Node>, stack: &mut [Frame], node: Node) {
         if let Some(top) = stack.last_mut() {
             top.block.children.push(node);
         } else {
@@ -60,14 +60,14 @@ pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
     let close_kind = block_close;
 
     fn close_frame(
-        stack: &mut Vec<Frame>,
+        stack: &mut [Frame],
         body: &[String],
         line_num_at: &dyn Fn(usize) -> i64,
         end_idx: usize,
     ) {
         if let Some(top) = stack.last_mut() {
             top.block.raw = body[top.raw_start..=end_idx].to_vec();
-            top.block.raw_line_nums = (top.raw_start..=end_idx).map(|j| line_num_at(j)).collect();
+            top.block.raw_line_nums = (top.raw_start..=end_idx).map(line_num_at).collect();
         }
     }
 
@@ -229,11 +229,10 @@ pub fn parse_body_with(body: &[String], line_nums: &[i64]) -> Vec<Node> {
         );
     }
 
-    let remaining: Vec<Frame> = stack.drain(..).collect();
-    for f in remaining {
+    for f in stack.drain(..) {
         let mut b = f.block;
         b.raw = body[f.raw_start..].to_vec();
-        b.raw_line_nums = (f.raw_start..body.len()).map(|j| line_num_at(j)).collect();
+        b.raw_line_nums = (f.raw_start..body.len()).map(line_num_at).collect();
         roots.push(Node::Block(b));
     }
 

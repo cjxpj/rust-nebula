@@ -54,8 +54,7 @@ fn int_arg(d: &DicInputs, index: usize, default: i64) -> Result<i64> {
     if matches!(value, Value::Str(s) if s.trim().is_empty()) {
         return Ok(default);
     }
-    crate::runtime::core::value::number::to_i64_checked(value, i64::MIN, i64::MAX)
-        .map_err(|e| err(e))
+    crate::runtime::core::value::number::to_i64_checked(value, i64::MIN, i64::MAX).map_err(err)
 }
 
 /// 读必填整数参数。
@@ -64,8 +63,7 @@ fn required_int(d: &DicInputs, index: usize) -> Result<i64> {
     if matches!(&value, Value::Str(s) if s.trim().is_empty()) || value.is_null() {
         return Err(err("需要整数，实际为：空"));
     }
-    crate::runtime::core::value::number::to_i64_checked(&value, i64::MIN, i64::MAX)
-        .map_err(|e| err(e))
+    crate::runtime::core::value::number::to_i64_checked(&value, i64::MIN, i64::MAX).map_err(err)
 }
 
 /// 读可选超时毫秒：缺省一直等，0 只尝试一次，负数报错。
@@ -190,7 +188,7 @@ fn create_limiter(d: &mut DicInputs) -> Result<Value> {
     {
         let h: Arc<LimiterHandle> = handle.clone();
         method(&mut methods, "限流", move |d| {
-            let tokens = if d.inputs.len() >= 1 {
+            let tokens = if !d.inputs.is_empty() {
                 float_arg(d, 1)?
             } else {
                 1.0

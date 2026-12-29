@@ -67,6 +67,7 @@ impl Lib {
 }
 
 /// 已加载扩展表：(库名, 扩展名) -> 扩展。
+#[allow(clippy::type_complexity)]
 fn libs() -> &'static Mutex<HashMap<(String, String), Arc<Lib>>> {
     static LIBS: OnceLock<Mutex<HashMap<(String, String), Arc<Lib>>>> = OnceLock::new();
     LIBS.get_or_init(|| Mutex::new(HashMap::new()))

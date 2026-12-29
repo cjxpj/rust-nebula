@@ -313,7 +313,7 @@ pub(crate) fn dollar_spans(line: &str) -> Vec<(usize, String)> {
             bs += 1;
             j -= 1;
         }
-        if bs % 2 == 0 {
+        if bs.is_multiple_of(2) {
             marks.push(i);
         }
     }

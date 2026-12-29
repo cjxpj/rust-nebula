@@ -101,7 +101,7 @@ fn completion_heads_exist_in_editor() {
 #[test]
 fn spec_json_is_valid() {
     let json = grammar::spec_json();
-    let v: serde_json::Value = serde_json::from_str(&json).expect("grammar spec 必须是合法 JSON");
+    let v: serde_json::Value = serde_json::from_str(json).expect("grammar spec 必须是合法 JSON");
     assert!(v["block_heads"].as_array().is_some_and(|a| !a.is_empty()));
     assert!(v["diagnostics"].as_array().is_some_and(|a| !a.is_empty()));
 }

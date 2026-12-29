@@ -48,7 +48,7 @@ pub(crate) fn decode_image_bytes(bytes: &[u8]) -> Option<Arc<ImageData>> {
         return None;
     }
     let mut bgra = img.into_raw();
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0.iter_mut() {
         px.swap(0, 2);
     }
     Some(Arc::new(ImageData {

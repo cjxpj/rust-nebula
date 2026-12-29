@@ -51,7 +51,7 @@ pub(super) fn arg_value_start_at(s: &str, i: usize) -> bool {
 /// 缓冲内容是否停在具名实参的空值起点（`名:`）。
 pub(super) fn named_value_start(cur: &str) -> bool {
     match cur.rsplit_once(':') {
-        Some((key, value)) if value.is_empty() => {
+        Some((key, "")) => {
             !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '_')
         }
         _ => false,
@@ -442,10 +442,7 @@ pub(super) fn parse_func_segments(s: &str) -> Vec<FuncSeg> {
     }
     let mut segs = Vec::new();
     let mut start = 0usize;
-    loop {
-        let Some(open) = find_unescaped(s, "$", start) else {
-            break;
-        };
+    while let Some(open) = find_unescaped(s, "$", start) {
         let Some(close) = find_call_close(s, open) else {
             break;
         };
@@ -489,10 +486,7 @@ pub(crate) fn func_spans(s: &str) -> Vec<(usize, usize)> {
     }
     let mut spans = Vec::new();
     let mut start = 0usize;
-    loop {
-        let Some(open) = find_unescaped(s, "$", start) else {
-            break;
-        };
+    while let Some(open) = find_unescaped(s, "$", start) {
         let Some(close) = find_call_close(s, open) else {
             break;
         };

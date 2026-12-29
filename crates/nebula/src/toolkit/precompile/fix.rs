@@ -173,11 +173,11 @@ fn collect_try_blocks(text: &str) -> Vec<BlockFix> {
         // 改名范围到下一次给同名变量赋值之前：之后的读取属于新值，不能改。
         // 赋值出现在更深的缩进（条件分支）时无法确定后续读取归属，直接放弃。
         let mut rename_end = scope_end;
-        for k in close + 1..scope_end {
-            if !assigns_var(lines[k], &var) {
+        for (k, raw) in lines.iter().enumerate().take(scope_end).skip(close + 1) {
+            if !assigns_var(raw, &var) {
                 continue;
             }
-            rename_end = if crate::toolkit::precompile::lint::indent_width(lines[k]) > base {
+            rename_end = if crate::toolkit::precompile::lint::indent_width(raw) > base {
                 0
             } else {
                 k
@@ -191,8 +191,7 @@ fn collect_try_blocks(text: &str) -> Vec<BlockFix> {
         let mut stmt = None;
         let mut comments: Vec<usize> = Vec::new();
         let mut multi = false;
-        for k in i + 1..close {
-            let raw = lines[k];
+        for (k, raw) in lines.iter().enumerate().take(close).skip(i + 1) {
             if raw.trim().is_empty() {
                 continue;
             }

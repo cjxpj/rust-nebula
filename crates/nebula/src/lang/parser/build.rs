@@ -530,15 +530,15 @@ pub(crate) fn build_dic_opts(
             }
             continue;
         }
-        if tline.starts_with("/*") {
-            if let Some(idx) = tline[2..].find("*/") {
-                let content = tline[2..2 + idx].trim();
+        if let Some(rest) = tline.strip_prefix("/*") {
+            if let Some(idx) = rest.find("*/") {
+                let content = rest[..idx].trim();
                 if !content.is_empty() {
                     pending_comment.push(content.to_string());
                 }
             } else {
                 zhushi = true;
-                let content = tline[2..].trim();
+                let content = rest.trim();
                 if !content.is_empty() {
                     pending_comment.push(content.to_string());
                 }
@@ -709,10 +709,12 @@ pub(crate) fn build_dic_opts(
                 }
                 continue;
             }
-            if !tline.starts_with("//@") {
-                let content = tline[2..].trim();
-                if !content.is_empty() {
-                    pending_comment.push(content.to_string());
+            if let Some(rest) = tline.strip_prefix("//") {
+                if !rest.starts_with('@') {
+                    let content = rest.trim();
+                    if !content.is_empty() {
+                        pending_comment.push(content.to_string());
+                    }
                 }
             }
             continue;
@@ -1282,7 +1284,7 @@ pub(crate) fn build_dic_opts(
                 }
 
                 // 空函数：函数头下一行就是空行（或文件已结束），空行会直接结束函数体。
-                let empty_body = lines.get(dic_i + 1).map_or(true, |l| l.trim().is_empty());
+                let empty_body = lines.get(dic_i + 1).is_none_or(|l| l.trim().is_empty());
                 if empty_body
                     && (matches!(
                         build_category.as_str(),
@@ -2275,6 +2277,7 @@ fn library_func_list_decl(lib: &str, var: &str) -> FuncListDecl {
 }
 
 /// 应用 `//@注入`：找到最终顶层函数实现，生成注入记录（目标校验在此完成）。
+#[allow(clippy::too_many_arguments)]
 fn apply_injection_directives(
     chajian_text: &HashMap<String, Vec<Arc<BuildDic>>>,
     regs: Vec<(String, String, i64)>,

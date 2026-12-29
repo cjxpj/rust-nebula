@@ -189,7 +189,7 @@ fn quote_non_ascii_keys(text: &str) -> String {
         let trimmed = segment.trim();
         let quoted = (trimmed.starts_with('"') && trimmed.ends_with('"'))
             || (trimmed.starts_with('\'') && trimmed.ends_with('\''));
-        if quoted || !trimmed.chars().any(|c| !c.is_ascii()) {
+        if quoted || trimmed.is_ascii() {
             return segment.to_string();
         }
         let escaped = trimmed.replace('\\', "\\\\").replace('"', "\\\"");
@@ -278,7 +278,7 @@ fn toml_generate(d: &mut DicInputs) -> Result<Value> {
     if !json.is_object() {
         return Err(err("TOML生成：顶层必须是对象（表）"));
     }
-    let value = json_to_toml(&json, "").map_err(|e| err(e))?;
+    let value = json_to_toml(&json, "").map_err(err)?;
     let text = toml::to_string_pretty(&value).map_err(|e| err(format!("TOML生成失败：{e}")))?;
     Ok(Value::Str(text))
 }

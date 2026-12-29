@@ -165,7 +165,7 @@ fn large_file_streams_exact_content_length_and_body() {
         headers.get("accept-ranges").map(String::as_str),
         Some("bytes")
     );
-    assert!(headers.get("content-range").is_none());
+    assert!(!headers.contains_key("content-range"));
     assert_eq!(body_of(&headers, &body), data.as_slice());
 
     srv.close();
@@ -212,7 +212,7 @@ fn multi_range_returns_parseable_multipart() {
         "GET /data.bin HTTP/1.1\r\nHost: x\r\nRange: bytes=0-9,20-29,990-999\r\n\r\n";
     let (status, headers, body) = send(&addr, req);
     assert_eq!(status, 206);
-    assert!(headers.get("content-range").is_none(), "多段响应不写整体 Content-Range");
+    assert!(!headers.contains_key("content-range"), "多段响应不写整体 Content-Range");
     let content_type = headers.get("content-type").cloned().unwrap_or_default();
     let boundary = content_type
         .strip_prefix("multipart/byteranges; boundary=")
@@ -250,7 +250,7 @@ fn more_than_eight_ranges_falls_back_to_full_200() {
     let (status, headers, body) = send(&addr, req);
     assert_eq!(status, 200);
     assert_eq!(body_of(&headers, &body), data.as_slice());
-    assert!(headers.get("content-range").is_none());
+    assert!(!headers.contains_key("content-range"));
 
     srv.close();
     let _ = std::fs::remove_dir_all(&dir);
@@ -282,7 +282,7 @@ fn duplicated_ranges_are_capped_at_twice_file_length() {
     let (status, headers, body) = send(&addr, req);
     assert_eq!(status, 200);
     assert_eq!(body_of(&headers, &body), data.as_slice());
-    assert!(headers.get("content-range").is_none());
+    assert!(!headers.contains_key("content-range"));
 
     srv.close();
     let _ = std::fs::remove_dir_all(&dir);
@@ -372,7 +372,7 @@ fn precompressed_representation_supports_streaming_range_and_304() {
     let (status, headers, body) = send(&addr, req);
     assert_eq!(status, 416);
     assert!(body.is_empty());
-    assert!(headers.get("content-encoding").is_none());
+    assert!(!headers.contains_key("content-encoding"));
     assert_eq!(
         headers.get("content-range").map(String::as_str),
         Some("bytes */1234")

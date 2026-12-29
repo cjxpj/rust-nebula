@@ -402,6 +402,7 @@ impl Lay {
         cy - y
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn layout_inline(
         &mut self,
         group: &[UiWidget],
@@ -418,7 +419,7 @@ impl Lay {
         }
         let widths: Vec<i32> = visible
             .iter()
-            .map(|item| self.intrinsic_width(item, ctx).min(width).max(20))
+            .map(|item| self.intrinsic_width(item).min(width).max(20))
             .collect();
         let sizes: Vec<Size> = visible
             .iter()
@@ -506,7 +507,7 @@ impl Lay {
                 grows.push(i);
                 grow_total += child.style.grow;
             } else {
-                widths[i] = self.intrinsic_width(child, ctx).min(width).max(28);
+                widths[i] = self.intrinsic_width(child).min(width).max(28);
                 auto_total += widths[i];
                 autos.push(i);
             }
@@ -575,6 +576,7 @@ impl Lay {
         row_h
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn layout_grid(
         &mut self,
         children: &[UiWidget],

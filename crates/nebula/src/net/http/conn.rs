@@ -250,7 +250,7 @@ pub(super) fn handle_conn(
             ReadHttp::InternalError => {
                 return write_error(&mut stream, 500, "Internal Server Error")
             }
-            ReadHttp::Request(p) => p,
+            ReadHttp::Request(p) => *p,
         };
         // 首请求收完头后归还半开配额，并把每 IP 名额改绑到真实客户端 IP。
         if served == 0 {
@@ -527,7 +527,7 @@ pub(super) fn handle_tls_conn(
                 stream.flush()?;
                 return Ok(());
             }
-            ReadHttp::Request(p) => p,
+            ReadHttp::Request(p) => *p,
         };
         // 首请求收完头后归还半开配额并改绑真实客户端 IP。
         if served == 0 {

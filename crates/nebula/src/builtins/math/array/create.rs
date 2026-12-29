@@ -280,7 +280,7 @@ pub(super) fn register() {
                 let data: Vec<f64> = a
                     .data
                     .iter()
-                    .flat_map(|&v| std::iter::repeat(v).take(times))
+                    .flat_map(|&v| std::iter::repeat_n(v, times))
                     .collect();
                 Ok(Nd::new(vec![total], data)?.into_value())
             }

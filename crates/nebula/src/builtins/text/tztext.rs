@@ -216,17 +216,17 @@ fn parse_cli(d: &mut DicInputs) -> Result<Value, E> {
     while let Some(tok) = it.next() {
         if let Some(name) = tok.strip_prefix("--") {
             let key = name.split('=').next().unwrap_or(name).to_string();
-            if flags.contains_key(&key) {
-                flags.insert(key, true);
+            if let Some(slot) = flags.get_mut(&key) {
+                *slot = true;
                 continue;
             }
-            if valued.contains_key(&key) {
+            if let Some(slot) = valued.get_mut(&key) {
                 let val = name
                     .split_once('=')
                     .map(|(_, v)| v.to_string())
                     .or_else(|| it.next().map(|s| s.to_string()))
                     .unwrap_or_default();
-                valued.insert(key, val);
+                *slot = val;
                 continue;
             }
         }
@@ -326,7 +326,7 @@ mod tests {
     fn timezone_conversion() {
         // 2024-01-01 00:00:00 UTC = 东京 09:00、纽约前一天 19:00
         let ts = 1704067200i64;
-        let shifted = ts + (9 - 0) * 3600;
+        let shifted = ts + 9 * 3600;
         let dt = chrono::DateTime::from_timestamp(shifted, 0).unwrap();
         assert_eq!(
             dt.format("%Y-%m-%d %H:%M:%S").to_string(),

@@ -356,7 +356,6 @@ impl ImportStack {
         let trimmed = target.trim();
 
         let mut files_to_load: Vec<String> = Vec::new();
-        let lib_root: String;
         let (lib_name, lib_entry, resolution) =
             match resolve_import_target(dic_path, &self.private_rel, trimmed) {
                 Ok(res) => {
@@ -380,7 +379,7 @@ impl ImportStack {
             .map(|r| r.entry.clone())
             .unwrap_or_default();
         let is_package = resolution.as_ref().map(|r| r.is_package).unwrap_or(false);
-        lib_root = if is_package { entry.clone() } else { entry_parent(&entry) };
+        let lib_root = if is_package { entry.clone() } else { entry_parent(&entry) };
         self.check_library_adapter(&entry, dic_path);
         if let Some(res) = resolution.as_ref() {
             self.check_declared_dependency(dic_path, res);

@@ -10,7 +10,7 @@ pub(super) fn render_api_file(path: &str, web_root: &str, req: &HttpRequest) -> 
         bv.my_func = ctx.funcs.clone();
     }
     let out = dic_run(&dic, crate::runtime::core::model::MAIN_TRIGGER);
-    Ok(ctx.into_response(out, false))
+    Ok(ctx.to_response(out, false))
 }
 
 /// .md 转 HTML：对应默认路由处理里 $MD转HTML$ + markdown-body 模板。
@@ -30,7 +30,7 @@ pub(super) fn render_md_file(path: &str, web_root: &str, req: &HttpRequest) -> O
 </head><body><article class=\"markdown-body\">{}</article></body></html>",
         converted
     );
-    Some(ctx.into_response(html, true))
+    Some(ctx.to_response(html, true))
 }
 
 /// 读取 .wn 文件并渲染。
@@ -40,5 +40,5 @@ pub(super) fn render_web_file(path: &str, web_root: &str, req: &HttpRequest) -> 
     let ctx = WebCtx::build(req, web_root);
     let block = block_dic(ctx.funcs.clone());
     let out = run_web_dic(&text, &block, &ctx.g);
-    Ok(ctx.into_response(out, true))
+    Ok(ctx.to_response(out, true))
 }

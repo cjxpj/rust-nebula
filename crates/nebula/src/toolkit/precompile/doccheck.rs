@@ -721,7 +721,7 @@ fn strip_line_comment(line: &str) -> &str {
     let mut start = 0;
     while let Some(rel) = line[start..].find("//") {
         let pos = start + rel;
-        if line[..pos].chars().last() != Some(':') {
+        if !line[..pos].ends_with(':') {
             return &line[..pos];
         }
         start = pos + 2;

@@ -1458,7 +1458,7 @@ fn ws_serve(
             Err(e) => {
                 run_ws_private_trigger(&mut session, req, &writer, ws_obj.as_ref(), "断开连接");
                 if let WsError::Protocol { code, reason } = e {
-                    close_ws(&mut conn, &writer, code, &reason);
+                    close_ws(&mut conn, &writer, code, reason);
                 }
                 break;
             }
@@ -2489,7 +2489,7 @@ fn ws_client_loop(
                     let _ = socket.send(tungstenite::Message::binary(b));
                 }
                 WsClientCmd::Ping => {
-                    let _ = socket.send(tungstenite::Message::Ping(Vec::new().into()));
+                    let _ = socket.send(tungstenite::Message::Ping(Vec::new()));
                 }
                 WsClientCmd::Close => {
                     let _ = socket.close(None);
@@ -2516,7 +2516,7 @@ fn ws_client_loop(
         } else {
             let due = *next_ping.get_or_insert(now + hb_ms);
             if now >= due {
-                if let Err(e) = socket.send(tungstenite::Message::Ping(Vec::new().into())) {
+                if let Err(e) = socket.send(tungstenite::Message::Ping(Vec::new())) {
                     if !is_read_timeout(&e) {
                         run.private("断开连接");
                         return false;
@@ -2579,6 +2579,7 @@ fn ws_client_loop(
 }
 
 /// 自动重连的后台线程：连接 → 读循环 → 断线退避重连（上限 5 秒），直到用户调用 `$对象.断开连接$`。
+#[allow(clippy::too_many_arguments)]
 fn ws_client_auto(
     url: String,
     entry: WsClientEntry,
@@ -2597,23 +2598,22 @@ fn ws_client_auto(
         if crate::base::cancel::is_cancelled() {
             return;
         }
-        match client_request(&url, Some(&headers)).and_then(|req| ws_dial(req, &proxy)) {
-            Ok((mut socket, _resp)) => {
-                retry = 0;
-                set_ws_nonblocking(&socket);
-                // 上一轮断线时收件箱被关闭；重连成功后恢复，后续等待继续阻塞。
-                inbox.reopen();
-                // 每次重连都是新连接：会话入口重新构造一份实例。
-                let mut run = WsClientRun::new(entry.clone(), tx.clone(), &inject);
-                let out = run.private("连接成功");
-                if !out.is_empty() {
-                    let _ = socket.send(tungstenite::Message::text(out));
-                }
-                if ws_client_loop(&mut socket, &mut run, &rx, &inbox, &cfg) {
-                    return;
-                }
+        if let Ok((mut socket, _resp)) =
+            client_request(&url, Some(&headers)).and_then(|req| ws_dial(req, &proxy))
+        {
+            retry = 0;
+            set_ws_nonblocking(&socket);
+            // 上一轮断线时收件箱被关闭；重连成功后恢复，后续等待继续阻塞。
+            inbox.reopen();
+            // 每次重连都是新连接：会话入口重新构造一份实例。
+            let mut run = WsClientRun::new(entry.clone(), tx.clone(), &inject);
+            let out = run.private("连接成功");
+            if !out.is_empty() {
+                let _ = socket.send(tungstenite::Message::text(out));
             }
-            Err(_) => {}
+            if ws_client_loop(&mut socket, &mut run, &rx, &inbox, &cfg) {
+                return;
+            }
         }
         if stop.load(Ordering::Relaxed) || crate::base::cancel::is_cancelled() {
             return;

@@ -301,7 +301,7 @@ pub fn resolve_secret(raw: &str, config_path: &Path) -> Result<String, String> {
             let text = String::from_utf8(bytes)
                 .map_err(|_| format!("secret 文件不是合法 UTF-8：{}", path.display()))?;
             let text = text
-                .trim_end_matches(|c| c == '\r' || c == '\n')
+                .trim_end_matches(['\r', '\n'])
                 .to_string();
             if text.is_empty() {
                 return Err(format!("secret 文件为空：{}", path.display()));
@@ -655,7 +655,7 @@ fn issue_summary(issues: &[SchemaIssue]) -> String {
     let mut out = String::new();
     for (i, issue) in issues.iter().take(5).enumerate() {
         if i > 0 {
-            out.push_str("；");
+            out.push('；');
         }
         out.push_str(&format!(
             "{} {}（预期：{}，实际：{}）",

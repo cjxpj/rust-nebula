@@ -85,7 +85,7 @@ fn go_g(f: f64, prec: i64, upper: bool) -> String {
     let mut p = prec;
     if p < 0 {
         let exp = f.abs().log10().floor() as i32;
-        if exp < -4 || exp >= 6 {
+        if !(-4..6).contains(&exp) {
             return go_format_float(f, if upper { 'E' } else { 'e' }, -1);
         }
         return crate::base::util::fmt_float(f);
@@ -392,15 +392,11 @@ fn num_to_string(s0: &str) -> String {
 
     let bytes = integer_part.as_bytes();
     let len = bytes.len();
-    let group_count = (len + 3) / 4;
+    let group_count = len.div_ceil(4);
     let mut parts: Vec<String> = vec![String::new(); group_count];
 
     for g in 0..group_count {
-        let start = if len >= (g + 1) * 4 {
-            len - (g + 1) * 4
-        } else {
-            0
-        };
+        let start = len.saturating_sub((g + 1) * 4);
         let end = len - g * 4;
         let group = &bytes[start..end];
 

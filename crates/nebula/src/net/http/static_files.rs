@@ -686,6 +686,34 @@ pub fn mime_type(path: &str) -> &'static str {
     }
 }
 
+impl StaticEncoding {
+    /// 预压缩文件的扩展名（不含点）。
+    pub const fn ext(self) -> &'static str {
+        match self {
+            Self::Br => "br",
+            Self::Gzip => "gz",
+        }
+    }
+
+    /// `Content-Encoding` 响应头取值。
+    pub const fn content_coding(self) -> &'static str {
+        match self {
+            Self::Br => "br",
+            Self::Gzip => "gzip",
+        }
+    }
+}
+
+impl StaticMeta {
+    /// 生成带表示编码后缀的强 ETag；identity 不带后缀。
+    pub fn etag(&self, encoding: Option<StaticEncoding>) -> String {
+        match encoding {
+            Some(enc) => format!("\"{}-{}\"", self.etag_base, enc.content_coding()),
+            None => format!("\"{}\"", self.etag_base),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,33 +841,5 @@ mod tests {
         assert!(serve_static_negotiated(&base, "../outside.txt", Some("br")).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-impl StaticEncoding {
-    /// 预压缩文件的扩展名（不含点）。
-    pub const fn ext(self) -> &'static str {
-        match self {
-            Self::Br => "br",
-            Self::Gzip => "gz",
-        }
-    }
-
-    /// `Content-Encoding` 响应头取值。
-    pub const fn content_coding(self) -> &'static str {
-        match self {
-            Self::Br => "br",
-            Self::Gzip => "gzip",
-        }
-    }
-}
-
-impl StaticMeta {
-    /// 生成带表示编码后缀的强 ETag；identity 不带后缀。
-    pub fn etag(&self, encoding: Option<StaticEncoding>) -> String {
-        match encoding {
-            Some(enc) => format!("\"{}-{}\"", self.etag_base, enc.content_coding()),
-            None => format!("\"{}\"", self.etag_base),
-        }
     }
 }

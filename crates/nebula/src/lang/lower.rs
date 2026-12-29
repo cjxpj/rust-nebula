@@ -111,7 +111,7 @@ fn span_is_foldable(inner: &str, env: &FoldEnv) -> bool {
         return env
             .class_methods
             .get(cls)
-            .map_or(false, |s| s.contains(method));
+            .is_some_and(|s| s.contains(method));
     }
     if raw.contains('.') || raw.starts_with('%') {
         return false;

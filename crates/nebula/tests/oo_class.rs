@@ -105,7 +105,7 @@ fn method_resolution_cache_keeps_semantics() {
 #[test]
 fn self_method_call_with_args_hits_current_instance() {
     let src = "\n[函数:玩家]new\n玩家.生命:100\n\n[函数:玩家]设为 参数1\n玩家.生命:%参数1%\n\n[函数:玩家]当前\n血量%玩家.生命%\n\n[函数:玩家]回满\n$玩家.设为 100$\n当前:$玩家.当前$\n%当前%\n\n[f]main\na:new $玩家$\n$a.设为 30$\nA%a.生命%A\n$a.回满$\nB%a.生命%B\n";
-    let d = NebulaDic::from_text("t.n", &src);
+    let d = NebulaDic::from_text("t.n", src);
     let out = dic_run(&d, "main");
     assert!(out.contains("A30A"), "外部调用后成员应为 30: {out}");
     assert!(

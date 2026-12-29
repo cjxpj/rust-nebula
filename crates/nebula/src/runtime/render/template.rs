@@ -124,15 +124,12 @@ pub(crate) fn compile_segments(s: &str) -> Vec<Seg> {
     let mut segs = Vec::new();
     let bytes = s.as_bytes();
     let mut start = 0usize;
-    loop {
-        let open = match s[start..].find('%') {
-            Some(i) => start + i,
-            None => break,
+    while let Some(i) = s[start..].find('%') {
+        let open = start + i;
+        let Some(i) = s[open + 1..].find('%') else {
+            break;
         };
-        let close = match s[open + 1..].find('%') {
-            Some(i) => open + 1 + i,
-            None => break,
-        };
+        let close = open + 1 + i;
         if open > start {
             segs.push(Seg::Lit(s[start..open].to_string()));
         }

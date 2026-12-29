@@ -932,6 +932,7 @@ fn interpolation_end(raw: &str, start: usize) -> Option<usize> {
 }
 
 /// RunCountText：把文本中的 [算术] 就地求值。
+#[allow(clippy::type_complexity)]
 pub fn run_count_text(
     dv: &DicVal,
     content: &Value,
@@ -1133,15 +1134,12 @@ pub fn replace_processed_content(
     }
     let mut result = String::new();
     let mut start = 0usize;
-    loop {
-        let open = match s[start..].find(start_marker) {
-            Some(i) => start + i,
-            None => break,
+    while let Some(i) = s[start..].find(start_marker) {
+        let open = start + i;
+        let Some(i) = s[open + start_marker.len()..].find(end_marker) else {
+            break;
         };
-        let close = match s[open + start_marker.len()..].find(end_marker) {
-            Some(i) => open + start_marker.len() + i,
-            None => break,
-        };
+        let close = open + start_marker.len() + i;
         result.push_str(&s[start..open]);
         let content = &s[open + start_marker.len()..close];
         result.push_str(&process(content));
@@ -1217,10 +1215,7 @@ pub fn do_count_seq(d: &crate::runtime::core::inputs::DicInputs) -> Result<Value
             return err();
         };
         i = 3;
-        match number_ops::bit_not(&v) {
-            Ok(v) => v,
-            Err(e) => return Err(e),
-        }
+        number_ops::bit_not(&v)?
     } else {
         match calc_parse(&arg(1)) {
             Some(v) => v,

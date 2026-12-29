@@ -49,6 +49,7 @@ pub const DIC_CACHE_VERSION: i64 = 37;
 // 会话自己的类只在 `NebulaHostCompile` 的作用域内可见，结束后自动恢复；
 // 全局表（内置的 `机器人` / `事件` / `ZIP` 等）照常可见，同名时会话的类优先。
 thread_local! {
+    #[allow(clippy::type_complexity)]
     static SCOPED_CLASSES: std::cell::RefCell<Option<std::sync::Arc<HashMap<String, HashMap<String, NasFunc>>>>> =
         const { std::cell::RefCell::new(None) };
 }

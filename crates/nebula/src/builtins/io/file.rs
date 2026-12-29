@@ -741,7 +741,7 @@ fn run_attrib(path: &str, flags: &[&str]) -> bool {
 
 #[cfg(windows)]
 fn file_attr_set(path: &str, spec: &str) -> bool {
-    let spec = spec.replace('，', ",").replace('、', ",");
+    let spec = spec.replace(['，', '、'], ",");
     let spec = spec.trim();
     if spec == "正常" {
         return run_attrib(path, &["-R", "-H", "-S", "-A"]);
@@ -938,7 +938,7 @@ pub fn register() {
         let path = input_path(d, &d.inputs.string(1));
         let start = d.inputs.int_checked(2, 0, i64::MAX).map_err(err)? as u64;
         let len = d.inputs.int_checked(3, 0, i64::MAX).map_err(err)? as usize;
-        crate::security::limits::check(len, "读取文件").map_err(|m| err(m))?;
+        crate::security::limits::check(len, "读取文件").map_err(err)?;
         let buf = read_range_bytes(&path, start, len)
             .map_err(|e| err(format!("读文件范围失败：{}", e)))?;
         Ok(Value::Bytes(std::sync::Arc::new(buf)))
@@ -1626,7 +1626,7 @@ mod file_object {
                 )));
             }
         }
-        crate::security::quota::add_alloc(buf.len()).map_err(|m| err(m))?;
+        crate::security::quota::add_alloc(buf.len()).map_err(err)?;
         Ok(bytes_value(buf))
     }
 
@@ -1709,7 +1709,7 @@ mod file_object {
                                 return Err(err("文件：读取字节数不能为负"));
                             }
                             let n = n as usize;
-                            crate::security::limits::check(n, "读取文件").map_err(|m| err(m))?;
+                            crate::security::limits::check(n, "读取文件").map_err(err)?;
                             let mut buf = Vec::new();
                             f.take(n as u64)
                                 .read_to_end(&mut buf)
@@ -1765,7 +1765,7 @@ mod file_object {
                         }
                     }
                     let total: usize = lines.iter().map(|l| l.len().saturating_add(1)).sum();
-                    crate::security::limits::check(total, "读取文件").map_err(|m| err(m))?;
+                    crate::security::limits::check(total, "读取文件").map_err(err)?;
                     Ok(Value::Str(
                         serde_json::to_string(&lines).unwrap_or_else(|_| "[]".to_string()),
                     ))
@@ -1962,6 +1962,21 @@ mod file_object {
     }
 }
 
+/// 递归求目录大小（字节）。
+fn dir_size(p: &Path) -> std::io::Result<i64> {
+    let mut total = 0i64;
+    for entry in fs::read_dir(p)? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        if meta.is_dir() {
+            total += dir_size(&entry.path()).unwrap_or(0);
+        } else {
+            total += meta.len() as i64;
+        }
+    }
+    Ok(total)
+}
+
 #[cfg(test)]
 mod copy_tests {
     use super::*;
@@ -2036,17 +2051,3 @@ mod copy_tests {
     }
 }
 
-/// 递归求目录大小（字节）。
-fn dir_size(p: &Path) -> std::io::Result<i64> {
-    let mut total = 0i64;
-    for entry in fs::read_dir(p)? {
-        let entry = entry?;
-        let meta = entry.metadata()?;
-        if meta.is_dir() {
-            total += dir_size(&entry.path()).unwrap_or(0);
-        } else {
-            total += meta.len() as i64;
-        }
-    }
-    Ok(total)
-}

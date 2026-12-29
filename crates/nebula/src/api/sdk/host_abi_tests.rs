@@ -140,11 +140,23 @@ fn two_sessions_with_same_class_are_isolated() {
     let cls = CString::new("世界").unwrap();
     let method = CString::new("回声").unwrap();
     assert_eq!(
-        NebulaHostRegisterMethod(h1, cls.as_ptr(), method.as_ptr(), Some(tagged), 1usize as *mut c_void),
+        NebulaHostRegisterMethod(
+            h1,
+            cls.as_ptr(),
+            method.as_ptr(),
+            Some(tagged),
+            std::ptr::without_provenance_mut(1),
+        ),
         1
     );
     assert_eq!(
-        NebulaHostRegisterMethod(h2, cls.as_ptr(), method.as_ptr(), Some(tagged), 2usize as *mut c_void),
+        NebulaHostRegisterMethod(
+            h2,
+            cls.as_ptr(),
+            method.as_ptr(),
+            Some(tagged),
+            std::ptr::without_provenance_mut(2),
+        ),
         1
     );
 

@@ -527,12 +527,8 @@ fn json_query_by_name(d: &mut DicInputs) -> crate::base::error::Result<Value> {
                 let taken = std::mem::replace(&mut cur, J::Null);
                 cur = match taken {
                     J::Object(m) => m.get(k).cloned().unwrap_or(J::Null),
-                    J::Array(sub) => {
-                        if index_in(k, sub.len()) {
-                            sub[k.parse::<usize>().unwrap()].clone()
-                        } else {
-                            return Ok(str_value(String::new()));
-                        }
+                    J::Array(sub) if index_in(k, sub.len()) => {
+                        sub[k.parse::<usize>().unwrap()].clone()
                     }
                     _ => return Ok(str_value(String::new())),
                 };
@@ -553,12 +549,8 @@ fn json_query_by_name(d: &mut DicInputs) -> crate::base::error::Result<Value> {
                                 let taken = std::mem::replace(&mut cur, J::Null);
                                 cur = match taken {
                                     J::Object(mm) => mm.get(k).cloned().unwrap_or(J::Null),
-                                    J::Array(sub) => {
-                                        if index_in(k, sub.len()) {
-                                            sub[k.parse::<usize>().unwrap()].clone()
-                                        } else {
-                                            return Ok(str_value(String::new()));
-                                        }
+                                    J::Array(sub) if index_in(k, sub.len()) => {
+                                        sub[k.parse::<usize>().unwrap()].clone()
                                     }
                                     _ => return Ok(str_value(String::new())),
                                 };

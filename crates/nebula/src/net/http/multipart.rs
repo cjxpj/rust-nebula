@@ -102,9 +102,11 @@ pub fn resolve_max_total(configured_multipart: usize, stream_cap: u64, fallback:
     } else {
         configured_multipart as u64
     };
-    base.min(stream_cap)
-        .min(MAX_CONFIGURED_STREAM_BODY_BYTES)
-        .max(1)
+    let cap = stream_cap.min(MAX_CONFIGURED_STREAM_BODY_BYTES);
+    if cap < 1 {
+        return 1;
+    }
+    base.clamp(1, cap)
 }
 
 /// 结构化解析错误：HTTP 层据此返回 413 / 400 / 500。
@@ -430,13 +432,8 @@ pub(crate) fn parse_stream_with_temp_prefix<R: Read>(
     Ok(uploads)
 }
 
+#[derive(Default)]
 struct TempGuard(Option<PathBuf>);
-
-impl Default for TempGuard {
-    fn default() -> Self {
-        TempGuard(None)
-    }
-}
 
 impl Drop for TempGuard {
     fn drop(&mut self) {
@@ -684,10 +681,8 @@ fn parse_part_headers(raw: &[u8]) -> Result<PartHeaders, MultipartError> {
                 }
                 disposition = Some(value.to_string());
             }
-            "content-type" => {
-                if content_type.is_none() {
-                    content_type = Some(value.to_string());
-                }
+            "content-type" if content_type.is_none() => {
+                content_type = Some(value.to_string());
             }
             _ => {}
         }

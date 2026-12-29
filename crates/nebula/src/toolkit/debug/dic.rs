@@ -151,10 +151,7 @@ fn collect_web_blocks(text: &str, warns: &mut Vec<(usize, String)>) -> Vec<WebBl
     }
 
     let mut pos = 0usize;
-    loop {
-        let Some(rel) = text[pos..].find("<?n") else {
-            break;
-        };
+    while let Some(rel) = text[pos..].find("<?n") {
         let open = pos + rel;
         let after = open + 3;
         match text[after..].find("?>") {
@@ -304,10 +301,10 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
                     format!("第 {} 行：`否则如果:条件` 没有匹配的 `如果:条件`", no),
                 ));
             }
-        } else if crate::lang::syntax::python_else_header(t).is_some() {
-            if !stack.iter().any(|(_, is_if)| *is_if) {
-                warns.push((*no, format!("第 {} 行：`否则` 没有匹配的 `如果:条件`", no)));
-            }
+        } else if crate::lang::syntax::python_else_header(t).is_some()
+            && !stack.iter().any(|(_, is_if)| *is_if)
+        {
+            warns.push((*no, format!("第 {} 行：`否则` 没有匹配的 `如果:条件`", no)));
         }
     }
     // 执行块末尾仍开着的块按隐式收尾处理，不再补报「块未闭合」。

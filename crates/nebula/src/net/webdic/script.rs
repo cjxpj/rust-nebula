@@ -302,7 +302,7 @@ pub(super) fn find_ci(haystack: &str, needle: &str) -> Option<usize> {
         return None;
     }
     for i in 0..=h.len() - n.len() {
-        if (0..n.len()).all(|k| h[i + k].to_ascii_lowercase() == n[k].to_ascii_lowercase()) {
+        if (0..n.len()).all(|k| h[i + k].eq_ignore_ascii_case(&n[k])) {
             return Some(i);
         }
     }

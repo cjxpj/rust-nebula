@@ -743,7 +743,7 @@ pub fn register() {
         let port = d
             .inputs
             .int_checked(2, 1, 65535)
-            .map_err(|e| EngineError::new(e))? as u16;
+            .map_err(EngineError::new)? as u16;
         if host.is_empty() {
             return Err(EngineError::new("创建TCP连接：主机不能为空"));
         }
@@ -766,7 +766,7 @@ pub fn register() {
         let port = d
             .inputs
             .int_checked(2, 1, 65535)
-            .map_err(|e| EngineError::new(e))? as u16;
+            .map_err(EngineError::new)? as u16;
         let sni = d.inputs.string(3).trim().to_string();
         let ca = crate::builtins::expand_at_path(&d.inputs.string(4));
         let mode = d.inputs.string_default(5, "");

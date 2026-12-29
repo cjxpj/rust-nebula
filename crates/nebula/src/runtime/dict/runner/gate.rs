@@ -271,9 +271,7 @@ fn acquire(name: &str, mode: Mode) -> Result<Option<LibGuard>> {
                         g.waiting.remove(w);
                     }
                 }
-                if let Err(e) = outcome {
-                    return Err(e);
-                }
+                outcome?;
                 continue;
             }
         }

@@ -106,7 +106,7 @@ pub(super) fn member_block_head(t: &str) -> Option<(&str, &str)> {
 pub(super) fn return_prefix(t: &str) -> (bool, &str) {
     for kw in ["返回", "return"] {
         if let Some(rest) = t.strip_prefix(kw) {
-            if rest.chars().next().map_or(false, char::is_whitespace) {
+            if rest.chars().next().is_some_and(char::is_whitespace) {
                 return (true, rest.trim_start());
             }
         }

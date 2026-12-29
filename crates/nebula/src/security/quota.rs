@@ -231,7 +231,7 @@ impl Quota {
             }
         }
         let t = self.ticks.fetch_add(1, Ordering::Relaxed);
-        if t % 1024 == 0 {
+        if t.is_multiple_of(1024) {
             if let Some(limit) = self.max_wall {
                 if self.wall_used() > limit {
                     self.mark(QuotaKind::Wall);

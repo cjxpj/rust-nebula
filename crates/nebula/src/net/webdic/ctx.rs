@@ -126,7 +126,7 @@ impl WebCtx {
     }
 
     /// 按网页词库规范合成响应。
-    pub(super) fn into_response(&self, body: String, is_web: bool) -> HttpResponse {
+    pub(super) fn to_response(&self, body: String, is_web: bool) -> HttpResponse {
         let all = self.merged_headers();
         for (k, v) in &all {
             crate::net::http::set_response_header(k, v);
@@ -194,7 +194,7 @@ pub(super) fn make_web_funcs(
                     return Ok(Value::Str("参数错误1".to_string()));
                 }
                 // 同步登记到请求级响应头：流式输出（$输出片段$）在词库执行中途就要写响应头，
-                // 不能等到 into_response 才生效。
+                // 不能等到 to_response 才生效。
                 crate::net::http::set_response_header(&key, &val);
                 h.lock().unwrap().push((key, val));
                 Ok(Value::Str(String::new()))
@@ -208,7 +208,7 @@ pub(super) fn make_web_funcs(
             "get".to_string(),
             Arc::new(move |d: &mut DicInputs| -> Result<Value> {
                 // `$get$` 取全部查询参数；`$get 键$` 取单个；`$get 键 默认值$` 带缺省值。
-                if d.len() == 0 {
+                if d.is_empty() {
                     return Ok(Value::Str(query_all_json(&q)));
                 }
                 let key = d.string(1);
@@ -233,7 +233,7 @@ pub(super) fn make_web_funcs(
             "post".to_string(),
             Arc::new(move |d: &mut DicInputs| -> Result<Value> {
                 // `$post$` 取全部表单 / JSON 字段；其余与 `$get$` 一致。
-                if d.len() == 0 {
+                if d.is_empty() {
                     return Ok(Value::Str(post_all_json(&p)));
                 }
                 let key = d.string(1);

@@ -399,7 +399,7 @@ impl CapPolicy {
 
 thread_local! {
     /// 执行器/派生执行的子策略栈；每层都必须放行（交集）。
-    static CHILD_POLICIES: RefCell<Vec<SharedPolicy>> = RefCell::new(Vec::new());
+    static CHILD_POLICIES: RefCell<Vec<SharedPolicy>> = const { RefCell::new(Vec::new()) };
 }
 
 /// 统一能力检查：全局策略与全部子策略都必须放行。

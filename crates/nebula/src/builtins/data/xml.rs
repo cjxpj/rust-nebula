@@ -293,7 +293,7 @@ fn xml_parse(d: &mut DicInputs) -> Result<Value> {
     if text.trim().is_empty() {
         return Err(err("XML解析：文本不能为空"));
     }
-    let roots = parse_document(&text).map_err(|e| err(e))?;
+    let roots = parse_document(&text).map_err(err)?;
     if roots.is_empty() {
         return Err(err("XML解析：没有根元素"));
     }
@@ -323,7 +323,7 @@ fn xml_generate(d: &mut DicInputs) -> Result<Value> {
     match json {
         J::Object(object) => {
             for (name, value) in object {
-                write_element(&name, &value, &mut out).map_err(|e| err(e))?;
+                write_element(&name, &value, &mut out).map_err(err)?;
             }
         }
         J::Array(items) => {
@@ -332,7 +332,7 @@ fn xml_generate(d: &mut DicInputs) -> Result<Value> {
                     return Err(err("XML生成：数组元素必须是只含一个根元素的对象"));
                 };
                 for (name, value) in object {
-                    write_element(&name, &value, &mut out).map_err(|e| err(e))?;
+                    write_element(&name, &value, &mut out).map_err(err)?;
                 }
             }
         }

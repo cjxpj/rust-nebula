@@ -129,10 +129,7 @@ fn group_lib_inits(
     let mut slots: Vec<Option<LibInitGroup>> = groups.into_iter().map(Some).collect();
     let mut done = vec![false; n];
     let mut ordered = Vec::with_capacity(n);
-    loop {
-        let Some(i) = (0..n).find(|&i| !done[i] && indeg[i] == 0) else {
-            break;
-        };
+    while let Some(i) = (0..n).find(|&i| !done[i] && indeg[i] == 0) {
         done[i] = true;
         ordered.push(slots[i].take().unwrap());
         for &j in &adj[i] {
@@ -673,6 +670,7 @@ pub fn dic_run_snapshot_timeout_dic(
 }
 
 /// 调试运行：按文本执行并返回（输出, 执行帧变量, 实例根变量）。无超时限制。
+#[allow(clippy::type_complexity)]
 pub fn dic_run_snapshot(
     text: &str,
     trigger: &str,

@@ -667,13 +667,7 @@ pub extern "C" fn NebulaHostSetMethodCaps(
     let raw = unsafe { cstr(caps_json) };
     let parsed: Option<Vec<String>> = serde_json::from_str::<Vec<String>>(&raw)
         .ok()
-        .and_then(|list| {
-            if list.iter().all(|c| !c.trim().is_empty()) {
-                Some(list)
-            } else {
-                None
-            }
-        });
+        .filter(|list| list.iter().all(|c| !c.trim().is_empty()));
     let Some(caps) = parsed else { return -1 };
     session.method_caps.insert((class, name), caps);
     1

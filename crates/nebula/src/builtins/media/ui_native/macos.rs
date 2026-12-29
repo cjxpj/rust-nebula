@@ -827,7 +827,7 @@ fn apply_command(api: &ObjC, cmd: Cmd) {
             super::input::remove(id);
             let removed = windows().lock().unwrap().remove(&id);
             if let Some(mut win) = removed {
-                view_ids().lock().unwrap().remove(&(win.view as usize));
+                view_ids().lock().unwrap().remove(&win.view);
                 win.alive.store(false, Ordering::SeqCst);
                 let window = win.window as Id;
                 unsafe {
@@ -1030,7 +1030,7 @@ fn present_window(api: &ObjC, win: &mut MacWindow) {
             return;
         }
         let mut new_buf = vec![0u8; frame.len()];
-        for (i, chunk) in frame.chunks_exact(4).enumerate() {
+        for (i, chunk) in frame.as_chunks::<4>().0.iter().enumerate() {
             if transparent {
                 let a = chunk[3] as u32;
                 new_buf[i * 4] = ((chunk[0] as u32 * a + 127) / 255) as u8;
@@ -1141,7 +1141,7 @@ fn cleanup_closed(api: &ObjC) {
     }
     for (id, mut win) in removed {
         super::input::remove(id);
-        view_ids().lock().unwrap().remove(&(win.view as usize));
+        view_ids().lock().unwrap().remove(&win.view);
         win.alive.store(false, Ordering::SeqCst);
         unsafe {
             let window = win.window as Id;

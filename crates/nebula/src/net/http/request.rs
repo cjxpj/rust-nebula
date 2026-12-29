@@ -321,7 +321,7 @@ pub(super) enum ReadHttp {
     TooLarge,
     BadRequest,
     InternalError,
-    Request(ParsedHttp),
+    Request(Box<ParsedHttp>),
 }
 
 /// 按服务器实例的运行期上限与普通请求体上限，计算一次 multipart 请求的限制。
@@ -626,7 +626,7 @@ pub(super) fn read_http_pending<S: Read>(
         pending.clear();
     }
     let keep_alive = connection_keep_alive(version, &headers);
-    Ok(ReadHttp::Request(ParsedHttp {
+    Ok(ReadHttp::Request(Box::new(ParsedHttp {
         method,
         target,
         headers,
@@ -634,7 +634,7 @@ pub(super) fn read_http_pending<S: Read>(
         uploads,
         keep_alive,
         reusable,
-    }))
+    })))
 }
 
 /// HTTP/1.1 默认复用连接；HTTP/1.0 只有显式 `Connection: keep-alive` 才复用。

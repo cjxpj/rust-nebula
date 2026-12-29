@@ -49,7 +49,7 @@ fn production_build_strips_test_entries() {
     let src = "\n[测试]加法\n$断言 相等 1 1$\n";
     let d = NebulaDic::from_text("t.n", src);
     assert!(dic_list_tests(&d).is_empty());
-    assert!(d.data.dic_funcs.get("测试").is_none());
+    assert!(!d.data.dic_funcs.contains_key("测试"));
     assert!(dic_run_test(&d, "加法").is_none());
     // 测试词条也不会被当成普通函数 / 触发词执行。
     assert_eq!(dic_run(&d, "加法"), "");

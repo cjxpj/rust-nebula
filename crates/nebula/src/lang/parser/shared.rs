@@ -148,15 +148,15 @@ pub(crate) fn collect_ref_names(
                 "JSON" | "公开JSON" => {
                     out.insert(name);
                 }
-                "函数" | "公开函数" | "广播函数" | "装饰器" | "类型函数" | "公开类型函数" => {
-                    if !param.is_empty() {
-                        let spec = crate::runtime::core::inputs::parse_param_spec(&param);
-                        for p in spec.names {
-                            out.insert(p.name);
-                        }
-                        if let Some(rest) = spec.rest {
-                            out.insert(rest.name);
-                        }
+                "函数" | "公开函数" | "广播函数" | "装饰器" | "类型函数" | "公开类型函数"
+                    if !param.is_empty() =>
+                {
+                    let spec = crate::runtime::core::inputs::parse_param_spec(&param);
+                    for p in spec.names {
+                        out.insert(p.name);
+                    }
+                    if let Some(rest) = spec.rest {
+                        out.insert(rest.name);
                     }
                 }
                 _ => {}

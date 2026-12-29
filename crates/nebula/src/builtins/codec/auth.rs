@@ -62,7 +62,7 @@ fn b64url(data: &[u8]) -> String {
 
 fn b64url_decode(s: &str) -> Result<Vec<u8>> {
     let mut t = s.trim().replace('-', "+").replace('_', "/");
-    while t.len() % 4 != 0 {
+    while !t.len().is_multiple_of(4) {
         t.push('=');
     }
     crate::base::util::base64_decode(&t).ok_or_else(|| err("base64url 解码失败"))
@@ -344,12 +344,9 @@ fn verify_argon2(password: &str, stored: &str) -> bool {
     let m = parsed.params.get_decimal("m").unwrap_or(0);
     let t = parsed.params.get_decimal("t").unwrap_or(0);
     let p = parsed.params.get_decimal("p").unwrap_or(0);
-    if m < ARGON2_MIN_M_COST
-        || m > ARGON2_MAX_M_COST
-        || t < ARGON2_MIN_T_COST
-        || t > ARGON2_MAX_T_COST
-        || p < 1
-        || p > ARGON2_MAX_P_COST
+    if !(ARGON2_MIN_M_COST..=ARGON2_MAX_M_COST).contains(&m)
+        || !(ARGON2_MIN_T_COST..=ARGON2_MAX_T_COST).contains(&t)
+        || !(1..=ARGON2_MAX_P_COST).contains(&p)
     {
         return false;
     }
@@ -365,7 +362,7 @@ fn password_verify(d: &mut DicInputs) -> Result<Value> {
 }
 
 fn random_token(d: &mut DicInputs) -> Result<Value> {
-    let n = if d.inputs.len() >= 1 && !s_at(d, 1).trim().is_empty() {
+    let n = if !d.inputs.is_empty() && !s_at(d, 1).trim().is_empty() {
         d.inputs
             .int_checked(1, 1, 1024)
             .map_err(|_| err("随机令牌：长度必须是 1 到 1024 之间的整数"))? as usize

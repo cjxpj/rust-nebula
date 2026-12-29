@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn write_lib(base: &PathBuf, name: &str, ini: &str, main: &str) -> PathBuf {
+fn write_lib(base: &Path, name: &str, ini: &str, main: &str) -> PathBuf {
     let dir = base.join("pkg").join(name);
     fs::create_dir_all(&dir).unwrap();
     if !ini.is_empty() {
@@ -36,7 +36,7 @@ fn write_lib(base: &PathBuf, name: &str, ini: &str, main: &str) -> PathBuf {
     dir
 }
 
-fn wait_file(path: &PathBuf, timeout: Duration) {
+fn wait_file(path: &Path, timeout: Duration) {
     let start = Instant::now();
     while !path.is_file() {
         assert!(start.elapsed() < timeout, "等待文件超时：{}", path.display());

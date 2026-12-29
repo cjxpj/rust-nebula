@@ -43,7 +43,7 @@ use crate::runtime::exec::vm::{self, Runtime};
 // 没有上限时递归会直接撞穿宿主线程栈，进程以 STATUS_STACK_OVERFLOW 中止，
 // 根本无法返回可捕获的错误。
 thread_local! {
-    static CALL_DEPTH: Cell<usize> = Cell::new(0);
+    static CALL_DEPTH: Cell<usize> = const { Cell::new(0) };
     /// 当前线程的函数 / 方法 / 函数框体执行深度：`$?函数$` 只允许在这些边界内传播失败。
     static RESULT_FN_DEPTH: Cell<usize> = const { Cell::new(0) };
 }
@@ -835,7 +835,6 @@ use num::give_id;
 use num::caller_give;
 #[allow(unused_imports)]
 use num::param_text;
-#[allow(unused_imports)]
 #[allow(unused_imports)]
 use num::num_add;
 #[allow(unused_imports)]

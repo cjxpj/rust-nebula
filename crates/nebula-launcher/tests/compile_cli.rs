@@ -2,7 +2,7 @@
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -18,7 +18,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn write_app(app: &PathBuf) {
+fn write_app(app: &Path) {
     fs::create_dir_all(app.join("start")).unwrap();
     fs::create_dir_all(app.join("pkg/演示库/资源")).unwrap();
     fs::create_dir_all(app.join("pkg/初始化/资源/默认/public")).unwrap();
@@ -41,7 +41,7 @@ fn write_app(app: &PathBuf) {
     fs::write(app.join("pkg/初始化/资源/默认/public/readme.txt"), "ok").unwrap();
 }
 
-fn run_compile(app: &PathBuf, out: &PathBuf, mode: &str) {
+fn run_compile(app: &Path, out: &Path, mode: &str) {
     let launcher = env!("CARGO_BIN_EXE_nebula-launcher");
     let output = Command::new(launcher)
         .args([
@@ -62,7 +62,7 @@ fn run_compile(app: &PathBuf, out: &PathBuf, mode: &str) {
     );
 }
 
-fn run_app(exe: &PathBuf, runpath: &PathBuf) -> String {
+fn run_app(exe: &Path, runpath: &Path) -> String {
     let output = Command::new(exe)
         .args(["--runpath", runpath.to_str().unwrap()])
         .output()

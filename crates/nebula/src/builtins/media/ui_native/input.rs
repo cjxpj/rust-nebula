@@ -4,22 +4,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
+#[derive(Default)]
 struct WindowInput {
     keys: HashSet<String>,
     x: i32,
     y: i32,
     down: bool,
-}
-
-impl Default for WindowInput {
-    fn default() -> Self {
-        WindowInput {
-            keys: HashSet::new(),
-            x: 0,
-            y: 0,
-            down: false,
-        }
-    }
 }
 
 static INPUT: LazyLock<Mutex<HashMap<u64, WindowInput>>> =

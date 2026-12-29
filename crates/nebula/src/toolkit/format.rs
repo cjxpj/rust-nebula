@@ -6,7 +6,7 @@ const INDENT: &str = "    ";
 
 /// 去掉行首空格与制表符。
 fn trim_leading_blank(line: &str) -> &str {
-    line.trim_start_matches(|c| c == ' ' || c == '\t')
+    line.trim_start_matches([' ', '\t'])
 }
 
 /// 为行加指定层级缩进，空行保持为空。
@@ -326,10 +326,8 @@ fn detect_eol(text: &str) -> &'static str {
                     lf += 1;
                 }
             }
-            b'\r' => {
-                if i + 1 >= b.len() || b[i + 1] != b'\n' {
-                    cr += 1;
-                }
+            b'\r' if i + 1 >= b.len() || b[i + 1] != b'\n' => {
+                cr += 1;
             }
             _ => {}
         }
@@ -688,7 +686,7 @@ fn web_backtick_count(line: &str) -> i32 {
             bs += 1;
             j -= 1;
         }
-        if bs % 2 == 0 {
+        if bs.is_multiple_of(2) {
             n += 1;
         }
     }

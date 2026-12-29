@@ -413,6 +413,7 @@ fn rotate(sink: &mut Sink) -> io::Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn json_record(
     ts: &str,
     level: Level,
@@ -457,6 +458,7 @@ fn json_record(
         .unwrap_or_else(|_| "{\"level\":\"error\",\"msg\":\"日志序列化失败\"}".to_string())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn text_record(
     ts: &str,
     level: Level,

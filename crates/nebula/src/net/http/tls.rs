@@ -54,6 +54,12 @@ pub struct TlsState {
     config: RwLock<Option<Arc<ServerConfig>>>,
 }
 
+impl Default for TlsState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TlsState {
     pub fn new() -> Self {
         Self {

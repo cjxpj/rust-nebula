@@ -180,7 +180,7 @@ impl Lay {
         let width = if st.grow > 0.0 || st.width.is_some() {
             avail_w.max(30)
         } else {
-            avail_w.min(320).max(120)
+            avail_w.clamp(120, 320)
         };
         let height = st.height.unwrap_or((m.line_h + 18).max(36));
         let left = match ctx.effective_align(widget) {

@@ -349,12 +349,10 @@ fn find_in(
 /// 通配捕获的剩余路径放在键 `*` 中。
 fn match_pattern(pattern: &str, path: &str) -> Option<HashMap<String, String>> {
     if let Some(prefix) = pattern.strip_suffix('*') {
-        if path.starts_with(prefix) {
-            let mut params = HashMap::new();
-            params.insert("*".to_string(), path[prefix.len()..].to_string());
-            return Some(params);
-        }
-        return None;
+        let rest = path.strip_prefix(prefix)?;
+        let mut params = HashMap::new();
+        params.insert("*".to_string(), rest.to_string());
+        return Some(params);
     }
     let ps: Vec<&str> = pattern.split('/').collect();
     let xs: Vec<&str> = path.split('/').collect();

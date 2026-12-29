@@ -1,7 +1,7 @@
 
 // 错误归类。
 [函数]MySQL错误类型 信息
-let 低:$小写字母 %信息%$
+const 低:$小写字母 %信息%$
 如果:$查找字 %低% duplicate entry$>=0||$查找字 %低% unique constraint$>=0||$查找字 %低% primary key$>=0
     返回 $库原文 "唯一约束"$
 如果尾
@@ -18,14 +18,14 @@ $库原文 "数据库"$
 
 // 抛出 MySQL 错误(带方法前缀)。
 [函数]MySQL抛错 前缀 信息
-let 全:%前缀%：%信息%
-let 类:$MySQL错误类型 %信息%$
+const 全:%前缀%：%信息%
+const 类:$MySQL错误类型 %信息%$
 $抛出 %类% %全%$
 
 // 字节异或。
 [函数]MySQL异或 甲 乙
-let 长1:$字节长度 %甲%$
-let 长2:$字节长度 %乙%$
+const 长1:$字节长度 %甲%$
+const 长2:$字节长度 %乙%$
 let 长:%长1%
 如果:%长2%<%长%
     长:%长2%
@@ -52,13 +52,13 @@ let 序:0
     v:$整数转字节 %数% 2$
     返回 $字节拼接 %h% %v%$
 如果尾
-let h:$整数转字节 253 1$
-let v:$整数转字节 %数% 3$
+const h:$整数转字节 253 1$
+const v:$整数转字节 %数% 3$
 $字节拼接 %h% %v%$
 
 // 读取 lenenc 整数：返回 `{值, 位}`，空标记(0xfb)值为 -1。
 [函数]MySQL读长度 字节 起
-let 首:$字节转整数 %字节% %起% 1$
+const 首:$字节转整数 %字节% %起% 1$
 let 果:{}
 如果:%首%<251
     _:$JSON设置 %果% 值 %首%$
@@ -91,36 +91,36 @@ let 果:{}
         %果%
         返回
 结束
-let 下7:[%起%+1]
-let v:$字节转整数 %字节% %下7% 8 false$
+const 下7:[%起%+1]
+const v:$字节转整数 %字节% %下7% 8 false$
 _:$JSON设置 %果% 值 %v%$
-let 下8:[%起%+9]
+const 下8:[%起%+9]
 _:$JSON设置 %果% 位 %下8%$
 %果%
 
 // 读取长度字符串文本：返回 `{文本, 位}`。
 [函数]MySQL读字符串 字节 位
-let 解:$MySQL读长度 %字节% %位%$
-let 长:$JSON解析 %解% 值$
-let 起:$JSON解析 %解% 位$
+const 解:$MySQL读长度 %字节% %位%$
+const 长:$JSON解析 %解% 值$
+const 起:$JSON解析 %解% 位$
 let 果:{}
 如果:%长%<0
     _:$JSON设置 %果% 位 %起%$
     %果%
     返回
 如果尾
-let 段:$字节截取 %字节% %起% %长%$
-let 文:$字节转文本 %段%$
-let 下:[%起%+%长%]
+const 段:$字节截取 %字节% %起% %长%$
+const 文:$字节转文本 %段%$
+const 下:[%起%+%长%]
 _:$JSON设置文本 %果% 文本 %文%$
 _:$JSON设置 %果% 位 %下%$
 %果%
 
 // 跳过长度字符串，返回下一偏移。
 [函数]MySQL跳串 字节 位
-let 解:$MySQL读长度 %字节% %位%$
-let 长:$JSON解析 %解% 值$
-let 下:$JSON解析 %解% 位$
+const 解:$MySQL读长度 %字节% %位%$
+const 长:$JSON解析 %解% 值$
+const 下:$JSON解析 %解% 位$
 如果:%长%<0
     返回 %下%
 如果尾
@@ -129,7 +129,7 @@ let 下:$JSON解析 %解% 位$
 // 读取以 0 结尾的字符串：返回 `{文本, 位}`。
 [函数]MySQL读零串 字节 起
 let 位:%起%
-let 长:$字节长度 %字节%$
+const 长:$字节长度 %字节%$
 条件循环:%位%<%长%
     值:$字节转整数 %字节% %位% 1$
     如果:%值%==0
@@ -137,21 +137,21 @@ let 长:$字节长度 %字节%$
     如果尾
     位+:1
 结束
-let 段长:[%位%-%起%]
-let 段:$字节截取 %字节% %起% %段长%$
-let 文:$字节转文本 %段%$
+const 段长:[%位%-%起%]
+const 段:$字节截取 %字节% %起% %段长%$
+const 文:$字节转文本 %段%$
 let 果:{}
 _:$JSON设置文本 %果% 文本 %文%$
-let 下:[%位%+1]
+const 下:[%位%+1]
 _:$JSON设置 %果% 位 %下%$
 %果%
 
 // 拆地址与端口(默认 3306)。
 [函数]MySQL拆地址 地址
-let 原:$去除左右 "%地址%"$
+const 原:$去除左右 "%地址%"$
 let 果:{}
-let 首段:$取前字符 1 %原%$
-let 首码:$编码 ASCII %首段%$
+const 首段:$取前字符 1 %原%$
+const 首码:$编码 ASCII %首段%$
 如果:%首码%==91
     闭:$查找字 %原% %右方%$
     如果:%闭%<0
@@ -175,8 +175,8 @@ let 首码:$编码 ASCII %首段%$
     %果%
     返回
 如果尾
-let 段:$分割 ":" %原%$
-let 数:$JSON长度 %段%$
+const 段:$分割 ":" %原%$
+const 数:$JSON长度 %段%$
 如果:%数%==2
     主机:$JSON解析 %段% 0$
     端口文:$JSON解析 %段% 1$
@@ -191,7 +191,7 @@ _:$JSON设置 %果% 端口 %端口%$
 
 // 校验 TLS 模式。
 [函数]MySQL校验TLS 文本
-let t:$小写字母 "%文本%"$
+const t:$小写字母 "%文本%"$
 如果:%t%==
     返回 $库原文 "verify-full"$
 如果尾
@@ -204,7 +204,7 @@ let t:$小写字母 "%文本%"$
 如果:%t%==disabled||%t%==disable||%t%==off||%t%==none||%t%==plaintext
     返回 $库原文 "disabled"$
 如果尾
-let 信息:未知的 MySQL TLS 模式：%文本%
+const 信息:未知的 MySQL TLS 模式：%文本%
 $抛出 运行时 %信息%$
 
 // 按认证插件计算握手响应。
@@ -212,8 +212,8 @@ $抛出 运行时 %信息%$
 如果:%密码%==
     返回
 如果尾
-let pw:$文本转字节 %密码%$
-let p低:$小写字母 %插件%$
+const pw:$文本转字节 %密码%$
+const p低:$小写字母 %插件%$
 如果:%p低%==mysql_native_password
     h1:$sha1 %pw%$
     h2:$sha1 %h1%$
@@ -240,34 +240,34 @@ t:$替换 %t% "\r" "\\r"$
 
 // 值转 SQL 字面量。
 [函数]MySQL字面量 值
-let 型:%TYPE@值%
+const 型:%TYPE@值%
 如果:%型%==number||%型%==bool
     %值%
     返回
 如果尾
-let 整:$匹配整数 %值%$
+const 整:$匹配整数 %值%$
 如果:%整%==true
     %值%
     返回
 如果尾
-let 数:$匹配数字 %值%$
+const 数:$匹配数字 %值%$
 如果:%数%==true
     %值%
     返回
 如果尾
-let 转:$MySQL转义 %值%$
-let 引:%单引号%
-let 果:%引%%转%%引%
+const 转:$MySQL转义 %值%$
+const 引:%单引号%
+const 果:%引%%转%%引%
 %果%
 
 // 表名合法性与规范化(返回空串表示非法)。
 [函数]MySQL安全表名 表
-let t:$去除左右 "%表%"$
+const t:$去除左右 "%表%"$
 如果:%t%==
     返回
 如果尾
-let 字节:$文本转字节 %t%$
-let 长:$字节长度 %字节%$
+const 字节:$文本转字节 %t%$
+const 长:$字节长度 %字节%$
 如果:%长%>32
     返回
 如果尾
@@ -298,7 +298,7 @@ let 合法:true
 
 // 原生表名要求(非法时报错)。
 [函数]MySQL需表名 表
-let t:$MySQL安全表名 %表%$
+const t:$MySQL安全表名 %表%$
 如果:%t%==
     信息:非法表名：%表%
     $抛出 运行时 %信息%$
@@ -318,15 +318,15 @@ let 列:[]
 
 // 判断文本是否像 SQL 语句开头。
 [函数]MySQL像SQL 文
-let 原:$去除左右 "%文%"$
-let 低:$小写字母 %原%$
+const 原:$去除左右 "%文%"$
+const 低:$小写字母 %原%$
 如果:$查找字 %低% " "$>=0
     true
     返回
 如果尾
-let 关键字:select|insert|update|delete|create|alter|drop|show|set|use|replace|with|describe|explain|call|truncate|begin|start|commit|rollback|grant|revoke
-let 串:$分割 "|" %关键字%$
-let 数:$JSON长度 %串%$
+const 关键字:select|insert|update|delete|create|alter|drop|show|set|use|replace|with|describe|explain|call|truncate|begin|start|commit|rollback|grant|revoke
+const 串:$分割 "|" %关键字%$
+const 数:$JSON长度 %串%$
 循环:i=%数%
     k:$JSON解析 %串% %i%$
     位:$查找字 %低% %k%$
@@ -339,17 +339,17 @@ false
 
 // 解析方法调用参数：返回 `{库, SQL, 参数}`。
 [函数]MySQL解析调用 首个 更多
-let 列:$MySQL合并参数 %首个% %更多%$
-let 数:$JSON长度 %列%$
+const 列:$MySQL合并参数 %首个% %更多%$
+const 数:$JSON长度 %列%$
 let 果:{}
 let 参数列表:[]
 如果:%数%==0
     %果%
     返回
 如果尾
-let 首:$JSON解析 %列% 0$
+const 首:$JSON解析 %列% 0$
 如果:%数%>=2
-    let 二:$JSON解析 %列% 1$
+    const 二:$JSON解析 %列% 1$
     像:$MySQL像SQL %首%$
     如果:%像%!=true
         _:$JSON设置文本 %果% 库 %首%$
@@ -375,7 +375,7 @@ _:$JSON设置 %果% 参数 %参数列表%$
 
 // 扫描 SQL 并替换占位符(位置或命名)。
 [函数]MySQL绑定SQL SQL 参数列表
-let 参数数:$JSON长度 %参数列表%$
+const 参数数:$JSON长度 %参数列表%$
 let 命名:false
 let 名字表:
 let 参数序:0
@@ -391,8 +391,8 @@ let 参数序:0
         如果尾
     如果尾
 如果尾
-let 字符:$字符切片 %SQL%$
-let 长:$JSON长度 %字符%$
+const 字符:$字符切片 %SQL%$
+const 长:$JSON长度 %字符%$
 let 序,引号:0
 let 果:
 条件循环:%序%<%长%
@@ -511,9 +511,9 @@ MySQL连接.已关闭:true
 
 // 从套接字读满指定字节，数据不足报连接断开。
 [函数:MySQL连接]读出 数量
-let 套:%MySQL连接.套接字%
-let 数:$套.读满 %数量% %MySQL连接.超时%$
-let 实长:$字节长度 %数%$
+const 套:%MySQL连接.套接字%
+const 数:$套.读满 %数量% %MySQL连接.超时%$
+const 实长:$字节长度 %数%$
 如果:%实长%<%数量%
     信息:连接已关闭：需要 %数量% 字节，实际 %实长% 字节
     $抛出 连接断开 %信息%$
@@ -524,30 +524,30 @@ let 实长:$字节长度 %数%$
 [函数:MySQL连接]解析握手 负载
 let 结:{}
 let 位:1
-let 版:$MySQL读零串 %负载% %位%$
-let 版本:$JSON解析 %版% 文本$
+const 版:$MySQL读零串 %负载% %位%$
+const 版本:$JSON解析 %版% 文本$
 位:$JSON解析 %版% 位$
 位+:4
-let 盐1:$字节截取 %负载% %位% 8$
+const 盐1:$字节截取 %负载% %位% 8$
 位+:8
 位+:1
-let 能力低:$字节转整数 %负载% %位% 2 false$
+const 能力低:$字节转整数 %负载% %位% 2 false$
 位+:2
 位+:1
 位+:2
-let 能力高:$字节转整数 %负载% %位% 2 false$
+const 能力高:$字节转整数 %负载% %位% 2 false$
 位+:2
-let 长:$字节转整数 %负载% %位% 1$
+const 长:$字节转整数 %负载% %位% 1$
 位+:1
 位+:10
-let 能力:[%能力低%+%能力高%*65536]
+const 能力:[%能力低%+%能力高%*65536]
 let 二长:%长%
 如果:%二长%<13
     二长:13
 如果尾
 let 盐2:$字节截取 %负载% %位% %二长%$
 位+:%二长%
-let 盐2长:$字节长度 %盐2%$
+const 盐2长:$字节长度 %盐2%$
 如果:%盐2长%>0
     末位:[%盐2长%-1]
     末值:$字节转整数 %盐2% %末位% 1$
@@ -555,14 +555,14 @@ let 盐2长:$字节长度 %盐2%$
         盐2:$字节截取 %盐2% 0 %末位%$
     如果尾
 如果尾
-let 盐:$字节拼接 %盐1% %盐2%$
+const 盐:$字节拼接 %盐1% %盐2%$
 let 插件:
-let 总长:$字节长度 %负载%$
+const 总长:$字节长度 %负载%$
 如果:%位%<%总长%
     插:$MySQL读零串 %负载% %位%$
     插件:$JSON解析 %插% 文本$
 如果尾
-let 盐文:$库字节转十六进制 %盐%$
+const 盐文:$库字节转十六进制 %盐%$
 _:$JSON设置文本 %结% 版本 %版本%$
 _:$JSON设置文本 %结% 盐 %盐文%$
 _:$JSON设置 %结% 能力 %能力%$
@@ -571,50 +571,50 @@ _:$JSON设置文本 %结% 插件 %插件%$
 
 // 发送一个协议包。
 [函数:MySQL连接]发分组 负载
-let 长:$字节长度 %负载%$
-let 长字节:$整数转字节 %长% 3$
-let 序字节:$整数转字节 %MySQL连接.序列% 1$
-let 头:$字节拼接 %长字节% %序字节%$
-let 包:$字节拼接 %头% %负载%$
-let 套:%MySQL连接.套接字%
+const 长:$字节长度 %负载%$
+const 长字节:$整数转字节 %长% 3$
+const 序字节:$整数转字节 %MySQL连接.序列% 1$
+const 头:$字节拼接 %长字节% %序字节%$
+const 包:$字节拼接 %头% %负载%$
+const 套:%MySQL连接.套接字%
 $套.写 %包%$
-let 下:[%MySQL连接.序列%+1]
+const 下:[%MySQL连接.序列%+1]
 MySQL连接.序列:%下%
 
 // 读取一个协议包，返回负载字节。
 [函数:MySQL连接]读取分组
-let 头:$MySQL连接.读出 4$
-let 长:$字节转整数 %头% 0 3 false$
-let 序:$字节转整数 %头% 3 1$
-let 负载:$MySQL连接.读出 %长%$
+const 头:$MySQL连接.读出 4$
+const 长:$字节转整数 %头% 0 3 false$
+const 序:$字节转整数 %头% 3 1$
+const 负载:$MySQL连接.读出 %长%$
 MySQL连接.序列:[%序%+1]
 %负载%
 
 // 解析错误包文本。
 [函数:MySQL连接]错误文本 负载
-let 码:$字节转整数 %负载% 1 2 false$
+const 码:$字节转整数 %负载% 1 2 false$
 let 起:3
-let 标:$字节转整数 %负载% 3 1$
+const 标:$字节转整数 %负载% 3 1$
 如果:%标%==35
     起:9
 如果尾
-let 总:$字节长度 %负载%$
+const 总:$字节长度 %负载%$
 let 余:[%总%-%起%]
 如果:%余%<0
     余:0
 如果尾
-let 段:$字节截取 %负载% %起% %余%$
-let 文:$字节转文本 %段%$
-let 信息:错误 %码%：%文%
+const 段:$字节截取 %负载% %起% %余%$
+const 文:$字节转文本 %段%$
+const 信息:错误 %码%：%文%
 %信息%
 
 // 解析 OK 包。
 [函数:MySQL连接]解析OK 负载
 let 果:{}
-let 解1:$MySQL读长度 %负载% 1$
+const 解1:$MySQL读长度 %负载% 1$
 let 影:$JSON解析 %解1% 值$
-let 位:$JSON解析 %解1% 位$
-let 解2:$MySQL读长度 %负载% %位%$
+const 位:$JSON解析 %解1% 位$
+const 解2:$MySQL读长度 %负载% %位%$
 let 插:$JSON解析 %解2% 值$
 如果:%影%<0
     影:0
@@ -633,12 +633,12 @@ p:$MySQL跳串 %负载% %p%$
 p:$MySQL跳串 %负载% %p%$
 p:$MySQL跳串 %负载% %p%$
 p:$MySQL跳串 %负载% %p%$
-let 名解:$MySQL读字符串 %负载% %p%$
-let 名:$JSON解析 %名解% 文本$
+const 名解:$MySQL读字符串 %负载% %p%$
+const 名:$JSON解析 %名解% 文本$
 p:$JSON解析 %名解% 位$
 p:$MySQL跳串 %负载% %p%$
-let p2:[%p%+7]
-let 类型:$字节转整数 %负载% %p2% 1$
+const p2:[%p%+7]
+const 类型:$字节转整数 %负载% %p2% 1$
 let 果:{}
 _:$JSON设置文本 %果% 名 %名%$
 _:$JSON设置 %果% 类型 %类型%$
@@ -646,8 +646,8 @@ _:$JSON设置 %果% 类型 %类型%$
 
 // 读取结果集(首个响应包带列数)。
 [函数:MySQL连接]读取结果集 首负载
-let 首解:$MySQL读长度 %首负载% 0$
-let 列数:$JSON解析 %首解% 值$
+const 首解:$MySQL读长度 %首负载% 0$
+const 列数:$JSON解析 %首解% 值$
 let 列信息列表:[]
 循环:i=%列数%
     载:$MySQL连接.读取分组$
@@ -674,7 +674,7 @@ let 行列表:[]
     let p:0
     循环:j=%列数%
         列:$JSON解析 %列信息列表% %j%$
-        let 列名:$JSON解析 %列% 名$
+        const 列名:$JSON解析 %列% 名$
         类型:$JSON解析 %列% 类型$
         空标:$字节转整数 %载% %p% 1$
         如果:%空标%==251
@@ -708,23 +708,23 @@ let 行列表:[]
 // 发送命令负载(先重置序列)。
 [函数:MySQL连接]发命令 命令字节 负载
 MySQL连接.序列:0
-let 全:$字节拼接 %命令字节% %负载%$
+const 全:$字节拼接 %命令字节% %负载%$
 _:$MySQL连接.发分组 %全%$
 
 // 切换当前库(COM_INIT_DB)。
 [函数:MySQL连接]应用数据库
-let 库:%MySQL连接.数据库%
+const 库:%MySQL连接.数据库%
 如果:%库%==
     返回
 如果尾
 如果:%库%==%MySQL连接.当前库%
     返回
 如果尾
-let 命令:$整数转字节 2 1$
-let 负载:$文本转字节 %库%$
+const 命令:$整数转字节 2 1$
+const 负载:$文本转字节 %库%$
 $MySQL连接.发命令 %命令% %负载%$
-let 载:$MySQL连接.读取分组$
-let 首:$字节转整数 %载% 0 1$
+const 载:$MySQL连接.读取分组$
+const 首:$字节转整数 %载% 0 1$
 如果:%首%==255
     信:$MySQL连接.错误文本 %载%$
     $MySQL抛错 执行失败 %信%$
@@ -735,11 +735,11 @@ MySQL连接.当前库:%库%
 [函数:MySQL连接]执行SQL 语句
 $MySQL连接.校验打开$
 $MySQL连接.应用数据库$
-let 命令:$整数转字节 3 1$
-let 负载:$文本转字节 %语句%$
+const 命令:$整数转字节 3 1$
+const 负载:$文本转字节 %语句%$
 $MySQL连接.发命令 %命令% %负载%$
-let 载:$MySQL连接.读取分组$
-let 首:$字节转整数 %载% 0 1$
+const 载:$MySQL连接.读取分组$
+const 首:$字节转整数 %载% 0 1$
 匹配:%首%
     如果是:255
         信:$MySQL连接.错误文本 %载%$
@@ -758,11 +758,11 @@ _:$JSON设置 %果% 最后插入ID 0$
 [函数:MySQL连接]查询SQL 语句
 $MySQL连接.校验打开$
 $MySQL连接.应用数据库$
-let 命令:$整数转字节 3 1$
-let 负载:$文本转字节 %语句%$
+const 命令:$整数转字节 3 1$
+const 负载:$文本转字节 %语句%$
 $MySQL连接.发命令 %命令% %负载%$
-let 载:$MySQL连接.读取分组$
-let 首:$字节转整数 %载% 0 1$
+const 载:$MySQL连接.读取分组$
+const 首:$字节转整数 %载% 0 1$
 匹配:%首%
     如果是:255
         信:$MySQL连接.错误文本 %载%$
@@ -775,16 +775,16 @@ $MySQL连接.读取结果集 %载%$
 
 // 启动连接并完成握手 / 认证。
 [函数:MySQL连接]启动连接 用户 密码 地址 TLS模式 根证书
-let 原地址:$去除左右 "%地址%"$
+const 原地址:$去除左右 "%地址%"$
 如果:%用户%==||%原地址%==
     信息:MySQL参数未设置：账号或地址为空
     $抛出 运行时 %信息%$
 如果尾
-let 地址配:$MySQL拆地址 %原地址%$
-let 主机:$JSON解析 %地址配% 主机$
-let 端口:$JSON解析 %地址配% 端口$
-let 模:$MySQL校验TLS %TLS模式%$
-let 根:$去除左右 "%根证书%"$
+const 地址配:$MySQL拆地址 %原地址%$
+const 主机:$JSON解析 %地址配% 主机$
+const 端口:$JSON解析 %地址配% 端口$
+const 模:$MySQL校验TLS %TLS模式%$
+const 根:$去除左右 "%根证书%"$
 如果:%模%==disabled&&%根%!=
     信息:MySQL TLS 已 disabled，不能再指定根证书
     $抛出 运行时 %信息%$
@@ -802,22 +802,22 @@ MySQL连接.用户:%用户%
 MySQL连接.密码:%密码%
 MySQL连接.TLS:%模%
 MySQL连接.根证书:%根%
-let 套:$创建TCP连接 %主机% %端口%$
+const 套:$创建TCP连接 %主机% %端口%$
 MySQL连接.套接字:%套%
 MySQL连接.已关闭:false
 MySQL连接.序列:0
 let 负载:$MySQL连接.读取分组$
-let 首版:$字节转整数 %负载% 0 1$
+const 首版:$字节转整数 %负载% 0 1$
 如果:%首版%!=10
     信息:MySQL握手协议无效：%首版%
     $抛出 数据库 %信息%$
 如果尾
-let 握手:$MySQL连接.解析握手 %负载%$
-let 版本:$JSON解析 %握手% 版本$
-let 盐文:$JSON解析 %握手% 盐$
-let 盐:$库十六进制转字节 %盐文%$
-let 插件:$JSON解析 %握手% 插件$
-let 能力:$JSON解析 %握手% 能力$
+const 握手:$MySQL连接.解析握手 %负载%$
+const 版本:$JSON解析 %握手% 版本$
+const 盐文:$JSON解析 %握手% 盐$
+const 盐:$库十六进制转字节 %盐文%$
+const 插件:$JSON解析 %握手% 插件$
+const 能力:$JSON解析 %握手% 能力$
 MySQL连接.服务器版本:%版本%
 MySQL连接.插件:%插件%
 let 端能力:696837
@@ -827,28 +827,28 @@ let 端能力:696837
 如果:%能力%!=0&&%端能力%>%能力%
     端能力:%能力%
 如果尾
-let 字符:$整数转字节 45 1$
-let 零:$库零字节 23$
+const 字符:$整数转字节 45 1$
+const 零:$库零字节 23$
 如果:%模%!=disabled
     能力字节:$整数转字节 %端能力% 4$
     最大包:$整数转字节 16777216 4$
     SSL包:$字节拼接 %能力字节% %最大包% %字符% %零%$
     MySQL连接.序列:1
     _:$MySQL连接.发分组 %SSL包%$
-    let 套2:%MySQL连接.套接字%
+    const 套2:%MySQL连接.套接字%
     $套2.升级TLS %主机% %根% %模%$
 如果尾
-let 认证字节:$MySQL认证响应 %插件% %密码% %盐%$
-let 用户字节:$文本转字节 %用户%$
-let 插件字节:$文本转字节 %插件%$
-let 零一:$整数转字节 0 1$
-let 能力字节:$整数转字节 %端能力% 4$
-let 最大包:$整数转字节 16777216 4$
+const 认证字节:$MySQL认证响应 %插件% %密码% %盐%$
+const 用户字节:$文本转字节 %用户%$
+const 插件字节:$文本转字节 %插件%$
+const 零一:$整数转字节 0 1$
+const 能力字节:$整数转字节 %端能力% 4$
+const 最大包:$整数转字节 16777216 4$
 负载:$字节拼接 %能力字节% %最大包% %字符% %零% %用户字节% %零一%$
-let 认长:$字节长度 %认证字节%$
-let 长度字节:$整数转字节 %认长% 1$
-let 前置:$字节拼接 %负载% %长度字节%$
-let 包体:$字节拼接 %前置% %认证字节% %零一% %插件字节% %零一%$
+const 认长:$字节长度 %认证字节%$
+const 长度字节:$整数转字节 %认长% 1$
+const 前置:$字节拼接 %负载% %长度字节%$
+const 包体:$字节拼接 %前置% %认证字节% %零一% %插件字节% %零一%$
 _:$MySQL连接.发分组 %包体%$
 let 完成:false
 条件循环:%完成%!=true
@@ -911,11 +911,11 @@ MySQL连接.事务中:false
 [函数:MySQL连接]PING
 try=错:
     $MySQL连接.校验打开$
-    let 命令:$整数转字节 14 1$
-    let 空负载:$文本转字节$
+    const 命令:$整数转字节 14 1$
+    const 空负载:$文本转字节$
     $MySQL连接.发命令 %命令% %空负载%$
-    let 载:$MySQL连接.读取分组$
-    let 首:$字节转整数 %载% 0 1$
+    const 载:$MySQL连接.读取分组$
+    const 首:$字节转整数 %载% 0 1$
     如果:%首%==0
         true
         返回
@@ -934,27 +934,27 @@ MySQL连接.数据库:$去除左右 "%名称%"$
 // 查询 SQL。
 [函数:MySQL连接]查询 首个 ...更多
 $MySQL连接.校验打开$
-let 调:$MySQL解析调用 %首个% %更多%$
-let 库:$JSON解析 %调% 库$
+const 调:$MySQL解析调用 %首个% %更多%$
+const 库:$JSON解析 %调% 库$
 如果:%库%!=
     MySQL连接.数据库:%库%
 如果尾
-let SQL文:$JSON解析 %调% SQL$
-let 参数列:$JSON解析 %调% 参数$
-let 最终:$MySQL绑定SQL %SQL文% %参数列%$
+const SQL文:$JSON解析 %调% SQL$
+const 参数列:$JSON解析 %调% 参数$
+const 最终:$MySQL绑定SQL %SQL文% %参数列%$
 $MySQL连接.查询SQL %最终%$
 
 // 执行 SQL。
 [函数:MySQL连接]执行 首个 ...更多
 $MySQL连接.校验打开$
-let 调:$MySQL解析调用 %首个% %更多%$
-let 库:$JSON解析 %调% 库$
+const 调:$MySQL解析调用 %首个% %更多%$
+const 库:$JSON解析 %调% 库$
 如果:%库%!=
     MySQL连接.数据库:%库%
 如果尾
-let SQL文:$JSON解析 %调% SQL$
-let 参数列:$JSON解析 %调% 参数$
-let 最终:$MySQL绑定SQL %SQL文% %参数列%$
+const SQL文:$JSON解析 %调% SQL$
+const 参数列:$JSON解析 %调% 参数$
+const 最终:$MySQL绑定SQL %SQL文% %参数列%$
 $MySQL连接.执行SQL %最终%$
 
 // 开始事务。
@@ -993,7 +993,7 @@ true
 
 // 确保 KV 表存在。
 [函数:MySQL连接]确保KV表 表
-let 句:CREATE TABLE IF NOT EXISTS %表%(`key` VARCHAR(255) PRIMARY KEY,`data` LONGTEXT NOT NULL,`updated_at` BIGINT NOT NULL)ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+const 句:CREATE TABLE IF NOT EXISTS %表%(`key` VARCHAR(255) PRIMARY KEY,`data` LONGTEXT NOT NULL,`updated_at` BIGINT NOT NULL)ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 _:$MySQL连接.执行SQL %句%$
 
 // 写 KV。
@@ -1003,19 +1003,19 @@ $MySQL连接.校验打开$
     信息:未设置数据库，请先使用 mysql.切换数据库 或 mysql.执行 指定数据库名
     $抛出 运行时 %信息%$
 如果尾
-let 表文:$MySQL需表名 %表%$
-let 键文:$去除左右 "%键%"$
+const 表文:$MySQL需表名 %表%$
+const 键文:$去除左右 "%键%"$
 如果:%键文%==
     信息:键不能为空
     $抛出 运行时 %信息%$
 如果尾
 _:$MySQL连接.确保KV表 %表文%$
-let 键字:$MySQL字面量 %键文%$
-let 值字:$MySQL字面量 %值%$
-let 现:$当前时间戳$
-let 时字:$MySQL字面量 %现%$
+const 键字:$MySQL字面量 %键文%$
+const 值字:$MySQL字面量 %值%$
+const 现:$当前时间戳$
+const 时字:$MySQL字面量 %现%$
 // lint-disable-next-line T3-002 表名已校验，值经 MySQL字面量转义后拼接
-let 句:INSERT INTO %表文%(`key`,`data`,`updated_at`)VALUES(%键字%,%值字%,%时字%)ON DUPLICATE KEY UPDATE `data`=VALUES(`data`),`updated_at`=VALUES(`updated_at`)
+const 句:INSERT INTO %表文%(`key`,`data`,`updated_at`)VALUES(%键字%,%值字%,%时字%)ON DUPLICATE KEY UPDATE `data`=VALUES(`data`),`updated_at`=VALUES(`updated_at`)
 _:$MySQL连接.执行SQL %句%$
 
 // 读 KV / 表列表 / 键列表。
@@ -1025,9 +1025,9 @@ $MySQL连接.校验打开$
     信息:未设置数据库，请先使用 mysql.切换数据库 或 mysql.执行 指定数据库名
     $抛出 运行时 %信息%$
 如果尾
-let 表空:%表%==
-let 键空:%键%==
-let 默空:%默认值%==
+const 表空:%表%==
+const 键空:%键%==
+const 默空:%默认值%==
 let 行列表:[]
 如果:%表空%==true&&%键空%==true&&%默空%==true
     行列表:$MySQL连接.查询SQL SHOW TABLES$
@@ -1052,7 +1052,7 @@ let 行列表:[]
     行列表:$MySQL连接.查询SQL %句%$
 如果尾
 let 结果列:[]
-let 数:$JSON长度 %行列表%$
+const 数:$JSON长度 %行列表%$
 循环:i=%数%
     行:$JSON解析 %行列表% %i%$
     键列:$JSON全部键 %行%$
@@ -1075,7 +1075,7 @@ $JSON解析 %结果列% 0$
 
 // 文本数组转 JSON 文本。
 [函数]MySQL文本数组 列表
-let 数:$JSON长度 %列表%$
+const 数:$JSON长度 %列表%$
 let 果:%左方%
 let 序:0
 条件循环:%序%<%数%
@@ -1098,9 +1098,9 @@ $MySQL连接.校验打开$
     $抛出 运行时 %信息%$
 如果尾
 _:$MySQL连接.确保KV表 fs_files$
-let 转:$MySQL转义 "%键%"$
+const 转:$MySQL转义 "%键%"$
 // lint-disable-next-line T3-002 键经 MySQL转义 处理
-let 句:DELETE FROM fs_files WHERE `key`='%转%'
+const 句:DELETE FROM fs_files WHERE `key`='%转%'
 _:$MySQL连接.执行SQL %句%$
 
 // 删除文件别名。
@@ -1113,7 +1113,7 @@ $MySQL连接.删除文件 %键%$
     false
     返回
 如果尾
-let 套:%MySQL连接.套接字%
+const 套:%MySQL连接.套接字%
 $套.关闭$
 MySQL连接.已关闭:true
 true

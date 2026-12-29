@@ -250,7 +250,7 @@ pub(super) fn native_path_cap(class: &str, method: &str) -> Cap {
     Cap::FsRead
 }
 
-pub(super) fn native_arg<'a>(args: &'a [String], index: usize) -> &'a str {
+pub(super) fn native_arg(args: &[String], index: usize) -> &str {
     args.get(index).map(String::as_str).unwrap_or("").trim()
 }
 

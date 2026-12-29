@@ -79,6 +79,7 @@ pub struct BuildValue {
     pub(crate) class_values: std::sync::OnceLock<Arc<HashMap<String, Arc<Val>>>>,
     pub(crate) callable_names: std::sync::OnceLock<Arc<HashSet<String>>>,
     pub(crate) fold_env: std::sync::OnceLock<Arc<crate::lang::lower::FoldEnv>>,
+    #[allow(clippy::type_complexity)]
     pub(crate) method_cache: Mutex<HashMap<String, HashMap<String, Option<Arc<BuildDic>>>>>,
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     pub(crate) jit_budget: crate::runtime::exec::jit::JitBudget,

@@ -407,7 +407,7 @@ pub(super) fn register(
                 if d.inputs.len() == 5 {
                     items = list
                         .iter()
-                        .map(|v| crate::runtime::core::value::convert::any_to_string(v))
+                        .map(crate::runtime::core::value::convert::any_to_string)
                         .collect();
                 }
             } else if items.len() == 1 {

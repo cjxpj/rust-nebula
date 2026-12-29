@@ -24,7 +24,7 @@ fn hex_encode(data: &[u8]) -> String {
 /// hex 解码（失败返回 None）。
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
     let bytes = s.as_bytes();
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return None;
     }
     let hex_val = |c: u8| -> Option<u8> {
@@ -493,13 +493,13 @@ pub fn register() {
 
     reg("sha256", 1, false, |d| {
         use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(&arg_bytes(d, 1));
+        let digest = Sha256::digest(arg_bytes(d, 1));
         Ok(bytes_value(digest.to_vec()))
     });
 
     reg("sha512", 1, false, |d| {
         use sha2::{Digest, Sha512};
-        let digest = Sha512::digest(&arg_bytes(d, 1));
+        let digest = Sha512::digest(arg_bytes(d, 1));
         Ok(bytes_value(digest.to_vec()))
     });
 
@@ -549,7 +549,7 @@ pub fn register() {
 
     reg("sha1", 1, false, |d| {
         use sha1::{Digest, Sha1};
-        let digest = Sha1::digest(&arg_bytes(d, 1));
+        let digest = Sha1::digest(arg_bytes(d, 1));
         Ok(bytes_value(digest.to_vec()))
     });
 
@@ -598,7 +598,7 @@ pub fn register() {
                         mac.finalize().into_bytes().to_vec()
                     };
                     let hlen = <$hash as sha2::Digest>::output_size();
-                    let blocks = (out_len + hlen - 1) / hlen;
+                    let blocks = out_len.div_ceil(hlen);
                     let mut out = Vec::with_capacity(blocks * hlen);
                     for block in 1..=blocks as u32 {
                         let mut input = salt.clone();

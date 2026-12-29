@@ -56,12 +56,7 @@ pub(super) fn register() {
     reg("数组直方图", 4, false, |d| {
         let a = array_arg(d, 1)?;
         let bins = arg_int(d, 2, "箱数")?;
-        Ok(histogram(
-            &a,
-            bins,
-            optional_float(d, 3)?,
-            optional_float(d, 4)?,
-        )?)
+        histogram(&a, bins, optional_float(d, 3)?, optional_float(d, 4)?)
     });
 
     reg("数组随机", 0, true, |d| {
@@ -272,7 +267,7 @@ fn covariance(a: &Nd, ddof: f64, corr: bool) -> Result<Nd> {
             }
         }
     }
-    Ok(Nd::new(vec![n, n], cov)?)
+    Nd::new(vec![n, n], cov)
 }
 
 /// 直方图：返回 {"计数":[...],"边界":[...]}。

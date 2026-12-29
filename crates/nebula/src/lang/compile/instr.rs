@@ -195,10 +195,9 @@ impl Instr {
         if matches!(
             self.op,
             Op::Assign | Op::AssignExpr | Op::AssignConst | Op::AssignCallFast | Op::AssignVar
-        ) {
-            if is_static_var_name(&self.prefix) {
-                self.prefix_id = intern(&self.prefix);
-            }
+        ) && is_static_var_name(&self.prefix)
+        {
+            self.prefix_id = intern(&self.prefix);
         }
         if self.op == Op::AssignVar {
             if let Some(inner) = self
@@ -228,12 +227,10 @@ impl Instr {
                 .as_ref()
                 .map(|a| std::sync::Arc::new(crate::runtime::exec::interp::call_arg_slots(a)));
         }
-        if self.op == Op::Assign {
-            if matches!(self.v_type, 1 | 2 | 7) {
-                if let Ok(n) = self.suffix.parse::<i64>() {
-                    if n.to_string() == self.suffix {
-                        self.fast_int = Some(n);
-                    }
+        if self.op == Op::Assign && matches!(self.v_type, 1 | 2 | 7) {
+            if let Ok(n) = self.suffix.parse::<i64>() {
+                if n.to_string() == self.suffix {
+                    self.fast_int = Some(n);
                 }
             }
         }

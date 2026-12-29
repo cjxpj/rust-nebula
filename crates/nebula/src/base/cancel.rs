@@ -70,6 +70,7 @@ pub fn check() -> Result<(), String> {
 thread_local! {
     /// 当前线程的清理栈：后进先出执行，作用域由 [CleanupGuard] 界定。
     /// `None` 是作用域边界哨兵，保证空栈上的第一层作用域也能区分「未进入作用域」。
+    #[allow(clippy::type_complexity)]
     static CLEANUPS: RefCell<Vec<Option<Box<dyn FnOnce()>>>> = const { RefCell::new(Vec::new()) };
 }
 

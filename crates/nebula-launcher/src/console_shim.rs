@@ -102,8 +102,8 @@ pub fn attach() -> bool {
         return false;
     };
     unsafe {
-        let out_h = child_stdin.as_raw_handle() as *mut c_void;
-        let in_h = child_stdout.as_raw_handle() as *mut c_void;
+        let out_h = child_stdin.as_raw_handle();
+        let in_h = child_stdout.as_raw_handle();
         SetStdHandle(STD_OUTPUT_HANDLE, out_h);
         SetStdHandle(STD_ERROR_HANDLE, out_h);
         SetStdHandle(STD_INPUT_HANDLE, in_h);
@@ -239,11 +239,13 @@ unsafe fn ensure_tray_class() -> bool {
     static CLASS: OnceLock<bool> = OnceLock::new();
     *CLASS.get_or_init(|| unsafe {
         let name = wide("NebulaTrayWindow");
-        let mut wc = WNDCLASSEXW::default();
-        wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
-        wc.lpfnWndProc = Some(tray_proc);
-        wc.hInstance = instance();
-        wc.lpszClassName = name.as_ptr();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(tray_proc),
+            hInstance: instance(),
+            lpszClassName: name.as_ptr(),
+            ..Default::default()
+        };
         let atom = RegisterClassExW(&wc);
         atom != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS
     })

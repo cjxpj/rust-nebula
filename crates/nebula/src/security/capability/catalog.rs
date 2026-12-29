@@ -110,6 +110,7 @@ pub fn audit_high_risk() -> Vec<(&'static str, &'static str)> {
 }
 
 /// 旧表声明的能力快照：`(函数名, [(能力代码, 参数下标, 是否网络资源)])`。
+#[allow(clippy::type_complexity)]
 pub fn audit_expected_caps() -> Vec<(String, Vec<(&'static str, Vec<u8>, bool)>)> {
     let mut names: BTreeSet<String> = audit_table_names()
         .into_iter()

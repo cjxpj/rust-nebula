@@ -106,15 +106,14 @@ pub fn dic_run_event_with_p(d: &NebulaDic, event: &str, trigger: &str, p: Arc<Va
         caller_p: None,
     };
     data.apply_resources(&ctx.val.scope);
-    let out = match &hit {
+    match &hit {
         Some(e) => {
             let _dbg_src = crate::toolkit::debug::enter_source(&e.source_path);
             let _source = enter_source_path(&e.source_path);
             dic_run_instrs_boundary(&ctx, &e.compiled_instrs(data.fold_env()))
         }
         None => String::new(),
-    };
-    out
+    }
 }
 
 /// 向词库注入一个带参数规则 L 的原生函数。
@@ -295,7 +294,7 @@ pub(super) fn ptr_run_with(
         d.val.root().set("事件数据", Value::Str(data.to_string()));
     }
     for (k, v) in extra {
-        d.val.root().set(*k, Value::Str((*v).to_string()));
+        d.val.root().set(k, Value::Str((*v).to_string()));
     }
     let has_func = d
         .data

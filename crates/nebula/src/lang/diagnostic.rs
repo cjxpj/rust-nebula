@@ -266,7 +266,7 @@ where
             continue;
         }
         let d = levenshtein(&t, &cs);
-        if d <= limit && best.as_ref().map_or(true, |(bd, _)| d < *bd) {
+        if d <= limit && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
             best = Some((d, c.to_string()));
         }
     }

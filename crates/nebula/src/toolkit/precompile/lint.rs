@@ -655,8 +655,7 @@ fn check_cookie(code: &str, line: &Line<'_>, out: &mut Vec<Finding>) {
     let Some(pos) = code.find("$设置cookie") else {
         return;
     };
-    let body =
-        code[pos + "$设置cookie".len()..].trim_start_matches(|c: char| c == ' ' || c == '\t');
+    let body = code[pos + "$设置cookie".len()..].trim_start_matches([' ', '\t']);
     let args: Vec<&str> = body.trim_end_matches('$').split_whitespace().collect();
     let mut bad = Vec::new();
     // 参数：名称 值 [有效期] [路径] [HttpOnly] [SameSite] [Secure]

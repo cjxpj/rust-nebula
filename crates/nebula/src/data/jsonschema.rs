@@ -421,11 +421,10 @@ fn check_limits(schema: &J) -> Result<(), String> {
 fn build_schema(schema: &J, path: &str) -> Result<Node, String> {
     match schema {
         J::Bool(true) => Ok(Node::default()),
-        J::Bool(false) => {
-            let mut node = Node::default();
-            node.deny_all = true;
-            Ok(node)
-        }
+        J::Bool(false) => Ok(Node {
+            deny_all: true,
+            ..Node::default()
+        }),
         J::Object(map) => {
             let mut node = Node::default();
             for (key, value) in map {

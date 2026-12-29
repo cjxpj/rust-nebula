@@ -670,13 +670,15 @@ unsafe fn ensure_class() -> std::result::Result<(), String> {
     static ONCE: OnceLock<std::result::Result<(), String>> = OnceLock::new();
     ONCE.get_or_init(|| unsafe {
         let name = wide("NebulaUiWindow");
-        let mut wc = WNDCLASSEXW::default();
-        wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
-        wc.style = CS_HREDRAW | CS_VREDRAW;
-        wc.lpfnWndProc = Some(wnd_proc);
-        wc.hInstance = instance();
-        wc.hCursor = LoadCursorW(std::ptr::null_mut(), IDC_ARROW);
-        wc.lpszClassName = name.as_ptr();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: instance(),
+            hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+            lpszClassName: name.as_ptr(),
+            ..Default::default()
+        };
         let atom = RegisterClassExW(&wc);
         if atom == 0 {
             let code = GetLastError();
@@ -758,19 +760,21 @@ unsafe extern "system" fn wnd_proc(
                 let (pw, ph) = ctx.ui.pixel_size();
                 let frame = ctx.ui.frame();
                 if frame.len() >= (pw as usize * ph as usize * 4) {
-                    let mut bmi = BITMAPINFO::default();
-                    bmi.bmiHeader = BITMAPINFOHEADER {
-                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                        biWidth: pw,
-                        biHeight: -ph,
-                        biPlanes: 1,
-                        biBitCount: 32,
-                        biCompression: BI_RGB,
-                        biSizeImage: 0,
-                        biXPelsPerMeter: 0,
-                        biYPelsPerMeter: 0,
-                        biClrUsed: 0,
-                        biClrImportant: 0,
+                    let bmi = BITMAPINFO {
+                        bmiHeader: BITMAPINFOHEADER {
+                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                            biWidth: pw,
+                            biHeight: -ph,
+                            biPlanes: 1,
+                            biBitCount: 32,
+                            biCompression: BI_RGB,
+                            biSizeImage: 0,
+                            biXPelsPerMeter: 0,
+                            biYPelsPerMeter: 0,
+                            biClrUsed: 0,
+                            biClrImportant: 0,
+                        },
+                        ..Default::default()
                     };
                     StretchDIBits(
                         hdc,
@@ -790,7 +794,7 @@ unsafe extern "system" fn wnd_proc(
                 }
             }
             if !hdc.is_null() {
-                EndPaint(hwnd, &mut ps);
+                EndPaint(hwnd, &ps);
             }
             0
         }
@@ -1138,8 +1142,10 @@ unsafe fn paint_layered(hwnd: HWND, ctx: &mut WinCtx) -> bool {
     {
         let frame = ctx.ui.frame();
         for (src, dst) in frame[..need]
-            .chunks_exact(4)
-            .zip(ctx.layer_premul.chunks_exact_mut(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(ctx.layer_premul.as_chunks_mut::<4>().0.iter_mut())
         {
             let a = src[3] as u32;
             if a == 0 {
@@ -1170,14 +1176,16 @@ unsafe fn paint_layered(hwnd: HWND, ctx: &mut WinCtx) -> bool {
             ReleaseDC(std::ptr::null_mut(), screen_dc);
             return false;
         }
-        let mut bmi = BITMAPINFO::default();
-        bmi.bmiHeader = BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: pw,
-            biHeight: -ph,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: pw,
+                biHeight: -ph,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let mut bits: *mut c_void = std::ptr::null_mut();
@@ -1209,7 +1217,7 @@ unsafe fn paint_layered(hwnd: HWND, ctx: &mut WinCtx) -> bool {
     }
     let mut wr = RECT::default();
     GetWindowRect(hwnd, &mut wr);
-    let mut dst = POINT {
+    let dst = POINT {
         x: wr.left,
         y: wr.top,
     };
@@ -1218,7 +1226,7 @@ unsafe fn paint_layered(hwnd: HWND, ctx: &mut WinCtx) -> bool {
         cy: ph,
     };
     let src = POINT { x: 0, y: 0 };
-    let mut blend = BLENDFUNCTION {
+    let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
         BlendFlags: 0,
         SourceConstantAlpha: 255,
@@ -1234,12 +1242,12 @@ unsafe fn paint_layered(hwnd: HWND, ctx: &mut WinCtx) -> bool {
             UpdateLayeredWindow(
                 hwnd,
                 screen_dc,
-                &mut dst,
+                &dst,
                 &size,
                 dib.mem_dc,
                 &src,
                 0,
-                &mut blend,
+                &blend,
                 ULW_ALPHA,
             )
         }
@@ -1343,14 +1351,16 @@ unsafe fn create_hicon(data: &ImageData) -> Option<usize> {
     }
     let w = w as i32;
     let h = h as i32;
-    let mut bmi = BITMAPINFO::default();
-    bmi.bmiHeader = BITMAPINFOHEADER {
-        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: w,
-        biHeight: -h,
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB,
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
         ..Default::default()
     };
     let mut bits: *mut c_void = std::ptr::null_mut();

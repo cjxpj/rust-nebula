@@ -997,6 +997,7 @@ pub fn bot_status(platform: &str, account: &str) -> Option<BotStatus> {
 
 /// 外部词库映射：file_path（机器人账号词库根）→ [(virtual, real)]。
 fn extra_dics_slot() -> &'static Mutex<HashMap<String, Vec<(String, String)>>> {
+    #[allow(clippy::type_complexity)]
     static E: OnceLock<Mutex<HashMap<String, Vec<(String, String)>>>> = OnceLock::new();
     E.get_or_init(|| Mutex::new(HashMap::new()))
 }

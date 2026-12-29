@@ -115,6 +115,7 @@ pub fn is_package_dir(dir: &str) -> bool {
 }
 
 /// 词库包指纹的目录签名记忆：成员文件名 / 大小 / 修改时间都不变时复用上次结果。
+#[allow(clippy::type_complexity)]
 pub(super) static PACKAGE_HASH_MEMO: LazyLock<
     Mutex<HashMap<String, (Vec<(String, u64, Option<std::time::SystemTime>)>, String)>>,
 > = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -306,8 +307,8 @@ pub(super) fn resolve_pkg_library(target: &str) -> Result<(String, String, bool,
                     Some(entry) => {
                         if is_pkg {
                             crate::runtime::dict::pkg_index::ensure_imported_library_indexed(
-                                &t,
-                                &crate::base::paths::lib_dir(&t),
+                                t,
+                                &crate::base::paths::lib_dir(t),
                             );
                         }
                         Ok((t.to_string(), entry, is_pkg, true))

@@ -1005,6 +1005,7 @@ fn github_repo_urls(repo: &RepoSpec) -> Vec<String> {
     urls
 }
 
+#[allow(clippy::too_many_arguments)]
 fn download_repo(
     repo: &RepoSpec,
     staging: &Path,

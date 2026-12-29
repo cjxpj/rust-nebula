@@ -1,7 +1,7 @@
 
 // 按错误文本与错误码归类 MongoDB 错误类型。
 [函数]Mongo错误类型 信息 代码
-let 低:$小写字母 "%信息%"$
+const 低:$小写字母 "%信息%"$
 如果:$查找字 %低% e11000$>=0||$查找字 %低% duplicate key$>=0
     返回 $库原文 "唯一约束"$
 如果尾
@@ -18,7 +18,7 @@ $库原文 "数据库"$
 
 // 抛出带错误码说明的 MongoDB 错误。
 [函数]Mongo抛错 信息 代码
-let 类:$Mongo错误类型 %信息% %代码%$
+const 类:$Mongo错误类型 %信息% %代码%$
 let 全:%信息%
 如果:%代码%!=
     全:%信息%（错误码 %代码%）
@@ -27,8 +27,8 @@ $抛出 %类% %全%$
 
 // 字节异或。
 [函数]Mongo异或 甲 乙
-let 长1:$字节长度 %甲%$
-let 长2:$字节长度 %乙%$
+const 长1:$字节长度 %甲%$
+const 长2:$字节长度 %乙%$
 let 长:%长1%
 如果:%长2%<%长%
     长:%长2%
@@ -59,29 +59,29 @@ let 序:0
 
 // 生成指定字节数的随机十六进制文本。
 [函数]Mongo随机十六进制 数量
-let b:$Mongo随机字节 %数量%$
+const b:$Mongo随机字节 %数量%$
 $库字节转十六进制 %b%$
 
 // 把随机字节编码为 base64 文本。
 [函数]Mongo随机串 字节数
-let b:$Mongo随机字节 %字节数%$
+const b:$Mongo随机字节 %字节数%$
 $B64编码 %b%$
 
 // 生成新的 ObjectId 十六进制文本。
 [函数]Mongo生成OID
-let 秒:$当前时间戳$
-let sb:$整数转字节大端 %秒% 4$
-let rb:$Mongo随机字节 8$
-let 全:$字节拼接 %sb% %rb%$
+const 秒:$当前时间戳$
+const sb:$整数转字节大端 %秒% 4$
+const rb:$Mongo随机字节 8$
+const 全:$字节拼接 %sb% %rb%$
 $库字节转十六进制 %全%$
 
 // 解析单个主机项，返回 [主机, 端口]。
 [函数]Mongo解析主机 段
-let 原:$去除左右 "%段%"$
+const 原:$去除左右 "%段%"$
 let h:
 let port:27017
-let 首:$取前字符 1 %原%$
-let 首码:$编码 ASCII %首%$
+const 首:$取前字符 1 %原%$
+const 首码:$编码 ASCII %首%$
 如果:%首码%==91
     闭:$查找字 %原% "]"$
     如果:%闭%<0
@@ -120,14 +120,14 @@ _:$JSON追加 %r% %port%$
 
 // 解析 MongoDB 连接地址，返回配置列表。
 [函数]Mongo解析地址 地址 默认库
-let 原:$去除左右 "%地址%"$
+const 原:$去除左右 "%地址%"$
 如果:%原%==
     信息:MongoDB地址不能为空
     $抛出 数据库 %信息%$
 如果尾
-let 低原:$小写字母 %原%$
-let p1:$查找字 %低原% mongodb://$
-let p2:$查找字 %低原% mongodb+srv://$
+const 低原:$小写字母 %原%$
+const p1:$查找字 %低原% mongodb://$
+const p2:$查找字 %低原% mongodb+srv://$
 如果:%p2%==0
     信息:MongoDB暂不支持 mongodb+srv 地址，请使用 mongodb:// 直连地址
     $抛出 数据库 %信息%$
@@ -136,12 +136,12 @@ let p2:$查找字 %低原% mongodb+srv://$
     信息:MongoDB地址必须以 mongodb:// 开头
     $抛出 数据库 %信息%$
 如果尾
-let 起1:[%p1%+10]
-let 余:$截取 %原% %起1%$
-let sq:$库拆查询 %余%$
-let 基:$JSON解析 %sq% 0$
-let 查询文:$JSON解析 %sq% 1$
-let 斜:$查找字 %基% /$
+const 起1:[%p1%+10]
+const 余:$截取 %原% %起1%$
+const sq:$库拆查询 %余%$
+const 基:$JSON解析 %sq% 0$
+const 查询文:$JSON解析 %sq% 1$
+const 斜:$查找字 %基% /$
 let 权:%基%
 let 库文:
 如果:%斜%>=0
@@ -149,7 +149,7 @@ let 库文:
     起2:[%斜%+1]
     库文:$截取 %基% %起2%$
 如果尾
-let 艾:$查找字 %权% "@"$
+const 艾:$查找字 %权% "@"$
 let 用户:
 let 密:
 let 主机段:%权%
@@ -168,8 +168,8 @@ let 主机段:%权%
         用户:$库URL解码 %用户密%$
     如果尾
 如果尾
-let 主段:$分割 "," %主机段%$
-let 主数:$JSON长度 %主段%$
+const 主段:$分割 "," %主机段%$
+const 主数:$JSON长度 %主段%$
 let 主机列表:[]
 循环:i=%主数%
     s:$JSON解析 %主段% %i%$
@@ -180,7 +180,7 @@ let 主机列表:[]
     信息:MongoDB地址缺少主机
     $抛出 数据库 %信息%$
 如果尾
-let 查:$库解析查询 %查询文%$
+const 查:$库解析查询 %查询文%$
 let tls文:false
 如果:tls in %查%
     如果:$库转布尔 %查.tls%==true$
@@ -217,9 +217,9 @@ let 超时:30000
         超时:[%tv2%+0]
     如果尾
 如果尾
-let 首主:$JSON解析 %主机列表% 0$
-let 主机:$JSON解析 %首主% 0$
-let 端口:$JSON解析 %首主% 1$
+const 首主:$JSON解析 %主机列表% 0$
+const 主机:$JSON解析 %首主% 0$
+const 端口:$JSON解析 %首主% 1$
 let 配:[]
 _:$JSON追加文本 %配% %主机%$
 _:$JSON追加 %配% %端口%$
@@ -235,14 +235,14 @@ _:$JSON追加 %配% %主机列表%$
 
 // 解析集合规格(库.集合 或 默认库下的集合)，返回 [库, 集合]。
 [函数]Mongo拆集合 规约 默认库
-let 原:$去除左右 "%规约%"$
+const 原:$去除左右 "%规约%"$
 如果:%原%==
     信息:集合名不能为空
     $抛出 数据库 %信息%$
 如果尾
-let 点:$查找字 %原% .$
+const 点:$查找字 %原% .$
 如果:%点%>0
-    let db:$截取 %原% 0 %点%$
+    const db:$截取 %原% 0 %点%$
     起:[%点%+1]
     coll:$截取 %原% %起%$
     如果:%coll%!=
@@ -264,9 +264,9 @@ _:$JSON追加文本 %r2% %原%$
 
 // 读取 SCRAM 文本中的字段值(按逗号分隔，前缀含等号)。
 [函数]MongoSCRAM字段 文本 前缀
-let 段:$分割 "," %文本%$
-let 数:$JSON长度 %段%$
-let pLen:$文本长度 %前缀%$
+const 段:$分割 "," %文本%$
+const 数:$JSON长度 %段%$
+const pLen:$文本长度 %前缀%$
 let 序:0
 条件循环:%序%<%数%
     v:$JSON解析 %段% %序%$
@@ -282,7 +282,7 @@ $Bson子节点 o []$
 
 // 向文档节点追加字段。
 [函数]Mongo文档加 对象 键 节点
-let 对:$JSON解析 %对象% 1$
+const 对:$JSON解析 %对象% 1$
 _:$Bson追加对 %对% %键% %节点%$
 如果:%对%==
     %对象%
@@ -292,45 +292,45 @@ _:$Bson追加对 %对% %键% %节点%$
 
 // 向文档节点追加文本字段。
 [函数]Mongo文档加文本 对象 键 文本
-let n:$Bson新节点 s %文本%$
+const n:$Bson新节点 s %文本%$
 _:$Mongo文档加 %对象% %键% %n%$
 
 // 向文档节点追加 int32 字段。
 [函数]Mongo文档加整数 对象 键 数
-let n:$Bson新节点 I %数%$
+const n:$Bson新节点 I %数%$
 _:$Mongo文档加 %对象% %键% %n%$
 
 // 向文档节点追加 int64 字段。
 [函数]Mongo文档加长整数 对象 键 数
-let n:$Bson新节点 N %数%$
+const n:$Bson新节点 N %数%$
 _:$Mongo文档加 %对象% %键% %n%$
 
 // 向文档节点追加布尔字段。
 [函数]Mongo文档加布尔 对象 键 值
-let n:$Bson新节点 b %值%$
+const n:$Bson新节点 b %值%$
 _:$Mongo文档加 %对象% %键% %n%$
 
 // 构造一个以命令名:1 开头的命令文档。
 [函数]Mongo命令 名称
-let doc:$Mongo文档新建$
-let n:$Bson新节点 I 1$
+const doc:$Mongo文档新建$
+const n:$Bson新节点 I 1$
 _:$Mongo文档加 %doc% %名称% %n%$
 %doc%
 
 // 构造 base64 二进制字段节点(subtype 0)。
 [函数]Mongo二进制节点 文本
-let b:$文本转字节 %文本%$
-let b64:$B64编码 %b%$
+const b:$文本转字节 %文本%$
+const b64:$B64编码 %b%$
 $Bson三值节点 B %b64% 00$
 
 // 解析文本为对象节点(空文本按空对象)。
 [函数]Mongo解析对象 文本 说明
-let t:$去除左右 "%文本%"$
+const t:$去除左右 "%文本%"$
 如果:%t%==
     返回 $Bson子节点 o []$
 如果尾
-let n:$Bson解析文本 %t% %说明%$
-let 类:$Bson节点类 %n%$
+const n:$Bson解析文本 %t% %说明%$
+const 类:$Bson节点类 %n%$
 如果:%类%!=o
     信息:%说明%必须是 JSON 对象
     $抛出 数据库 %信息%$
@@ -339,12 +339,12 @@ let 类:$Bson节点类 %n%$
 
 // 解析文本为数组节点(空文本按空数组)。
 [函数]Mongo解析数组 文本 说明
-let t:$去除左右 "%文本%"$
+const t:$去除左右 "%文本%"$
 如果:%t%==
     返回 $Bson子节点 a []$
 如果尾
-let n:$Bson解析文本 %t% %说明%$
-let 类:$Bson节点类 %n%$
+const n:$Bson解析文本 %t% %说明%$
+const 类:$Bson节点类 %n%$
 如果:%类%!=a
     信息:%说明%必须是 JSON 数组
     $抛出 数据库 %信息%$
@@ -353,8 +353,8 @@ let 类:$Bson节点类 %n%$
 
 // 判断文档节点是否含有指定字段。
 [函数]Mongo有字段 文档 键
-let v:$Bson对象取值 %文档% %键%$
-let 类:$Bson节点类 %v%$
+const v:$Bson对象取值 %文档% %键%$
+const 类:$Bson节点类 %v%$
 如果:%类%==x
     false
     返回
@@ -363,8 +363,8 @@ true
 
 // 取数值字段文本，缺失返回默认值。
 [函数]Mongo取数文 文档 键 默认文
-let v:$Bson对象取值 %文档% %键%$
-let 类:$Bson节点类 %v%$
+const v:$Bson对象取值 %文档% %键%$
+const 类:$Bson节点类 %v%$
 如果:%类%==x
     %默认文%
     返回
@@ -373,13 +373,13 @@ $Bson数值文本 %v%$
 
 // 取布尔字段文本(true/false)，缺失返回默认值。
 [函数]Mongo取布尔文 文档 键 默认文
-let v:$Bson对象取值 %文档% %键%$
-let 类:$Bson节点类 %v%$
+const v:$Bson对象取值 %文档% %键%$
+const 类:$Bson节点类 %v%$
 如果:%类%==x
     %默认文%
     返回
 如果尾
-let b:$Bson为真 %v%$
+const b:$Bson为真 %v%$
 如果:%b%==true
     true
     返回
@@ -388,7 +388,7 @@ false
 
 // 从响应节点提取错误文本与错误码，返回 [信息, 代码]。
 [函数]Mongo响应错误 节点
-let 类:$Bson节点类 %节点%$
+const 类:$Bson节点类 %节点%$
 如果:%类%!=o
     信息:$Bson转JSON %节点%$
     r:[]
@@ -397,8 +397,8 @@ let 类:$Bson节点类 %节点%$
     %r%
     返回
 如果尾
-let msgN:$Bson对象取值 %节点% errmsg$
-let msg类:$Bson节点类 %msgN%$
+const msgN:$Bson对象取值 %节点% errmsg$
+const msg类:$Bson节点类 %msgN%$
 let msg:
 如果:%msg类%!=x
     msg:$Bson节点文本 %msgN%$
@@ -413,8 +413,8 @@ let msg:
 如果:%msg%==
     msg:$Bson转JSON %节点%$
 如果尾
-let codeN:$Bson对象取值 %节点% code$
-let code:$Bson数值文本 %codeN%$
+const codeN:$Bson对象取值 %节点% code$
+const code:$Bson数值文本 %codeN%$
 let r2:[]
 _:$JSON追加文本 %r2% %msg%$
 _:$JSON追加文本 %r2% %code%$
@@ -422,12 +422,12 @@ _:$JSON追加文本 %r2% %code%$
 
 // 把一批 BSON 文档节点转为 JSON 文本追加进列表。
 [函数]Mongo收集批 列表 批节点
-let 类:$Bson节点类 %批节点%$
+const 类:$Bson节点类 %批节点%$
 如果:%类%!=a
     返回
 如果尾
-let 项:$JSON解析 %批节点% 1$
-let 数:$JSON长度 %项%$
+const 项:$JSON解析 %批节点% 1$
+const 数:$JSON长度 %项%$
 let 序:0
 条件循环:%序%<%数%
     v:$JSON解析 %项% %序%$
@@ -464,9 +464,9 @@ Mongo连接.已关闭:true
 
 // 从套接字读满指定字节，数据不足报连接断开。
 [函数:Mongo连接]读出 数量
-let 套:%Mongo连接.套接字%
-let 数:$套.读满 %数量% %Mongo连接.超时%$
-let 实长:$字节长度 %数%$
+const 套:%Mongo连接.套接字%
+const 数:$套.读满 %数量% %Mongo连接.超时%$
+const 实长:$字节长度 %数%$
 如果:%实长%<%数量%
     信息:连接已关闭：需要 %数量% 字节，实际 %实长% 字节
     $抛出 连接断开 %信息%$
@@ -490,15 +490,15 @@ Mongo连接.超时:%超时数%
 
 // 解析地址、建立连接并完成握手与认证。
 [函数:Mongo连接]启动连接 地址 默认库
-let 配:$Mongo解析地址 %地址% %默认库%$
-let 用户:$JSON解析 %配% 2$
-let 密码:$JSON解析 %配% 3$
-let 库文:$JSON解析 %配% 4$
-let TLS文:$JSON解析 %配% 5$
-let 认证源:$JSON解析 %配% 6$
-let 机制:$JSON解析 %配% 7$
-let 超时数:$JSON解析 %配% 8$
-let 主机列表:$JSON解析 %配% 9$
+const 配:$Mongo解析地址 %地址% %默认库%$
+const 用户:$JSON解析 %配% 2$
+const 密码:$JSON解析 %配% 3$
+const 库文:$JSON解析 %配% 4$
+const TLS文:$JSON解析 %配% 5$
+const 认证源:$JSON解析 %配% 6$
+const 机制:$JSON解析 %配% 7$
+const 超时数:$JSON解析 %配% 8$
+const 主机列表:$JSON解析 %配% 9$
 Mongo连接.用户:%用户%
 Mongo连接.密码:%密码%
 Mongo连接.库名:%库文%
@@ -506,7 +506,7 @@ Mongo连接.TLS:%TLS文%
 Mongo连接.认证源:%认证源%
 Mongo连接.认证机制:%机制%
 Mongo连接.超时:%超时数%
-let 主数:$JSON长度 %主机列表%$
+const 主数:$JSON长度 %主机列表%$
 let 连上:false
 let 最后错:
 循环:i=%主数%
@@ -514,8 +514,8 @@ let 最后错:
         >中断
     如果尾
     hp:$JSON解析 %主机列表% %i%$
-    let 主机:$JSON解析 %hp% 0$
-    let 端口:$JSON解析 %hp% 1$
+    const 主机:$JSON解析 %hp% 0$
+    const 端口:$JSON解析 %hp% 1$
     try=错:
         $Mongo连接.连接主机 %主机% %端口% %TLS文% %超时数%$
         连上:true
@@ -532,14 +532,14 @@ $Mongo连接.握手 %认证源% %机制% %用户% %密码%$
 
 // 执行 hello 握手并根据需要完成认证。
 [函数:Mongo连接]握手 认证源 机制 用户 密码
-let cmd:$Mongo命令 hello$
-let okN:$Bson新节点 b true$
+const cmd:$Mongo命令 hello$
+const okN:$Bson新节点 b true$
 _:$Mongo文档加 %cmd% helloOk %okN%$
 如果:%用户%!=
     目标:%认证源%.%用户%
     _:$Mongo文档加文本 %cmd% saslSupportedMechs %目标%$
 如果尾
-let 响应:$Mongo连接.发送命令 admin %cmd%$
+const 响应:$Mongo连接.发送命令 admin %cmd%$
 _:$Mongo连接.校验响应 %响应% 握手$
 如果:%用户%==
     返回
@@ -574,7 +574,7 @@ let 选机制:%机制%
         返回
 结束
 _:$!Mongo连接.认证SCRAM %选机制% %认证源% %用户% %密码%$
-let 类:%报错.类型%
+const 类:%报错.类型%
 如果:%类%!=认证失败
     $抛出 %报错%$
 如果尾
@@ -594,45 +594,45 @@ let pw文:%密码%
     摘要原文:%用户%:mongo:%密码%
     pw文:$MD5编码 %摘要原文%$
 如果尾
-let pw字:$替换 %用户% "=" "=3D"$
-let u转:$替换 %pw字% "," "=2C"$
-let nonce:$Mongo随机串 18$
-let 裸:n=%u转%,r=%nonce%
-let 首:n,,%裸%
-let pn:$Mongo二进制节点 %首%$
-let cmd:$Mongo命令 saslStart$
+const pw字:$替换 %用户% "=" "=3D"$
+const u转:$替换 %pw字% "," "=2C"$
+const nonce:$Mongo随机串 18$
+const 裸:n=%u转%,r=%nonce%
+const 首:n,,%裸%
+const pn:$Mongo二进制节点 %首%$
+const cmd:$Mongo命令 saslStart$
 _:$Mongo文档加文本 %cmd% mechanism %机制%$
 _:$Mongo文档加 %cmd% payload %pn%$
-let an:$Bson新节点 I 1$
+const an:$Bson新节点 I 1$
 _:$Mongo文档加 %cmd% autoAuthorize %an%$
-let 响应:$Mongo连接.执行命令 %认证源% %cmd% 认证$
-let cidN:$Bson对象取值 %响应% conversationId$
-let cid:$Bson数值文本 %cidN%$
-let payN:$Bson对象取值 %响应% payload$
-let b64:$Bson节点文本 %payN%$
-let dec:$B64解码 %b64%$
-let by:$文本转字节 %dec%$
-let serverFirst:$字节转文本 %by%$
-let r文:$MongoSCRAM字段 %serverFirst% r=$
-let s文:$MongoSCRAM字段 %serverFirst% s=$
-let i文:$MongoSCRAM字段 %serverFirst% i=$
-let nLen:$文本长度 %nonce%$
-let 前:$取前字符 %nLen% %r文%$
+const 响应:$Mongo连接.执行命令 %认证源% %cmd% 认证$
+const cidN:$Bson对象取值 %响应% conversationId$
+const cid:$Bson数值文本 %cidN%$
+const payN:$Bson对象取值 %响应% payload$
+const b64:$Bson节点文本 %payN%$
+const dec:$B64解码 %b64%$
+const by:$文本转字节 %dec%$
+const serverFirst:$字节转文本 %by%$
+const r文:$MongoSCRAM字段 %serverFirst% r=$
+const s文:$MongoSCRAM字段 %serverFirst% s=$
+const i文:$MongoSCRAM字段 %serverFirst% i=$
+const nLen:$文本长度 %nonce%$
+const 前:$取前字符 %nLen% %r文%$
 如果:%前%!=%nonce%
     信息:MongoDB SCRAM 随机数不匹配
     $抛出 认证失败 %信息%$
 如果尾
-let sDec:$B64解码 %s文%$
-let sBy:$文本转字节 %sDec%$
-let pwBy:$文本转字节 %pw文%$
-let iter:[%i文%+0]
+const sDec:$B64解码 %s文%$
+const sBy:$文本转字节 %sDec%$
+const pwBy:$文本转字节 %pw文%$
+const iter:[%i文%+0]
 let salted:
 如果:%机制%==SCRAM-SHA-1
     salted:$PBKDF2 %pwBy% %sBy% %iter% 20 sha1$
 否则
     salted:$PBKDF2 %pwBy% %sBy% %iter% 32 sha256$
 如果尾
-let ckC:$文本转字节 "Client Key"$
+const ckC:$文本转字节 "Client Key"$
 let clientKey:
 如果:%机制%==SCRAM-SHA-1
     clientKey:$HMAC_SHA1 %salted% %ckC%$
@@ -645,7 +645,7 @@ let storedKey:
 否则
     storedKey:$sha256 %clientKey%$
 如果尾
-let 无证:c=biws,r=%r文%
+const 无证:c=biws,r=%r文%
 let am:%裸%
 am:%am%,%serverFirst%
 am:%am%,%无证%
@@ -655,10 +655,10 @@ let clientSig:
 否则
     clientSig:$HMAC_SHA256 %storedKey% %am%$
 如果尾
-let proof:$Mongo异或 %clientKey% %clientSig%$
-let proofB64:$B64编码 %proof%$
-let 终:%无证%,p=%proofB64%
-let skC:$文本转字节 "Server Key"$
+const proof:$Mongo异或 %clientKey% %clientSig%$
+const proofB64:$B64编码 %proof%$
+const 终:%无证%,p=%proofB64%
+const skC:$文本转字节 "Server Key"$
 let serverKey:
 如果:%机制%==SCRAM-SHA-1
     serverKey:$HMAC_SHA1 %salted% %skC%$
@@ -671,14 +671,14 @@ let serverSig:
 否则
     serverSig:$HMAC_SHA256 %serverKey% %am%$
 如果尾
-let cmd2:$Mongo命令 saslContinue$
-let cidNode:$Bson新节点 I %cid%$
+const cmd2:$Mongo命令 saslContinue$
+const cidNode:$Bson新节点 I %cid%$
 _:$Mongo文档加 %cmd2% conversationId %cidNode%$
-let pn2:$Mongo二进制节点 %终%$
+const pn2:$Mongo二进制节点 %终%$
 _:$Mongo文档加 %cmd2% payload %pn2%$
-let 响应2:$Mongo连接.执行命令 %认证源% %cmd2% 认证$
-let pay2:$Bson对象取值 %响应2% payload$
-let pay2类:$Bson节点类 %pay2%$
+const 响应2:$Mongo连接.执行命令 %认证源% %cmd2% 认证$
+const pay2:$Bson对象取值 %响应2% payload$
+const pay2类:$Bson节点类 %pay2%$
 let v文:
 如果:%pay2类%==B
     b642:$Bson节点文本 %pay2%$
@@ -696,8 +696,8 @@ let v文:
         $抛出 认证失败 %信息%$
     如果尾
 如果尾
-let doneN:$Bson对象取值 %响应2% done$
-let done类:$Bson节点类 %doneN%$
+const doneN:$Bson对象取值 %响应2% done$
+const done类:$Bson节点类 %doneN%$
 let done值:false
 如果:%done类%!=x
     d1:$Bson为真 %doneN%$
@@ -721,10 +721,10 @@ let done值:false
 如果:%Mongo连接.事务中%!=true
     返回
 如果尾
-let sidBy:$库十六进制转字节 %Mongo连接.会话ID%$
-let sid64:$B64编码 %sidBy%$
-let sidNode:$Bson三值节点 B %sid64% 04$
-let sidObj:$Mongo文档新建$
+const sidBy:$库十六进制转字节 %Mongo连接.会话ID%$
+const sid64:$B64编码 %sidBy%$
+const sidNode:$Bson三值节点 B %sid64% 04$
+const sidObj:$Mongo文档新建$
 _:$Mongo文档加 %sidObj% id %sidNode%$
 _:$Mongo文档加 %命令% lsid %sidObj%$
 _:$Mongo文档加长整数 %命令% txnNumber %Mongo连接.事务号%$
@@ -736,31 +736,31 @@ _:$Mongo文档加布尔 %命令% autocommit false$
 // 发送一个 OP_MSG 命令并读取响应文档。
 [函数:Mongo连接]发送命令 库名 命令节点
 _:$Mongo连接.校验打开$
-let dbKey:%美元%db
+const dbKey:%美元%db
 _:$Mongo文档加文本 %命令节点% %dbKey% %库名%$
-let doc:$Bson编码节点 %命令节点%$
-let 序:[%Mongo连接.请求号%+1]
+const doc:$Bson编码节点 %命令节点%$
+const 序:[%Mongo连接.请求号%+1]
 Mongo连接.请求号:%序%
-let 文档长:$字节长度 %doc%$
-let 总长:[16+5+%文档长%]
-let 头长:$整数转字节 %总长% 4$
-let 头序:$整数转字节 %序% 4$
-let 头应:$整数转字节 0 4$
-let 头操:$整数转字节 2013 4$
-let 旗:$整数转字节 0 4$
-let 种:$整数转字节 0 1$
-let 包:$字节拼接 %头长% %头序% %头应% %头操% %旗% %种% %doc%$
-let 套:%Mongo连接.套接字%
+const 文档长:$字节长度 %doc%$
+const 总长:[16+5+%文档长%]
+const 头长:$整数转字节 %总长% 4$
+const 头序:$整数转字节 %序% 4$
+const 头应:$整数转字节 0 4$
+const 头操:$整数转字节 2013 4$
+const 旗:$整数转字节 0 4$
+const 种:$整数转字节 0 1$
+const 包:$字节拼接 %头长% %头序% %头应% %头操% %旗% %种% %doc%$
+const 套:%Mongo连接.套接字%
 _:$套.写 %包%$
 $Mongo连接.读回复$
 
 // 读取 MongoDB 回复文档节点。
 [函数:Mongo连接]读回复
-let 头:$Mongo连接.读出 16$
-let 总长:$字节转整数 %头% 0 4 false$
-let 操作:$字节转整数 %头% 12 4 false$
-let 体长:[%总长%-16]
-let 体:$Mongo连接.读出 %体长%$
+const 头:$Mongo连接.读出 16$
+const 总长:$字节转整数 %头% 0 4 false$
+const 操作:$字节转整数 %头% 12 4 false$
+const 体长:[%总长%-16]
+const 体:$Mongo连接.读出 %体长%$
 匹配:%操作%
     如果是:2013
         p:4
@@ -771,7 +771,7 @@ let 体:$Mongo连接.读出 %体长%$
             p+:1
             如果:%k%==0
                 r:$Bson解码文档 %体% %p%$
-                let 节:$Bson对0 %r%$
+                const 节:$Bson对0 %r%$
                 下:$Bson对1 %r%$
                 如果:%已取%!=true
                     果:%节%
@@ -797,12 +797,12 @@ let 体:$Mongo连接.读出 %体长%$
         $Bson对0 %r2%$
         返回
 结束
-let 信息:MongoDB 未知响应操作码：%操作%
+const 信息:MongoDB 未知响应操作码：%操作%
 $抛出 数据库 %信息%$
 
 // 校验响应中的 ok 与 writeErrors，失败时抛出分类错误。
 [函数:Mongo连接]校验响应 响应 操作
-let ok文:$Mongo取数文 %响应% ok 0$
+const ok文:$Mongo取数文 %响应% ok 0$
 如果:[%ok文%+0]!=1
     er:$Mongo响应错误 %响应%$
     msg:$JSON解析 %er% 0$
@@ -810,8 +810,8 @@ let ok文:$Mongo取数文 %响应% ok 0$
     全:%操作%失败：%msg%
     $Mongo抛错 %全% %code%$
 如果尾
-let we:$Bson对象取值 %响应% writeErrors$
-let we类:$Bson节点类 %we%$
+const we:$Bson对象取值 %响应% writeErrors$
+const we类:$Bson节点类 %we%$
 如果:%we类%==a
     项:$JSON解析 %we% 1$
     数:$JSON长度 %项%$
@@ -823,8 +823,8 @@ let we类:$Bson节点类 %we%$
         $Mongo抛错 %全2% %code2%$
     如果尾
 如果尾
-let wce:$Bson对象取值 %响应% writeConcernError$
-let wce类:$Bson节点类 %wce%$
+const wce:$Bson对象取值 %响应% writeConcernError$
+const wce类:$Bson节点类 %wce%$
 如果:%wce类%==o
     er3:$Mongo响应错误 %wce%$
     msg3:$JSON解析 %er3% 0$
@@ -835,16 +835,16 @@ let wce类:$Bson节点类 %wce%$
 // 执行命令(自动附加事务会话字段并校验响应)。
 [函数:Mongo连接]执行命令 库名 命令节点 操作
 $Mongo连接.加会话字段 %命令节点%$
-let 响应:$Mongo连接.发送命令 %库名% %命令节点%$
+const 响应:$Mongo连接.发送命令 %库名% %命令节点%$
 _:$Mongo连接.校验响应 %响应% %操作%$
 %响应%
 
 // 读取游标全部批次并返回 JSON 数组文本。
 [函数:Mongo连接]读游标 响应 库 集合
-let 游:$Bson对象取值 %响应% cursor$
-let 批:$Bson对象取值 %游% firstBatch$
-let idN:$Bson对象取值 %游% id$
-let 列表:[]
+const 游:$Bson对象取值 %响应% cursor$
+const 批:$Bson对象取值 %游% firstBatch$
+const idN:$Bson对象取值 %游% id$
+const 列表:[]
 $Mongo收集批 %列表% %批%$
 let id文:$Bson数值文本 %idN%$
 let id数:[%id文%+0]
@@ -869,13 +869,13 @@ let 库:%Mongo连接.库名%
 如果:%库%==
     库:admin
 如果尾
-let cmd:$Mongo命令 ping$
-let resp:$Mongo连接.执行命令 %库% %cmd% PING$
+const cmd:$Mongo命令 ping$
+const resp:$Mongo连接.执行命令 %库% %cmd% PING$
 $Bson转JSON %resp%$
 
 // 设置默认数据库(返回新库名)。
 [函数:Mongo连接]库 名称
-let n:$去除左右 "%名称%"$
+const n:$去除左右 "%名称%"$
 如果:%n%==
     信息:数据库名不能为空
     $抛出 数据库 %信息%$
@@ -890,43 +890,43 @@ $Mongo连接.库 %名称%$
 // 插入单个文档。
 [函数:Mongo连接]插入 规约 文档文
 _:$Mongo连接.校验打开$
-let dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
-let 库:$JSON解析 %dbPair% 0$
-let 集合:$JSON解析 %dbPair% 1$
-let doc:$Mongo解析对象 %文档文% 文档$
-let 数:$JSON长度 %doc.1%$
+const dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
+const 库:$JSON解析 %dbPair% 0$
+const 集合:$JSON解析 %dbPair% 1$
+const doc:$Mongo解析对象 %文档文% 文档$
+const 数:$JSON长度 %doc.1%$
 如果:%数%==0
     信息:文档不能为空
     $抛出 数据库 %信息%$
 如果尾
 let idN:$Bson对象取值 %doc% _id$
-let id类:$Bson节点类 %idN%$
+const id类:$Bson节点类 %idN%$
 如果:%id类%==x
     oid:$Mongo生成OID$
     idNode:$Bson新节点 O %oid%$
     _:$Mongo文档加 %doc% _id %idNode%$
     idN:%idNode%
 如果尾
-let cmd:$Mongo命令 insert$
+const cmd:$Mongo命令 insert$
 _:$Mongo文档加文本 %cmd% insert %集合%$
 let doc项:[]
 _:$JSON追加 %doc项% %doc%$
-let docArr:$Bson子节点 a %doc项%$
+const docArr:$Bson子节点 a %doc项%$
 _:$Mongo文档加 %cmd% documents %docArr%$
 _:$Mongo文档加布尔 %cmd% ordered true$
-let resp:$Mongo连接.执行命令 %库% %cmd% 插入$
-let idJson:$Bson转JSON %idN%$
+const resp:$Mongo连接.执行命令 %库% %cmd% 插入$
+const idJson:$Bson转JSON %idN%$
 %左花%%引号%插入ID%引号%%冒号%%idJson%%右花%
 
 // 批量插入文档数组。
 [函数:Mongo连接]插入多 规约 文档数组文
 _:$Mongo连接.校验打开$
-let dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
-let 库:$JSON解析 %dbPair% 0$
-let 集合:$JSON解析 %dbPair% 1$
-let arr:$Mongo解析数组 %文档数组文% 文档数组$
-let 项:$JSON解析 %arr% 1$
-let 数:$JSON长度 %项%$
+const dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
+const 库:$JSON解析 %dbPair% 0$
+const 集合:$JSON解析 %dbPair% 1$
+const arr:$Mongo解析数组 %文档数组文% 文档数组$
+const 项:$JSON解析 %arr% 1$
+const 数:$JSON长度 %项%$
 如果:%数%==0
     信息:文档数组不能为空
     $抛出 数据库 %信息%$
@@ -953,28 +953,28 @@ let 序:0
     _:$JSON追加文本 %ids% %idJson%$
     序+:1
 结束
-let docArr:$Bson子节点 a %docs%$
-let cmd:$Mongo命令 insert$
+const docArr:$Bson子节点 a %docs%$
+const cmd:$Mongo命令 insert$
 _:$Mongo文档加文本 %cmd% insert %集合%$
 _:$Mongo文档加 %cmd% documents %docArr%$
 _:$Mongo文档加布尔 %cmd% ordered true$
-let resp:$Mongo连接.执行命令 %库% %cmd% 插入多$
-let idsJson:$Bson列表拼JSON %ids%$
+const resp:$Mongo连接.执行命令 %库% %cmd% 插入多$
+const idsJson:$Bson列表拼JSON %ids%$
 %左花%%引号%插入数%引号%%冒号%%数%%逗号%%引号%插入ID%引号%%冒号%%idsJson%%右花%
 
 // 查询文档列表。
 [函数:Mongo连接]查询 规约 筛选文 选项文
 _:$Mongo连接.校验打开$
-let dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
-let 库:$JSON解析 %dbPair% 0$
-let 集合:$JSON解析 %dbPair% 1$
-let filter:$Mongo解析对象 %筛选文% 筛选条件$
+const dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
+const 库:$JSON解析 %dbPair% 0$
+const 集合:$JSON解析 %dbPair% 1$
+const filter:$Mongo解析对象 %筛选文% 筛选条件$
 let 投影N:
 let 排序N:
 let 跳过N:
 let 限制:100
 let 投影有,排序有,跳过有:false
-let tOpt:$去除左右 "%选项文%"$
+const tOpt:$去除左右 "%选项文%"$
 如果:%tOpt%!=
     opts:$Mongo解析对象 %tOpt% 查询选项$
     p1:$Bson对象取值 %opts% 投影$
@@ -1007,7 +1007,7 @@ let tOpt:$去除左右 "%选项文%"$
         如果尾
     如果尾
 如果尾
-let cmd:$Mongo命令 find$
+const cmd:$Mongo命令 find$
 _:$Mongo文档加文本 %cmd% find %集合%$
 _:$Mongo文档加 %cmd% filter %filter%$
 如果:%投影有%==true
@@ -1023,31 +1023,31 @@ _:$Mongo文档加 %cmd% filter %filter%$
     limNode:$Bson新节点 I %限制%$
     _:$Mongo文档加 %cmd% limit %limNode%$
 如果尾
-let resp:$Mongo连接.执行命令 %库% %cmd% 查询$
+const resp:$Mongo连接.执行命令 %库% %cmd% 查询$
 $Mongo连接.读游标 %resp% %库% %集合%$
 
 // 查询单条文档(无结果返回空文本)。
 [函数:Mongo连接]查询一条 规约 筛选文 投影文
 _:$Mongo连接.校验打开$
-let dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
-let 库:$JSON解析 %dbPair% 0$
-let 集合:$JSON解析 %dbPair% 1$
-let filter:$Mongo解析对象 %筛选文% 筛选条件$
-let proj:$Mongo解析对象 %投影文% 投影$
-let cmd:$Mongo命令 find$
+const dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
+const 库:$JSON解析 %dbPair% 0$
+const 集合:$JSON解析 %dbPair% 1$
+const filter:$Mongo解析对象 %筛选文% 筛选条件$
+const proj:$Mongo解析对象 %投影文% 投影$
+const cmd:$Mongo命令 find$
 _:$Mongo文档加文本 %cmd% find %集合%$
 _:$Mongo文档加 %cmd% filter %filter%$
-let p数:$JSON长度 %proj.1%$
+const p数:$JSON长度 %proj.1%$
 如果:%p数%>0
     _:$Mongo文档加 %cmd% projection %proj%$
 如果尾
-let oneNode:$Bson新节点 I 1$
+const oneNode:$Bson新节点 I 1$
 _:$Mongo文档加 %cmd% limit %oneNode%$
-let resp:$Mongo连接.执行命令 %库% %cmd% 查询一条$
-let 游:$Bson对象取值 %resp% cursor$
-let 批:$Bson对象取值 %游% firstBatch$
-let 批项:$JSON解析 %批% 1$
-let 批数:$JSON长度 %批项%$
+const resp:$Mongo连接.执行命令 %库% %cmd% 查询一条$
+const 游:$Bson对象取值 %resp% cursor$
+const 批:$Bson对象取值 %游% firstBatch$
+const 批项:$JSON解析 %批% 1$
+const 批数:$JSON长度 %批项%$
 如果:%批数%==0
     ""
     返回
@@ -1057,19 +1057,19 @@ $Bson转JSON %批项.0%$
 // 更新文档。
 [函数:Mongo连接]更新 规约 筛选文 更新文 选项文
 _:$Mongo连接.校验打开$
-let dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
-let 库:$JSON解析 %dbPair% 0$
-let 集合:$JSON解析 %dbPair% 1$
-let filter:$Mongo解析对象 %筛选文% 筛选条件$
-let update:$Mongo解析对象 %更新文% 更新内容$
-let u数:$JSON长度 %update.1%$
+const dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
+const 库:$JSON解析 %dbPair% 0$
+const 集合:$JSON解析 %dbPair% 1$
+const filter:$Mongo解析对象 %筛选文% 筛选条件$
+const update:$Mongo解析对象 %更新文% 更新内容$
+const u数:$JSON长度 %update.1%$
 如果:%u数%==0
     信息:更新内容不能为空
     $抛出 数据库 %信息%$
 如果尾
 let 多条:true
 let upsert:false
-let tOpt:$去除左右 "%选项文%"$
+const tOpt:$去除左右 "%选项文%"$
 如果:%tOpt%!=
     opts:$Mongo解析对象 %tOpt% 更新选项$
     rb:$Mongo取布尔文 %opts% 多条 true$
@@ -1081,24 +1081,24 @@ let tOpt:$去除左右 "%选项文%"$
         upsert:true
     如果尾
 如果尾
-let upObj:$Mongo文档新建$
+const upObj:$Mongo文档新建$
 _:$Mongo文档加 %upObj% q %filter%$
 _:$Mongo文档加 %upObj% u %update%$
-let multiNode:$Bson新节点 b %多条%$
+const multiNode:$Bson新节点 b %多条%$
 _:$Mongo文档加 %upObj% multi %multiNode%$
-let upsertNode:$Bson新节点 b %upsert%$
+const upsertNode:$Bson新节点 b %upsert%$
 _:$Mongo文档加 %upObj% upsert %upsertNode%$
 let upArr:$Bson子节点 a []$
 _:$JSON追加 %upArr.1% %upObj%$
-let cmd:$Mongo命令 update$
+const cmd:$Mongo命令 update$
 _:$Mongo文档加文本 %cmd% update %集合%$
 _:$Mongo文档加 %cmd% updates %upArr%$
 _:$Mongo文档加布尔 %cmd% ordered true$
-let resp:$Mongo连接.执行命令 %库% %cmd% 更新$
-let n文:$Mongo取数文 %resp% n 0$
-let m文:$Mongo取数文 %resp% nModified 0$
-let ups:$Bson对象取值 %resp% upserted$
-let ups类:$Bson节点类 %ups%$
+const resp:$Mongo连接.执行命令 %库% %cmd% 更新$
+const n文:$Mongo取数文 %resp% n 0$
+const m文:$Mongo取数文 %resp% nModified 0$
+const ups:$Bson对象取值 %resp% upserted$
+const ups类:$Bson节点类 %ups%$
 let 插数:0
 let idJson:$库原文 "null"$
 如果:%ups类%==a
@@ -1119,12 +1119,12 @@ let idJson:$库原文 "null"$
 // 删除文档。
 [函数:Mongo连接]删除 规约 筛选文 多条文
 _:$Mongo连接.校验打开$
-let dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
-let 库:$JSON解析 %dbPair% 0$
-let 集合:$JSON解析 %dbPair% 1$
-let filter:$Mongo解析对象 %筛选文% 筛选条件$
+const dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
+const 库:$JSON解析 %dbPair% 0$
+const 集合:$JSON解析 %dbPair% 1$
+const filter:$Mongo解析对象 %筛选文% 筛选条件$
 let 多条:true
-let t多条:$去除左右 "%多条文%"$
+const t多条:$去除左右 "%多条文%"$
 如果:%t多条%!=
     bv:$库转布尔 %t多条%$
     如果:%bv%==false
@@ -1135,87 +1135,87 @@ let 限值:1
 如果:%多条%==true
     限值:0
 如果尾
-let delObj:$Mongo文档新建$
+const delObj:$Mongo文档新建$
 _:$Mongo文档加 %delObj% q %filter%$
-let limNode:$Bson新节点 I %限值%$
+const limNode:$Bson新节点 I %限值%$
 _:$Mongo文档加 %delObj% limit %limNode%$
 let delArr:$Bson子节点 a []$
 _:$JSON追加 %delArr.1% %delObj%$
-let cmd:$Mongo命令 delete$
+const cmd:$Mongo命令 delete$
 _:$Mongo文档加文本 %cmd% delete %集合%$
 _:$Mongo文档加 %cmd% deletes %delArr%$
 _:$Mongo文档加布尔 %cmd% ordered true$
-let resp:$Mongo连接.执行命令 %库% %cmd% 删除$
-let n文:$Mongo取数文 %resp% n 0$
+const resp:$Mongo连接.执行命令 %库% %cmd% 删除$
+const n文:$Mongo取数文 %resp% n 0$
 %左花%%引号%删除%引号%%冒号%%n文%%右花%
 
 // 统计文档数量。
 [函数:Mongo连接]计数 规约 筛选文
 _:$Mongo连接.校验打开$
-let dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
-let 库:$JSON解析 %dbPair% 0$
-let 集合:$JSON解析 %dbPair% 1$
-let filter:$Mongo解析对象 %筛选文% 筛选条件$
-let cmd:$Mongo命令 count$
+const dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
+const 库:$JSON解析 %dbPair% 0$
+const 集合:$JSON解析 %dbPair% 1$
+const filter:$Mongo解析对象 %筛选文% 筛选条件$
+const cmd:$Mongo命令 count$
 _:$Mongo文档加文本 %cmd% count %集合%$
 _:$Mongo文档加 %cmd% query %filter%$
-let resp:$Mongo连接.执行命令 %库% %cmd% 计数$
-let n文:$Mongo取数文 %resp% n 0$
+const resp:$Mongo连接.执行命令 %库% %cmd% 计数$
+const n文:$Mongo取数文 %resp% n 0$
 [%n文%+0]
 
 // 去重查询字段值。
 [函数:Mongo连接]去重 规约 字段名 筛选文
 _:$Mongo连接.校验打开$
-let 字段:$去除左右 "%字段名%"$
+const 字段:$去除左右 "%字段名%"$
 如果:%字段%==
     信息:字段名不能为空
     $抛出 数据库 %信息%$
 如果尾
-let dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
-let 库:$JSON解析 %dbPair% 0$
-let 集合:$JSON解析 %dbPair% 1$
-let filter:$Mongo解析对象 %筛选文% 筛选条件$
-let cmd:$Mongo命令 distinct$
+const dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
+const 库:$JSON解析 %dbPair% 0$
+const 集合:$JSON解析 %dbPair% 1$
+const filter:$Mongo解析对象 %筛选文% 筛选条件$
+const cmd:$Mongo命令 distinct$
 _:$Mongo文档加文本 %cmd% distinct %集合%$
 _:$Mongo文档加文本 %cmd% key %字段%$
 _:$Mongo文档加 %cmd% query %filter%$
-let resp:$Mongo连接.执行命令 %库% %cmd% 去重$
-let vals:$Bson对象取值 %resp% values$
+const resp:$Mongo连接.执行命令 %库% %cmd% 去重$
+const vals:$Bson对象取值 %resp% values$
 $Bson转JSON %vals%$
 
 // 聚合管道。
 [函数:Mongo连接]聚合 规约 管道文
 _:$Mongo连接.校验打开$
-let dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
-let 库:$JSON解析 %dbPair% 0$
-let 集合:$JSON解析 %dbPair% 1$
-let pipeline:$Mongo解析数组 %管道文% 聚合管道$
-let cmd:$Mongo命令 aggregate$
+const dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
+const 库:$JSON解析 %dbPair% 0$
+const 集合:$JSON解析 %dbPair% 1$
+const pipeline:$Mongo解析数组 %管道文% 聚合管道$
+const cmd:$Mongo命令 aggregate$
 _:$Mongo文档加文本 %cmd% aggregate %集合%$
 _:$Mongo文档加 %cmd% pipeline %pipeline%$
-let cursorObj:$Mongo文档新建$
-let curNode:$Bson新节点 I 0$
+const cursorObj:$Mongo文档新建$
+const curNode:$Bson新节点 I 0$
 _:$Mongo文档加 %cursorObj% batchSize %curNode%$
 _:$Mongo文档加 %cmd% cursor %cursorObj%$
-let resp:$Mongo连接.执行命令 %库% %cmd% 聚合$
+const resp:$Mongo连接.执行命令 %库% %cmd% 聚合$
 $Mongo连接.读游标 %resp% %库% %集合%$
 
 // 创建索引。
 [函数:Mongo连接]创建索引 规约 键文 选项文
 _:$Mongo连接.校验打开$
-let dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
-let 库:$JSON解析 %dbPair% 0$
-let 集合:$JSON解析 %dbPair% 1$
-let keys:$Mongo解析对象 %键文% 索引键$
-let kPairs:$JSON解析 %keys% 1$
-let k数:$JSON长度 %kPairs%$
+const dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
+const 库:$JSON解析 %dbPair% 0$
+const 集合:$JSON解析 %dbPair% 1$
+const keys:$Mongo解析对象 %键文% 索引键$
+const kPairs:$JSON解析 %keys% 1$
+const k数:$JSON长度 %kPairs%$
 如果:%k数%==0
     信息:索引键不能为空
     $抛出 数据库 %信息%$
 如果尾
 let name:
 let unique有,unique值:false
-let tOpt:$去除左右 "%选项文%"$
+const tOpt:$去除左右 "%选项文%"$
 如果:%tOpt%!=
     opts:$Mongo解析对象 %tOpt% 索引选项$
     uN:$Bson对象取值 %opts% 唯一$
@@ -1238,7 +1238,7 @@ let tOpt:$去除左右 "%选项文%"$
     序:0
     条件循环:%序%<%k数%
         p:$JSON解析 %kPairs% %序%$
-        let k:$Bson对键 %p%$
+        const k:$Bson对键 %p%$
         v:$Bson对值 %p%$
         vc:$Bson节点类 %v%$
         let vt:
@@ -1256,7 +1256,7 @@ let tOpt:$去除左右 "%选项文%"$
     结束
     name:%名%
 如果尾
-let idxObj:$Mongo文档新建$
+const idxObj:$Mongo文档新建$
 _:$Mongo文档加 %idxObj% key %keys%$
 _:$Mongo文档加文本 %idxObj% name %name%$
 如果:%unique有%==true
@@ -1265,7 +1265,7 @@ _:$Mongo文档加文本 %idxObj% name %name%$
 如果尾
 let idxArr:$Bson子节点 a []$
 _:$JSON追加 %idxArr.1% %idxObj%$
-let cmd:$Mongo命令 createIndexes$
+const cmd:$Mongo命令 createIndexes$
 _:$Mongo文档加文本 %cmd% createIndexes %集合%$
 _:$Mongo文档加 %cmd% indexes %idxArr%$
 _:$Mongo连接.执行命令 %库% %cmd% 创建索引$
@@ -1274,30 +1274,30 @@ _:$Mongo连接.执行命令 %库% %cmd% 创建索引$
 // 列出索引。
 [函数:Mongo连接]索引列表 规约
 _:$Mongo连接.校验打开$
-let dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
-let 库:$JSON解析 %dbPair% 0$
-let 集合:$JSON解析 %dbPair% 1$
-let cmd:$Mongo命令 listIndexes$
+const dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
+const 库:$JSON解析 %dbPair% 0$
+const 集合:$JSON解析 %dbPair% 1$
+const cmd:$Mongo命令 listIndexes$
 _:$Mongo文档加文本 %cmd% listIndexes %集合%$
-let cursorObj:$Mongo文档新建$
-let curNode:$Bson新节点 I 0$
+const cursorObj:$Mongo文档新建$
+const curNode:$Bson新节点 I 0$
 _:$Mongo文档加 %cursorObj% batchSize %curNode%$
 _:$Mongo文档加 %cmd% cursor %cursorObj%$
-let resp:$Mongo连接.执行命令 %库% %cmd% 索引列表$
+const resp:$Mongo连接.执行命令 %库% %cmd% 索引列表$
 $Mongo连接.读游标 %resp% %库% %集合%$
 
 // 删除索引。
 [函数:Mongo连接]删除索引 规约 名称
 _:$Mongo连接.校验打开$
-let 名:$去除左右 "%名称%"$
+const 名:$去除左右 "%名称%"$
 如果:%名%==
     信息:索引名不能为空
     $抛出 数据库 %信息%$
 如果尾
-let dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
-let 库:$JSON解析 %dbPair% 0$
-let 集合:$JSON解析 %dbPair% 1$
-let cmd:$Mongo命令 dropIndexes$
+const dbPair:$Mongo拆集合 %规约% %Mongo连接.库名%$
+const 库:$JSON解析 %dbPair% 0$
+const 集合:$JSON解析 %dbPair% 1$
+const cmd:$Mongo命令 dropIndexes$
 _:$Mongo文档加文本 %cmd% dropIndexes %集合%$
 _:$Mongo文档加文本 %cmd% index %名%$
 _:$Mongo连接.执行命令 %库% %cmd% 删除索引$
@@ -1305,10 +1305,10 @@ _:$Mongo连接.执行命令 %库% %cmd% 删除索引$
 
 // 向事务命令附加会话字段(不附带 startTransaction)。
 [函数:Mongo连接]加事务会话 命令
-let sidBy:$库十六进制转字节 %Mongo连接.会话ID%$
-let sid64:$B64编码 %sidBy%$
-let sidNode:$Bson三值节点 B %sid64% 04$
-let sidObj:$Mongo文档新建$
+const sidBy:$库十六进制转字节 %Mongo连接.会话ID%$
+const sid64:$B64编码 %sidBy%$
+const sidNode:$Bson三值节点 B %sid64% 04$
+const sidObj:$Mongo文档新建$
 _:$Mongo文档加 %sidObj% id %sidNode%$
 _:$Mongo文档加 %命令% lsid %sidObj%$
 _:$Mongo文档加长整数 %命令% txnNumber %Mongo连接.事务号%$
@@ -1321,7 +1321,7 @@ _:$Mongo连接.校验打开$
     信息:已在事务中
     $抛出 数据库 %信息%$
 如果尾
-let sid:$Mongo随机十六进制 16$
+const sid:$Mongo随机十六进制 16$
 Mongo连接.会话ID:%sid%
 Mongo连接.事务号:[%Mongo连接.事务号%+1]
 Mongo连接.事务中:true
@@ -1335,9 +1335,9 @@ _:$Mongo连接.校验打开$
     信息:没有活动事务
     $抛出 数据库 %信息%$
 如果尾
-let cmd:$Mongo命令 commitTransaction$
+const cmd:$Mongo命令 commitTransaction$
 $Mongo连接.加事务会话 %cmd%$
-let resp:$Mongo连接.发送命令 admin %cmd%$
+const resp:$Mongo连接.发送命令 admin %cmd%$
 _:$Mongo连接.校验响应 %resp% 提交事务$
 Mongo连接.事务中:false
 Mongo连接.事务开始:false
@@ -1350,9 +1350,9 @@ _:$Mongo连接.校验打开$
     信息:没有活动事务
     $抛出 数据库 %信息%$
 如果尾
-let cmd:$Mongo命令 abortTransaction$
+const cmd:$Mongo命令 abortTransaction$
 $Mongo连接.加事务会话 %cmd%$
-let resp:$Mongo连接.发送命令 admin %cmd%$
+const resp:$Mongo连接.发送命令 admin %cmd%$
 _:$Mongo连接.校验响应 %resp% 回滚事务$
 Mongo连接.事务中:false
 Mongo连接.事务开始:false
@@ -1368,14 +1368,14 @@ true
     false
     返回
 如果尾
-let 套:%Mongo连接.套接字%
+const 套:%Mongo连接.套接字%
 $套.关闭$
 Mongo连接.已关闭:true
 true
 
 // 创建 MongoDB 连接对象(连接失败返回失败默认值并写错误日志)。
 [函数]Mongo创建 地址 默认库 失败默认
-let 原:$去除左右 "%地址%"$
+const 原:$去除左右 "%地址%"$
 如果:%原%==
     信息:MongoDB地址不能为空
     $抛出 数据库 %信息%$

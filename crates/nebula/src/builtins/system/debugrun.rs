@@ -241,7 +241,7 @@ pub fn register() {
         if warnings.as_array().map(|a| !a.is_empty()).unwrap_or(false) {
             resp["warnings"] = warnings;
         }
-        if let Some(n) = error_line(&resp["output"].as_str().unwrap_or("")) {
+        if let Some(n) = error_line(resp["output"].as_str().unwrap_or("")) {
             resp["errorLine"] = json!(n);
         }
         Ok(Value::Str(resp.to_string()))
@@ -289,7 +289,7 @@ pub fn register() {
             .into_iter()
             .filter(|n| all || n.contains(&filter))
             .collect();
-        let timeout = Duration::from_secs(timeout_secs.max(1).min(3600));
+        let timeout = Duration::from_secs(timeout_secs.clamp(1, 3600));
         let mut results = Vec::new();
         for name in &names {
             // 每条测试单独线程 + 超时：死循环测试不能拖死 AI 整个工具循环。

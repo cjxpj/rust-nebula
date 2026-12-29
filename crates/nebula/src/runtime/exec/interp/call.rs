@@ -317,7 +317,7 @@ fn funcs_dispatch(
                 }
                 return Ok(Value::Str(handle_func_error(
                     ctx,
-                    &name,
+                    name,
                     &format!("父类不存在方法：{}", method_args[0]),
                     capture_err,
                 )));
@@ -328,7 +328,7 @@ fn funcs_dispatch(
                 }
                 return Ok(Value::Str(handle_func_error(
                     ctx,
-                    &name,
+                    name,
                     &format!("任务对象不存在方法：{}", method_args[0]),
                     capture_err,
                 )));
@@ -346,14 +346,14 @@ fn funcs_dispatch(
                 // `//@注入 库名 [别名]` 挂到目标库公开命名空间的函数。
                 if !is_self_name {
                     if let Some(res) =
-                        try_injected_lib_method(ctx, var_name, &method_args[0], args, &name, capture_err)
+                        try_injected_lib_method(ctx, var_name, &method_args[0], args, name, capture_err)
                     {
                         return Ok(res);
                     }
                 }
                 return Ok(Value::Str(handle_func_error(
                     ctx,
-                    &name,
+                    name,
                     &format!("面对象不存在方法：{}", method_args[0]),
                     capture_err,
                 )));
@@ -364,7 +364,7 @@ fn funcs_dispatch(
                     return Ok(res);
                 }
                 if let Some(res) =
-                    try_injected_lib_method(ctx, var_name, &method_args[0], args, &name, capture_err)
+                    try_injected_lib_method(ctx, var_name, &method_args[0], args, name, capture_err)
                 {
                     return Ok(res);
                 }
@@ -416,7 +416,7 @@ fn funcs_dispatch(
         // 注入函数优先于词库自身函数：执行器注入的处理器带有 `设置变量` 上下文，
         // 同名函数（如机器人库随父词库合并进来的裸名发送函数）应走注入实现。
         if let Some(f) = ctx.dic.my_func.get(name).cloned() {
-            let inputs = resolve_call_args(ctx, &args);
+            let inputs = resolve_call_args(ctx, args);
             let mut di = DicInputs::new(ctx.dic.clone(), ctx.val.clone(), inputs, ctx.output.clone());
             di.in_trigger = ctx.trigger;
             di.caller_p = ctx.caller_p.clone();
@@ -809,7 +809,7 @@ fn funcs_dispatch(
         )));
     }
 
-    let inputs = resolve_call_args(ctx, &args);
+    let inputs = resolve_call_args(ctx, args);
 
     let func_name = raw_name;
     if func_name.len() > 2 && func_name.starts_with('%') && func_name.ends_with('%') {

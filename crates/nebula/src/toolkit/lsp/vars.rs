@@ -287,7 +287,7 @@ pub(super) fn infer_value_type(
         return None;
     }
     if let Some(inner) = e.strip_prefix('$').and_then(|s| s.strip_suffix('$')) {
-        let head = inner.trim().split_whitespace().next().unwrap_or("");
+        let head = inner.split_whitespace().next().unwrap_or("");
         if head == "new" {
             return Some("面对象".to_string());
         }

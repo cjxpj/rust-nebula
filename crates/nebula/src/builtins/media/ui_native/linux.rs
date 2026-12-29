@@ -647,11 +647,11 @@ fn run_window(
                 | KEY_PRESS_MASK
                 | KEY_RELEASE_MASK,
         );
-        let wm_delete = (api.intern_atom)(display, b"WM_DELETE_WINDOW\0".as_ptr() as *const c_char, 0);
+        let wm_delete = (api.intern_atom)(display, c"WM_DELETE_WINDOW".as_ptr(), 0);
         let mut protocols = [wm_delete];
         (api.set_wm_protocols)(display, window, protocols.as_mut_ptr(), 1);
         if frameless {
-            let motif = (api.intern_atom)(display, b"_MOTIF_WM_HINTS\0".as_ptr() as *const c_char, 0);
+            let motif = (api.intern_atom)(display, c"_MOTIF_WM_HINTS".as_ptr(), 0);
             if motif != 0 {
                 let hints: [u32; 5] = [2, 0, 0, 0, 0];
                 (api.change_property)(
@@ -667,8 +667,8 @@ fn run_window(
             }
         }
         if topmost {
-            let state = (api.intern_atom)(display, b"_NET_WM_STATE\0".as_ptr() as *const c_char, 0);
-            let above = (api.intern_atom)(display, b"_NET_WM_STATE_ABOVE\0".as_ptr() as *const c_char, 0);
+            let state = (api.intern_atom)(display, c"_NET_WM_STATE".as_ptr(), 0);
+            let above = (api.intern_atom)(display, c"_NET_WM_STATE_ABOVE".as_ptr(), 0);
             if state != 0 && above != 0 {
                 let data: [XAtom; 1] = [above];
                 (api.change_property)(
@@ -707,6 +707,7 @@ fn run_window(
         let mut running = true;
         let mut win_pos = (place_x, place_y);
         // 拖动状态：(按下时指针根坐标, 窗口起点, 是否已越过阈值)。
+        #[allow(clippy::type_complexity)]
         let mut drag: Option<((i32, i32), (i32, i32), bool)> = None;
 
         while running {
@@ -1028,7 +1029,7 @@ fn apply_icon(api: &X11, display: *mut XDisplay, window: XWindow, ui: &SoftUi) {
     let mut data: Vec<u64> = Vec::with_capacity(2 + (w * h) as usize);
     data.push(w as u64);
     data.push(h as u64);
-    for px in icon.bgra.chunks_exact(4) {
+    for px in icon.bgra.as_chunks::<4>().0 {
         let b = px[0] as u32;
         let g = px[1] as u32;
         let r = px[2] as u32;
@@ -1036,8 +1037,8 @@ fn apply_icon(api: &X11, display: *mut XDisplay, window: XWindow, ui: &SoftUi) {
         data.push(((a << 24) | (r << 16) | (g << 8) | b) as u64);
     }
     unsafe {
-        let prop = (api.intern_atom)(display, b"_NET_WM_ICON\0".as_ptr() as *const c_char, 0);
-        let cardinal = (api.intern_atom)(display, b"CARDINAL\0".as_ptr() as *const c_char, 0);
+        let prop = (api.intern_atom)(display, c"_NET_WM_ICON".as_ptr(), 0);
+        let cardinal = (api.intern_atom)(display, c"CARDINAL".as_ptr(), 0);
         (api.change_property)(
             display,
             window,
@@ -1054,8 +1055,8 @@ fn apply_icon(api: &X11, display: *mut XDisplay, window: XWindow, ui: &SoftUi) {
 
 fn apply_title(api: &X11, display: *mut XDisplay, window: XWindow, title: &str) {
     unsafe {
-        let prop = (api.intern_atom)(display, b"_NET_WM_NAME\0".as_ptr() as *const c_char, 0);
-        let utf8 = (api.intern_atom)(display, b"UTF8_STRING\0".as_ptr() as *const c_char, 0);
+        let prop = (api.intern_atom)(display, c"_NET_WM_NAME".as_ptr(), 0);
+        let utf8 = (api.intern_atom)(display, c"UTF8_STRING".as_ptr(), 0);
         let bytes = title.as_bytes();
         (api.change_property)(
             display,
@@ -1073,6 +1074,7 @@ fn apply_title(api: &X11, display: *mut XDisplay, window: XWindow, title: &str) 
 }
 
 /// X11 keysym → 规范按键名（字母 / 数字 / 方向键 / 常用功能键）。
+#[allow(clippy::unnecessary_cast)]
 fn key_label(keysym: c_ulong) -> Option<String> {
     let name = match keysym {
         XK_LEFT => "left".to_string(),

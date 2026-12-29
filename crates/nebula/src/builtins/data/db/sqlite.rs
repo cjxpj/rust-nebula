@@ -427,25 +427,6 @@ fn sqlite_method_read(d: &mut DicInputs, id: i64) -> Result<Value> {
 }
 
 /// 沙箱下禁止会越过数据库文件边界的 SQL 语句。
-#[cfg(test)]
-mod sql_guard_tests {
-    use super::sqlite_sql_denied;
-
-    #[test]
-    fn denies_cross_file_sql_in_sandbox() {
-        assert_eq!(
-            sqlite_sql_denied("ATTACH DATABASE '/tmp/x' AS x"),
-            Some("ATTACH")
-        );
-        assert_eq!(sqlite_sql_denied("  vacuum into '/tmp/x'"), Some("VACUUM"));
-        assert_eq!(
-            sqlite_sql_denied("SELECT load_extension('x')"),
-            Some("load_extension")
-        );
-        assert_eq!(sqlite_sql_denied("SELECT * FROM t"), None);
-    }
-}
-
 pub(super) fn sqlite_sql_denied(sql: &str) -> Option<&'static str> {
     let mut word = String::new();
     let check = |w: &str| -> Option<&'static str> {
@@ -801,4 +782,23 @@ pub(super) fn register_sqlite() {
         fs_upsert(&conn, FS_TABLE, &key, &data).map_err(|e| err(e.to_string()))?;
         Ok(Value::Str(String::new()))
     });
+}
+
+#[cfg(test)]
+mod sql_guard_tests {
+    use super::sqlite_sql_denied;
+
+    #[test]
+    fn denies_cross_file_sql_in_sandbox() {
+        assert_eq!(
+            sqlite_sql_denied("ATTACH DATABASE '/tmp/x' AS x"),
+            Some("ATTACH")
+        );
+        assert_eq!(sqlite_sql_denied("  vacuum into '/tmp/x'"), Some("VACUUM"));
+        assert_eq!(
+            sqlite_sql_denied("SELECT load_extension('x')"),
+            Some("load_extension")
+        );
+        assert_eq!(sqlite_sql_denied("SELECT * FROM t"), None);
+    }
 }

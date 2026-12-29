@@ -628,10 +628,7 @@ pub(super) fn run_class_method(
             &trigger,
             0,
         );
-        let m_idx = match &m {
-            Some((_, _, i)) => Some(*i),
-            None => None,
-        };
+        let m_idx = m.as_ref().map(|(_, _, i)| *i);
         let (text, tstr) = match m {
             Some((t, tt, _)) => (t, tt),
             None => (Vec::new(), String::new()),
@@ -705,10 +702,8 @@ pub(super) fn wire_lib_method_frame(ctx: &ExecCtx, funcv: &Arc<Val>, module_name
         if root.parent().is_none() && !std::sync::Arc::ptr_eq(&root, &m) {
             root.set_parent(Some(m.clone()));
         }
-        for key in ["库目录"] {
-            if let Some(v) = m.get(key) {
-                funcv.set(key, v);
-            }
+        if let Some(v) = m.get("库目录") {
+            funcv.set("库目录", v);
         }
         assign_target = m;
     }

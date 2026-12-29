@@ -38,7 +38,7 @@ fn func_arg(d: &DicInputs, i: usize) -> Result<Arc<FuncBox>> {
         Some(Value::Func(f)) => Ok(f.clone()),
         Some(other) => Err(err(format!(
             "需要函数值（用 `%函数@名%` 或 `[函数]` 函数框取得），实际为：{}",
-            crate::runtime::core::value::convert::any_to_string(&other)
+            crate::runtime::core::value::convert::any_to_string(other)
         ))),
         None => Err(err(
             "缺少函数值参数（用 `%函数@名%` 或 `[函数]` 函数框取得）",

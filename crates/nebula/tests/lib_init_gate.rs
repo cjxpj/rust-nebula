@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -33,13 +33,13 @@ fn setup(tag: &str) -> PathBuf {
     app
 }
 
-fn write_lib(base: &PathBuf, name: &str, main: &str) {
+fn write_lib(base: &Path, name: &str, main: &str) {
     let dir = base.join("pkg").join(name);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("main.n"), main).unwrap();
 }
 
-fn wait_file(path: &PathBuf, timeout: Duration) {
+fn wait_file(path: &Path, timeout: Duration) {
     let start = Instant::now();
     while !path.is_file() {
         assert!(start.elapsed() < timeout, "等待文件超时：{}", path.display());

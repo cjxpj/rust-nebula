@@ -109,12 +109,10 @@ fn stream_reduce(d: &mut DicInputs) -> Result<Value, E> {
     let mut acc = d.inputs.get(2).cloned().unwrap_or(Value::Null);
     let f = func_arg(d, 3)?;
     let limit = d.inputs.int_checked(4, 0, i64::MAX).map_err(err)? as usize;
-    let mut processed = 0usize;
-    for item in items {
-        if limit > 0 && processed >= limit {
+    for (idx, item) in items.into_iter().enumerate() {
+        if limit > 0 && idx >= limit {
             break;
         }
-        processed += 1;
         acc = call(d, &f, vec![acc, item])?;
     }
     Ok(acc)

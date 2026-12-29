@@ -82,6 +82,7 @@ pub(super) fn dic_run_instrs_inner(ctx: &ExecCtx, instrs: &[Instr], skip_line: O
 
 /// JSON 点路径的基座：类实例（`类名` 指向自己 / `实例` 变量）时，第一段键是实例字段，
 /// 返回字段底层值、剩余键与写回目标；普通变量原样返回。
+#[allow(clippy::type_complexity)]
 pub(super) fn json_member_base(
     ctx: &ExecCtx,
     base: &str,

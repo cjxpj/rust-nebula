@@ -416,10 +416,7 @@ pub fn check_path(p: &Path) -> bool {
     if !global().lock().unwrap().check_path(p) {
         return false;
     }
-    match inherited_policy() {
-        Some(sb) if !sb.check_path(p) => false,
-        _ => true,
-    }
+    !matches!(inherited_policy(), Some(sb) if !sb.check_path(p))
 }
 
 /// 网络地址是否允许访问（全局策略与当前派生执行策略同时满足）。
@@ -427,10 +424,7 @@ pub fn check_net(host: &str, port: u16) -> bool {
     if !global().lock().unwrap().check_net(host, port) {
         return false;
     }
-    match inherited_policy() {
-        Some(sb) if !sb.check_net(host, port) => false,
-        _ => true,
-    }
+    !matches!(inherited_policy(), Some(sb) if !sb.check_net(host, port))
 }
 
 /// 判断 IP 是否属于需要禁止的内网/本机范围： 私有段（10/8、172.16/12、192.168/16、fc00::/7）、回环、未指定、 链路本地（169.254/16、fe80::/10）以及多播。
@@ -1274,6 +1268,7 @@ pub fn guard_call(name: &str, inputs: &crate::runtime::core::inputs::Args) -> Re
     Ok(())
 }
 
+#[allow(clippy::type_complexity)]
 static GUARD_INDEX: Lazy<HashMap<&'static str, (&'static [usize], Option<usize>)>> =
     Lazy::new(|| {
         const EMPTY: &[usize] = &[];

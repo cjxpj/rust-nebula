@@ -90,10 +90,11 @@ fn find_image_start(data: &[u8]) -> i64 {
             return i as i64;
         }
         for magic in MAGICS {
-            if i + magic.len() <= data.len() && &data[i..i + magic.len()] == magic {
-                if magic.len() >= 4 || is_image_data(&data[i..]) {
-                    return i as i64;
-                }
+            if i + magic.len() <= data.len()
+                && &data[i..i + magic.len()] == magic
+                && (magic.len() >= 4 || is_image_data(&data[i..]))
+            {
+                return i as i64;
             }
         }
     }

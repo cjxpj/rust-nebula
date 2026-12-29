@@ -496,7 +496,7 @@ fn read_response(
         if reader.read_line(line)? == 0 {
             return Err(ErrorKind::UnexpectedEof.into());
         }
-        let text = line.trim_end_matches(|c| c == '\r' || c == '\n');
+        let text = line.trim_end_matches(['\r', '\n']);
         if text.is_empty() {
             break;
         }

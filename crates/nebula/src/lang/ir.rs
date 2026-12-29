@@ -309,19 +309,18 @@ pub fn nebula_to_ir(src: &str) -> Ir {
         .unwrap_or(-1);
 
     let mut ir = Ir::default();
-    let body_start: usize;
-    if blank > 0 {
+    let body_start: usize = if blank > 0 {
         ir.header = parse_stmts(&normalize_lines(&lines[..blank as usize]));
-        body_start = skip_blank_run(&lines, blank as usize);
+        skip_blank_run(&lines, blank as usize)
     } else if blank == 0 {
-        body_start = skip_blank_run(&lines, 0);
+        skip_blank_run(&lines, 0)
     } else {
         if first_head_like_line(&lines) {
             ir.header = parse_stmts(&normalize_lines(&lines));
             return ir;
         }
-        body_start = 0;
-    }
+        0
+    };
 
     ir.entries = parse_entries(&lines[body_start..]);
     ir
@@ -389,15 +388,12 @@ fn split_entry_chunks(lines: &[String]) -> Vec<Vec<String>> {
     for (i, raw) in lines.iter().enumerate() {
         let t = raw.trim();
 
-        match state {
-            "blockcomment" => {
-                cur.push(raw.clone());
-                if t.ends_with("*/") {
-                    state = "normal";
-                }
-                continue;
+        if state == "blockcomment" {
+            cur.push(raw.clone());
+            if t.ends_with("*/") {
+                state = "normal";
             }
-            _ => {}
+            continue;
         }
 
         if t.is_empty() {
@@ -782,10 +778,10 @@ fn parse_if_chain(lines: &[String], start: usize) -> Option<(IrStmt, usize)> {
 
 /// appendRaw：把 lines[from..=to] 逐行原样追加为 raw 语句。
 fn append_raw(out: &mut Vec<IrStmt>, lines: &[String], from: usize, to: usize) {
-    for k in from..=to {
+    for line in &lines[from..=to] {
         out.push(IrStmt {
             t: "raw".to_string(),
-            text: trim_leading_blank(&lines[k]),
+            text: trim_leading_blank(line),
             ..Default::default()
         });
     }
@@ -981,11 +977,8 @@ fn format_open(line: &str) -> Option<FormatFrame> {
                     depth: 0,
                 });
             }
-        } else {
-            match vv.as_str() {
-                ">>>" => return Some(frame("valChain", true)),
-                _ => {}
-            }
+        } else if vv == ">>>" {
+            return Some(frame("valChain", true));
         }
         if vv.starts_with("\"\"\"") {
             return Some(frame("valText", true));
@@ -1231,9 +1224,7 @@ fn build_loop_stmt(lines: &[String], start: usize, end: usize) -> Option<IrStmt>
                 ..Default::default()
             };
         } else {
-            let Some(eq) = rest.find('=') else {
-                return None;
-            };
+            let eq = rest.find('=')?;
             let var_name = &rest[..eq];
             let val = &rest[eq + 1..];
             if let Some(idx) = val.find('~') {

@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nebula::{dic_run, init, NebulaDic};
@@ -25,7 +25,7 @@ fn same_path(a: &str, b: &str) -> bool {
 }
 
 /// 执行 $设置工作目录 <目录>$（内置函数：切 cwd + 冻结数据目录）。
-fn set_working_dir(dir: &PathBuf) {
+fn set_working_dir(dir: &Path) {
     let src = format!(
         "\n[f]main\n$设置工作目录 {}$\n",
         dir.to_string_lossy().replace('\\', "/")

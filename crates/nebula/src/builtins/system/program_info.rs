@@ -122,6 +122,7 @@ fn resolve_path(d: &DicInputs, raw: &str) -> PathBuf {
     p
 }
 
+#[allow(clippy::type_complexity)]
 static CACHE: OnceLock<Mutex<HashMap<String, (Option<SystemTime>, Vec<u8>)>>> = OnceLock::new();
 
 /// 按路径与修改时间缓存图标原始字节，避免面板每次刷新都重复提取。
@@ -229,7 +230,7 @@ mod imp {
             }
             // BGRA -> RGBA，并检查颜色位图是否自带 alpha。
             let mut has_alpha = false;
-            for px in pixels.chunks_exact_mut(4) {
+            for px in pixels.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
                 if px[3] != 0 {
                     has_alpha = true;
@@ -287,7 +288,7 @@ mod imp {
                 return;
             }
         }
-        for px in pixels.chunks_exact_mut(4) {
+        for px in pixels.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
     }

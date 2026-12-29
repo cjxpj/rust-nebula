@@ -135,10 +135,8 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
         }
     }
 
-    if vt != 0 && vt != 6 {
-        if run_simple_assign(ctx, vt, &vp, &vs, decl) {
-            return String::new();
-        }
+    if vt != 0 && vt != 6 && run_simple_assign(ctx, vt, &vp, &vs, decl) {
+        return String::new();
     }
 
     if text.len() > 2 && text.starts_with("#:") {
@@ -546,7 +544,6 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
 
 /// 异步执行 #: 体：复制调用方局部变量表后在池工作线程内逐段写回子词库 #，全部执行完后把 # 打印到终端。不阻塞调用方，结果不回写调用方变量表。
 /// 提交到 [crate::runtime::state::pool] 有界线程池；队列满或池已关闭时抛可 try 捕获的「并发上限」错误。
-
 pub(super) fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     let val = ctx.val.scope.clone_deep();
     val.set_call_frame(true);

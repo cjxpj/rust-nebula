@@ -855,8 +855,7 @@ fn quote_string(s: &str) -> String {
         "\"{}\"",
         s.replace('\\', "\\\\")
             .replace('"', "\\\"")
-            .replace('\r', "")
-            .replace('\n', "")
+            .replace(['\r', '\n'], "")
     )
 }
 
@@ -1082,7 +1081,7 @@ fn split_multipart(body: &[u8], boundary: &str) -> Vec<Vec<u8>> {
         let mut end = next;
         if end >= start + 2 && &body[end - 2..end] == b"\r\n" {
             end -= 2;
-        } else if end >= start + 1 && body[end - 1] == b'\n' {
+        } else if end > start && body[end - 1] == b'\n' {
             end -= 1;
         }
         parts.push(body[start..end].to_vec());

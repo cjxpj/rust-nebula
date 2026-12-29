@@ -818,7 +818,7 @@ pub(crate) fn check_empty_var_reads(
         }
         let (start, end) = entry_bounds(lines, idx);
         // 同名参数本来就能直接读取，这行空赋值只是影子变量：交给未使用检查，不在这里报。
-        if entry_params(&lines.get(start).map(String::as_str).unwrap_or_default())
+        if entry_params(lines.get(start).map(String::as_str).unwrap_or_default())
             .iter()
             .any(|p| p == &name)
         {
@@ -1446,12 +1446,12 @@ robot=?
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cloud-pkg")
             });
         for rel in [
-            "Ngrok/main.n",
+            "Ngrok/入口.n",
             "云湖机器人/注册管理面板.n",
             "QQ官方机器人/令牌.n",
-            "QQ官方机器人/协议/main.n",
-            "QQ官方机器人/接口/main.n",
-            "Secluded机器人/协议/main.n",
+            "QQ官方机器人/协议/入口.n",
+            "QQ官方机器人/接口/入口.n",
+            "Secluded机器人/协议/入口.n",
         ] {
             let path = root.join(rel);
             let Ok(text) = std::fs::read_to_string(&path) else {

@@ -99,7 +99,7 @@ pub fn create(prefix: &str) -> io::Result<PathBuf> {
                 }
                 drop(lock);
                 let _ = fs::remove_dir_all(&path);
-                return Err(io::Error::new(io::ErrorKind::Other, "临时目录：登记失败"));
+                return Err(io::Error::other("临时目录：登记失败"));
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),

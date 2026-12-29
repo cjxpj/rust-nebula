@@ -347,6 +347,7 @@ impl WsConn {
     }
 
     /// 用已拆分的读写端完成握手（TLS 连接复用同一套帧协议）。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn accept_split(
         mut writer: Box<dyn Write + Send>,
         reader: Box<dyn Read + Send>,

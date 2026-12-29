@@ -220,7 +220,7 @@ impl Painter {
         match bg {
             Background::Solid(color) => {
                 let (r, g, b) = split_rgb(color);
-                for px in pixels.chunks_exact_mut(4) {
+                for px in pixels.as_chunks_mut::<4>().0.iter_mut() {
                     px[0] = b;
                     px[1] = g;
                     px[2] = r;
@@ -680,25 +680,23 @@ impl Painter {
             w: rw,
             h: rh,
         });
-        if value.is_empty() {
-            if !op.placeholder.is_empty() {
-                let baseline = if op.multiline {
-                    ry + ascent
-                } else {
-                    ry + (rh - line_h) / 2 + ascent
-                };
-                self.draw_line_of_text(
-                    &font,
-                    size_px,
-                    &op.placeholder,
-                    rx,
-                    baseline,
-                    op.placeholder_color,
-                    false,
-                    alpha,
-                    clip,
-                );
-            }
+        if value.is_empty() && !op.placeholder.is_empty() {
+            let baseline = if op.multiline {
+                ry + ascent
+            } else {
+                ry + (rh - line_h) / 2 + ascent
+            };
+            self.draw_line_of_text(
+                &font,
+                size_px,
+                &op.placeholder,
+                rx,
+                baseline,
+                op.placeholder_color,
+                false,
+                alpha,
+                clip,
+            );
         }
         let display = if op.password {
             "*".repeat(value.chars().count())

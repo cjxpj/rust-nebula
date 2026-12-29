@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use nebula::{dic_run, init, NebulaDic};
@@ -28,7 +28,7 @@ fn setup(tag: &str) -> PathBuf {
     base
 }
 
-fn write_lib(base: &PathBuf, name: &str, main: &str) {
+fn write_lib(base: &Path, name: &str, main: &str) {
     let root = base.join("pkg").join(name);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("nebula.ini"), format!("名称 = {name}\n版本 = 1.0.0\n")).unwrap();

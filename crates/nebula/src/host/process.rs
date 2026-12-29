@@ -200,7 +200,7 @@ fn take_pipe<T>(pipe: Option<T>, child: &mut Child) -> io::Result<T> {
         None => {
             let _ = child.kill();
             let _ = child.wait();
-            Err(io::Error::new(ErrorKind::Other, "进程管道不可用"))
+            Err(io::Error::other("进程管道不可用"))
         }
     }
 }

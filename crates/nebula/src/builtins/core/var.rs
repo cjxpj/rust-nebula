@@ -7,6 +7,7 @@ use crate::runtime::core::value::convert::any_is_string;
 use crate::runtime::core::value::{get_global_var, set_global_var, Value};
 
 fn temp_store() -> &'static Mutex<HashMap<String, (Value, Option<Instant>)>> {
+    #[allow(clippy::type_complexity)]
     static S: OnceLock<Mutex<HashMap<String, (Value, Option<Instant>)>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(HashMap::new()))
 }

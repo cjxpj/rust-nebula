@@ -210,10 +210,8 @@ pub fn lex_assign(text: &str) -> Option<Assign> {
         (AssignOp::Div, v)
     } else if let Some(v) = rest.strip_prefix("::") {
         (AssignOp::RawText, v)
-    } else if let Some(v) = rest.strip_prefix(':') {
-        (AssignOp::Value, v)
     } else {
-        return None;
+        (AssignOp::Value, rest.strip_prefix(':')?)
     };
     // `变量:new $类名 参数...$`：实例化并赋给变量。
     let (op, value) = match parse_new_assign_value(op, value) {

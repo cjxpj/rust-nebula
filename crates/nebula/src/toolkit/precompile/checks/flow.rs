@@ -528,7 +528,8 @@ impl FlowFrame {
 /// 两个分支状态汇合：只有两边都存在且类型一致的变量继续保留，其余视为未知。
 fn join_enum_flow(a: &EnumFlow, b: &EnumFlow) -> EnumFlow {
     a.iter()
-        .filter_map(|(k, v)| (b.get(k) == Some(v)).then(|| (k.clone(), v.clone())))
+        .filter(|(k, v)| b.get(*k) == Some(*v))
+        .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
 }
 
@@ -796,9 +797,7 @@ fn scan_enum_flow(
                 if in_init {
                     init_state = state.clone();
                 }
-                in_init = crate::lang::syntax::entry_names(&head)
-                    .iter()
-                    .any(|n| *n == "初始化");
+                in_init = crate::lang::syntax::entry_names(&head).contains(&"初始化");
                 state = if in_init {
                     EnumFlow::new()
                 } else {

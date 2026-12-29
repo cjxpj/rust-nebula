@@ -1,7 +1,7 @@
 //! 目录按词库包整体编译：目录下全部顶层 .n 共享命名空间（目录即包，无固定入口文件）；
 //! `.` / `_` 开头的文件保持独立执行入口。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use nebula::{dic_run, init, NebulaDic};
@@ -23,7 +23,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn setup(base: &PathBuf) {
+fn setup(base: &Path) {
     std::fs::create_dir_all(base.join("data")).unwrap();
     nebula::base::paths::set_app_dir(&base.join("data").to_string_lossy());
     nebula::base::paths::set_program_dir(&base.to_string_lossy());

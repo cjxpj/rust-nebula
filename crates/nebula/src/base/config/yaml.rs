@@ -23,7 +23,7 @@ pub(super) fn yaml_lines(text: &str) -> Vec<YLine> {
     let mut out = Vec::new();
     for raw in text.split('\n') {
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
-        let trimmed = raw.trim_start_matches(|c| c == ' ' || c == '\t');
+        let trimmed = raw.trim_start_matches([' ', '\t']);
         let indent = raw.len() - trimmed.len();
         let content = strip_yaml_comment(trimmed).trim_end();
         if !content.is_empty() {

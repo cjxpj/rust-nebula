@@ -10,22 +10,12 @@ use crate::runtime::core::value::ErrorValue;
 pub type UncaughtErrorHandler = Arc<dyn Fn(&ErrorValue) + Send + Sync>;
 
 /// 引擎配置：宿主可注册未捕获错误回调（进程级保存，供各执行边界上报）。
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct EngineConfig {
     pub log_dir: String,
     pub debug: bool,
     /// 未捕获错误回调（词条 / 请求 / 回调 / 任务到达宿主边界仍未捕获时调用一次）。
     pub on_uncaught: Option<UncaughtErrorHandler>,
-}
-
-impl Default for EngineConfig {
-    fn default() -> Self {
-        EngineConfig {
-            log_dir: String::new(),
-            debug: false,
-            on_uncaught: None,
-        }
-    }
 }
 
 impl std::fmt::Debug for EngineConfig {

@@ -229,9 +229,7 @@ pub(super) fn register() {
         };
         let mut s = reduce_fold(&a, ax, 0.0, |x, y| x + y);
         if n == 0 {
-            for v in &mut s.data {
-                *v = f64::NAN;
-            }
+            s.data.fill(f64::NAN);
         } else {
             for v in &mut s.data {
                 *v /= n as f64;
@@ -398,9 +396,7 @@ fn reduce_extreme(a: &Nd, ax: Option<usize>, want_max: bool) -> Nd {
         }
     });
     if n == 0 {
-        for v in &mut r.data {
-            *v = f64::NAN;
-        }
+        r.data.fill(f64::NAN);
     }
     r
 }
@@ -416,12 +412,7 @@ fn arg_extreme(a: &Nd, ax: Option<usize>, want_max: bool) -> Result<Value> {
             for i in 1..a.size() {
                 let v = a.data[i];
                 let b = a.data[best];
-                if v.is_nan() && !b.is_nan() {
-                    best = i;
-                } else if !v.is_nan()
-                    && !b.is_nan()
-                    && ((want_max && v > b) || (!want_max && v < b))
-                {
+                if !b.is_nan() && (v.is_nan() || (want_max && v > b) || (!want_max && v < b)) {
                     best = i;
                 }
             }
@@ -445,12 +436,10 @@ fn arg_extreme(a: &Nd, ax: Option<usize>, want_max: bool) -> Result<Value> {
                         idx[lane] = k;
                         continue;
                     }
-                    if v.is_nan() && !best[lane].is_nan() {
-                        best[lane] = v;
-                        idx[lane] = k;
-                    } else if !v.is_nan()
-                        && !best[lane].is_nan()
-                        && ((want_max && v > best[lane]) || (!want_max && v < best[lane]))
+                    if !best[lane].is_nan()
+                        && (v.is_nan()
+                            || (want_max && v > best[lane])
+                            || (!want_max && v < best[lane]))
                     {
                         best[lane] = v;
                         idx[lane] = k;

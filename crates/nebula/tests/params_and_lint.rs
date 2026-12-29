@@ -378,7 +378,8 @@ fn single_line_empty_return_body_still_warns() {
     assert_eq!(hits.len(), 1, "空函数式的单条 `返回` 仍应告警：{:?}", hits);
     assert!(hits[0].text.contains("空函数"), "{}", hits[0].text);
 
-    for src in ["\n[f]a\n返回\n不该执行\n"] {
+    {
+        let src = "\n[f]a\n返回\n不该执行\n";
         let d = build(src);
         assert!(
             !d.data.warnings.iter().any(|w| w.code == "NEB0090"),

@@ -17,12 +17,12 @@ fn load_doc(file_name: &str) -> Result<ConfigDoc, crate::base::error::EngineErro
         return Err(err("文件名不能为空"));
     }
     let path = PathBuf::from(config_path(file_name));
-    ConfigDoc::load(&path).map_err(|e| err(e))
+    ConfigDoc::load(&path).map_err(err)
 }
 
 pub fn register() {
     reg("读配置", 3, false, |d| {
-        if d.inputs.len() < 1 {
+        if d.inputs.is_empty() {
             return Err(err("参数不足：$读配置 文件 [节点] [默认值]$"));
         }
         let doc = load_doc(&d.inputs.string(1))?;
@@ -39,8 +39,8 @@ pub fn register() {
             return Err(err("参数不足：$读配置文本 文本 格式 [节点] [默认值]$"));
         }
         let text = d.inputs.string(1);
-        let kind = config::kind_from_name(&d.inputs.string(2)).map_err(|e| err(e))?;
-        let doc = ConfigDoc::from_text(kind, &text).map_err(|e| err(e))?;
+        let kind = config::kind_from_name(&d.inputs.string(2)).map_err(err)?;
+        let doc = ConfigDoc::from_text(kind, &text).map_err(err)?;
         let node = d.inputs.string(3);
         if node.trim().is_empty() {
             return Ok(doc.root.to_value());
@@ -88,7 +88,7 @@ pub fn register() {
             return Err(err("节名不能为空"));
         }
         let path = PathBuf::from(config_path(&file_name));
-        let mut doc = ConfigDoc::load(&path).map_err(|e| err(e))?;
+        let mut doc = ConfigDoc::load(&path).map_err(err)?;
         if let config::Node::Map(m) = &mut doc.root {
             m.shift_remove(section.trim());
         }
@@ -111,7 +111,7 @@ pub fn register() {
         let path = config_path(&file_name);
         let node = d.inputs.string(2);
         let value = d.inputs.string_default(3, "");
-        config::write_setting(Path::new(&path), &node, &value).map_err(|e| err(e))?;
+        config::write_setting(Path::new(&path), &node, &value).map_err(err)?;
         Ok(Value::Str(String::new()))
     });
 
@@ -144,7 +144,7 @@ pub fn register() {
         if raw.trim().is_empty() {
             return Err(err(format!("配置项为空：{}", node)));
         }
-        let secret = config::resolve_secret(&raw, &doc.path).map_err(|e| err(e))?;
+        let secret = config::resolve_secret(&raw, &doc.path).map_err(err)?;
         Ok(Value::Str(secret))
     });
 }

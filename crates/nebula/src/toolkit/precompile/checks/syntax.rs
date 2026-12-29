@@ -106,7 +106,7 @@ pub(crate) fn unclosed_dollar_at(s: &str) -> Option<usize> {
             bs += 1;
             j -= 1;
         }
-        if bs % 2 != 0 {
+        if !bs.is_multiple_of(2) {
             continue;
         }
         count += 1;
@@ -699,7 +699,7 @@ fn calc_bracket_suggestion(inner: &str) -> Option<String> {
     let (mut out, mut i) = if args[0] == "按位取反" {
         (format!("按位取反{}", calc_operand(args.get(1)?)?), 2)
     } else {
-        (calc_operand(args.get(0)?)?, 1)
+        (calc_operand(args.first()?)?, 1)
     };
     let mut steps: Vec<(&'static str, String)> = Vec::new();
     let mut sequence = false;
@@ -1453,6 +1453,7 @@ pub(crate) fn check_true_compare(
 /// - 括号里有三目（`?` … `:`）：算术求值器支持三目，摊平后条件解析器不认；
 /// - 括号里有 `&` / `|`（含 `&&` / `||`）：那一路交给算术表达式求值器，按位语义与条件解析不同；
 /// - 括号里有逻辑 `!`（`!=` 不算）：同样走表达式求值器，真值规则与条件解析不完全等价。
+///
 /// 另外方括号没有包到条件末尾（`如果:[%a%]>0`）或括号里再套方括号时不报：前者括号确实参与求值，
 /// 后者运行期的剥离是纯深度计数、与静态判断可能不一致。
 pub(crate) fn check_cond_bracket_group(
@@ -1809,7 +1810,7 @@ $set:{"年龄":19}
             .unwrap_or_else(|_| {
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cloud-pkg")
             });
-        let path = cloud_dir.join("飞书机器人/接口/main.n");
+        let path = cloud_dir.join("飞书机器人/接口/入口.n");
         let Ok(text) = std::fs::read_to_string(&path) else {
             return;
         };

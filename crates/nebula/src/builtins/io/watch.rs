@@ -172,6 +172,7 @@ fn watch_loop(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn flush(
     dir: &Path,
     func: &Arc<FuncBox>,
@@ -294,6 +295,7 @@ fn is_ignored(rel: &str, ignores: &[String]) -> bool {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_callback(
     func: &Arc<FuncBox>,
     dic: &Arc<BuildValue>,
