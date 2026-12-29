@@ -27,6 +27,9 @@
     "github.com/cjxpj/nebula-deepseek-pet",
     "github.com/cjxpj/nebula-game-2d",
     "github.com/cjxpj/nebula-nebulanodejs",
-    "github.com/cjxpj/nebula-neblua"
+    "github.com/cjxpj/nebula-neblua",
+    "github.com/cjxpj/nebula-mysql",
+    "github.com/cjxpj/nebula-redis",
+    "github.com/cjxpj/nebula-mongodb"
   ]
 }
