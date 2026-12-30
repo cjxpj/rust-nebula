@@ -49,7 +49,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetWindowTextW, ShowWindow, SwitchToThisWindow,
     SystemParametersInfoW, TranslateMessage, UpdateLayeredWindow, CREATESTRUCTW,
     CS_HREDRAW, CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, ES_PASSWORD, GWLP_USERDATA, HTCLIENT,
-    ICONINFO, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, MINMAXINFO, MONITORINFOF_PRIMARY, MSG,
+    HTCAPTION, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
+    HTTOPRIGHT, ICONINFO, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, MINMAXINFO,
+    MONITORINFOF_PRIMARY, MSG,
+    NCCALCSIZE_PARAMS,
     MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SIZE_MAXIMIZED, SIZE_MINIMIZED,
     SPI_GETWORKAREA,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, SW_MAXIMIZE, SW_MINIMIZE,
@@ -57,11 +60,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_APP,
     WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
     WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_QUIT, WM_RBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
+    WM_QUIT, WM_RBUTTONUP,
     WM_SETCURSOR, WM_SETFONT, WM_TIMER,
     WM_SETICON, WM_SIZE, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_EX_LAYERED,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
-    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WS_SYSMENU, WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::base::error::Result;
@@ -419,8 +423,13 @@ fn run_window(
         let dpi = GetDpiForSystem().max(96);
         let scale = dpi as f32 / 96.0;
         let style = if frameless {
-            // 带最小化 / 最大化样式，交给 Windows 原生窗口动画（最小化 / 还原 / 最大化）。
-            WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+            if transparent {
+                WS_POPUP
+            } else {
+                // 无边框窗口保留 WS_THICKFRAME + 最小化 / 最大化样式，非客户区在 WM_NCCALCSIZE 清零；
+                // 这样 Windows 才会播放原生最小化 / 还原 / 最大化动画。
+                WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+            }
         } else {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
         };
@@ -763,6 +772,29 @@ unsafe extern "system" fn wnd_proc(
             InvalidateRect(hwnd, std::ptr::null(), 0);
             0
         }
+        WM_NCCALCSIZE => {
+            if !ctx.frameless {
+                return DefWindowProcW(hwnd, msg, wparam, lparam);
+            }
+            // 无边框窗口把整个窗口矩形作为客户区，不绘制系统标题栏 / 边框。
+            // 最大化时 Windows 会按系统边框把窗口外扩，客户区改贴显示器工作区避免内容被裁。
+            if wparam != 0 && lparam != 0 && IsZoomed(hwnd) != 0 {
+                let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if !mon.is_null() {
+                    let mut mi = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        rcMonitor: RECT::default(),
+                        rcWork: RECT::default(),
+                        dwFlags: 0,
+                    };
+                    if GetMonitorInfoW(mon, &mut mi) != 0 {
+                        let p = &mut *(lparam as *mut NCCALCSIZE_PARAMS);
+                        p.rgrc[0] = mi.rcWork;
+                    }
+                }
+            }
+            0
+        }
         WM_GETMINMAXINFO => {
             let info = &mut *(lparam as *mut MINMAXINFO);
             let min = if ctx.frameless { 16 } else { 360 };
@@ -785,6 +817,61 @@ unsafe extern "system" fn wnd_proc(
                 }
             }
             0
+        }
+        WM_NCHITTEST => {
+            if !ctx.frameless || ctx.layered {
+                return DefWindowProcW(hwnd, msg, wparam, lparam);
+            }
+            let mut pt = POINT {
+                x: (lparam & 0xFFFF) as i16 as i32,
+                y: ((lparam >> 16) & 0xFFFF) as i16 as i32,
+            };
+            ScreenToClient(hwnd, &mut pt);
+            let scale = ctx.ui.scale().max(0.5);
+            let (pw, ph) = ctx.ui.pixel_size();
+            let lx = (pt.x as f32 / scale).round() as i32;
+            let ly = (pt.y as f32 / scale).round() as i32;
+            // 内置窗口按钮优先命中，避免被边缘缩放区域抢走。
+            if ctx.ui.window_button_at(lx, ly) {
+                return HTCLIENT as LRESULT;
+            }
+            // 窗口边缘交给系统处理缩放 / 贴靠。
+            if IsZoomed(hwnd) == 0 {
+                let border = (6.0 * scale).round().max(4.0) as i32;
+                let on_left = pt.x < border;
+                let on_right = pt.x >= pw - border;
+                let on_top = pt.y < border;
+                let on_bottom = pt.y >= ph - border;
+                if on_top && on_left {
+                    return HTTOPLEFT as LRESULT;
+                }
+                if on_top && on_right {
+                    return HTTOPRIGHT as LRESULT;
+                }
+                if on_bottom && on_left {
+                    return HTBOTTOMLEFT as LRESULT;
+                }
+                if on_bottom && on_right {
+                    return HTBOTTOMRIGHT as LRESULT;
+                }
+                if on_left {
+                    return HTLEFT as LRESULT;
+                }
+                if on_right {
+                    return HTRIGHT as LRESULT;
+                }
+                if on_top {
+                    return HTTOP as LRESULT;
+                }
+                if on_bottom {
+                    return HTBOTTOM as LRESULT;
+                }
+            }
+            // 顶部标题栏区域交给系统处理拖动、双击最大化与贴靠；内置按钮保留给引擎。
+            if ctx.draggable && ly >= 0 && ly < 36 {
+                return HTCAPTION as LRESULT;
+            }
+            HTCLIENT as LRESULT
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
