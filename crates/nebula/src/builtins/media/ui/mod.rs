@@ -243,6 +243,10 @@ mod tests {
         assert!(out.contains("@media (max-width:768px)"), "{out}");
         assert!(out.contains("min-height:100dvh"), "{out}");
         assert!(out.contains("flex-direction:column"), "{out}");
+        assert!(
+            out.contains(".nebula-header .nebula-row,.nebula-row.nebula-space-between{flex-direction:row;align-items:center}"),
+            "{out}"
+        );
         assert!(out.contains("[style*=\"width:\"][style*=\"flex:0 0 auto\"]"), "{out}");
         assert!(out.contains("flex-basis:auto!important"), "{out}");
         assert!(out.contains("font-size:16px"), "{out}");
