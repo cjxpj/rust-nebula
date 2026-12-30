@@ -311,6 +311,10 @@ pub(crate) enum AnimationKind {
     Up,
     Fade,
     Zoom,
+    /// 逐字加载：文本按字符依次显现。
+    Typewriter,
+    /// 渐变：文字颜色 / 渐变流动。
+    Gradient,
 }
 
 /// 入场动画配置（挂在触发动画的组件及其子树上）。
@@ -339,6 +343,8 @@ pub(crate) struct UiWidget {
     pub items: Option<UiItems>,
     pub image: Option<UiImage>,
     pub animation: Option<UiAnimation>,
+    /// `设置实时时间` 的格式串；原生绘制时按当前时间实时求值。
+    pub time_format: Option<String>,
 }
 
 impl UiWidget {
@@ -354,6 +360,14 @@ impl UiWidget {
             kind: UiKind::Text(kind),
             text: text.into(),
             ..Default::default()
+        }
+    }
+
+    /// 组件显示文本：实时时间节点在前缀文本后拼接当前格式化时间。
+    pub fn live_text(&self) -> String {
+        match &self.time_format {
+            Some(fmt) => format!("{}{}", self.text, crate::builtins::time::format_time_now(fmt)),
+            None => self.text.clone(),
         }
     }
 

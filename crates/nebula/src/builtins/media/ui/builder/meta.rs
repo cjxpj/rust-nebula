@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::{
-    add_body_attr, add_node_attr, build_window_class, html_method, parse_layout_classes,
-    push_node, value_to_int, HtmlMeta, HtmlNode, HtmlState,
+    add_body_attr, add_node_attr, animation_kind, apply_body_animation, apply_node_animation,
+    build_window_class, html_method, parse_layout_classes, push_node, value_to_int, HtmlMeta,
+    HtmlNode, HtmlState,
 };
 use crate::builtins::err;
-use crate::builtins::ui::model::{AnimationKind, UiAnimation};
 use crate::runtime::core::model::NasFunc;
 use crate::runtime::core::value::Value;
 
@@ -106,11 +106,7 @@ pub(super) fn register(
     m.insert(
         "设置动画".into(),
         html_method(state.clone(), node, |st, d| {
-            let (kind, class) = match d.inputs.string(1).trim() {
-                "淡入" | "fade" => (AnimationKind::Fade, "fade"),
-                "缩放" | "zoom" => (AnimationKind::Zoom, "zoom"),
-                _ => (AnimationKind::Up, "up"),
-            };
+            let (kind, class) = animation_kind(&d.inputs.string(1));
             let delay = d
                 .inputs
                 .string(2)
@@ -118,20 +114,10 @@ pub(super) fn register(
                 .parse::<f64>()
                 .unwrap_or(0.0)
                 .max(0.0);
-            add_node_attr(st, "class", "nebula-animate");
-            add_node_attr(st, "class", &format!("nebula-animate-{}", class));
-            if delay > 0.0 {
-                add_node_attr(st, "style", &format!("animation-delay:{}s", delay));
-            }
-            let animation = UiAnimation {
-                kind,
-                delay_ms: (delay * 1000.0).round() as u32,
-                duration_ms: 650,
-            };
             if let Some(top) = st.stack.last().copied() {
-                st.nodes[top].animation = Some(animation);
+                apply_node_animation(st, top, kind, class, delay);
             } else {
-                st.body_animation = Some(animation);
+                apply_body_animation(st, kind, class, delay);
             }
             Ok(Value::Str(String::new()))
         }),
@@ -202,6 +188,34 @@ pub(super) fn register(
             Ok(Value::Str(String::new()))
         }),
     );
+    {
+        let s2 = state.clone();
+        let create_inline = html_method(state.clone(), node, move |st, d| {
+            if d.len() > 1 {
+                return Err(err("创建行布局 只接受一个参数：多个类名请用双引号包住"));
+            }
+            let (classes, id) = parse_layout_classes(&d.inputs.string(1));
+            let mut attrs: Vec<(String, String)> = Vec::new();
+            if !classes.is_empty() {
+                attrs.push(("class".to_string(), classes.join(" ")));
+            }
+            if !id.is_empty() {
+                attrs.push(("id".to_string(), id));
+            }
+            let nid = push_node(st, HtmlNode::elem("span", attrs, ""));
+            match node {
+                Some(parent) => {
+                    st.nodes[nid].parent = Some(parent);
+                    st.nodes[parent].children.push(nid);
+                }
+                None => st.body.push(nid),
+            }
+            st.stack.push(nid);
+            Ok(Value::Class(build_window_class(s2.clone(), Some(nid))))
+        });
+        m.insert("创建行布局".into(), create_inline.clone());
+        m.insert("创建span".into(), create_inline);
+    }
     m.insert(
         "设置属性".into(),
         html_method(state.clone(), node, |st, d| {

@@ -150,31 +150,21 @@ fn collect_web_blocks(text: &str, warns: &mut Vec<(usize, String)>) -> Vec<WebBl
         });
     }
 
-    let mut pos = 0usize;
-    while let Some(rel) = text[pos..].find("<?n") {
-        let open = pos + rel;
-        let after = open + 3;
-        match text[after..].find("?>") {
-            Some(ci) => {
-                let content_end = after + ci;
-                let lines = block_lines(text, after, content_end);
-                blocks.push(WebBlock {
-                    is_script: false,
-                    lines,
-                });
-                pos = content_end + 2;
-            }
-            None => {
-                warns.push((
-                    line_of(text, open),
-                    format!(
-                        "第 {} 行：内联执行块 `<?n` 缺少结束标记 `?>`，整块不会执行，且从这里起的剩余内容都会原样输出到页面；请补上 `?>`",
-                        line_of(text, open)
-                    ),
-                ));
-                break;
-            }
-        }
+    let (inline_blocks, unclosed) = crate::net::webdic::inline_blocks(text);
+    for b in inline_blocks {
+        blocks.push(WebBlock {
+            is_script: false,
+            lines: block_lines(text, b.content_start, b.close),
+        });
+    }
+    if let Some(open) = unclosed {
+        warns.push((
+            line_of(text, open),
+            format!(
+                "第 {} 行：内联执行块 `<?n` 缺少结束标记 `?>`，整块不会执行，且从这里起的剩余内容都会原样输出到页面；请补上 `?>`",
+                line_of(text, open)
+            ),
+        ));
     }
 
     blocks

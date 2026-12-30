@@ -64,7 +64,7 @@ fn json_schema_from_type() {
     let src = r#"
 [f]main
 甲:$JSON模式 数值$
-乙:$JSON模式 [文本]$
+乙:$JSON模式 @[文本]$
 丙:$JSON模式 {名:文本,年龄:数值?}$
 r:$校验JSON 5 %甲%$
 %甲%|%乙%|%丙%|%r.有效%

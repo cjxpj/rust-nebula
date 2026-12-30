@@ -160,6 +160,8 @@ pub struct Finding {
     pub severity: Severity,
     pub line: usize,
     pub column: usize,
+    /// 发现覆盖的字符数；0 表示未知（编辑器按整行高亮）。
+    pub length: usize,
     pub message: String,
     pub snippet: String,
 }
@@ -228,9 +230,19 @@ mod strict;
 pub use strict::lint_text_strict;
 
 pub(super) fn prepare(text: &str) -> Vec<Line<'_>> {
+    let mask = crate::lang::parser::shared::text_box_body_mask(text.lines());
     text.lines()
         .enumerate()
         .map(|(i, raw)| {
+            if mask.get(i).copied().unwrap_or(false) {
+                return Line {
+                    no: i + 1,
+                    raw,
+                    code: "",
+                    comment: None,
+                    indent: indent_width(raw),
+                };
+            }
             let (code, comment) = split_comment(raw);
             Line {
                 no: i + 1,
@@ -1168,8 +1180,8 @@ fn block_end(lines: &[Line<'_>], start: usize) -> usize {
     let base = lines[start].indent;
     let mut j = start + 1;
     while j < lines.len() {
-        let raw = lines[j].raw.trim();
-        if raw.is_empty() {
+        let t = lines[j].code.trim();
+        if t.is_empty() {
             j += 1;
             continue;
         }
@@ -1242,6 +1254,7 @@ pub(super) fn add(out: &mut Vec<Finding>, line: &Line<'_>, code: &'static str, o
         severity: rule(code).map(|r| r.severity).unwrap_or(Severity::Warning),
         line: line.no,
         column,
+        length: 0,
         message: message.to_string(),
         snippet: snippet(line.raw),
     });
@@ -1452,6 +1465,17 @@ mod tests {
         let text = "$创建访问 http://127.0.0.1/private$\n";
         assert!(!codes(text).contains(&"T3-001"));
         assert!(!codes(text).contains(&"T3-002"));
+    }
+
+    /// `'''` / `"""` 文本框正文不是代码，不触发 lint 规则。
+    #[test]
+    fn text_box_content_is_not_linted() {
+        let body = "密码: hunter2\nSQL:select * from t where id = %id%\n$创建Shell终端 rm -rf /$\n{{raw .正文}}\n_.$写文件 a.txt 数据$\n";
+        for delim in ["'''", "\"\"\""] {
+            let text = format!("变量:{delim}\n{body}{delim}\n");
+            let found = codes(&text);
+            assert!(found.is_empty(), "{delim}: {:?}", found);
+        }
     }
 
     /// 调用 Experimental / Deprecated 内置函数时给出对应诊断码。

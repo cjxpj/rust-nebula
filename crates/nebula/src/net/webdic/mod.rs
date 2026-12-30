@@ -67,6 +67,11 @@ use api::render_md_file;
 use api::render_web_file;
 #[allow(unused_imports)]
 use script::run_web_dic;
+pub(crate) use script::inline_blocks;
+#[allow(unused_imports)]
+use script::replace_inline_blocks;
+#[allow(unused_imports)]
+use script::InlineBlock;
 #[allow(unused_imports)]
 use script::run_block;
 #[allow(unused_imports)]

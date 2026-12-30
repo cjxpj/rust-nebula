@@ -474,7 +474,7 @@ fn struct_append_validates_field_and_element() {
     let src = r#"
 [JSON]用户
 名=文本:张三
-标签=[数值]:[]
+标签=@[数值]:[]
 
 [f]main
 u:@用户 张三 []

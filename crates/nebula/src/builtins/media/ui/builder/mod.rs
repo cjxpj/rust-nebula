@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::base::error::Result;
 use crate::builtins::err;
-use crate::builtins::ui::model::{UiAnimation, WindowPlacement};
+use crate::builtins::ui::model::{AnimationKind, UiAnimation, WindowPlacement};
 use crate::builtins::ui::style::StyleSheet;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::model::{DicClass, FuncBox, NasFunc};
@@ -33,6 +33,8 @@ pub(crate) struct HtmlNode {
     pub children: Vec<usize>,
     pub parent: Option<usize>,
     pub animation: Option<UiAnimation>,
+    /// `设置实时时间` 的格式串：追加在节点静态文本之后实时渲染。
+    pub time_format: Option<String>,
 }
 
 impl HtmlNode {
@@ -45,6 +47,7 @@ impl HtmlNode {
             children: Vec::new(),
             parent: None,
             animation: None,
+            time_format: None,
         }
     }
 
@@ -57,6 +60,7 @@ impl HtmlNode {
             children: Vec::new(),
             parent: None,
             animation: None,
+            time_format: None,
         }
     }
 }
@@ -289,7 +293,12 @@ pub(crate) fn add_node_attr(st: &mut HtmlState, key: &str, val: &str) {
         add_body_attr(st, key, val);
         return;
     };
-    let attrs = &mut st.nodes[top].attrs;
+    add_node_attr_at(st, top, key, val);
+}
+
+/// 给指定节点追加属性：class 合并去重、style 以分号拼接，其它同名覆盖。
+fn add_node_attr_at(st: &mut HtmlState, node: usize, key: &str, val: &str) {
+    let attrs = &mut st.nodes[node].attrs;
     if let Some(entry) = attrs.iter_mut().find(|(k, _)| k == key) {
         let old = entry.1.trim().to_string();
         if old.is_empty() {
@@ -306,6 +315,86 @@ pub(crate) fn add_node_attr(st: &mut HtmlState, key: &str, val: &str) {
         return;
     }
     attrs.push((key.to_string(), val.to_string()));
+}
+
+/// 动画名解析：返回动画类型与 CSS 类名后缀，未识别的按上浮处理。
+pub(super) fn animation_kind(name: &str) -> (AnimationKind, &'static str) {
+    match name.trim() {
+        "淡入" | "fade" => (AnimationKind::Fade, "fade"),
+        "缩放" | "zoom" => (AnimationKind::Zoom, "zoom"),
+        "逐字" | "打字" | "type" | "typewriter" => (AnimationKind::Typewriter, "type"),
+        "渐变" | "流光" | "gradient" => (AnimationKind::Gradient, "gradient"),
+        _ => (AnimationKind::Up, "up"),
+    }
+}
+
+/// 统计节点子树的文本字符数（逐字动画按字符数决定时长）。
+fn node_char_len(st: &HtmlState, id: usize) -> usize {
+    let n = &st.nodes[id];
+    let mut total = n.text.chars().count();
+    for &c in &n.children {
+        total += node_char_len(st, c);
+    }
+    total
+}
+
+/// 逐字动画时长：至少 650ms，按每字 24ms 估算。
+fn typewriter_duration_ms(chars: usize) -> u32 {
+    (chars as u32).saturating_mul(24).max(650)
+}
+
+/// 给指定节点应用动画：写入 CSS 类 / 延迟并记录原生动画配置。
+pub(super) fn apply_node_animation(
+    st: &mut HtmlState,
+    id: usize,
+    kind: AnimationKind,
+    class: &str,
+    delay: f64,
+) {
+    let delay = delay.max(0.0);
+    add_node_attr_at(st, id, "class", "nebula-animate");
+    add_node_attr_at(st, id, "class", &format!("nebula-animate-{}", class));
+    if delay > 0.0 {
+        add_node_attr_at(st, id, "style", &format!("animation-delay:{}s", delay));
+    }
+    let duration_ms = match kind {
+        AnimationKind::Typewriter => typewriter_duration_ms(node_char_len(st, id)),
+        AnimationKind::Gradient => 1200,
+        _ => 650,
+    };
+    st.nodes[id].animation = Some(UiAnimation {
+        kind,
+        delay_ms: (delay * 1000.0).round() as u32,
+        duration_ms,
+    });
+}
+
+/// 给整个窗口 / body 应用动画（未选中布局句柄时）。
+pub(super) fn apply_body_animation(
+    st: &mut HtmlState,
+    kind: AnimationKind,
+    class: &str,
+    delay: f64,
+) {
+    let delay = delay.max(0.0);
+    add_body_attr(st, "class", "nebula-animate");
+    add_body_attr(st, "class", &format!("nebula-animate-{}", class));
+    if delay > 0.0 {
+        add_body_attr(st, "style", &format!("animation-delay:{}s", delay));
+    }
+    let duration_ms = match kind {
+        AnimationKind::Typewriter => {
+            let chars: usize = st.body.iter().map(|&id| node_char_len(st, id)).sum();
+            typewriter_duration_ms(chars)
+        }
+        AnimationKind::Gradient => 1200,
+        _ => 650,
+    };
+    st.body_animation = Some(UiAnimation {
+        kind,
+        delay_ms: (delay * 1000.0).round() as u32,
+        duration_ms,
+    });
 }
 
 pub(crate) fn add_body_attr(st: &mut HtmlState, key: &str, val: &str) {

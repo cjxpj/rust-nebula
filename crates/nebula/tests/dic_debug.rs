@@ -89,6 +89,27 @@ fn web_local_render_runs_inline_block() {
     );
 }
 
+/// 文本框里的 `<?n` / `?>` 不当作内联块边界，块内其余语句仍正常检查。
+#[test]
+fn web_check_ignores_markers_in_text_box() {
+    let p = write_temp(
+        "textbox.wn",
+        "<html><?n\n文本:'''\n<?n 与 ?>\n'''\n$不存在的内置函数名 ABC$\n?></html>\n",
+    );
+    let warns = dic::web_check(&p.to_string_lossy());
+    let _ = std::fs::remove_file(&p);
+    assert!(
+        !warns.iter().any(|w| w.contains("缺少结束标记")),
+        "文本框里的 ?> 不应提前结束内联块，warns={:?}",
+        warns
+    );
+    assert!(
+        warns.iter().any(|w| w.contains("不存在的内置函数")),
+        "块内剩余语句应继续检查，warns={:?}",
+        warns
+    );
+}
+
 /// 面板临时网页词库不落盘：直接渲染内存文本，行为与文件渲染一致。
 #[test]
 fn web_local_render_text_runs_inline_block() {

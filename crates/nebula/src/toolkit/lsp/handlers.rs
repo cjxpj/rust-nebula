@@ -173,8 +173,13 @@ impl Server {
             }
             let line_no = (w.line.max(1) - 1) as usize;
             let line = line_at(text, line_no).unwrap_or("");
-            let start = utf16_offset(line, (w.column.max(1) - 1) as usize);
-            let end = utf16_len(line).max(start + 1);
+            let start_char = (w.column.max(1) - 1) as usize;
+            let start = utf16_offset(line, start_char);
+            let end = if w.length > 0 {
+                utf16_offset(line, start_char + w.length as usize).max(start + 1)
+            } else {
+                utf16_len(line).max(start + 1)
+            };
             let severity = if w.level == "error" {
                 1
             } else if w.level == "warning" {
@@ -210,8 +215,13 @@ impl Server {
         for f in crate::toolkit::precompile::lint::lint_text(text, web) {
             let line_no = f.line.saturating_sub(1);
             let line = line_at(text, line_no).unwrap_or("");
-            let start = utf16_offset(line, f.column.saturating_sub(1));
-            let end = utf16_len(line).max(start + 1);
+            let start_char = f.column.saturating_sub(1);
+            let start = utf16_offset(line, start_char);
+            let end = if f.length > 0 {
+                utf16_offset(line, start_char + f.length).max(start + 1)
+            } else {
+                utf16_len(line).max(start + 1)
+            };
             out.push(json!({
                 "range": range(line_no, start, line_no, end),
                 "severity": match f.severity {

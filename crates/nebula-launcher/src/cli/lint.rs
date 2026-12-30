@@ -11,6 +11,8 @@ struct Item {
     file: String,
     line: i64,
     column: i64,
+    /// 诊断覆盖的字符数；0 表示未知（编辑器按整行高亮）。
+    length: i64,
     code: String,
     severity: nebula::toolkit::precompile::lint::Severity,
     message: String,
@@ -155,6 +157,7 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
                     file: path_text.clone(),
                     line: finding.line as i64,
                     column: finding.column as i64,
+                    length: finding.length as i64,
                     code: finding.code.to_string(),
                     severity: finding.severity,
                     message: finding.message,
@@ -197,6 +200,7 @@ pub(super) fn cmd_lint(args: &[String]) -> Result<i32, String> {
                     "file": item.file,
                     "line": item.line,
                     "column": item.column,
+                    "length": item.length,
                     "code": item.code,
                     "severity": item.severity.as_str(),
                     "message": item.message,
@@ -274,6 +278,7 @@ fn strict_type_items(path: &Path, text: &str) -> Vec<Item> {
                 },
                 line: w.line,
                 column: w.column,
+                length: w.length,
                 code: w.code,
                 severity: nebula::toolkit::precompile::lint::Severity::Warning,
                 message: format!("[严格类型审计] {}", w.text),
@@ -365,6 +370,7 @@ fn compile_items(path: &Path, text: &str, web: bool) -> Vec<Item> {
                 },
                 line: w.line,
                 column: w.column,
+                length: w.length,
                 code: w.code,
                 severity: if w.level == "error" {
                     nebula::toolkit::precompile::lint::Severity::Error

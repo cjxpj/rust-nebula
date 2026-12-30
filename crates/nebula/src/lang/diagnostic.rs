@@ -373,8 +373,8 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::IF_CONDITION_SPACE, severity: Severity::Warning, title: "条件或块头包含空格", hint: "`如果:` / `否则如果:` / `条件循环:` / `匹配:` / `循环:` / `遍历:` 的头部不要写空格：空格会参与文本判断、变量名或表达式拆分（如 `匹配: 5` 匹配不到 `5`、`循环:i = 2` 的变量名变成 `i `、`遍历:i, 项=…` 读不到 `%项%`）；`$...$` 内的空格与条件里 `in` 运算符两侧的空格不受影响。请写成 `如果:%a%==1`、`条件循环:%轮%<%上限%`、`遍历:i,项=%数据%`。" },
     CodeInfo { code: code::BRACKET_SPACE, severity: Severity::Warning, title: "方括号表达式包含空格", hint: "`[...]` 作为表达式时不要写空格：写成 `[1000*%秒%]`，不要写 `[1000 * %秒%]`；字符串与原始字面量内的空格不受影响。" },
     CodeInfo { code: code::LOOP_COUNT_ZERO, severity: Severity::Warning, title: "循环次数为 0", hint: "次数默认就是 0，循环体不会执行；请填写实际次数，需要无限循环请改用 `条件循环:`。" },
-    CodeInfo { code: code::TYPE_MISMATCH, severity: Severity::Warning, title: "类型不匹配", hint: "实参无法转换成参数声明的类型；检查调用处的值，或用 任意 放宽标注。列表 / 映射 / `@结构体` 等结构化值不能传给 `文本` 参数，需要文本时先转成文本，或把参数标成 `JSON{文本:任意}` / `JSON[文本]` / `任意`。" },
-    CodeInfo { code: code::UNKNOWN_TYPE, severity: Severity::Error, title: "未知类型", hint: "可用类型：任意/文本/数值/布尔/字节/时间/空，以及 [T]、@[T]、{K:V}、JSON[T]、JSON{K:V}、@{字段:T}、T?、A|B；函数头 <T> 声明的类型变量也可用。" },
+    CodeInfo { code: code::TYPE_MISMATCH, severity: Severity::Warning, title: "类型不匹配", hint: "实参无法转换成参数声明的类型；检查调用处的值，或用 任意 放宽标注。列表 / 映射 / `@结构体` 等结构化值不能传给 `文本` 参数，需要文本时先转成文本，或把参数标成 `JSON{文本:任意}` / `@[文本]` / `任意`。" },
+    CodeInfo { code: code::UNKNOWN_TYPE, severity: Severity::Error, title: "未知类型", hint: "可用类型：任意/文本/数值/布尔/字节/时间/空，以及 @[T]、{K:V}、JSON[T]、JSON{K:V}、@{字段:T}、T?、A|B；函数头 <T> 声明的类型变量也可用。" },
     CodeInfo { code: code::MISSING_FIELD, severity: Severity::Warning, title: "缺少字段", hint: "结构类型要求字段存在；在映射或 JSON 中补上该字段，或把字段标成可选 T?。" },
     CodeInfo { code: code::EXTRA_FIELD, severity: Severity::Warning, title: "多余字段", hint: "结构类型默认只校验声明字段；多余字段可用映射类型 {文本:任意} 或 任意 接收。" },
     CodeInfo { code: code::CALL_DEPTH_EXCEEDED, severity: Severity::Error, title: "调用层级过深", hint: "检查递归是否有终止条件；可用全局变量 MAX_CALL_DEPTH 调整上限，或用执行器 设置调用深度 收紧。" },
@@ -445,6 +445,8 @@ pub struct Diagnostic {
     pub file: String,
     pub line: i64,
     pub column: i64,
+    /// 诊断覆盖的字符数；0 表示未知。
+    pub length: i64,
     pub message: String,
     pub hint: Option<String>,
 }
@@ -466,6 +468,7 @@ impl Diagnostic {
             file: file.into(),
             line,
             column,
+            length: 0,
             message: message.into(),
             hint,
         }
@@ -479,6 +482,7 @@ impl Diagnostic {
             file: w.file.clone(),
             line: w.line,
             column: w.column,
+            length: w.length,
             message: w.text.clone(),
             hint: info(&w.code).map(|c| c.hint.to_string()),
         }
@@ -541,6 +545,7 @@ impl Diagnostic {
             "file": self.file,
             "line": self.line,
             "column": self.column,
+            "length": self.length,
             "message": self.message,
             "hint": self.hint,
         })

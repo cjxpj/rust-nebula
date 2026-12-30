@@ -528,8 +528,11 @@ pub(crate) fn check_lib_var_decls(
     dic_path: &str,
     warnings: &mut Vec<BuildWarning>,
 ) {
+    let in_text_box =
+        crate::lang::parser::shared::text_box_body_mask(lines.iter().map(String::as_str));
     let is_head = |k: usize| {
-        crate::toolkit::precompile::lint::indent_width(&lines[k]) == 0
+        !in_text_box.get(k).copied().unwrap_or(false)
+            && crate::toolkit::precompile::lint::indent_width(&lines[k]) == 0
             && crate::lang::syntax::is_any_entry_head_line(&lines[k])
     };
     let warn = |warnings: &mut Vec<BuildWarning>, idx: usize, raw: &str, msg: String| {
@@ -565,6 +568,9 @@ pub(crate) fn check_lib_var_decls(
                 .unwrap_or(false)
     };
     for (idx, raw) in lines.iter().enumerate() {
+        if in_text_box.get(idx).copied().unwrap_or(false) {
+            continue;
+        }
         let t = raw.trim();
         if t.is_empty() || t.starts_with("//") {
             continue;
@@ -776,12 +782,16 @@ pub(crate) fn check_unused_vars(
     });
 
     let mut mentions: HashMap<String, usize> = first.keys().map(|k| (k.clone(), 0)).collect();
-    for_each_code_line(lines, |_, raw| {
+    let mut count_mentions = |raw: &str| {
         for tok in raw.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
             if let Some(n) = mentions.get_mut(tok) {
                 *n += 1;
             }
         }
+    };
+    for_each_code_line(lines, |_, raw| count_mentions(raw));
+    crate::lang::parser::shared::for_each_interpolated_text_line(lines, |raw| {
+        count_mentions(raw)
     });
 
     let mut items: Vec<(&String, &usize)> = first.iter().collect();
@@ -836,6 +846,8 @@ pub(crate) fn check_empty_var_reads(
             }
         }
     });
+    let in_text_box =
+        crate::lang::parser::shared::text_box_body_mask(lines.iter().map(String::as_str));
     for (name, idx) in decls {
         if name == "_" || name == "忽" || is_global_var(&name) {
             continue;
@@ -849,11 +861,18 @@ pub(crate) fn check_empty_var_reads(
             continue;
         }
         // 同一词条里重新赋过非空值（普通赋值 / 复合赋值 / 原样文本）：不是空占位。
-        if (start..end).any(|k| k != idx && assigns_value(lines[k].trim(), &name)) {
+        if (start..end).any(|k| {
+            k != idx
+                && !in_text_box.get(k).copied().unwrap_or(false)
+                && assigns_value(lines[k].trim(), &name)
+        }) {
             continue;
         }
         // 只认「整行就是 %x%」或「返回 %x%」：这才是把空值当输出用、可以直接删掉的写法。
-        if !(idx + 1..end).any(|k| is_empty_output_line(lines[k].trim(), &name)) {
+        if !(idx + 1..end).any(|k| {
+            !in_text_box.get(k).copied().unwrap_or(false)
+                && is_empty_output_line(lines[k].trim(), &name)
+        }) {
             continue;
         }
         warnings.push(BuildWarning::new(
@@ -993,16 +1012,19 @@ pub(crate) fn check_empty_quotes_assign(
             .map(|p| crate::lang::diagnostic::column_at(raw, p))
             .unwrap_or_else(|| crate::lang::diagnostic::indent_column(raw));
         let empty_form = t.strip_suffix("\"\"").unwrap_or(t).trim_end();
-        warnings.push(BuildWarning::new(
-            crate::lang::diagnostic::code::EMPTY_QUOTES_ASSIGN,
-            "warning",
-            dic_path,
-            (*idx + 1) as i64,
-            col,
-            format!(
-                "`{t}` 里的双引号不是字符串语法：裸赋值时双引号只是普通字符，这样赋的是两个引号字符 `\"\"`，不是空文本；要空值请留空写 `{empty_form}`，确实要两个引号字符写 `{key}::\"\"`"
-            ),
-        ));
+        warnings.push(
+            BuildWarning::new(
+                crate::lang::diagnostic::code::EMPTY_QUOTES_ASSIGN,
+                "warning",
+                dic_path,
+                (*idx + 1) as i64,
+                col,
+                format!(
+                    "`{t}` 里的双引号不是字符串语法：裸赋值时双引号只是普通字符，这样赋的是两个引号字符 `\"\"`，不是空文本；要空值请留空写 `{empty_form}`，确实要两个引号字符写 `{key}::\"\"`"
+                ),
+            )
+            .with_length(2),
+        );
     }
 }
 
@@ -1231,15 +1253,21 @@ pub(crate) fn check_same_value_assigns(
 
 /// 模块级变量名：第一个词条前的顶层赋值，以及 `[f]初始化` 词条里的赋值（含 `.变量` 显式库作用域赋值）。
 pub(crate) fn module_scope_keys(lines: &[String]) -> HashSet<String> {
+    let in_text_box =
+        crate::lang::parser::shared::text_box_body_mask(lines.iter().map(String::as_str));
     let is_head = |k: usize| {
-        crate::toolkit::precompile::lint::indent_width(&lines[k]) == 0
+        !in_text_box.get(k).copied().unwrap_or(false)
+            && crate::toolkit::precompile::lint::indent_width(&lines[k]) == 0
             && crate::lang::syntax::is_any_entry_head_line(&lines[k])
     };
     let mut keys = HashSet::new();
     let first_head = (0..lines.len())
         .find(|&k| is_head(k))
         .unwrap_or(lines.len());
-    for line in &lines[..first_head] {
+    for (idx, line) in lines[..first_head].iter().enumerate() {
+        if in_text_box.get(idx).copied().unwrap_or(false) {
+            continue;
+        }
         let t = line.trim();
         if let Some(a) = crate::lang::syntax::lex_assign(t) {
             for key in a.key.split(',').map(str::trim).filter(|k| !k.is_empty()) {
@@ -1258,7 +1286,10 @@ pub(crate) fn module_scope_keys(lines: &[String]) -> HashSet<String> {
         let end = (head + 1..lines.len())
             .find(|&k| is_head(k))
             .unwrap_or(lines.len());
-        for line in &lines[head + 1..end] {
+        for (idx, line) in lines.iter().enumerate().take(end).skip(head + 1) {
+            if in_text_box.get(idx).copied().unwrap_or(false) {
+                continue;
+            }
             let t = line.trim();
             if let Some(a) = crate::lang::syntax::lex_assign(t) {
                 for key in a.key.split(',').map(str::trim).filter(|k| !k.is_empty()) {
@@ -1275,8 +1306,11 @@ pub(crate) fn module_scope_keys(lines: &[String]) -> HashSet<String> {
 
 /// 词条范围 `[start, end)`：由缩进 0 的 `[类别]名称` 词条头划分，找不到时取整段。
 pub(crate) fn entry_bounds(lines: &[String], idx: usize) -> (usize, usize) {
+    let in_text_box =
+        crate::lang::parser::shared::text_box_body_mask(lines.iter().map(String::as_str));
     let is_head = |k: usize| {
-        crate::toolkit::precompile::lint::indent_width(&lines[k]) == 0
+        !in_text_box.get(k).copied().unwrap_or(false)
+            && crate::toolkit::precompile::lint::indent_width(&lines[k]) == 0
             && crate::lang::syntax::is_any_entry_head_line(&lines[k])
     };
     let start = (0..idx).rev().find(|&k| is_head(k)).unwrap_or(0);
@@ -1593,6 +1627,47 @@ robot?=
                 .collect();
             assert!(false_positives.is_empty(), "{rel}: {false_positives:?}");
         }
+    }
+
+    /// `'''` / `"""` 文本框正文不是代码：类型检查、库变量声明检查与空变量检查都不误判。
+    #[test]
+    fn precompile_ignores_text_box_content() {
+        let typed = "[函数]取 => 数值\nlet x=数值:1\na:'''\n返回 \"abc\"\nx:坏值\n'''\nx\n";
+        let w = build(typed);
+        assert!(
+            !has_code(&w, crate::lang::diagnostic::code::TYPE_MISMATCH),
+            "{:?}",
+            w
+        );
+
+        let decls = "[f]main\na:'''\npub 不是声明\nlet .变量:1\n'''\na:%a%\n";
+        let w = build(decls);
+        assert!(
+            !has_code(&w, crate::lang::diagnostic::code::LIB_VAR_DECL),
+            "{:?}",
+            w
+        );
+
+        let empty = "[f]main\nx:\na:'''\n%x%\n'''\n";
+        let w = build(empty);
+        assert!(
+            !has_code(&w, crate::lang::diagnostic::code::EMPTY_VAR),
+            "{:?}",
+            w
+        );
+    }
+
+    /// `"""` 文本框正文里的 `%变量%` 会在运行期插值，算作变量引用；`'''` 原文块不算。
+    #[test]
+    fn interpolated_text_box_marks_var_used() {
+        let src = "[f]main\n问候:你好\na:\"\"\"\n%问候%\n\"\"\"\n%a%\n";
+        let w = build(src);
+        assert!(
+            !w.iter().any(|x| x.code == crate::lang::diagnostic::code::UNUSED_VAR
+                && x.text.contains("问候")),
+            "{:?}",
+            w
+        );
     }
 
     /// `变量:""` 的双引号只是普通字符：提示不是空文本、空值留空；字符串字面量与数据块不误报。

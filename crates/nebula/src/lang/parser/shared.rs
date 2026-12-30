@@ -62,6 +62,140 @@ pub(crate) fn text_box_open(line: &str) -> Option<(&'static str, String)> {
     None
 }
 
+/// 在代码文本中从 `from` 起查找第一个位于 `'''` / `"""` 文本框与注释之外的 `needle`。
+/// `from_line_start` 为真时把 `from` 所在片段视为行首（内联块 / 脚本块正文开头）。
+pub(crate) fn find_marker_outside_text_boxes(
+    code: &str,
+    from: usize,
+    needle: &str,
+    from_line_start: bool,
+) -> Option<usize> {
+    if from > code.len() || needle.is_empty() {
+        return None;
+    }
+    let mut pos = from;
+    let mut line_start = from_line_start || from == 0 || code.as_bytes().get(from - 1) == Some(&b'\n');
+    let mut text_delim: Option<&'static str> = None;
+    let mut in_comment = false;
+    loop {
+        let line_end = code[pos..].find('\n').map(|r| pos + r).unwrap_or(code.len());
+        let line = &code[pos..line_end];
+        if let Some(delim) = text_delim {
+            if line.trim() == delim {
+                text_delim = None;
+            }
+        } else if in_comment {
+            if line.contains("*/") {
+                in_comment = false;
+            }
+        } else {
+            let t = line.trim();
+            if line_start {
+                if t.starts_with("/*") {
+                    if !t.contains("*/") {
+                        in_comment = true;
+                    }
+                } else if !t.starts_with("//") {
+                    if let Some((delim, _)) = text_box_open(t) {
+                        text_delim = Some(delim);
+                    } else if let Some(rel) = line.find(needle) {
+                        return Some(pos + rel);
+                    }
+                }
+            } else if let Some(rel) = line.find(needle) {
+                return Some(pos + rel);
+            }
+        }
+        if line_end >= code.len() {
+            return None;
+        }
+        pos = line_end + 1;
+        line_start = true;
+    }
+}
+
+/// 标记 `'''` / `"""` 文本框正文行与闭合定界符行（不参与代码检查）；
+/// 开启行本身仍按代码行处理。行数与输入一一对应。
+pub(crate) fn text_box_body_mask<'a, I>(lines: I) -> Vec<bool>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut mask = Vec::new();
+    let mut open: Option<&'static str> = None;
+    let mut in_comment = false;
+    for raw in lines {
+        let t = raw.trim();
+        if let Some(delim) = open {
+            mask.push(true);
+            if t == delim {
+                open = None;
+            }
+            continue;
+        }
+        mask.push(false);
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            continue;
+        }
+        if t.starts_with("//") {
+            continue;
+        }
+        if let Some((delim, _)) = text_box_open(t) {
+            open = Some(delim);
+        }
+    }
+    mask
+}
+
+/// 遍历非原文文本框（`"""` 且未加 `r` / 非 `'''`）的正文行：其中 `%变量%` 会在运行期插值读取。
+pub(crate) fn for_each_interpolated_text_line<F: FnMut(&str)>(lines: &[String], mut f: F) {
+    let mut i = 0usize;
+    let mut in_comment = false;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if in_comment {
+            if t.contains("*/") {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("/*") {
+            if !t.contains("*/") {
+                in_comment = true;
+            }
+            i += 1;
+            continue;
+        }
+        if t.starts_with("//") {
+            i += 1;
+            continue;
+        }
+        let Some((delim, _)) = text_box_open(t) else {
+            i += 1;
+            continue;
+        };
+        let raw = delim == "'''"
+            || crate::lang::syntax::text_block_modifiers(t, delim).is_some_and(|m| m.raw);
+        let mut j = i + 1;
+        while j < lines.len() && lines[j].trim() != delim {
+            if !raw {
+                f(lines[j].as_str());
+            }
+            j += 1;
+        }
+        i = j + 1;
+    }
+}
+
 /// 词库里真正会被执行的代码行（去掉注释块与 `"""` 文本框）。
 pub(crate) fn code_lines(lines: &[String]) -> Vec<(usize, String)> {
     let mut out = Vec::new();
@@ -377,7 +511,7 @@ fn json_block_closer(t: &str) -> Option<char> {
 }
 
 /// 解析 `[JSON]` 字段类型：支持 `?` 可缺省、`A|B` 联合、`@结构体`、`@[]结构体`、
-/// `@{}`、`@[]`、`{名:类型}`、`[类型]` 与内置类型名。
+/// `@{}`、`@[]`、`@[类型]`、`{名:类型}` 与内置类型名。
 fn parse_json_type_expr(
     raw: &str,
     structs: &HashMap<String, (usize, crate::lang::types::Type)>,
@@ -405,7 +539,7 @@ fn parse_json_type_expr(
     if s.starts_with("@{") && s.ends_with('}') && s.len() >= 3 {
         return parse_json_record_expr(&s[2..s.len() - 1], structs, true);
     }
-    // `@[类型]`：显式数组类型（`@[]` 保持任意对象数组），与 `[类型]` 同义。
+    // `@[类型]`：数组类型（`@[]` 表示任意对象数组）。
     if s.starts_with("@[") && s.ends_with(']') && s.len() >= 3 {
         let inner = s[2..s.len() - 1].trim();
         return Ok(Type::List(Box::new(if inner.is_empty() {
@@ -465,19 +599,16 @@ fn parse_json_type_expr(
                 return parse_json_type_expr(rest, structs);
             }
             if rest.starts_with('[') && rest.ends_with(']') && rest.len() >= 2 {
-                return parse_json_type_expr(rest, structs);
+                let inner = rest[1..rest.len() - 1].trim();
+                if inner.is_empty() {
+                    return Ok(Type::List(Box::new(Type::Any)));
+                }
+                return Ok(Type::List(Box::new(parse_json_type_expr(inner, structs)?)));
             }
         }
     }
     if s.starts_with('{') && s.ends_with('}') && s.len() >= 2 {
         return parse_json_record_expr(&s[1..s.len() - 1], structs, false);
-    }
-    if s.starts_with('[') && s.ends_with(']') && s.len() >= 2 {
-        let inner = s[1..s.len() - 1].trim();
-        if inner.is_empty() {
-            return Ok(Type::List(Box::new(Type::Any)));
-        }
-        return Ok(Type::List(Box::new(parse_json_type_expr(inner, structs)?)));
     }
     crate::lang::types::parse_type(s)
 }

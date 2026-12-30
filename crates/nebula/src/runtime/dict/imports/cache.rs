@@ -259,6 +259,7 @@ fn encode_build_value(
                 "code": w.code,
                 "line": w.line,
                 "column": w.column,
+                "length": w.length,
                 "file": w.file,
                 "text": w.text,
                 "level": w.level,
@@ -518,6 +519,7 @@ fn build_value_from_cached_json(
                     .to_string(),
                 line: w.get("line").and_then(|x| x.as_i64()).unwrap_or(0),
                 column: w.get("column").and_then(|x| x.as_i64()).unwrap_or(1),
+                length: w.get("length").and_then(|x| x.as_i64()).unwrap_or(0),
                 file: w
                     .get("file")
                     .and_then(|x| x.as_str())

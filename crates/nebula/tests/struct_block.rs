@@ -448,7 +448,7 @@ r:$取列$
 #[test]
 fn return_at_array_block_with_nested_array() {
     let src = "
-[函数]取表 => [文本]
+[函数]取表 => @[文本]
 返回 @[
 甲
 乙

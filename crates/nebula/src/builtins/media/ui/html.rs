@@ -56,6 +56,11 @@ pub(crate) fn render_body(st: &HtmlState) -> String {
         }
         render_html_node(&mut sb, st, id, "");
     }
+    if has_live_time(st) {
+        sb.push_str("  <script>\n");
+        sb.push_str(TIME_SCRIPT);
+        sb.push_str("  </script>\n");
+    }
     if !st.actions.is_empty() {
         sb.push_str("  <script>\n");
         sb.push_str(bridge_script());
@@ -63,6 +68,68 @@ pub(crate) fn render_body(st: &HtmlState) -> String {
     }
     sb
 }
+
+/// 组件树里是否存在 `设置实时时间` 节点。
+fn has_live_time(st: &HtmlState) -> bool {
+    st.nodes.iter().any(|n| n.time_format.is_some())
+}
+
+/// 网页端实时时间刷新脚本：按 `data-nebula-time` 格式每秒更新节点文本。
+const TIME_SCRIPT: &str = r#"(function(){
+function p2(n){return n<10?'0'+n:''+n}
+var W=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+var WA=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+var M=['January','February','March','April','May','June','July','August','September','October','November','December'];
+var MA=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+var T=[['Monday',function(d){return W[d.getDay()]}],['yyyy',function(d){return ('000'+d.getFullYear()).slice(-4)}],['Mon',function(d){return WA[d.getDay()]}],['MM',function(d){return p2(d.getMonth()+1)}],['dd',function(d){return p2(d.getDate())}],['hh',function(d){var h=d.getHours()%12;return p2(h===0?12:h)}],['HH',function(d){return p2(d.getHours())}],['mm',function(d){return p2(d.getMinutes())}],['ss',function(d){return p2(d.getSeconds())}]];
+function layout(f,d){
+  var out='',i=0;
+  outer: while(i<f.length){
+    for(var k=0;k<T.length;k++){
+      var tok=T[k][0];
+      if(f.substr(i,tok.length)===tok){out+=T[k][1](d);i+=tok.length;continue outer}
+    }
+    out+=f.charAt(i);i++;
+  }
+  return out;
+}
+function strf(f,d){
+  var out='',h=d.getHours();
+  for(var i=0;i<f.length;i++){
+    var c=f.charAt(i);
+    if(c!=='%'){out+=c;continue}
+    i++;
+    if(i>=f.length){out+='%';break}
+    var x=f.charAt(i);
+    if(x==='%'){out+='%'}
+    else if(x==='Y'){out+=('000'+d.getFullYear()).slice(-4)}
+    else if(x==='y'){out+=p2(d.getFullYear()%100)}
+    else if(x==='m'){out+=p2(d.getMonth()+1)}
+    else if(x==='d'){out+=p2(d.getDate())}
+    else if(x==='H'){out+=p2(h)}
+    else if(x==='I'){out+=p2(h%12||12)}
+    else if(x==='M'){out+=p2(d.getMinutes())}
+    else if(x==='S'){out+=p2(d.getSeconds())}
+    else if(x==='p'){out+=h<12?'AM':'PM'}
+    else if(x==='a'){out+=WA[d.getDay()]}
+    else if(x==='A'){out+=W[d.getDay()]}
+    else if(x==='b'){out+=MA[d.getMonth()]}
+    else if(x==='B'){out+=M[d.getMonth()]}
+    else{return f}
+  }
+  return out;
+}
+function tick(){
+  var els=document.querySelectorAll('[data-nebula-time]'),d=new Date();
+  for(var i=0;i<els.length;i++){
+    var f=els[i].getAttribute('data-nebula-time')||'';
+    els[i].textContent=f.indexOf('%')>=0?strf(f,d):layout(f,d);
+  }
+}
+tick();
+setInterval(tick,1000);
+})();
+"#;
 
 pub(crate) fn render_head(st: &HtmlState) -> String {
     let mut sb = String::new();
@@ -119,9 +186,79 @@ pub(crate) fn render_full(st: &HtmlState) -> String {
     for s in &st.scripts {
         sb.push_str(&format!("  <script>\n{}\n  </script>\n", s));
     }
+    if has_typewriter(st) {
+        sb.push_str("  <script>\n");
+        sb.push_str(TYPE_SCRIPT);
+        sb.push_str("  </script>\n");
+    }
     sb.push_str("</body>\n</html>");
     sb
 }
+
+/// 组件树里是否存在逐字加载动画。
+fn has_typewriter(st: &HtmlState) -> bool {
+    let is_type = |a: &Option<crate::builtins::ui::model::UiAnimation>| {
+        a.as_ref()
+            .is_some_and(|a| a.kind == super::model::AnimationKind::Typewriter)
+    };
+    if is_type(&st.body_animation) {
+        return true;
+    }
+    st.nodes.iter().any(|n| is_type(&n.animation))
+}
+
+/// 网页端逐字加载脚本：把带 `.nebula-animate-type` 的元素文本拆成字符并依次显示。
+const TYPE_SCRIPT: &str = r#"(function(){
+var reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function splitChars(el){
+  var walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT,null),nodes=[],n;
+  while(n=walker.nextNode()){if(n.nodeValue&&n.nodeValue.length)nodes.push(n)}
+  var spans=[];
+  for(var i=0;i<nodes.length;i++){
+    var node=nodes[i],arr=Array.from(node.nodeValue),frag=document.createDocumentFragment();
+    for(var j=0;j<arr.length;j++){
+      var s=document.createElement('span');
+      s.className='nb-type-char';
+      s.textContent=arr[j];
+      frag.appendChild(s);
+      spans.push(s);
+    }
+    node.parentNode.replaceChild(frag,node);
+  }
+  return spans;
+}
+function run(el){
+  if(el.getAttribute('data-nb-type'))return;
+  el.setAttribute('data-nb-type','1');
+  if(reduce)return;
+  var spans=splitChars(el);
+  if(!spans.length)return;
+  var delay=parseFloat(el.style.animationDelay||'0')*1000;
+  if(!(delay>0))delay=0;
+  for(var i=0;i<spans.length;i++)spans[i].style.visibility='hidden';
+  var total=Math.max(650,spans.length*24),step=total/spans.length,start=null,shown=0;
+  function frame(ts){
+    if(start===null)start=ts;
+    var elapsed=ts-start-delay;
+    if(elapsed<0){requestAnimationFrame(frame);return}
+    var count=Math.min(spans.length,Math.floor(elapsed/step)+1);
+    for(;shown<count;shown++)spans[shown].style.visibility='visible';
+    if(shown<spans.length)requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+function scan(){
+  var els=document.querySelectorAll('.nebula-animate-type');
+  for(var i=0;i<els.length;i++){
+    var el=els[i];
+    if(el.parentElement&&el.parentElement.closest('.nebula-animate-type'))continue;
+    run(el);
+  }
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',scan);
+else scan();
+})();
+"#;
 
 fn render_html_node(sb: &mut String, st: &HtmlState, id: usize, indent: &str) {
     let n = &st.nodes[id];
@@ -130,20 +267,41 @@ fn render_html_node(sb: &mut String, st: &HtmlState, id: usize, indent: &str) {
         sb.push_str(&n.text);
         return;
     }
+    let live = n.time_format.as_deref();
+    // 没有前缀文本的实时时间节点：自身就是时间元素；有前缀时时间渲染成追加在文本后的子元素。
+    let standalone_live = live.is_some() && n.text.is_empty();
     sb.push_str(indent);
     sb.push_str(&format!("<{}", n.tag));
     for (k, v) in &n.attrs {
         sb.push_str(&format!(" {}=\"{}\"", k, html_escape(v)));
     }
+    if standalone_live {
+        if let Some(fmt) = live {
+            sb.push_str(&format!(" data-nebula-time=\"{}\"", html_escape(fmt)));
+        }
+    }
     sb.push('>');
     if is_void_tag(&n.tag) {
         return;
     }
-    if !n.text.is_empty() {
+    if standalone_live {
+        if let Some(fmt) = live {
+            sb.push_str(&html_escape(&crate::builtins::time::format_time_now(fmt)));
+        }
+    } else if !n.text.is_empty() {
         if n.raw {
             sb.push_str(&n.text);
         } else {
             sb.push_str(&html_escape(&n.text));
+        }
+    }
+    if !standalone_live {
+        if let Some(fmt) = live {
+            sb.push_str(&format!(
+                "<span data-nebula-time=\"{}\">{}</span>",
+                html_escape(fmt),
+                html_escape(&crate::builtins::time::format_time_now(fmt))
+            ));
         }
     }
     if !n.children.is_empty() {
@@ -200,10 +358,15 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--nebula-p
 @keyframes nebula-fade{from{opacity:0}to{opacity:1}}
 @keyframes nebula-up{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
 @keyframes nebula-zoom{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+@keyframes nebula-gradient{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
 .nebula-animate{animation-duration:.65s;animation-timing-function:cubic-bezier(.2,.7,.2,1);animation-fill-mode:backwards}
 .nebula-animate-fade{animation-name:nebula-fade}
 .nebula-animate-up{animation-name:nebula-up}
 .nebula-animate-zoom{animation-name:nebula-zoom}
+.nebula-animate-type{animation:none}
+.nebula-animate-gradient,.nebula-animate-gradient *{background:linear-gradient(90deg,var(--nebula-primary),var(--nebula-hero-to),#67e8f9,var(--nebula-hero-to),var(--nebula-primary));background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;animation:nebula-gradient 3s linear infinite}
+.nebula-animate-gradient *{animation-delay:inherit}
+.nebula-hero .nebula-animate-gradient,.nebula-hero .nebula-animate-gradient *{background:linear-gradient(90deg,#fff,#c7d2fe,#67e8f9,#c7d2fe,#fff);background-size:200% 100%;color:transparent;-webkit-text-fill-color:transparent}
 @media (prefers-reduced-motion:reduce){.nebula-animate{animation:none}}
 .nebula-card{padding:20px;border:1px solid var(--nebula-border);border-radius:var(--nebula-radius);background:var(--nebula-surface);box-shadow:var(--nebula-shadow)}
 .nebula-card.nebula-flat{border:0;border-radius:0;box-shadow:none}

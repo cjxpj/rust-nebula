@@ -275,6 +275,8 @@ pub struct BuildWarning {
     pub code: String,
     pub line: i64,
     pub column: i64,
+    /// 警告覆盖的字符数；0 表示未知（编辑器按整行高亮）。
+    pub length: i64,
     pub file: String,
     pub text: String,
     pub level: String,
@@ -293,10 +295,17 @@ impl BuildWarning {
             code: code.into(),
             line,
             column,
+            length: 0,
             file: file.into(),
             text: text.into(),
             level: level.into(),
         }
+    }
+
+    /// 设置警告覆盖的字符数（从 `column` 起算）。
+    pub fn with_length(mut self, length: i64) -> Self {
+        self.length = length.max(0);
+        self
     }
 }
 

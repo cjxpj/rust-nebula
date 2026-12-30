@@ -66,15 +66,15 @@ fn strict_null_rejects_empty_text() {
 #[test]
 fn strict_container_requires_structured_value() {
     let bad = run_strict(
-        "\n[f]main\nj:{\"s\":\"[1,2]\"}\ntry=错:\n    let a=[数值]:$JSON解析 %j% s$\n结尾\n类型=%错.类型%\n",
+        "\n[f]main\nj:{\"s\":\"[1,2]\"}\ntry=错:\n    let a=@[数值]:$JSON解析 %j% s$\n结尾\n类型=%错.类型%\n",
     );
     assert!(bad.contains("类型=类型"), "文本 JSON 严格档应被拒绝: {bad:?}");
     let lenient = run_lenient(
-        "\n[f]main\nj:{\"s\":\"[1,2]\"}\nlet a=[数值]:$JSON解析 %j% s$\n数量=$JSON长度 %a%$\n",
+        "\n[f]main\nj:{\"s\":\"[1,2]\"}\nlet a=@[数值]:$JSON解析 %j% s$\n数量=$JSON长度 %a%$\n",
     );
     assert!(lenient.contains("数量=2"), "宽松档仍接受 JSON 文本: {lenient:?}");
     let good = run_strict(
-        "\n[f]main\nj:{\"a\":[1,2]}\nlet a=[数值]:$JSON解析 %j% a$\n数量=$JSON长度 %a%$\n",
+        "\n[f]main\nj:{\"a\":[1,2]}\nlet a=@[数值]:$JSON解析 %j% a$\n数量=$JSON长度 %a%$\n",
     );
     assert!(good.contains("数量=2"), "{good:?}");
 }

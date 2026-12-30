@@ -4,11 +4,10 @@ use super::*;
 pub(super) fn run_web_dic(text: &str, block_dic: &Arc<BuildValue>, g: &Arc<Val>) -> String {
     let src = normalize_newlines(text);
 
-    let after_inline =
-        crate::runtime::num::count::replace_processed_content(&src, "<?n", "?>", &|block: &str| {
-            let lines = prepare_block(block);
-            run_block(block_dic, g, &lines).0
-        });
+    let after_inline = replace_inline_blocks(&src, &|block: &str| {
+        let lines = prepare_block(block);
+        run_block(block_dic, g, &lines).0
+    });
 
     let (stripped, scripts) = extract_nebula_scripts(&after_inline);
     let mut data: HashMap<String, Value> = HashMap::new();
@@ -60,6 +59,154 @@ pub(super) fn run_block(
         crate::runtime::render::template::enter_func_index(dic.get_func_index(), dic.clone(), ctx.val.root());
     let out = dic_run_line_boundary(&ctx, &body, &line_nums);
     (out, ctx.val.scope.get_all())
+}
+
+/// 内联 `<?n ... ?>` 块在源文本里的字节位置（`close` 是 `?>` 起点）。
+pub(crate) struct InlineBlock {
+    pub open: usize,
+    pub content_start: usize,
+    pub close: usize,
+}
+
+/// 收集网页词库源码里的内联块与未闭合的 `<?n` 起点：文本框内标记不算块边界，
+/// `<script type="nebula">` 正文按词库代码识别文本框。
+pub(crate) fn inline_blocks(src: &str) -> (Vec<InlineBlock>, Option<usize>) {
+    let mut blocks = Vec::new();
+    let unclosed = collect_inline_blocks(src, &mut blocks);
+    (blocks, unclosed)
+}
+
+/// 按出现顺序把内联块替换为 process 的执行结果，未闭合的 `<?n` 起原样保留。
+pub(super) fn replace_inline_blocks(src: &str, process: &dyn Fn(&str) -> String) -> String {
+    let (blocks, _) = inline_blocks(src);
+    if blocks.is_empty() {
+        return src.to_string();
+    }
+    let mut out = String::with_capacity(src.len());
+    let mut last = 0usize;
+    for b in blocks {
+        out.push_str(&src[last..b.open]);
+        out.push_str(&process(&src[b.content_start..b.close]));
+        last = b.close + 2;
+    }
+    out.push_str(&src[last..]);
+    out
+}
+
+/// 扫描原文，收集内联块并返回第一个未闭合 `<?n` 的位置。
+fn collect_inline_blocks(src: &str, blocks: &mut Vec<InlineBlock>) -> Option<usize> {
+    let mut pos = 0usize;
+    while pos < src.len() {
+        let Some(rel) = src[pos..].find('<') else {
+            return None;
+        };
+        let lt = pos + rel;
+        let rest = &src[lt..];
+        if is_nebula_script_open(rest) {
+            if let Some(gt) = rest.find('>') {
+                let tag_end = lt + gt + 1;
+                let after = &src[tag_end..];
+                let (content_end, next) = match find_ci(after, "</script") {
+                    Some(r) => {
+                        let ce = tag_end + r;
+                        let n = src[ce..].find('>').map(|x| ce + x + 1).unwrap_or(src.len());
+                        (ce, n)
+                    }
+                    None => (src.len(), src.len()),
+                };
+                scan_code_inline(src, tag_end, content_end, blocks);
+                pos = next;
+                continue;
+            }
+        }
+        if rest.starts_with("<?n") {
+            let content_start = lt + 3;
+            match crate::lang::parser::shared::find_marker_outside_text_boxes(
+                src,
+                content_start,
+                "?>",
+                true,
+            ) {
+                Some(close) => {
+                    blocks.push(InlineBlock {
+                        open: lt,
+                        content_start,
+                        close,
+                    });
+                    pos = close + 2;
+                }
+                None => return Some(lt),
+            }
+            continue;
+        }
+        pos = lt + rest.chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
+/// 在脚本块正文区间内查找文本框外的 `<?n ... ?>` 内联块。
+fn scan_code_inline(src: &str, start: usize, end: usize, blocks: &mut Vec<InlineBlock>) {
+    let code = &src[start..end];
+    let mut pos = 0usize;
+    while pos < code.len() {
+        let from_line_start = pos == 0 || code[..pos].ends_with('\n');
+        let Some(open) = crate::lang::parser::shared::find_marker_outside_text_boxes(
+            code,
+            pos,
+            "<?n",
+            from_line_start,
+        ) else {
+            return;
+        };
+        let content_start = open + 3;
+        match crate::lang::parser::shared::find_marker_outside_text_boxes(
+            code,
+            content_start,
+            "?>",
+            true,
+        ) {
+            Some(close) => {
+                blocks.push(InlineBlock {
+                    open: start + open,
+                    content_start: start + content_start,
+                    close: start + close,
+                });
+                pos = close + 2;
+            }
+            None => return,
+        }
+    }
+}
+
+/// 判断当前位置是否为 `<script type="nebula">` 开始标签。
+fn is_nebula_script_open(rest: &str) -> bool {
+    let bytes = rest.as_bytes();
+    const KW: &[u8] = b"script";
+    if bytes.first() != Some(&b'<') || bytes.len() < 1 + KW.len() {
+        return false;
+    }
+    if !bytes[1..1 + KW.len()].eq_ignore_ascii_case(KW) {
+        return false;
+    }
+    let after = &rest[1 + KW.len()..];
+    let Some(first) = after.chars().next() else {
+        return false;
+    };
+    if !(first.is_whitespace() || first == '>' || first == '/') {
+        return false;
+    }
+    let Some(gt) = rest.find('>') else {
+        return false;
+    };
+    let inner = &rest[1..gt];
+    let name = tag_name_of(inner);
+    if name != "script" {
+        return false;
+    }
+    let attrs = &inner[name.len()..];
+    attr_value(attrs, "type")
+        .map(|t| t.eq_ignore_ascii_case("nebula"))
+        .unwrap_or(false)
 }
 
 /// 构造网页词库执行用的空词库（仅挂载请求级内置函数）。

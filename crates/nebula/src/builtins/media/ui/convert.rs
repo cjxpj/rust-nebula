@@ -189,7 +189,16 @@ fn convert_node(
         "h5" => text_widget(TextKind::H5, node, &classes),
         "h6" => text_widget(TextKind::H6, node, &classes),
         "p" => text_widget(TextKind::Paragraph, node, &classes),
-        "span" => text_widget(TextKind::Paragraph, node, &classes),
+        "span" if node.children.is_empty() => text_widget(TextKind::Paragraph, node, &classes),
+        "span" => {
+            let mut panel = UiWidget::panel(PanelKind::Plain);
+            panel.children = node
+                .children
+                .iter()
+                .filter_map(|&cid| convert_node(st, cid, theme, sheet, depth + 1))
+                .collect();
+            panel
+        }
         "#text" => text_widget(TextKind::Paragraph, node, &classes),
         "a" => {
             if has("nebula-btn") {
@@ -296,6 +305,7 @@ fn convert_node(
     }
     widget.style = style;
     widget.animation = node.animation;
+    widget.time_format = node.time_format.clone();
     Some(widget)
 }
 
@@ -765,6 +775,19 @@ mod tests {
         assert!(matches!(frag.children[0].kind, UiKind::Text(TextKind::Lead)));
         assert!(matches!(frag.children[1].kind, UiKind::Button(_)));
         let _ = Theme::for_kind(ThemeKind::Light);
+    }
+
+    #[test]
+    fn live_time_node_carries_time_format() {
+        let mut st = HtmlState::fragment();
+        let mut node = HtmlNode::elem("p", Vec::new(), "现在：");
+        node.time_format = Some("yyyy-MM".to_string());
+        let id = builder::push_node(&mut st, node);
+        st.body.push(id);
+        let doc = build_ui_doc(&st);
+        assert_eq!(doc.widgets[0].text, "现在：");
+        assert_eq!(doc.widgets[0].time_format.as_deref(), Some("yyyy-MM"));
+        assert_eq!(doc.widgets[0].live_text().len(), "现在：".len() + 7);
     }
 
     #[test]

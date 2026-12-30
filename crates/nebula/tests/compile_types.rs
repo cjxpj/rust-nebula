@@ -66,7 +66,7 @@ fn constructor_typed_arg_mismatch_is_warned() {
 
 #[test]
 fn typed_call_return_incompatible_is_warned() {
-    let warns = warnings("\n[f]main\nlet 列表=[文本]:$取$\n\n[函数]取 => 数值\n7\n");
+    let warns = warnings("\n[f]main\nlet 列表=@[文本]:$取$\n\n[函数]取 => 数值\n7\n");
     assert!(has(&warns, "NEB0051", "返回 数值"), "warnings: {warns:?}");
 }
 
@@ -119,11 +119,11 @@ fn generic_type_params_are_accepted() {
     );
 }
 
-/// 泛型列表参数 `[T]` 在编译期可用。
+/// 泛型列表参数 `@[T]` 在编译期可用。
 #[test]
 fn generic_list_param_compiles() {
     let warns = warnings(
-        "\n[函数]取首<T> 值=[T] => T\n%值%\n\n[f]main\n$取首 [\"a\",\"b\"]$\n",
+        "\n[函数]取首<T> 值=@[T] => T\n%值%\n\n[f]main\n$取首 [\"a\",\"b\"]$\n",
     );
     assert!(
         !has(&warns, "NEB0052", "未知类型"),
@@ -186,7 +186,7 @@ fn struct_nested_unknown_field_write_is_warned() {
 #[test]
 fn struct_append_field_checks_are_warned() {
     let warns = warnings(
-        "\n[JSON]用户\n名=文本:张三\n年龄:18\n标签=[数值]:[]\n\n[f]main\nu:@用户\nu.不存在+:1\nu.年龄+:1\nu.标签+:abc\n",
+        "\n[JSON]用户\n名=文本:张三\n年龄:18\n标签=@[数值]:[]\n\n[f]main\nu:@用户\nu.不存在+:1\nu.年龄+:1\nu.标签+:abc\n",
     );
     assert!(
         has(&warns, "NEB0054", "没有字段「不存在」"),

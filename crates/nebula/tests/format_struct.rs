@@ -88,6 +88,59 @@ fn struct_block_formatting_is_idempotent() {
     assert_eq!(format_dic(&once), once);
 }
 
+/// 头部脚本里的 `'''` 文本块正文原样保留；被文本块隔断的对象调用不再续缩进。
+#[test]
+fn text_block_keeps_body_and_breaks_object_scope() {
+    let src = "\
+H:$创建窗口 主页$
+$H.设置背景 深色$
+样式:'''
+.a {
+  color: red;
+}
+'''
+$H.设置样式 %样式%$
+";
+    let want = "\
+H:$创建窗口 主页$
+    $H.设置背景 深色$
+样式:'''
+.a {
+  color: red;
+}
+'''
+$H.设置样式 %样式%$
+";
+    assert_eq!(format_dic(src), want);
+    assert_eq!(format_dic(want), want);
+}
+
+/// 单独成段的文本块（段首行即块头）正文与闭合行都原样保留。
+#[test]
+fn text_block_region_head_keeps_body() {
+    let src = "[f]main\na:1\n\n块:'''\n  原样\n    再缩进\n'''\n尾部\n";
+    assert_eq!(format_dic(src), src);
+    let quoted = "[f]main\na:1\n\n块:\"\"\"\n  原样\n\"\"\"\n尾部\n";
+    assert_eq!(format_dic(quoted), quoted);
+}
+
+/// 内联块里的文本框中的 `<?n` / `?>` 不被当作块结束标记。
+#[test]
+fn web_dic_inline_text_box_keeps_markers() {
+    let src = "<div>\n<?n\n文本:'''\n<?n 与 ?>\n'''\n输出：%文本%\n?>\n</div>\n";
+    let want = "<div>\n    <?n\n        文本:'''\n        <?n 与 ?>\n        '''\n        输出：%文本%\n    ?>\n</div>\n";
+    let out = nebula::toolkit::format::format_web_dic(src);
+    assert_eq!(out, want, "文本框里的标记不应提前结束内联块");
+}
+
+/// `创建布局` 与 `创建行布局` 句柄后的调用按对象层级缩进。
+#[test]
+fn span_wrapper_handle_indents_children() {
+    let src = "[f]main\n标题:$H.创建行布局$\n$标题.设置标题 标题$\n$标题.设置动画 渐变 0.1$\n$H.获取$\n";
+    let want = "[f]main\n标题:$H.创建行布局$\n    $标题.设置标题 标题$\n    $标题.设置动画 渐变 0.1$\n$H.获取$\n";
+    assert_eq!(format_dic(src), want);
+}
+
 /// 网页词库里的 `type="nebula"` 脚本块走同一套规则。
 #[test]
 fn web_dic_script_block_is_indented() {

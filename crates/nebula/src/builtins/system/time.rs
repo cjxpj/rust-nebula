@@ -167,6 +167,12 @@ fn s_at(d: &DicInputs, i: usize) -> String {
     }
 }
 
+/// 按自定义格式渲染当前本地时间，供窗口实时时间组件使用。
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+pub(crate) fn format_time_now(pattern: &str) -> String {
+    fmt_time(&Local::now(), pattern)
+}
+
 fn local_from_ts(ts: i64) -> DateTime<Local> {
     Local
         .timestamp_opt(ts, 0)

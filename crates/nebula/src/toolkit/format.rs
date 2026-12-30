@@ -74,14 +74,31 @@ fn referenced_vars(line: &str) -> Vec<String> {
     out
 }
 
+/// 文本块开启行返回结束定界符（`'''` / `"""`）；其余行返回 None。
+fn text_block_delim(line: &str) -> Option<&'static str> {
+    match crate::lang::syntax::block_open(line) {
+        Some(crate::lang::syntax::BlockKind::ValText) => Some("\"\"\""),
+        Some(crate::lang::syntax::BlockKind::ValTextr) => Some("'''"),
+        _ => None,
+    }
+}
+
 /// 计算每行在「创建对象赋值」下应处的对象层级（0 表示不在对象块内）。
 fn object_scope_depths(lines: &[String]) -> Vec<usize> {
     let mut depths = vec![0usize; lines.len()];
     // (变量名, 使用该对象的调用应处的层级)
     let mut scopes: Vec<(String, usize)> = Vec::new();
     let mut in_comment = false;
+    let mut text_delim: Option<&'static str> = None;
     for (i, raw) in lines.iter().enumerate() {
         let t = raw.trim();
+        if let Some(delim) = text_delim {
+            depths[i] = scopes.last().map_or(0, |s| s.1);
+            if t == delim {
+                text_delim = None;
+            }
+            continue;
+        }
         if in_comment {
             depths[i] = scopes.last().map_or(0, |s| s.1);
             if t.contains("*/") {
@@ -123,6 +140,9 @@ fn object_scope_depths(lines: &[String]) -> Vec<usize> {
                 scopes.push((a.key, depth + 1));
             }
         }
+        if let Some(delim) = text_block_delim(t) {
+            text_delim = Some(delim);
+        }
     }
     depths
 }
@@ -138,24 +158,42 @@ fn format_indent_with(lines: &[String], extras: &[usize]) -> Vec<String> {
     format_indent_frames(lines, extras, None)
 }
 
-/// [format_indent_with] 的实现，可为结构块指定「已打开的块」。
+/// `format_indent_frames` 的起始状态：首行已单独输出时补上它打开的块。
+enum Seed {
+    Struct(char),
+    Text(&'static str),
+}
+
+/// [format_indent_with] 的实现，可为结构块或文本块指定「已打开的块」。
 ///
 /// 结构块（`@…{` / `@…[` / `键:{`）的缩进不按源码来：展开器只按块头 / 闭合行
 /// 配平层级，不看缩进，所以块体固定比块头深一层，闭合行回到块头层级。
-/// `seed` 用于调用方已经把首行（块头）单独输出的场景，值是该块头的闭合符。
-fn format_indent_frames(lines: &[String], extras: &[usize], seed: Option<char>) -> Vec<String> {
+/// 文本块（`'''` / `"""`）正文是字面内容，原样保留。
+/// `seed` 用于调用方已经把首行（块头）单独输出的场景。
+fn format_indent_frames(lines: &[String], extras: &[usize], seed: Option<Seed>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut indent_levels: Vec<usize> = Vec::new();
     // 打开中的结构块：(闭合符, 块体所在层级)；块头在层级 n 时块体是 n+1。
     let mut frames: Vec<(char, usize)> = Vec::new();
-    if let Some(c) = seed {
-        frames.push((c, 1));
+    let mut text_delim: Option<&'static str> = None;
+    match seed {
+        Some(Seed::Struct(c)) => frames.push((c, 1)),
+        Some(Seed::Text(d)) => text_delim = Some(d),
+        None => {}
     }
     for (idx, raw) in lines.iter().enumerate() {
         let extra = extras.get(idx).copied().unwrap_or(0);
         let line = trim_leading_blank(raw);
         if line.trim().is_empty() {
             out.push(String::new());
+            continue;
+        }
+        // 文本块正文：字面内容不改缩进，闭合定界符也原样保留。
+        if let Some(delim) = text_delim {
+            out.push(raw.clone());
+            if line.trim() == delim {
+                text_delim = None;
+            }
             continue;
         }
         // 块内：层级只由块结构决定，源码缩进与对象 extra 都不参与。
@@ -168,6 +206,8 @@ fn format_indent_frames(lines: &[String], extras: &[usize], seed: Option<char>) 
             out.push(pad(body, line));
             if let Some(k) = crate::lang::syntax::struct_block_open(line) {
                 frames.push((k.closer(), body + 1));
+            } else if let Some(d) = text_block_delim(line) {
+                text_delim = Some(d);
             }
             continue;
         }
@@ -185,6 +225,8 @@ fn format_indent_frames(lines: &[String], extras: &[usize], seed: Option<char>) 
         out.push(pad(cur, line));
         if let Some(k) = crate::lang::syntax::struct_block_open(line) {
             frames.push((k.closer(), cur + 1));
+        } else if let Some(d) = text_block_delim(line) {
+            text_delim = Some(d);
         }
     }
     out
@@ -300,9 +342,13 @@ fn format_body(lines: &[String]) -> String {
         }
 
         let extras = object_scope_depths(&region);
-        // 段首行（词条头 / 块头）单独原样输出、固定 0 缩进；它若正好是结构块头，
-        // 要把「块已打开」告诉后面的行，否则块体拿不到应有的层级。
-        let seed = crate::lang::syntax::struct_block_open(&region[0]).map(|k| k.closer());
+        // 段首行（词条头 / 块头）单独原样输出、固定 0 缩进；它若正好是结构块头或文本块头，
+        // 要把「块已打开」告诉后面的行，否则块体拿不到应有的层级 / 缩进。
+        let seed = if let Some(d) = text_block_delim(&region[0]) {
+            Some(Seed::Text(d))
+        } else {
+            crate::lang::syntax::struct_block_open(&region[0]).map(|k| Seed::Struct(k.closer()))
+        };
         out.push(trim_leading_blank(&region[0]).to_string());
         if region.len() > 1 {
             out.extend(format_indent_frames(&region[1..], &extras[1..], seed));
@@ -418,6 +464,7 @@ fn format_web_body(lines: &[String]) -> String {
     let mut in_nebula = false;
     let mut nebula_body: Vec<String> = Vec::new();
     let mut nebula_indent: i32 = 0;
+    let mut nebula_text_delim: Option<&'static str> = None;
     let mut in_comment = false;
 
     let mut i = 0usize;
@@ -435,6 +482,20 @@ fn format_web_body(lines: &[String]) -> String {
         }
 
         if in_nebula {
+            if let Some(delim) = nebula_text_delim {
+                nebula_body.push(line.clone());
+                if trimmed == delim {
+                    nebula_text_delim = None;
+                }
+                i += 1;
+                continue;
+            }
+            if let Some(delim) = text_block_delim(trimmed) {
+                nebula_text_delim = Some(delim);
+                nebula_body.push(line.clone());
+                i += 1;
+                continue;
+            }
             if let Some(idx) = trimmed.find(WEB_NEBULA_CLOSE) {
                 let body = &trimmed[..idx];
                 if !body.trim().is_empty() {
@@ -451,6 +512,7 @@ fn format_web_body(lines: &[String]) -> String {
                 in_nebula = false;
                 nebula_body.clear();
                 nebula_indent = 0;
+                nebula_text_delim = None;
                 i += 1;
                 continue;
             }
@@ -512,14 +574,16 @@ fn format_web_body(lines: &[String]) -> String {
         } else if let Some(m) = WEB_NEBULA_OPEN_RE.find(trimmed) {
             let m_end = m.end();
             if !trimmed[m_end..].contains(WEB_NEBULA_CLOSE) {
-                if !web_has_nebula_close(&lines[i + 1..]) {
+                let rest = trimmed[m_end..].trim();
+                let rest_delim = text_block_delim(rest);
+                if !web_has_nebula_close(&lines[i + 1..], rest_delim) {
                     out.extend(lines[i + 1..].iter().cloned());
                     break;
                 }
                 in_nebula = true;
                 nebula_body.clear();
                 nebula_indent = indent;
-                let rest = trimmed[m_end..].trim();
+                nebula_text_delim = rest_delim;
                 if !rest.is_empty() {
                     nebula_body.push(rest.to_string());
                     let last = out.len() - 1;
@@ -538,9 +602,26 @@ fn format_web_body(lines: &[String]) -> String {
     out.join("\n")
 }
 
-/// 判断后续行里是否还有 ?> 结束标记。
-fn web_has_nebula_close(lines: &[String]) -> bool {
-    lines.iter().any(|line| line.contains(WEB_NEBULA_CLOSE))
+/// 判断后续行里是否还有 ?> 结束标记（跳过文本框正文里的标记）。
+fn web_has_nebula_close(lines: &[String], initial_delim: Option<&'static str>) -> bool {
+    let mut text_delim = initial_delim;
+    for line in lines {
+        let t = line.trim();
+        if let Some(delim) = text_delim {
+            if t == delim {
+                text_delim = None;
+            }
+            continue;
+        }
+        if let Some(delim) = text_block_delim(t) {
+            text_delim = Some(delim);
+            continue;
+        }
+        if t.contains(WEB_NEBULA_CLOSE) {
+            return true;
+        }
+    }
+    false
 }
 
 /// 排版原样保留区的正文，inner 为正文应处的层级。

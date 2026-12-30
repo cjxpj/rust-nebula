@@ -507,16 +507,19 @@ pub(crate) fn check_redundant_quotes(
                         continue;
                     };
                     for (pos, content) in redundant_quote_args(&t[i + 1..close]) {
-                        warnings.push(BuildWarning::new(
-                            crate::lang::diagnostic::code::REDUNDANT_QUOTES,
-                            "warning",
-                            dic_path,
-                            (idx + 1) as i64,
-                            crate::lang::diagnostic::column_at(raw, base + i + 1 + pos),
-                            format!(
-                                "`\"{content}\"` 里没有空格，双引号没有意义：`$...$` 里的双引号只用于把含空格的整段包成一个实参，去掉后写 `{content}` 结果一致"
-                            ),
-                        ));
+                        warnings.push(
+                            BuildWarning::new(
+                                crate::lang::diagnostic::code::REDUNDANT_QUOTES,
+                                "warning",
+                                dic_path,
+                                (idx + 1) as i64,
+                                crate::lang::diagnostic::column_at(raw, base + i + 1 + pos),
+                                format!(
+                                    "`\"{content}\"` 里没有空格，双引号没有意义：`$...$` 里的双引号只用于把含空格的整段包成一个实参，去掉后写 `{content}` 结果一致"
+                                ),
+                            )
+                            .with_length(content.chars().count() as i64 + 2),
+                        );
                     }
                     i = close + 1;
                 }
@@ -2011,6 +2014,8 @@ $set:{"年龄":19}
         assert!(warn[1].text.contains("`\"值\"`"), "{}", warn[1].text);
         assert_eq!(warn[0].line, 2);
         assert_eq!(warn[0].column, 5, "列号应指向开引号：{:?}", warn[0]);
+        assert_eq!(warn[0].length, 5, "高亮范围应只覆盖 `\"abc\"`：{:?}", warn[0]);
+        assert_eq!(warn[1].length, 3, "高亮范围应只覆盖 `\"值\"`：{:?}", warn[1]);
 
         // 含空格、空引号、引号内特殊字符、原始字面量、JSON 数据都不提示。
         let skip = "[f]main\n甲:\"带 空格\"\n乙:{\"a\":\"b\"}\n$函数 \"a b\" \"\" r\"abc\" \"a$b\" \"a[0]\" \"含\\\"引号\" \"a\\\\b\"$\n@{\n    \"a\":\"b\"\n}\n\"\"\"\n$输出 \"abc\"$\n\"\"\"\n";

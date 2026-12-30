@@ -40,7 +40,7 @@ fn typed_declaration_without_value_is_allowed() {
 
 #[test]
 fn typed_compound_value_accepts_json_text() {
-    let src = "\n[f]main\nlet a=[数值]:[1, 2]\n数量=$JSON长度 %a%$\n";
+    let src = "\n[f]main\nlet a=@[数值]:[1, 2]\n数量=$JSON长度 %a%$\n";
     let out = run_src(src);
     assert!(out.contains("数量=2"), "output was {out:?}");
 }

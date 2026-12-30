@@ -140,6 +140,7 @@ function parseLintJson(stdout) {
     const code = String(item.code || 'LINT').toUpperCase();
     const lineNo = Math.max(0, Number(item.line || 1) - 1);
     const column = Math.max(0, Number(item.column || 1) - 1);
+    const length = Math.max(0, Number(item.length || 0));
     const info = CODES[code];
     let message = String(item.message || '');
     if (item.help) {
@@ -148,7 +149,7 @@ function parseLintJson(stdout) {
     return {
       range: {
         start: { line: lineNo, character: column },
-        end: { line: lineNo, character: column },
+        end: { line: lineNo, character: column + length },
       },
       severity: item.severity === 'error' ? 1 : 2,
       code,

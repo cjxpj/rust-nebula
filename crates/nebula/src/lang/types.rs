@@ -54,7 +54,7 @@ impl Type {
             Type::Bytes => "字节".to_string(),
             Type::Time => "时间".to_string(),
             Type::Null => "空".to_string(),
-            Type::List(t) => format!("[{}]", t.display()),
+            Type::List(t) => format!("@[{}]", t.display()),
             Type::Map(k, v) => format!("{{{}: {}}}", k.display(), v.display()),
             Type::Record(fields) => {
                 let body = fields
@@ -197,15 +197,7 @@ pub fn parse_type_in(raw: &str, vars: &[String]) -> Result<Type, String> {
     if s.starts_with('(') && s.ends_with(')') && s.len() >= 2 {
         return parse_type_in(&s[1..s.len() - 1], vars);
     }
-    if s.starts_with('[') && s.ends_with(']') && s.len() >= 2 {
-        let inner = s[1..s.len() - 1].trim();
-        return Ok(Type::List(Box::new(if inner.is_empty() {
-            Type::Any
-        } else {
-            parse_type_in(inner, vars)?
-        })));
-    }
-    // `@[文本]`：显式数组类型（`@[]` 保持任意对象数组），与 `[文本]` 同义。
+    // `@[文本]`：数组类型（`@[]` 表示任意对象数组）。
     if s.starts_with("@[") && s.ends_with(']') && s.len() >= 3 {
         let inner = s[2..s.len() - 1].trim();
         return Ok(Type::List(Box::new(if inner.is_empty() {
@@ -239,7 +231,12 @@ pub fn parse_type_in(raw: &str, vars: &[String]) -> Result<Type, String> {
                 return parse_type_in(rest, vars);
             }
             if rest.starts_with('[') && rest.ends_with(']') && rest.len() >= 2 {
-                return parse_type_in(rest, vars);
+                let inner = rest[1..rest.len() - 1].trim();
+                return Ok(Type::List(Box::new(if inner.is_empty() {
+                    Type::Any
+                } else {
+                    parse_type_in(inner, vars)?
+                })));
             }
         }
     }
@@ -291,12 +288,12 @@ fn expand_struct_refs(raw: &str, resolve: &dyn Fn(&str) -> Option<Type>) -> Resu
         if let Some(after) = rest.strip_prefix("[]") {
             let (name, used) = read_type_ident(after);
             if name.is_empty() {
-                out.push_str("[{}]");
+                out.push_str("@[{}]");
                 i += 3;
                 continue;
             }
             let ty = resolve(name).ok_or_else(|| format!("未知的结构体「{}」", name))?;
-            out.push('[');
+            out.push_str("@[");
             out.push_str(&ty.display());
             out.push(']');
             i += 1 + 2 + used;
@@ -310,7 +307,7 @@ fn expand_struct_refs(raw: &str, resolve: &dyn Fn(&str) -> Option<Type>) -> Resu
                     Some(ty) => ty.display(),
                     None => expand_struct_refs(inner, resolve)?,
                 };
-                out.push('[');
+                out.push_str("@[");
                 out.push_str(&expanded);
                 out.push(']');
                 i += 1 + end + 1;
@@ -332,7 +329,7 @@ fn expand_struct_refs(raw: &str, resolve: &dyn Fn(&str) -> Option<Type>) -> Resu
         let ty = resolve(name).ok_or_else(|| format!("未知的结构体「{}」", name))?;
         let mut next = i + 1 + used;
         if raw[next..].starts_with("[]") {
-            out.push('[');
+            out.push_str("@[");
             out.push_str(&ty.display());
             out.push(']');
             next += 2;
@@ -1089,10 +1086,7 @@ mod tests {
             parse_type("数值|空").unwrap(),
             Type::Union(vec![Type::Number, Type::Null])
         );
-        assert_eq!(
-            parse_type("[文本]").unwrap(),
-            Type::List(Box::new(Type::Text))
-        );
+        assert!(parse_type("[文本]").is_err(), "`[文本]` 类型写法已移除");
         assert_eq!(
             parse_type("{文本:数值}").unwrap(),
             Type::Map(Box::new(Type::Text), Box::new(Type::Number))
@@ -1126,7 +1120,7 @@ mod tests {
             parse_type("JSON[文本]").unwrap(),
             Type::List(Box::new(Type::Text))
         );
-        // `@[T]` 显式数组类型；`@[]` 保持任意对象数组。
+        // `@[T]` 数组类型；`@[]` 为任意对象数组。
         assert_eq!(
             parse_type("@[文本]").unwrap(),
             Type::List(Box::new(Type::Text))
@@ -1169,7 +1163,7 @@ mod tests {
         for old in ["映射", "对象", "map", "object", "Map"] {
             assert!(parse_type(old).is_err(), "{old} 不应再被接受");
         }
-        // 旧列表类型关键字已移除，数组类型用 `[类型]` / `[]` / `JSON[]`。
+        // 旧列表类型关键字已移除，数组类型用 `@[类型]` / `JSON[]`。
         for old in ["列表", "数组", "list", "array", "List"] {
             assert!(parse_type(old).is_err(), "{old} 不应再被接受");
         }
@@ -1279,7 +1273,7 @@ mod tests {
         let vars = vec!["T".to_string(), "U".to_string()];
         assert_eq!(parse_type_in("T", &vars).unwrap(), Type::Var("T".into()));
         assert_eq!(
-            parse_type_in("[T]", &vars).unwrap(),
+            parse_type_in("@[T]", &vars).unwrap(),
             Type::List(Box::new(Type::Var("T".into())))
         );
         assert!(matches!(

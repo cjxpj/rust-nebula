@@ -172,6 +172,8 @@ pub(crate) struct Painter {
     pub pixels: Vec<u8>,
     font: Option<FontRef<'static>>,
     alpha: f32,
+    /// 主题主色，供渐变动画混合文字颜色。
+    accent: u32,
     /// 画布是否仍为「全透明初始状态」（未绘制任何内容）；用于整幅原始帧直通拷贝快路径。
     blank: bool,
 }
@@ -214,6 +216,7 @@ impl Painter {
                 pixels,
                 font: load_bundled_font(),
                 alpha: 1.0,
+                accent: theme.primary,
                 blank: true,
             };
         }
@@ -250,6 +253,7 @@ impl Painter {
             pixels,
             font: load_bundled_font(),
             alpha: 1.0,
+            accent: theme.primary,
             blank: false,
         }
     }
@@ -262,18 +266,26 @@ impl Painter {
         inputs: &HashMap<String, InputState>,
         focus: Option<&str>,
     ) {
-        let (dy, zoom, alpha) = anim_transform(&item.anims, elapsed_ms, item.opacity);
+        let (dy, zoom, alpha, reveal, gradient) =
+            anim_transform(&item.anims, elapsed_ms, item.opacity);
         if alpha <= 0.004 {
             return;
         }
         self.alpha = alpha;
         let op = transform_op(&item.op, dy, zoom, scroll_y);
-        self.draw_op(&op, inputs, focus);
+        self.draw_op(&op, inputs, focus, reveal, gradient);
         self.blank = false;
         self.alpha = 1.0;
     }
 
-    fn draw_op(&mut self, op: &DrawOp, inputs: &HashMap<String, InputState>, focus: Option<&str>) {
+    fn draw_op(
+        &mut self,
+        op: &DrawOp,
+        inputs: &HashMap<String, InputState>,
+        focus: Option<&str>,
+        reveal: f32,
+        gradient: f32,
+    ) {
         match op {
             DrawOp::Round {
                 rect,
@@ -284,7 +296,15 @@ impl Painter {
             } => self.fill_round(*rect, *fill, *border, *border_width, *radius, self.alpha),
             DrawOp::Line { rect, color } => self.fill_rect(*rect, *color, self.alpha),
             DrawOp::Image { rect, data } => self.draw_image(*rect, data, self.alpha),
-            DrawOp::Text(text) => self.draw_text(text, self.alpha),
+            DrawOp::Text(text) => {
+                if gradient > 0.001 {
+                    let mut t = text.clone();
+                    t.color = mix_color(text.color, self.accent, gradient.clamp(0.0, 1.0) * 0.85);
+                    self.draw_text_reveal(&t, self.alpha, reveal);
+                } else {
+                    self.draw_text_reveal(text, self.alpha, reveal);
+                }
+            }
             DrawOp::Input(input) => {
                 let state = inputs.get(&input.name);
                 let focused = focus == Some(input.name.as_str());
@@ -508,6 +528,10 @@ impl Painter {
     }
 
     pub fn draw_text(&mut self, op: &TextOp, alpha: f32) {
+        self.draw_text_reveal(op, alpha, 1.0);
+    }
+
+    fn draw_text_reveal(&mut self, op: &TextOp, alpha: f32, reveal: f32) {
         let Some(font) = self.font.clone() else {
             return;
         };
@@ -537,6 +561,12 @@ impl Painter {
         } else {
             ry
         };
+        let total_chars = op.text.chars().count();
+        let mut remaining = if reveal >= 0.999 {
+            usize::MAX
+        } else {
+            ((total_chars as f32) * reveal.clamp(0.0, 1.0)).ceil() as usize
+        };
         for line in &lines {
             let lw = text_width(&font, size_px, line);
             let x = match op.align {
@@ -545,17 +575,35 @@ impl Painter {
                 Align::Left => rx,
             };
             let baseline = y + ascent;
-            self.draw_line_of_text(&font, size_px, line, x, baseline, op.color, op.bold, alpha, clip);
-            if op.underline {
-                self.fill_px_rect(
-                    x,
-                    baseline + 2,
-                    lw,
-                    (self.scale.ceil() as i32).max(1),
-                    op.color,
-                    alpha,
+            let line_chars = line.chars().count();
+            let visible = if remaining >= line_chars {
+                line.as_str()
+            } else if remaining == 0 {
+                ""
+            } else {
+                let end = line
+                    .char_indices()
+                    .nth(remaining)
+                    .map(|(i, _)| i)
+                    .unwrap_or(line.len());
+                &line[..end]
+            };
+            if !visible.is_empty() {
+                self.draw_line_of_text(
+                    &font, size_px, visible, x, baseline, op.color, op.bold, alpha, clip,
                 );
+                if op.underline && remaining >= line_chars {
+                    self.fill_px_rect(
+                        x,
+                        baseline + 2,
+                        lw,
+                        (self.scale.ceil() as i32).max(1),
+                        op.color,
+                        alpha,
+                    );
+                }
             }
+            remaining = remaining.saturating_sub(line_chars);
             y += line_h;
         }
     }
@@ -805,23 +853,34 @@ impl Painter {
     }
 }
 
-/// 动画进度变换：返回 (整体 y 偏移, 缩放, 透明度乘数)。
-fn anim_transform(anims: &[AnimRef], elapsed_ms: u64, base_opacity: f32) -> (f32, f32, f32) {
+/// 动画进度变换：返回 (整体 y 偏移, 缩放, 透明度乘数, 文本显现比例, 渐变混合比例)。
+fn anim_transform(
+    anims: &[AnimRef],
+    elapsed_ms: u64,
+    base_opacity: f32,
+) -> (f32, f32, f32, f32, f32) {
     let mut dy = 0.0f32;
     let mut zoom = 1.0f32;
     let mut alpha = base_opacity.clamp(0.0, 1.0);
+    let mut reveal = 1.0f32;
+    let mut gradient = 0.0f32;
     for a in anims {
-        let t = ((elapsed_ms.saturating_sub(a.delay_ms as u64)) as f32
+        let progress = (elapsed_ms.saturating_sub(a.delay_ms as u64) as f32
             / a.duration_ms.max(1) as f32)
             .clamp(0.0, 1.0);
+        let t = progress;
         let e = 1.0 - (1.0 - t).powi(3);
         match a.kind {
             AnimationKind::Fade => alpha *= e,
             AnimationKind::Up => dy += 16.0 * (1.0 - e),
             AnimationKind::Zoom => zoom *= 0.96 + 0.04 * e,
+            // 逐字：前段延迟期间不显示文本，随后按比例逐渐显现。
+            AnimationKind::Typewriter => reveal *= progress,
+            // 渐变：颜色从主题主色平滑过渡回文字原色。
+            AnimationKind::Gradient => gradient = gradient.max(1.0 - progress),
         }
     }
-    (dy, zoom, alpha)
+    (dy, zoom, alpha, reveal, gradient)
 }
 
 fn transform_op(op: &DrawOp, dy: f32, zoom: f32, scroll_y: i32) -> DrawOp {

@@ -37,7 +37,12 @@ pub(crate) type ExtraClassSigs = HashMap<String, ExtraClassSig>;
 
 /// 扫描源码里的类方法头，补入同包签名表（只收第一个定义，与包合并保留先出现者一致）。
 pub(crate) fn scan_class_sigs_from_lines(lines: &[String], out: &mut ExtraClassSigs) {
-    for raw in lines {
+    let in_text_box =
+        crate::lang::parser::shared::text_box_body_mask(lines.iter().map(String::as_str));
+    for (i, raw) in lines.iter().enumerate() {
+        if in_text_box.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         let Some(head) = crate::lang::syntax::parse_entry_head(raw) else {
             continue;
         };
@@ -257,7 +262,11 @@ impl Checker<'_> {
         if !checked.insert(key) {
             return;
         }
+        let in_text_box = crate::lang::parser::shared::text_box_body_mask(e.text.iter().map(String::as_str));
         for (i, raw) in e.text.iter().enumerate() {
+            if in_text_box.get(i).copied().unwrap_or(false) {
+                continue;
+            }
             let line = e.line_nums.get(i).copied().unwrap_or(e.trigger_line);
             self.check_typed_decl(raw, line, class);
             self.check_calls(raw, line);
@@ -306,7 +315,11 @@ impl Checker<'_> {
             }
         }
         let ret_ty = e.ret_type.clone();
+        let in_text_box = crate::lang::parser::shared::text_box_body_mask(e.text.iter().map(String::as_str));
         for (i, raw) in e.text.iter().enumerate() {
+            if in_text_box.get(i).copied().unwrap_or(false) {
+                continue;
+            }
             let line = e.line_nums.get(i).copied().unwrap_or(e.trigger_line);
             let t = raw.trim();
             if t.is_empty() || t.starts_with("//") || t.starts_with("/*") {
@@ -791,11 +804,19 @@ impl Checker<'_> {
         let Some(ty) = &e.ret_type else {
             return;
         };
-        if e.text.iter().any(|l| l.contains("[函数]")) {
+        let in_text_box = crate::lang::parser::shared::text_box_body_mask(e.text.iter().map(String::as_str));
+        if e.text
+            .iter()
+            .enumerate()
+            .any(|(i, l)| !in_text_box.get(i).copied().unwrap_or(false) && l.contains("[函数]"))
+        {
             // 函数框里的 返回 属于内层函数，不能按外层返回类型检查。
             return;
         }
         for (i, raw) in e.text.iter().enumerate() {
+            if in_text_box.get(i).copied().unwrap_or(false) {
+                continue;
+            }
             let line = e.line_nums.get(i).copied().unwrap_or(e.trigger_line);
             let t = raw.trim();
             let Some(rest) = t.strip_prefix("返回") else {
@@ -826,7 +847,9 @@ impl Checker<'_> {
         let code_lines: Vec<&str> = e
             .text
             .iter()
-            .map(|l| l.trim())
+            .enumerate()
+            .filter(|(i, _)| !in_text_box.get(*i).copied().unwrap_or(false))
+            .map(|(_, l)| l.trim())
             .filter(|t| !t.is_empty() && !t.starts_with("//") && !t.starts_with("/*"))
             .collect();
         if code_lines.len() == 1 {
@@ -864,7 +887,11 @@ impl Checker<'_> {
                 cand.entry(p.name.clone()).or_default().add(sr);
             }
         }
-        for raw in &e.text {
+        let in_text_box = crate::lang::parser::shared::text_box_body_mask(e.text.iter().map(String::as_str));
+        for (i, raw) in e.text.iter().enumerate() {
+            if in_text_box.get(i).copied().unwrap_or(false) {
+                continue;
+            }
             let t = raw.trim();
             if t.is_empty() || t.starts_with("//") || t.starts_with("/*") {
                 continue;
@@ -940,6 +967,9 @@ impl Checker<'_> {
             return;
         }
         for (i, raw) in e.text.iter().enumerate() {
+            if in_text_box.get(i).copied().unwrap_or(false) {
+                continue;
+            }
             let line = e.line_nums.get(i).copied().unwrap_or(e.trigger_line);
             self.check_struct_line(raw.trim(), &vars, line);
         }

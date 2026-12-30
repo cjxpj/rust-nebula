@@ -254,6 +254,57 @@ mod tests {
     }
 
     #[test]
+    fn window_realtime_time_renders_live_node() {
+        let out = run(
+            "\n[f]main\nH:$创建窗口$\n$H.设置文本 \"Nebula v%版本% · \" 弱化$\n$H.设置实时时间 \"yyyy-MM\"$\n$H.获取 片段$\n",
+        );
+        assert!(
+            out.contains(
+                "<p class=\"nebula-muted\">Nebula v0.13.0 · <span data-nebula-time=\"yyyy-MM\">"
+            ),
+            "{out}"
+        );
+        assert!(out.contains("setInterval(tick,1000)"), "{out}");
+        let out = run("\n[f]main\nH:$创建窗口$\n$H.设置实时时间$\n$H.获取 片段$\n");
+        assert!(out.contains("<span data-nebula-time=\"yyyy-MM-dd HH:mm:ss\">"), "{out}");
+    }
+
+    #[test]
+    fn window_typewriter_animation_renders_script() {
+        let out = run(
+            "\n[f]main\nH:$创建窗口$\n区域:$H.创建行布局$\n$区域.设置文本 \"逐字副标题\" 引导$\n$区域.设置动画 逐字 0.1$\n$H.获取$\n",
+        );
+        assert!(
+            out.contains("class=\"nebula-animate nebula-animate-type\""),
+            "{out}"
+        );
+        assert!(out.contains("<p class=\"nebula-lead\">逐字副标题</p>"), "{out}");
+        assert!(out.contains("animation-delay:0.1s"), "{out}");
+        assert!(out.contains("nb-type-char"), "{out}");
+        assert!(out.contains("requestAnimationFrame"), "{out}");
+        let out = run("\n[f]main\nH:$创建窗口$\n$H.设置动画 逐字 0.2$\n$H.获取$\n");
+        assert!(
+            out.contains("class=\"nebula-animate nebula-animate-type\""),
+            "{out}"
+        );
+        assert!(out.contains("nb-type-char"), "{out}");
+    }
+
+    #[test]
+    fn window_title_gradient_animation_renders() {
+        let out = run(
+            "\n[f]main\nH:$创建窗口$\n标题:$H.创建行布局$\n$标题.设置标题 标题 1$\n$标题.设置动画 渐变 0.1$\n$H.获取$\n",
+        );
+        assert!(
+            out.contains("class=\"nebula-animate nebula-animate-gradient\""),
+            "{out}"
+        );
+        assert!(out.contains("<h1>标题</h1>"), "{out}");
+        assert!(out.contains("animation-delay:0.1s"), "{out}");
+        assert!(out.contains("@keyframes nebula-gradient"), "{out}");
+    }
+
+    #[test]
     fn new_controls_html() {
         let out = run(
             "\n[f]main\nH:$创建窗口$\n$H.设置复选框 \"自动更新\" 自动更新 true %函数@切换%$\n$H.设置下拉框 引擎 MySQL %函数@选库% MySQL PostgreSQL$\n$H.设置进度条 60 100$\n$H.获取 片段$\n\n[函数]切换\nok\n\n[函数]选库\nok\n",

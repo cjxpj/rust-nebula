@@ -18,7 +18,7 @@ use crate::builtins::ui::style::Theme;
 use layout::{
     build_layout, CheckboxDef, Hit, HitKind, InputDef, LayoutResult, RangeDef, SelectBox,
 };
-use paint::{prefix_width, Fill, Painter, Rect, TextOp};
+use paint::{prefix_width, DrawOp, Fill, Painter, Rect, TextOp};
 
 /// 输入框 / 多行输入框的编辑状态。
 #[derive(Clone)]
@@ -97,6 +97,9 @@ pub(crate) struct SoftUi {
     scroll_y: i32,
     anim_start: Instant,
     image_gen: u64,
+    /// 界面里是否存在实时时间文本框；存在时每秒触发一次重绘。
+    has_time: bool,
+    time_tick_sec: i64,
     frame: Vec<u8>,
     dirty: bool,
     window_buttons: Vec<(Rect, WindowCommand)>,
@@ -173,6 +176,8 @@ impl SoftUi {
             scroll_y: 0,
             anim_start: Instant::now(),
             image_gen: image::generation(),
+            has_time: false,
+            time_tick_sec: chrono::Local::now().timestamp(),
             frame: Vec::new(),
             dirty: true,
             window_buttons,
@@ -328,11 +333,18 @@ impl SoftUi {
                 }
             }
         }
+        let now_sec = chrono::Local::now().timestamp();
+        if self.has_time && now_sec != self.time_tick_sec {
+            self.time_tick_sec = now_sec;
+            self.dirty = true;
+            changed = true;
+        }
         changed
     }
 
     fn rebuild(&mut self, preserve: bool) {
         self.layout = build_layout(&self.doc, self.width, self.height);
+        self.has_time = !self.layout.time_ops.is_empty();
         self.window_buttons = window_buttons_for(&self.doc, self.width);
         self.hover_button = None;
         self.pressed_button = None;
@@ -452,6 +464,14 @@ impl SoftUi {
 
     fn render(&mut self) {
         let elapsed = self.anim_start.elapsed().as_millis() as u64;
+        for (idx, prefix, fmt) in std::mem::take(&mut self.layout.time_ops) {
+            if let Some(item) = self.layout.ops.get_mut(idx) {
+                if let DrawOp::Text(text) = &mut item.op {
+                    text.text = format!("{}{}", prefix, crate::builtins::time::format_time_now(&fmt));
+                }
+            }
+            self.layout.time_ops.push((idx, prefix, fmt));
+        }
         let reuse = std::mem::take(&mut self.frame);
         let mut painter = Painter::canvas(
             self.width,

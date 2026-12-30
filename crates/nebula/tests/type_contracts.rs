@@ -67,7 +67,7 @@ fn binding_shadow_and_any_clear_type_table() {
 /// T-G5：返回已知类型变量与返回标注可证明不兼容时报告 NEB0051。
 #[test]
 fn return_known_variable_incompatible_is_warned() {
-    let warns = warnings("\n[函数]取 => [文本]\nlet x=数值:1\n返回 %x%\n");
+    let warns = warnings("\n[函数]取 => @[文本]\nlet x=数值:1\n返回 %x%\n");
     assert!(
         has(&warns, "NEB0051", "返回类型不符") && has(&warns, "NEB0051", "变量「x」"),
         "warnings: {warns:?}"
@@ -77,7 +77,7 @@ fn return_known_variable_incompatible_is_warned() {
 /// T-G5：实参是已知类型变量且与形参声明可证明不兼容时报告 NEB0051；文本可转数值不误报。
 #[test]
 fn call_arg_known_variable_incompatible_is_warned() {
-    let warns = warnings("\n[函数]看 列=[文本]\n%列%\n\n[f]main\nlet x=数值:1\n$看 %x%$\n");
+    let warns = warnings("\n[函数]看 列=@[文本]\n%列%\n\n[f]main\nlet x=数值:1\n$看 %x%$\n");
     assert!(
         has(&warns, "NEB0051", "参数「列」") && has(&warns, "NEB0051", "变量「x」"),
         "warnings: {warns:?}"
@@ -281,7 +281,7 @@ fn config_map_value_passed_to_text_param_is_warned() {
         "JSON 数组变量传给文本参数应告警: {json_list_to_text:?}"
     );
     let list = warnings(
-        "\n[函数]存 值=[任意]\n%值%\n\n[函数]主\n旧:[]\n新:$JSON追加 %旧% 1$\n$存 %新%$\n",
+        "\n[函数]存 值=@[任意]\n%值%\n\n[函数]主\n旧:[]\n新:$JSON追加 %旧% 1$\n$存 %新%$\n",
     );
     assert!(
         !has(&list, "NEB0051", "参数「值」"),

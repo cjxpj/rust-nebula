@@ -543,6 +543,15 @@ mod tests {
         assert_eq!(hits(text, "T3-016"), 0);
     }
 
+    /// 文本框正文里的 `@{}` / `键=值` 等不是代码，严格模式不报。
+    #[test]
+    fn text_box_content_is_not_strictly_checked() {
+        for delim in ["'''", "\"\"\""] {
+            let text = format!("变量:{delim}\n框:@{{\n名称=张三\n}}\n$拼接 a,b$\n{delim}\n");
+            assert!(codes(&text).is_empty(), "{delim}: {:?}", codes(&text));
+        }
+    }
+
     #[test]
     fn glued_separator_in_args_is_flagged() {
         assert_eq!(hits("$拼接 a,b$\n", "T3-015"), 1);

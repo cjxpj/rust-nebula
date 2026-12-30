@@ -132,6 +132,41 @@ fn script_locals_become_template_data() {
     assert!(!g.has("标题"), "脚本块隐式变量不应写入页面级上下文");
 }
 
+/// 内联块内 `'''` 文本框里的 `<?n` / `?>` 原样保留，不提前结束执行块。
+#[test]
+fn inline_block_text_box_keeps_markers() {
+    let g = Val::arc();
+    let dic = block_dic(HashMap::new());
+    let html = "<p><?n\n文本:'''\n保留 <?n 与 ?> 标记\n'''\n输出：%文本%\n?></p>";
+    let out = run_web_dic(html, &dic, &g);
+    assert_eq!(out, "<p>输出：保留 <?n 与 ?> 标记</p>", "{out}");
+}
+
+/// 内联块内 `"""` 文本框里的标记同样不当作块边界。
+#[test]
+fn inline_block_interpolated_text_box_keeps_markers() {
+    let g = Val::arc();
+    let dic = block_dic(HashMap::new());
+    let html = "<p><?n\n文本:\"\"\"\n保留 <?n 与 ?> 标记\n\"\"\"\n输出：%文本%\n?></p>";
+    let out = run_web_dic(html, &dic, &g);
+    assert_eq!(out, "<p>输出：保留 <?n 与 ?> 标记</p>", "{out}");
+}
+
+/// 脚本块内文本框里的 `<?n` / `?>` 不参与内联块扫描。
+#[test]
+fn script_text_box_keeps_markers() {
+    let g = Val::arc();
+    let dic = block_dic(HashMap::new());
+    let html = concat!(
+        "<body><script type=\"nebula\">文本:'''\n",
+        "<?n\n?>\n",
+        "'''</script><p>{{raw .文本}}</p></body>"
+    );
+    let out = run_web_dic(html, &dic, &g);
+    assert!(out.contains("<p><?n\n?></p>") || out.contains("<?n\n?>"), "{out}");
+    assert!(out.contains("<p><?n\n?></p>") || out.contains("<?n"), "{out}");
+}
+
 /// POST：JSON 对象不限 Content-Type 都解析；数组不算；表单按键值解析。
 #[test]
 fn post_json_object_and_form() {

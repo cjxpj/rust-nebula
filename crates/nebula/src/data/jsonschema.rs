@@ -1351,7 +1351,7 @@ mod tests {
         let ty = parse_type("数值").unwrap();
         assert_eq!(from_type(&ty).unwrap(), json!({"type": "number"}));
 
-        let ty = parse_type("[文本]").unwrap();
+        let ty = parse_type("@[文本]").unwrap();
         assert_eq!(
             from_type(&ty).unwrap(),
             json!({"type": "array", "items": {"type": "string"}})
@@ -1397,7 +1397,7 @@ mod tests {
             "字节",
             "时间",
             "空",
-            "[数值]",
+            "@[数值]",
             "{名:文本}",
             "文本?",
         ] {

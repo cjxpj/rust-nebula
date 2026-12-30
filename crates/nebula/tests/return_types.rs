@@ -25,7 +25,7 @@ d:$数字表$
 [函数]真值 => 布尔
 true
 
-[函数]数字表 => [数值]
+[函数]数字表 => @[数值]
 [1,2,3]
 ";
     let out = run_src(src);
@@ -86,7 +86,7 @@ fn multi_value_return_destructures() {
 首,数值:$拆分 abc$
 首=%首% 数值=%数值%
 
-[函数]拆分 文本=文本 => [数值]
+[函数]拆分 文本=文本 => @[数值]
 [7,2]
 ";
     let out = run_src(src);
@@ -96,7 +96,7 @@ fn multi_value_return_destructures() {
 /// 返回类型不符时不写入任何解构变量。
 #[test]
 fn invalid_return_does_not_write_multi_values() {
-    let src = "\n[f]main\n首:初始\n值:初始\ntry=错:\n    首,值:$拆分坏 abc$\n结尾\n类型=%错.类型%\n首=[%首%] 值=[%值%]\n\n[函数]拆分坏 文本=文本 => [数值]\n[\"坏\"]\n";
+    let src = "\n[f]main\n首:初始\n值:初始\ntry=错:\n    首,值:$拆分坏 abc$\n结尾\n类型=%错.类型%\n首=[%首%] 值=[%值%]\n\n[函数]拆分坏 文本=文本 => @[数值]\n[\"坏\"]\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "应抛类型错误: {out:?}");
     assert!(

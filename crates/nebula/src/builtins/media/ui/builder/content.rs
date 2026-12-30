@@ -56,6 +56,44 @@ pub(super) fn register(
         }),
     );
     m.insert(
+        "设置实时时间".into(),
+        html_method(state.clone(), node, |st, d| {
+            let raw = d.inputs.string(1).trim().to_string();
+            let format = if raw.is_empty() || raw == "-" {
+                "yyyy-MM-dd HH:mm:ss".to_string()
+            } else {
+                raw
+            };
+            // 当前作用域最后一个文本节点存在时，把实时时间追加到该文本末尾。
+            let candidate = match st.stack.last().copied() {
+                Some(parent) => st.nodes[parent].children.last().copied(),
+                None => st.body.last().copied(),
+            };
+            if let Some(last) = candidate {
+                let tag = st.nodes[last].tag.as_str();
+                let is_text_tag = matches!(
+                    tag,
+                    "p" | "span" | "a" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "td" | "th"
+                );
+                if is_text_tag && st.nodes[last].time_format.is_none() {
+                    st.nodes[last].time_format = Some(format);
+                    return Ok(Value::Str(String::new()));
+                }
+            }
+            // 没有可追加的文本节点：单独渲染一个实时时间节点。
+            let mut attrs = Vec::new();
+            let cls = html_style_class(&d.inputs.string(2));
+            if !cls.is_empty() {
+                attrs.push(("class".to_string(), cls));
+            }
+            let mut n = HtmlNode::elem("span", attrs, "");
+            n.time_format = Some(format);
+            let id = push_node(st, n);
+            append_node(st, id);
+            Ok(Value::Str(String::new()))
+        }),
+    );
+    m.insert(
         "设置列表".into(),
         html_method(state.clone(), node, |st, d| {
             let items = d.inputs.string_after_list(1);

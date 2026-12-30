@@ -204,7 +204,12 @@ pub(crate) fn check_finally_usage(
     warnings: &mut Vec<BuildWarning>,
 ) {
     let mut in_finally = false;
+    let in_text_box =
+        crate::lang::parser::shared::text_box_body_mask(lines.iter().map(String::as_str));
     for (i, line) in lines.iter().enumerate() {
+        if in_text_box.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         let t = line.trim();
         let line_no = line_nums.get(i).copied().unwrap_or(0);
         if t == "finally:" {
@@ -324,7 +329,12 @@ pub(crate) fn check_match_blocks(
         ));
     };
 
+    let in_text_box =
+        crate::lang::parser::shared::text_box_body_mask(lines.iter().map(String::as_str));
     for (i, raw) in lines.iter().enumerate() {
+        if in_text_box.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         let t = raw.trim();
         if t.is_empty() || t.starts_with("//") {
             continue;
@@ -1358,6 +1368,20 @@ mod tests {
             &build(bad),
             crate::lang::diagnostic::code::FINALLY_USAGE
         ));
+    }
+
+    ///文本框正文中的 `finally:` 等块关键字不参与流程检查。
+    #[test]
+    fn text_box_content_is_not_flow_checked() {
+        for delim in ["'''", "\"\"\""] {
+            let src = format!("[f]main\na:{delim}\nfinally:\n返回\n{delim}\n%a%\n");
+            let w = build(&src);
+            assert!(
+                !has_code(&w, crate::lang::diagnostic::code::FINALLY_USAGE),
+                "{delim}: {:?}",
+                w
+            );
+        }
     }
 
     /// finally 内的返回不会改变外层结果，静态检查应提示。

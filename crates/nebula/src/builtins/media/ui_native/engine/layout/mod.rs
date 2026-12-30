@@ -122,6 +122,8 @@ pub(crate) struct LayoutResult {
     pub content_h: i32,
     /// 最长动画总时长（毫秒）；0 表示无动画。
     pub max_anim_ms: u32,
+    /// 实时时间文本指令：(绘制指令下标, 前缀文本, 格式串)，绘制前按当前时间刷新文本。
+    pub time_ops: Vec<(usize, String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -158,6 +160,7 @@ pub(crate) struct Lay {
     pub anims: Vec<AnimRef>,
     opacity_stack: Vec<f32>,
     pub max_anim_ms: u32,
+    pub time_ops: Vec<(usize, String, String)>,
 }
 
 impl Lay {
@@ -173,6 +176,7 @@ impl Lay {
             anims: Vec::new(),
             opacity_stack: Vec::new(),
             max_anim_ms: 0,
+            time_ops: Vec::new(),
         }
     }
 
@@ -300,6 +304,7 @@ pub(crate) fn build_layout(doc: &UiDoc, width: i32, height: i32) -> LayoutResult
         selects: lay.selects,
         content_h: used_h.max(h),
         max_anim_ms: lay.max_anim_ms,
+        time_ops: lay.time_ops,
     }
 }
 
@@ -572,9 +577,10 @@ impl Lay {
         let underline = st.underline.unwrap_or(default_underline);
         let align = ctx.effective_align(widget);
         let color = self.text_color(widget, kind, ctx);
+        let text = widget.live_text();
 
         if kind == TextKind::Badge {
-            let m = self.measure(size, &widget.text, 0);
+            let m = self.measure(size, &text, 0);
             let pad_x = 10;
             let pad_y = 4;
             let width = (m.w + pad_x * 2).min(avail_w);
@@ -610,7 +616,7 @@ impl Lay {
                         w: (width - pad_x * 2).max(10),
                         h: height,
                     },
-                    text: widget.text.clone(),
+                    text: text.clone(),
                     size,
                     color,
                     bold,
@@ -620,6 +626,10 @@ impl Lay {
                     vcenter: true,
                     clip: false,
                 }));
+                if let Some(fmt) = &widget.time_format {
+                    self.time_ops
+                        .push((self.ops.len() - 1, widget.text.clone(), fmt.clone()));
+                }
             }
             return Size {
                 w: width,
@@ -628,7 +638,7 @@ impl Lay {
         }
 
         if kind == TextKind::Link {
-            let m = self.measure(size, &widget.text, 0);
+            let m = self.measure(size, &text, 0);
             let width = m.w.min(avail_w);
             let left = match align {
                 Align::Center => x + (avail_w - width).max(0) / 2,
@@ -643,7 +653,7 @@ impl Lay {
                         w: width.max(8),
                         h: m.h,
                     },
-                    text: widget.text.clone(),
+                    text: text.clone(),
                     size,
                     color,
                     bold,
@@ -653,6 +663,10 @@ impl Lay {
                     vcenter: false,
                     clip: false,
                 }));
+                if let Some(fmt) = &widget.time_format {
+                    self.time_ops
+                        .push((self.ops.len() - 1, widget.text.clone(), fmt.clone()));
+                }
                 if widget.action.is_some() || widget.href.is_some() {
                     self.push_hit(
                         Rect {
@@ -664,7 +678,7 @@ impl Lay {
                         HitKind::Click {
                             action: widget.action.clone(),
                             href: widget.href.clone(),
-                            control: widget.text.clone(),
+                            control: text.clone(),
                         },
                     );
                 }
@@ -675,7 +689,7 @@ impl Lay {
             };
         }
 
-        let m = self.measure(size, &widget.text, avail_w);
+        let m = self.measure(size, &text, avail_w);
         if emit {
             self.push_op(DrawOp::Text(TextOp {
                 rect: Rect {
@@ -684,7 +698,7 @@ impl Lay {
                     w: avail_w,
                     h: m.h,
                 },
-                text: widget.text.clone(),
+                text: text.clone(),
                 size,
                 color,
                 bold,
@@ -694,6 +708,10 @@ impl Lay {
                 vcenter: false,
                 clip: false,
             }));
+            if let Some(fmt) = &widget.time_format {
+                self.time_ops
+                    .push((self.ops.len() - 1, widget.text.clone(), fmt.clone()));
+            }
         }
         Size {
             w: m.w.min(avail_w),
