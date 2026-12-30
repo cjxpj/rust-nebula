@@ -1592,7 +1592,7 @@ pub(crate) mod file_object {
 
     static FILE_NEXT: AtomicU64 = AtomicU64::new(1);
 
-    /// 打开文件：注册自由函数，并把方法表注册成原生类 `文件`（供 `$new 文件$` 与沙箱守卫使用）。
+    /// 把方法表注册成原生类 `文件`（供 `$new 文件$` 与沙箱守卫使用）。
     pub(super) fn register() {
         crate::runtime::dict::imports::register_injected_class("文件", (*methods()).clone());
     
