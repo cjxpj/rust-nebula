@@ -1,0 +1,82 @@
+name: macOS Build
+
+# 云端构建 macOS 产物（不发布）：供 build/all.ps1 的 macOS 阶段调用，
+# 在 macOS runner 上交叉构建 x64 / arm64 单文件启动器并上传为工作流产物。
+# 发布用的 macos-release.yml 负责把产物上传到 GitHub Release，两者共用 build/mac.sh。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    # 统一用 Intel runner，在一次 job 内交叉编译 x64 与 arm64，只占用一个 runner 名额。
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          # jit 依赖 Cranelift 0.136（需 1.96+）；跟随当前稳定版 1.100.1
+          toolchain: 1.100.1
+          targets: x86_64-apple-darwin, aarch64-apple-darwin
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # 管理面板/public 被 gitignore，fresh checkout 里没有，必须先构建前端，
+      # 否则内嵌词库缺面板页面资源。
+      - name: Build panel frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build:panel
+
+      - name: Build and package
+        run: |
+          for spec in "x86_64-apple-darwin:nebula-macos-x64" "aarch64-apple-darwin:nebula-macos-arm64"; do
+            target="${spec%%:*}"
+            asset="${spec##*:}"
+            bash build/mac.sh "$target" "dist/mac/$asset"
+          done
+
+      - name: Verify embedded bundle
+        run: |
+          check_asset() {
+            local asset="$1" arch="$2"
+            printf 'NEBULABUNDLE-V2\000' > /tmp/nebula-magic
+            tail -c 16 "$asset" > /tmp/nebula-tail
+            cmp /tmp/nebula-magic /tmp/nebula-tail
+            local payload_len
+            payload_len=$(od -A n -t u8 -j $(( $(stat -f%z "$asset") - 25 )) -N 8 "$asset" | tr -d ' ')
+            echo "$asset bundle payload: $payload_len bytes"
+            test "$payload_len" -gt 3000000
+            lipo -archs "$asset" | grep -qw "$arch"
+            chmod +x "$asset"
+            # 非宿主架构无法在本机执行，只做结构校验
+            if [ "$arch" = "$(uname -m)" ]; then
+              "$asset" --help > /dev/null
+            fi
+          }
+          check_asset dist/mac/nebula-macos-x64 x86_64
+          check_asset dist/mac/nebula-macos-arm64 arm64
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nebula-macos
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            dist/mac/nebula-macos-x64
+            dist/mac/nebula-macos-arm64
