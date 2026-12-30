@@ -1,7 +1,7 @@
 //! 网页端 HTML 渲染：完整文档 / 片段 / 头部与默认样式表。
 
 use super::action::bridge_script;
-use super::builder::HtmlState;
+use super::builder::{HtmlNode, HtmlState};
 
 /// 转义 HTML 文本 / 属性（与 `HTML编码` 保持一致）。
 pub(crate) fn html_escape(s: &str) -> String {
@@ -48,7 +48,8 @@ fn render_simple(tag: &str, attrs: &[(String, String)]) -> String {
     s
 }
 
-pub(crate) fn render_body(st: &HtmlState) -> String {
+/// 渲染组件树正文节点（不含脚本区域）。
+fn render_nodes(st: &HtmlState) -> String {
     let mut sb = String::new();
     for (i, &id) in st.body.iter().enumerate() {
         if i > 0 {
@@ -56,78 +57,85 @@ pub(crate) fn render_body(st: &HtmlState) -> String {
         }
         render_html_node(&mut sb, st, id, "");
     }
-    if has_live_time(st) {
-        sb.push_str("  <script>\n");
-        sb.push_str(TIME_SCRIPT);
-        sb.push_str("  </script>\n");
-    }
-    if !st.actions.is_empty() {
-        sb.push_str("  <script>\n");
-        sb.push_str(bridge_script());
-        sb.push_str("  </script>\n");
-    }
     sb
 }
 
-/// 组件树里是否存在 `设置实时时间` 节点。
-fn has_live_time(st: &HtmlState) -> bool {
-    st.nodes.iter().any(|n| n.time_format.is_some())
+/// 把所有需要注入的脚本合并输出到同一个 `<script>` 区域。
+fn push_scripts(sb: &mut String, parts: &[String]) {
+    if parts.is_empty() {
+        return;
+    }
+    sb.push_str("  <script>\n");
+    for (i, p) in parts.iter().enumerate() {
+        sb.push_str(p);
+        if !p.ends_with('\n') {
+            sb.push('\n');
+        }
+        if i + 1 < parts.len() {
+            sb.push_str(";\n");
+        }
+    }
+    sb.push_str("  </script>\n");
 }
 
-/// 网页端实时时间刷新脚本：按 `data-nebula-time` 格式每秒更新节点文本。
-const TIME_SCRIPT: &str = r#"(function(){
-function p2(n){return n<10?'0'+n:''+n}
-var W=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-var WA=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-var M=['January','February','March','April','May','June','July','August','September','October','November','December'];
-var MA=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-var T=[['Monday',function(d){return W[d.getDay()]}],['yyyy',function(d){return ('000'+d.getFullYear()).slice(-4)}],['Mon',function(d){return WA[d.getDay()]}],['MM',function(d){return p2(d.getMonth()+1)}],['dd',function(d){return p2(d.getDate())}],['hh',function(d){var h=d.getHours()%12;return p2(h===0?12:h)}],['HH',function(d){return p2(d.getHours())}],['mm',function(d){return p2(d.getMinutes())}],['ss',function(d){return p2(d.getSeconds())}]];
-function layout(f,d){
-  var out='',i=0;
-  outer: while(i<f.length){
-    for(var k=0;k<T.length;k++){
-      var tok=T[k][0];
-      if(f.substr(i,tok.length)===tok){out+=T[k][1](d);i+=tok.length;continue outer}
+/// 正文级脚本：实时时间 + 动作桥接。
+fn body_scripts(st: &HtmlState) -> Vec<String> {
+    let mut parts = Vec::new();
+    if has_live_time(st) {
+        parts.push(TIME_SCRIPT.to_string());
     }
-    out+=f.charAt(i);i++;
-  }
-  return out;
+    if !st.actions.is_empty() {
+        parts.push(bridge_script().to_string());
+    }
+    parts
 }
-function strf(f,d){
-  var out='',h=d.getHours();
-  for(var i=0;i<f.length;i++){
-    var c=f.charAt(i);
-    if(c!=='%'){out+=c;continue}
-    i++;
-    if(i>=f.length){out+='%';break}
-    var x=f.charAt(i);
-    if(x==='%'){out+='%'}
-    else if(x==='Y'){out+=('000'+d.getFullYear()).slice(-4)}
-    else if(x==='y'){out+=p2(d.getFullYear()%100)}
-    else if(x==='m'){out+=p2(d.getMonth()+1)}
-    else if(x==='d'){out+=p2(d.getDate())}
-    else if(x==='H'){out+=p2(h)}
-    else if(x==='I'){out+=p2(h%12||12)}
-    else if(x==='M'){out+=p2(d.getMinutes())}
-    else if(x==='S'){out+=p2(d.getSeconds())}
-    else if(x==='p'){out+=h<12?'AM':'PM'}
-    else if(x==='a'){out+=WA[d.getDay()]}
-    else if(x==='A'){out+=W[d.getDay()]}
-    else if(x==='b'){out+=MA[d.getMonth()]}
-    else if(x==='B'){out+=M[d.getMonth()]}
-    else{return f}
-  }
-  return out;
+
+pub(crate) fn render_body(st: &HtmlState) -> String {
+    let mut sb = render_nodes(st);
+    push_scripts(&mut sb, &body_scripts(st));
+    sb
+}
+
+/// 组件树里是否存在可实时刷新的 `设置实时时间` 节点。
+fn has_live_time(st: &HtmlState) -> bool {
+    st.nodes.iter().any(|n| live_time_template(n).is_some())
+}
+
+/// 组件节点的时间模板：格式由后端统一编译为「字面量 / 取值槽位下标」数组。
+fn live_time_template(node: &HtmlNode) -> Option<String> {
+    node.time_format
+        .as_deref()
+        .and_then(crate::builtins::time::live_time_template)
+}
+
+/// 网页端实时时间刷新脚本：不解析任何格式，只按后端下发的槽位数组拼接取值；含亚秒槽位时按动画帧刷新，否则每秒刷新。
+const TIME_SCRIPT: &str = r#"(function(){
+function p(n,w){n=''+n;while(n.length<w)n='0'+n;return n}
+var W=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+var M=['January','February','March','April','May','June','July','August','September','October','November','December'];
+function vals(d){
+  var h=d.getHours(),ms=d.getMilliseconds();
+  return [p(d.getFullYear(),4),p(d.getFullYear()%100,2),p(d.getMonth()+1,2),p(d.getDate(),2),d.getDate()<10?' '+d.getDate():''+d.getDate(),p(h,2),p(h%12||12,2),p(d.getMinutes(),2),p(d.getSeconds(),2),h<12?'AM':'PM',h<12?'am':'pm',W[d.getDay()].slice(0,3),W[d.getDay()],M[d.getMonth()].slice(0,3),M[d.getMonth()],p(Math.floor((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())-Date.UTC(d.getFullYear(),0,1))/864e5)+1,3),Math.floor(d.getTime()/1000),p(ms,3),''+ms*1000000,ms===0?'':'.'+p(ms,3)];
 }
 function tick(){
-  var els=document.querySelectorAll('[data-nebula-time]'),d=new Date();
+  var els=document.querySelectorAll('[data-nebula-time]'),d=new Date(),v=vals(d);
   for(var i=0;i<els.length;i++){
-    var f=els[i].getAttribute('data-nebula-time')||'';
-    els[i].textContent=f.indexOf('%')>=0?strf(f,d):layout(f,d);
+    var segs=JSON.parse(els[i].getAttribute('data-nebula-time')),out='';
+    for(var j=0;j<segs.length;j++){out+=typeof segs[j]==='number'?v[segs[j]]:segs[j]}
+    els[i].textContent=out;
   }
 }
-tick();
-setInterval(tick,1000);
+var els=document.querySelectorAll('[data-nebula-time]'),fast=false;
+for(var i=0;i<els.length;i++){
+  var segs=JSON.parse(els[i].getAttribute('data-nebula-time'));
+  for(var j=0;j<segs.length;j++){if(segs[j]>=17)fast=true}
+}
+if(fast&&window.requestAnimationFrame){
+  (function loop(){tick();requestAnimationFrame(loop)})();
+}else{
+  tick();
+  setInterval(tick,1000);
+}
 })();
 "#;
 
@@ -178,19 +186,17 @@ pub(crate) fn render_full(st: &HtmlState) -> String {
         sb.push_str(&format!(" {}=\"{}\"", k, html_escape(v)));
     }
     sb.push_str(">\n");
-    let body = render_body(st);
+    let body = render_nodes(st);
     if !body.is_empty() {
         sb.push_str(&body);
         sb.push('\n');
     }
-    for s in &st.scripts {
-        sb.push_str(&format!("  <script>\n{}\n  </script>\n", s));
-    }
+    let mut scripts = body_scripts(st);
+    scripts.extend(st.scripts.iter().cloned());
     if has_typewriter(st) {
-        sb.push_str("  <script>\n");
-        sb.push_str(TYPE_SCRIPT);
-        sb.push_str("  </script>\n");
+        scripts.push(TYPE_SCRIPT.to_string());
     }
+    push_scripts(&mut sb, &scripts);
     sb.push_str("</body>\n</html>");
     sb
 }
@@ -267,17 +273,17 @@ fn render_html_node(sb: &mut String, st: &HtmlState, id: usize, indent: &str) {
         sb.push_str(&n.text);
         return;
     }
-    let live = n.time_format.as_deref();
+    let tmpl = live_time_template(n);
     // 没有前缀文本的实时时间节点：自身就是时间元素；有前缀时时间渲染成追加在文本后的子元素。
-    let standalone_live = live.is_some() && n.text.is_empty();
+    let standalone_live = tmpl.is_some() && n.text.is_empty();
     sb.push_str(indent);
     sb.push_str(&format!("<{}", n.tag));
     for (k, v) in &n.attrs {
         sb.push_str(&format!(" {}=\"{}\"", k, html_escape(v)));
     }
     if standalone_live {
-        if let Some(fmt) = live {
-            sb.push_str(&format!(" data-nebula-time=\"{}\"", html_escape(fmt)));
+        if let Some(t) = &tmpl {
+            sb.push_str(&format!(" data-nebula-time=\"{}\"", html_escape(t)));
         }
     }
     sb.push('>');
@@ -285,7 +291,7 @@ fn render_html_node(sb: &mut String, st: &HtmlState, id: usize, indent: &str) {
         return;
     }
     if standalone_live {
-        if let Some(fmt) = live {
+        if let Some(fmt) = n.time_format.as_deref() {
             sb.push_str(&html_escape(&crate::builtins::time::format_time_now(fmt)));
         }
     } else if !n.text.is_empty() {
@@ -296,12 +302,16 @@ fn render_html_node(sb: &mut String, st: &HtmlState, id: usize, indent: &str) {
         }
     }
     if !standalone_live {
-        if let Some(fmt) = live {
-            sb.push_str(&format!(
-                "<span data-nebula-time=\"{}\">{}</span>",
-                html_escape(fmt),
-                html_escape(&crate::builtins::time::format_time_now(fmt))
-            ));
+        if let Some(fmt) = n.time_format.as_deref() {
+            let text = html_escape(&crate::builtins::time::format_time_now(fmt));
+            match &tmpl {
+                Some(t) => sb.push_str(&format!(
+                    "<span data-nebula-time=\"{}\">{}</span>",
+                    html_escape(t),
+                    text
+                )),
+                None => sb.push_str(&text),
+            }
         }
     }
     if !n.children.is_empty() {

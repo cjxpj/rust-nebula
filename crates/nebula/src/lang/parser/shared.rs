@@ -64,6 +64,7 @@ pub(crate) fn text_box_open(line: &str) -> Option<(&'static str, String)> {
 
 /// 在代码文本中从 `from` 起查找第一个位于 `'''` / `"""` 文本框与注释之外的 `needle`。
 /// `from_line_start` 为真时把 `from` 所在片段视为行首（内联块 / 脚本块正文开头）。
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn find_marker_outside_text_boxes(
     code: &str,
     from: usize,

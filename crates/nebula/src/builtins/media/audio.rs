@@ -171,7 +171,9 @@ mod platform {
 
 #[cfg(not(windows))]
 mod platform {
-    use std::process::{Child, Command, Stdio};
+    use std::process::Child;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    use std::process::{Command, Stdio};
     use std::sync::Mutex;
 
     use crate::base::error::Result;
@@ -179,6 +181,7 @@ mod platform {
 
     static CHILD: Mutex<Option<Child>> = Mutex::new(None);
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn spawn(cmd: &str, args: &[&str], path: &str, volume: i32) -> bool {
         let mut c = Command::new(cmd);
         for a in args {
@@ -206,6 +209,8 @@ mod platform {
     }
 
     pub(super) fn play(path: &str, volume: i32) -> Result<()> {
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let _ = volume;
         #[cfg(target_os = "macos")]
         {
             let vol = (volume as f32 * 128.0 / 100.0).round() as i32;

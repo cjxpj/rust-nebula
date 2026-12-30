@@ -59,6 +59,7 @@ pub(crate) enum Key {
 }
 
 /// 焦点输入框的信息（供 Windows Edit 覆盖层定位与同步）。
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone)]
 pub(crate) struct FocusedInput {
     pub name: String,
@@ -192,7 +193,7 @@ impl SoftUi {
         ui
     }
 
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn width(&self) -> i32 {
         self.width
     }
@@ -201,11 +202,13 @@ impl SoftUi {
         self.height
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn scale(&self) -> f32 {
         self.scale
     }
 
     /// 像素缩放（HiDPI）：仅影响绘制像素密度，布局仍使用逻辑像素。
+    #[cfg_attr(all(not(windows), not(target_os = "macos")), allow(dead_code))]
     pub fn set_scale(&mut self, scale: f32) {
         let next = if scale.is_finite() && scale > 0.0 {
             scale.clamp(0.5, 4.0)
@@ -234,11 +237,12 @@ impl SoftUi {
             && self.anim_start.elapsed().as_millis() < self.layout.max_anim_ms as u128
     }
 
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn theme(&self) -> Theme {
         self.theme
     }
@@ -355,11 +359,13 @@ impl SoftUi {
     }
 
     /// 取出待执行的窗口控制命令（最小化 / 最大化切换 / 关闭）。
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn take_window_command(&mut self) -> Option<WindowCommand> {
         self.pending_command.take()
     }
 
     /// 同步窗口最大化状态，用于切换右上角最大化 / 还原按钮图标。
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn set_window_maximized(&mut self, on: bool) {
         if self.window_maximized != on {
             self.window_maximized = on;
@@ -368,6 +374,7 @@ impl SoftUi {
     }
 
     /// 坐标是否落在内置窗口控制按钮上（用于阻止拖动窗口抢占按钮点击）。
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn window_button_at(&self, x: i32, y: i32) -> bool {
         self.window_buttons.iter().any(|(rect, _)| rect.contains(x, y))
     }
@@ -1227,6 +1234,7 @@ impl SoftUi {
     }
 
     /// 当前坐标是否悬停在可点击控件上（用于手型光标）。
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn hand_at(&self, x: i32, y: i32) -> bool {
         if self.window_buttons.iter().any(|(rect, _)| rect.contains(x, y)) {
             return true;
@@ -1287,6 +1295,7 @@ impl SoftUi {
     }
 
     /// 同步外部编辑控件（Windows Edit 覆盖层）的文本值。
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn set_input_value(&mut self, name: &str, value: &str) -> bool {
         let Some(state) = self.inputs.get_mut(name) else {
             return false;
@@ -1417,6 +1426,7 @@ impl SoftUi {
     }
 
     /// 焦点输入框信息（Windows 覆盖层同步 / 平台定位用）。
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn focused_input(&self) -> Option<FocusedInput> {
         let name = self.focus.as_deref()?;
         let def = self.layout.inputs.iter().find(|d| d.name == name)?;

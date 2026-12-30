@@ -13,8 +13,21 @@ pub(crate) mod action;
 pub(crate) mod builder;
 pub(crate) mod convert;
 pub(crate) mod html;
+// 无原生窗口的平台上网页渲染只读取组件树的一部分，窗口侧字段与接口允许未使用。
+#[cfg_attr(
+    not(any(windows, target_os = "linux", target_os = "macos")),
+    allow(dead_code)
+)]
 pub(crate) mod image;
+#[cfg_attr(
+    not(any(windows, target_os = "linux", target_os = "macos")),
+    allow(dead_code)
+)]
 pub(crate) mod model;
+#[cfg_attr(
+    not(any(windows, target_os = "linux", target_os = "macos")),
+    allow(dead_code)
+)]
 pub(crate) mod style;
 
 /// 内置函数「等待垂直同步」实现。
@@ -262,18 +275,58 @@ mod tests {
 
     #[test]
     fn window_realtime_time_renders_live_node() {
+        let attr = |tmpl: &str| super::html::html_escape(tmpl);
         let out = run(
             "\n[f]main\nH:$创建窗口$\n$H.设置文本 \"Nebula v%版本% · \" 弱化$\n$H.设置实时时间 \"yyyy-MM\"$\n$H.获取 片段$\n",
         );
         assert!(
-            out.contains(
-                "<p class=\"nebula-muted\">Nebula v0.13.0 · <span data-nebula-time=\"yyyy-MM\">"
-            ),
+            out.contains(&format!(
+                "<p class=\"nebula-muted\">Nebula v0.13.0 · <span data-nebula-time=\"{}\">",
+                attr("[0,\"-\",2]")
+            )),
             "{out}"
         );
         assert!(out.contains("setInterval(tick,1000)"), "{out}");
         let out = run("\n[f]main\nH:$创建窗口$\n$H.设置实时时间$\n$H.获取 片段$\n");
-        assert!(out.contains("<span data-nebula-time=\"yyyy-MM-dd HH:mm:ss\">"), "{out}");
+        assert!(
+            out.contains(&format!(
+                "<span data-nebula-time=\"{}\">",
+                attr("[0,\"-\",2,\"-\",3,\" \",5,\":\",7,\":\",8]")
+            )),
+            "{out}"
+        );
+        let out = run(
+            "\n[f]main\nH:$创建窗口$\n$H.设置实时时间 \"yyyy-MM-dd Monday hh:mm\"$\n$H.获取 片段$\n",
+        );
+        assert!(
+            out.contains(&format!(
+                "data-nebula-time=\"{}\"",
+                attr("[0,\"-\",2,\"-\",3,\" \",12,\" \",6,\":\",7]")
+            )),
+            "{out}"
+        );
+        let out = run(
+            "\n[f]main\nH:$创建窗口$\n$H.设置实时时间 \"%Y-%m-%d %H:%M:%S%.3f\"$\n$H.获取 片段$\n",
+        );
+        assert!(
+            out.contains(&format!(
+                "data-nebula-time=\"{}\"",
+                attr("[0,\"-\",2,\"-\",3,\" \",5,\":\",7,\":\",8,\".\",17]")
+            )),
+            "{out}"
+        );
+        assert!(out.contains("requestAnimationFrame(loop)"), "{out}");
+    }
+
+    #[test]
+    fn scripts_merged_into_single_block() {
+        let out = run(
+            "\n[f]main\nH:$创建窗口$\n$H.设置脚本 \"window.__a=1\"$\n$H.设置动画 逐字$\n$H.设置实时时间$\n$H.获取$\n",
+        );
+        assert_eq!(out.matches("<script>").count(), 1, "{out}");
+        assert!(out.contains("window.__a=1"), "{out}");
+        assert!(out.contains("data-nebula-time"), "{out}");
+        assert!(out.contains("nb-type-char"), "{out}");
     }
 
     #[test]

@@ -170,6 +170,206 @@ pub(crate) fn format_time_now(pattern: &str) -> String {
     fmt_time(&Local::now(), pattern)
 }
 
+/// 网页端实时时间取值槽位下标：与 HTML 里下发的 JSON 片段数组一一对应。
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_Y4: u8 = 0;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_Y2: u8 = 1;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_MONTH: u8 = 2;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_DAY: u8 = 3;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_DAY_SPACE: u8 = 4;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_HOUR24: u8 = 5;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_HOUR12: u8 = 6;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_MINUTE: u8 = 7;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_SECOND: u8 = 8;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_AMPM: u8 = 9;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_AMPM_LOWER: u8 = 10;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_WEEKDAY_SHORT: u8 = 11;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_WEEKDAY_LONG: u8 = 12;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_MONTH_SHORT: u8 = 13;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_MONTH_LONG: u8 = 14;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_DAY_OF_YEAR: u8 = 15;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_UNIX: u8 = 16;
+/// 毫秒 3 位补零（`%.3f` / `%3f` 等亚秒格式的基础值）。
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_MS3: u8 = 17;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_NANOS: u8 = 18;
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+const SLOT_DOT_MS: u8 = 19;
+
+/// 实时时间片段构造器：后端负责解析格式，只向网页端下发「字面量 / 槽位下标」数组。
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+struct LiveTemplate {
+    segs: Vec<serde_json::Value>,
+    lit: String,
+}
+
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+impl LiveTemplate {
+    fn new() -> Self {
+        Self {
+            segs: Vec::new(),
+            lit: String::new(),
+        }
+    }
+
+    fn lit(&mut self, s: &str) {
+        self.lit.push_str(s);
+    }
+
+    fn slot(&mut self, idx: u8) {
+        if !self.lit.is_empty() {
+            self.segs
+                .push(serde_json::Value::String(std::mem::take(&mut self.lit)));
+        }
+        self.segs.push(serde_json::Value::from(idx));
+    }
+
+    fn finish(mut self) -> String {
+        if !self.lit.is_empty() {
+            self.segs
+                .push(serde_json::Value::String(std::mem::take(&mut self.lit)));
+        }
+        serde_json::Value::Array(self.segs).to_string()
+    }
+}
+
+/// 解析布局记号（`yyyy` / `Mon` 等），返回槽位下标；非记号返回 None。
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+fn layout_slot(tok: &str) -> Option<u8> {
+    Some(match tok {
+        "yyyy" => SLOT_Y4,
+        "MM" => SLOT_MONTH,
+        "dd" => SLOT_DAY,
+        "HH" => SLOT_HOUR24,
+        "hh" => SLOT_HOUR12,
+        "mm" => SLOT_MINUTE,
+        "ss" => SLOT_SECOND,
+        "Mon" => SLOT_WEEKDAY_SHORT,
+        "Monday" => SLOT_WEEKDAY_LONG,
+        _ => return None,
+    })
+}
+
+/// 把 strftime 串编译为片段数组；出现不支持的格式项返回 None。
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+fn compile_strftime(pat: &str) -> Option<LiveTemplate> {
+    let chars: Vec<char> = pat.chars().collect();
+    let mut i = 0;
+    let mut t = LiveTemplate::new();
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        if c != '%' {
+            t.lit(&c.to_string());
+            continue;
+        }
+        let k = *chars.get(i)?;
+        i += 1;
+        match k {
+            '%' => t.lit("%"),
+            'Y' => t.slot(SLOT_Y4),
+            'y' => t.slot(SLOT_Y2),
+            'm' => t.slot(SLOT_MONTH),
+            'd' => t.slot(SLOT_DAY),
+            'e' => t.slot(SLOT_DAY_SPACE),
+            'H' => t.slot(SLOT_HOUR24),
+            'I' => t.slot(SLOT_HOUR12),
+            'M' => t.slot(SLOT_MINUTE),
+            'S' => t.slot(SLOT_SECOND),
+            'p' => t.slot(SLOT_AMPM),
+            'P' => t.slot(SLOT_AMPM_LOWER),
+            'a' => t.slot(SLOT_WEEKDAY_SHORT),
+            'A' => t.slot(SLOT_WEEKDAY_LONG),
+            'b' => t.slot(SLOT_MONTH_SHORT),
+            'B' => t.slot(SLOT_MONTH_LONG),
+            'j' => t.slot(SLOT_DAY_OF_YEAR),
+            's' => t.slot(SLOT_UNIX),
+            'n' => t.lit("\n"),
+            't' => t.lit("\t"),
+            'f' => t.slot(SLOT_NANOS),
+            '.' => {
+                let d = *chars.get(i)?;
+                i += 1;
+                match d {
+                    'f' => t.slot(SLOT_DOT_MS),
+                    '3' | '6' | '9' => {
+                        if chars.get(i) != Some(&'f') {
+                            return None;
+                        }
+                        i += 1;
+                        t.lit(".");
+                        t.slot(SLOT_MS3);
+                        for _ in 0..(d as u8 - b'3') / 3 {
+                            t.lit("000");
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            '3' | '6' | '9' => {
+                if chars.get(i) != Some(&'f') {
+                    return None;
+                }
+                i += 1;
+                t.slot(SLOT_MS3);
+                for _ in 0..(k as u8 - b'3') / 3 {
+                    t.lit("000");
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(t)
+}
+
+/// 把自定义格式编译为网页端刷新用的片段数组；格式非法或超出支持范围时返回 None。
+#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+pub(crate) fn live_time_template(pattern: &str) -> Option<String> {
+    let pat = if pattern.trim().is_empty() {
+        DEFAULT_FMT
+    } else {
+        pattern
+    };
+    if pat.contains('%') {
+        return compile_strftime(pat).map(LiveTemplate::finish);
+    }
+    let mut t = LiveTemplate::new();
+    let mut i = 0usize;
+    while i < pat.len() {
+        let rest = &pat[i..];
+        if let Some(tok) = match_token(rest) {
+            if let Some(idx) = layout_slot(tok) {
+                t.slot(idx);
+            } else {
+                t.lit(tok);
+            }
+            i += tok.len();
+            continue;
+        }
+        let ch = rest.chars().next().unwrap();
+        t.lit(&ch.to_string());
+        i += ch.len_utf8();
+    }
+    Some(t.finish())
+}
+
 fn local_from_ts(ts: i64) -> DateTime<Local> {
     Local
         .timestamp_opt(ts, 0)

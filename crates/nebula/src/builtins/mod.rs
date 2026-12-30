@@ -47,6 +47,7 @@ pub use g_math::array;
 pub use g_io::file;
 pub use g_io::path;
 pub use g_io::zip;
+#[cfg(not(target_arch = "wasm32"))]
 pub use g_io::archive;
 #[cfg(all(feature = "notify", not(target_arch = "wasm32")))]
 pub use g_io::watch;

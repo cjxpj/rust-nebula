@@ -449,11 +449,14 @@ pub(crate) struct UiDoc {
     pub draggable: bool,
     /// 窗口级事件绑定的函数值（`设置窗口事件`）。
     pub window_action: Option<Arc<FuncBox>>,
-    /// 拖动结束自动吸附屏幕工作区边缘（`设置吸附`）。
+    /// 拖动结束自动吸附屏幕工作区边缘（`设置吸附`；仅 Windows 壳使用）。
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub snap: bool,
     /// 吸附后与工作区边缘的留白（逻辑像素）。
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub snap_margin: i32,
     /// 距工作区边缘多少逻辑像素内触发吸附。
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub snap_zone: i32,
     pub widgets: Vec<UiWidget>,
 }

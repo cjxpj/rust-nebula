@@ -20,6 +20,11 @@ fn window_owners() -> &'static Mutex<HashMap<u64, String>> {
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod engine;
+// 无原生窗口的平台只保留少量输入查询入口，其余桌面壳共享接口在 Android 等平台允许未使用。
+#[cfg_attr(
+    not(any(windows, target_os = "linux", target_os = "macos", test)),
+    allow(dead_code)
+)]
 mod input;
 #[cfg(windows)]
 mod windows;

@@ -2,41 +2,361 @@
 $设置头部 Content-Type %HTML类型%$
 H:$创建窗口 Nebula$
     $H.设置背景 深色$
+样式:'''
+.lp-wrap {
+  padding-left: 20px;
+  padding-right: 20px;
+}
+.lp-body {
+  padding-top: 32px;
+  padding-bottom: 48px;
+}
+.lp-section {
+  margin: 36px 0 18px;
+}
+.lp-step {
+  margin: 28px -20px 0;
+  padding: 28px 20px 0;
+  border-top: 1px solid rgba(148, 163, 184, .16);
+}
+.lp-row {
+  align-items: flex-start;
+  gap: 28px;
+}
+.lp-info {
+  flex: 0 0 250px;
+  min-width: 0;
+}
+.lp-code {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.lp-num {
+  display: inline-block;
+  color: #a5b4fc;
+  background: rgba(129, 140, 248, .14);
+  border: 1px solid rgba(129, 140, 248, .26);
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: .1em;
+  line-height: 1.5;
+  padding: 2px 9px;
+  margin: 0 0 12px;
+}
+.lp-step h3 {
+  font-size: 19px;
+  margin: 0 0 8px;
+}
+.lp-info .nebula-muted {
+  line-height: 1.75;
+}
+.code-panel {
+  border: 1px solid rgba(148, 163, 184, .16);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0b1220;
+  box-shadow: 0 24px 50px -34px rgba(0, 0, 0, .9), inset 0 1px 0 rgba(255, 255, 255, .04);
+}
+.code-head {
+  padding: 10px 14px;
+  gap: 12px;
+  background: rgba(148, 163, 184, .06);
+  border-bottom: 1px solid rgba(148, 163, 184, .12);
+}
+.code-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.dot {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+}
+.dot.r {
+  background: #fb7185;
+}
+.dot.y {
+  background: #fbbf24;
+}
+.dot.g {
+  background: #34d399;
+}
+.code-file {
+  color: #94a3b8;
+  font-family: ui-monospace, SFMono-Regular, Consolas, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0;
+}
+.code-lang {
+  color: #a5b4fc;
+  background: rgba(129, 140, 248, .12);
+  border: 1px solid rgba(129, 140, 248, .22);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  line-height: 1.6;
+  padding: 1px 9px;
+  margin: 0;
+}
+.code-body {
+  counter-reset: line;
+  margin: 0;
+  padding: 16px 18px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+  color: #cbd5e1;
+}
+.code-body .ln {
+  display: block;
+  position: relative;
+  padding-left: 2.4em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-body .ln::before {
+  content: counter(line);
+  counter-increment: line;
+  position: absolute;
+  left: 0;
+  width: 1.6em;
+  text-align: right;
+  color: #475569;
+  font-size: 11.5px;
+  user-select: none;
+}
+.t-com {
+  color: #64748b;
+  font-style: italic;
+}
+.t-tag {
+  color: #7dd3fc;
+}
+.t-attr {
+  color: #93c5fd;
+}
+.t-str {
+  color: #86efac;
+}
+.t-var {
+  color: #fbbf24;
+}
+.t-cmd {
+  color: #c4b5fd;
+}
+.t-num {
+  color: #fda4af;
+}
+.t-key {
+  color: #93c5fd;
+}
+.t-punc {
+  color: #94a3b8;
+}
+@media (max-width: 768px) {
+  .lp-wrap {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .lp-body {
+    padding-top: 22px;
+    padding-bottom: 32px;
+  }
+  .lp-section {
+    margin: 26px 0 12px;
+  }
+  .lp-step {
+    margin: 20px -16px 0;
+    padding: 20px 16px 0;
+  }
+  .lp-row {
+    flex-direction: column;
+    gap: 14px;
+  }
+  .lp-info,
+  .lp-code {
+    flex: none;
+    align-self: stretch;
+  }
+  .lp-step h3 {
+    font-size: 18px;
+  }
+  .code-head {
+    padding: 9px 12px;
+  }
+  .code-body {
+    padding: 14px;
+    font-size: 12px;
+  }
+  .code-body .ln {
+    padding-left: 2.1em;
+  }
+}
+'''
+$H.设置样式 %样式%$
+示例网页:'''
+<p>现在：<?n %时间yyyy-MM-dd HH:mm% ?></p>
+<script type="nebula">
+数据:$读 列表.txt 数据 []$
+</script>
+'''
+示例接口:'''
+$设置头部 Content-Type application/json;charset=UTF-8$
+名字:$get 名字 访客$
+{"状态":"ok","名字":"%名字%"}
+'''
+示例语法:'''
+名字:内测
+数量:3
+数量+:1
+%名字% 第 %数量% 次
+'''
+高亮脚本:'''
+(function () {
+  var esc = function (s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  };
+  var defs = {
+    html: [[/\/\/.*/, 't-com'], [/<\?/, 't-punc'], [/\?>/, 't-punc'], [/<\/?[A-Za-z][\w-]*/, 't-tag'], [/\/?>/, 't-punc'], [/"[^"]*"|'[^']*'/, 't-str'], [/[A-Za-z][\w-]*(?==)/, 't-attr'], [/\$[^$]*\$/, 't-cmd'], [/%[^%]*%/, 't-var']],
+    nb: [[/\/\/.*/, 't-com'], [/\$[^$]*\$/, 't-cmd'], [/%[^%]*%/, 't-var'], [/"[^"]*"/, 't-str'], [/[0-9]+(?:\.[0-9]+)?/, 't-num'], [/^[A-Za-z_\u4e00-\u9fa5][\w\u4e00-\u9fa5]*(?=\+?:)/, 't-key'], [/\+?:|[{}[\],:]/, 't-punc']]
+  };
+  var els = document.querySelectorAll('.code-body');
+  for (var e = 0; e < els.length; e++) {
+    var el = els[e];
+    var raw = defs[el.classList.contains('code-html') ? 'html' : 'nb'];
+    var rules = [];
+    for (var r = 0; r < raw.length; r++) {
+      rules.push({ re: new RegExp(raw[r][0].source, 'y'), cls: raw[r][1] });
+    }
+    var lines = el.textContent.split(/\r?\n/);
+    var out = '';
+    for (var li = 0; li < lines.length; li++) {
+      var line = lines[li];
+      var pos = 0;
+      var buf = '';
+      while (pos < line.length) {
+        var hit = null;
+        for (var i = 0; i < rules.length; i++) {
+          rules[i].re.lastIndex = pos;
+          var m = rules[i].re.exec(line);
+          if (m && m[0].length > 0) {
+            hit = { text: m[0], cls: rules[i].cls };
+            break;
+          }
+        }
+        if (hit) {
+          buf += '<span class="' + hit.cls + '">' + esc(hit.text) + '</span>';
+          pos += hit.text.length;
+        } else {
+          buf += esc(line.charAt(pos));
+          pos += 1;
+        }
+      }
+      out += '<span class="ln">' + buf + '</span>';
+    }
+    el.innerHTML = out;
+  }
+})();
+'''
+$H.设置脚本 %高亮脚本%$
 
-// 首页入口：搭建页头、通栏主视觉、功能卡片与页脚，并做入场动画。
+// 首页入口：通栏主视觉、铺满的三段示例与页脚；本页即 public/index.n，改完刷新即生效。
 [f]main
 页面:$H.创建布局 nebula-page$
     页头:$页面.创建布局 nebula-header$
         $页头.设置动画 淡入$
-        导航:$页头.创建布局 nebula-row$
-            $导航.设置两端对齐$
-            $导航.设置链接 Nebula ./ 品牌$
-            $导航.设置链接 管理面板 ./nebula$
+        页头栏:$页头.创建布局 lp-wrap$
+            导航:$页头栏.创建布局 nebula-row$
+                $导航.设置两端对齐$
+                $导航.设置链接 Nebula ./ 品牌$
+                $导航.设置链接 GitHub https://github.com/cjxpj/rust-nebula$
     内容:$页面.创建布局 nebula-main$
         卡片:$内容.创建布局 "nebula-card 主视觉"$
             $卡片.设置平铺$
             $卡片.设置居中$
             $卡片.设置动画 上浮 0.05$
-            $卡片.设置标题 "词库即 Web 服务"$
-            $卡片.设置文本 "Nebula 把 HTTP 接口、WebSocket 与定时任务收进同一份词库：写完即运行，改完即生效，不需要额外的框架和分层。" 引导$
-            $卡片.设置按钮 GitHub https://github.com/cjxpj/rust-nebula 主要$
-        网格:$内容.创建布局 nebula-grid$
-            $网格.设置居中$
-            $功能卡片 %网格% 🧩 "原生 Web 服务" "内置 HTTP 服务器，词库文件就是接口，按路径与触发词直接分发。" 0.15$
-            $功能卡片 %网格% 🗂 词库即服务 "一个词库同时承载网页、API、WebSocket 与定时任务，按目录组织即可复用。" 0.25$
-            $功能卡片 %网格% ⚡ 零部署启动 自带运行环境与默认文件，启动即加载词库，开箱即用、即写即跑。 0.35$
+            标题:$卡片.创建行布局$
+                $标题.设置属性 style display:block$
+                $标题.设置标题 易用易懂$
+                $标题.设置动画 渐变 0.1$
+            副标题:$卡片.创建行布局$
+                $副标题.设置属性 style display:block$
+                $副标题.设置文本 一问一答？可能是吧？不可能变成可能！ 引导$
+                $副标题.设置动画 逐字 0.1$
+        外壳:$内容.创建布局 "lp-wrap lp-body"$
+            引言:$外壳.创建布局 lp-section$
+                $引言.设置标题 快速上手 2$
+                $引言.设置文本 "下面三段示例直接写进词库就生效；本页本身就是 public/index.n，改完刷新即可看到变化。" 弱化$
+            示例一:$外壳.创建布局 lp-step$
+                $示例一.设置动画 上浮 0.15$
+                示例一行:$示例一.创建布局 "nebula-row lp-row"$
+                    示例一说明:$示例一行.创建布局 lp-info$
+                        $示例一说明.设置文本 01 lp-num$
+                        $示例一说明.设置标题 网页词库 3$
+                        $示例一说明.设置文本 "public/hello.wn 里写 HTML 与内嵌执行块，访问 /hello.wn 就是页面。" 弱化$
+                    示例一代码:$示例一行.创建布局 lp-code$
+                        示例一面板:$示例一代码.创建布局 code-panel$
+                            示例一顶栏:$示例一面板.创建布局 "nebula-row code-head"$
+                                $示例一顶栏.设置两端对齐$
+                                $示例一顶栏.设置原始 "<span class='code-left'><span class='dots'><i class='dot r'></i><i class='dot y'></i><i class='dot g'></i></span><span class='code-file'>public/hello.wn</span></span>"$
+                                $示例一顶栏.设置文本 WEB_NEBULA code-lang$
+                            示例一代码内容:$示例一面板.创建行布局$
+                                $示例一代码内容.设置属性 style display:block$
+                                $示例一代码内容.设置文本 %示例网页% "code-body code-html"$
+                                $示例一代码内容.设置动画 逐字 0.15$
+            示例二:$外壳.创建布局 lp-step$
+                $示例二.设置动画 上浮 0.25$
+                示例二行:$示例二.创建布局 "nebula-row lp-row"$
+                    示例二说明:$示例二行.创建布局 lp-info$
+                        $示例二说明.设置文本 02 lp-num$
+                        $示例二说明.设置标题 "API 词库" 3$
+                        $示例二说明.设置文本 "public/hello.n 的 main 里写这几行，访问 /hello.n 即返回 JSON。" 弱化$
+                    示例二代码:$示例二行.创建布局 lp-code$
+                        示例二面板:$示例二代码.创建布局 code-panel$
+                            示例二顶栏:$示例二面板.创建布局 "nebula-row code-head"$
+                                $示例二顶栏.设置两端对齐$
+                                $示例二顶栏.设置原始 "<span class='code-left'><span class='dots'><i class='dot r'></i><i class='dot y'></i><i class='dot g'></i></span><span class='code-file'>public/hello.n</span></span>"$
+                                $示例二顶栏.设置文本 NEBULA code-lang$
+                            示例二代码内容:$示例二面板.创建行布局$
+                                $示例二代码内容.设置属性 style display:block$
+                                $示例二代码内容.设置文本 %示例接口% "code-body code-nb"$
+                                $示例二代码内容.设置动画 逐字 0.25$
+            示例三:$外壳.创建布局 lp-step$
+                $示例三.设置动画 上浮 0.35$
+                示例三行:$示例三.创建布局 "nebula-row lp-row"$
+                    示例三说明:$示例三行.创建布局 lp-info$
+                        $示例三说明.设置文本 03 lp-num$
+                        $示例三说明.设置标题 中文语法 3$
+                        $示例三说明.设置文本 赋值、取值与自增计数都贴近自然语言，看一遍就能上手。 弱化$
+                    示例三代码:$示例三行.创建布局 lp-code$
+                        示例三面板:$示例三代码.创建布局 code-panel$
+                            示例三顶栏:$示例三面板.创建布局 "nebula-row code-head"$
+                                $示例三顶栏.设置两端对齐$
+                                $示例三顶栏.设置原始 "<span class='code-left'><span class='dots'><i class='dot r'></i><i class='dot y'></i><i class='dot g'></i></span><span class='code-file'>example.n</span></span>"$
+                                $示例三顶栏.设置文本 NEBULA code-lang$
+                            示例三代码内容:$示例三面板.创建行布局$
+                                $示例三代码内容.设置属性 style display:block$
+                                $示例三代码内容.设置文本 %示例语法% "code-body code-nb"$
+                                $示例三代码内容.设置动画 逐字 0.35$
     页脚:$页面.创建布局 nebula-footer$
         $页脚.设置动画 淡入 0.45$
-        文字:$页脚.创建布局 nebula-col$
-            $文字.设置居中$
-            $文字.设置文本 "Nebula v%版本%" 弱化$
-            $文字.设置文本 "%时间yyyy-MM-dd HH:mm:ss%" 弱化$
+        页脚栏:$页脚.创建布局 lp-wrap$
+            文字:$页脚栏.创建布局 nebula-col$
+                $文字.设置居中$
+                $文字.设置文本 "Nebula v%版本% · " 弱化$
+                $文字.设置实时时间 "yyyy-MM-dd HH:mm:ss"$
 $H.获取$
-
-// 功能卡片组件：向传入的网格容器追加一张带图标、标题和描述的卡片。
-[函数]功能卡片 网格 图标 标题 描述 延迟
-卡片:$网格.创建布局 "nebula-card 悬停"$
-    $卡片.设置动画 上浮 %延迟%$
-    $卡片.设置文本 %图标% 图标$
-    $卡片.设置标题 %标题% 3$
-    $卡片.设置文本 %描述% 弱化$
