@@ -2,9 +2,12 @@
 # 用法：
 #   ./build/一键发布.ps1            补丁位 +1（如 0.12.4 -> 0.12.5）
 #   ./build/一键发布.ps1 0.13.0     升级到指定版本
+#   ./build/一键发布.ps1 -NotesFile build/发布说明/v0.13.0.md   指定发布说明文件
+# 发布说明查找顺序：-NotesFile → build/发布说明/v<版本>.md → 按上一个 tag 到当前提交自动生成。
 param(
     [Parameter(Position = 0)]
-    [string]$Version
+    [string]$Version,
+    [string]$NotesFile
 )
 
 . "$PSScriptRoot/common.ps1"
@@ -58,9 +61,35 @@ Assert-Ok "git push"
 git push origin $tag
 Assert-Ok "git push tag"
 
+# 解析发布说明文件：显式指定优先，其次是 build/发布说明/<tag>.md，最后按提交记录生成临时文件。
+function Resolve-NotesFile([string]$Tag) {
+    if ($NotesFile) {
+        $explicit = if ([System.IO.Path]::IsPathRooted($NotesFile)) { $NotesFile } else { Join-Path $Root $NotesFile }
+        if (-not (Test-Path -LiteralPath $explicit -PathType Leaf)) {
+            Write-Host "发布说明文件不存在：$NotesFile" -ForegroundColor Red
+            exit 1
+        }
+        return [pscustomobject]@{ Path = (Resolve-Path -LiteralPath $explicit).ProviderPath; Temp = $false }
+    }
+    $fixed = Join-Path $Root "build/发布说明/$Tag.md"
+    if (Test-Path -LiteralPath $fixed -PathType Leaf) {
+        return [pscustomobject]@{ Path = $fixed; Temp = $false }
+    }
+    Write-Host "未找到 build/发布说明/$Tag.md，按提交记录自动生成发布说明" -ForegroundColor DarkYellow
+    $prevTag = (& git describe --tags --abbrev=0 "$Tag^" 2>$null)
+    $range = if ($LASTEXITCODE -eq 0 -and $prevTag) { "$prevTag..$Tag" } else { $Tag }
+    $lines = @(& git log $range --no-merges --pretty=format:"- %s" 2>$null | Where-Object { $_ -and $_ -notmatch '^-\s+chore:\s*升级版本到' })
+    $body = @("# $Tag", "", "## 变更") + $lines + @("", "## 版本", "- 产品版本 $oldVersion → $newVersion。")
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "nebula-release-$Tag.md"
+    [System.IO.File]::WriteAllText($tmp, ($body -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    return [pscustomobject]@{ Path = $tmp; Temp = $true }
+}
+
 Write-Step "创建 GitHub Release $tag"
-gh release create $tag --title $tag --generate-notes
+$notes = Resolve-NotesFile $tag
+gh release create $tag --title $tag --notes-file $notes.Path
 Assert-Ok "gh release create"
+if ($notes.Temp) { Remove-Item -LiteralPath $notes.Path -Force -ErrorAction SilentlyContinue }
 
 # 工作流按 tag 检出构建，产物由 linux-release / windows-release / macos-release 直接上传到该 Release。
 Write-Step "触发云端构建"

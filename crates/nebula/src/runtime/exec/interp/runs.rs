@@ -404,6 +404,7 @@ pub(super) fn handle_error_value(ctx: &ExecCtx, name: &str, ev: Arc<ErrorValue>,
     let caught = capture_err || ctx.in_try();
     ctx.val.scope.set("报错", Value::Error(ev.clone()));
     report_exception(ctx, &ev, &text, caught);
+    #[cfg(not(target_arch = "wasm32"))]
     if !caught {
         crate::host::engine::notify_uncaught(&ev);
     }
