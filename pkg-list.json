@@ -30,6 +30,7 @@
     "github.com/cjxpj/nebula-neblua",
     "github.com/cjxpj/nebula-mysql",
     "github.com/cjxpj/nebula-redis",
-    "github.com/cjxpj/nebula-mongodb"
+    "github.com/cjxpj/nebula-mongodb",
+    "github.com/cjxpj/nebula-postgresql"
   ]
 }

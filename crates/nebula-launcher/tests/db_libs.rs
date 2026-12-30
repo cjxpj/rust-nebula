@@ -81,6 +81,30 @@ try=错:
 }
 
 #[test]
+fn postgresql_lib_registers_namespace_on_its_own() {
+    let Some(out) = run(
+        "postgresql",
+        "PostgreSQL",
+        r#"$引入 PostgreSQL$
+
+[f]main
+空:
+try=错:
+    $PostgreSQL.连接 用户 密码 127.0.0.1:1 disabled %空%$
+    没抛出
+结尾
+%错.信息%
+"#,
+    ) else {
+        return;
+    };
+    assert!(
+        !out.contains("不存在类型函数") && !out.contains("没抛出"),
+        "PostgreSQL 单独引入后应可调用 $PostgreSQL.连接$：{out}"
+    );
+}
+
+#[test]
 fn mongodb_lib_registers_namespace_on_its_own() {
     let Some(out) = run(
         "mongo",
@@ -166,6 +190,21 @@ fn redis_panel_events_respond_without_server() {
         return;
     };
     assert!(out.contains("\"connected\":false"), "redis_status 应返回 connected:false：{out}");
+    assert!(out.contains("\"status\":\"error\""), "连接失败应返回 error：{out}");
+}
+
+#[test]
+fn postgresql_panel_events_respond_without_server() {
+    let Some(out) = panel_check(
+        "postgres_panel",
+        "PostgreSQL",
+        "Postgres状态",
+        "Postgres连接",
+        r#"{"address":"127.0.0.1:1","user":"postgres","password":"x","database":"","tls":"disabled","ca":""}"#,
+    ) else {
+        return;
+    };
+    assert!(out.contains("\"connected\":false"), "postgres_status 应返回 connected:false：{out}");
     assert!(out.contains("\"status\":\"error\""), "连接失败应返回 error：{out}");
 }
 
