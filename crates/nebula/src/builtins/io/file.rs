@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use serde_json::Value as Json;
 
-use super::{err, reg, reg_void};
+use super::{err};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::runtime::core::inputs::DicInputs;
 #[cfg(not(target_arch = "wasm32"))]
@@ -821,646 +821,763 @@ fn temp_file_ext(raw: &str) -> std::result::Result<String, String> {
     Ok(ext)
 }
 
-pub fn register() {
+/// 模块初始化辅助（内置函数条目见 `builtins::register`）。
+pub(crate) fn setup() {
     #[cfg(not(target_arch = "wasm32"))]
     file_object::register();
+}
 
-    reg("读", 3, false, |d| {
-        let path = input_path(d, &d.inputs.string(1));
-        if path.is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        if file_ext(&path).eq_ignore_ascii_case(".json") {
-            if d.inputs.len_ok(&["1"]) {
-                return Ok(Value::Str(read_text(&path).unwrap_or_default()));
-            }
-            let key = d.inputs.string(2);
-            let default = d.inputs.string(3);
-            return Ok(Value::Str(read_json_key_file(&path, &key, &default)));
-        }
+/// 内置函数「读」实现。
+pub(crate) fn 读(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = input_path(d, &d.inputs.string(1));
+    if path.is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    if file_ext(&path).eq_ignore_ascii_case(".json") {
         if d.inputs.len_ok(&["1"]) {
-            return Ok(Value::Str(
-                read_key_list(&path).unwrap_or_else(|| "[]".to_string()),
-            ));
+            return Ok(Value::Str(read_text(&path).unwrap_or_default()));
         }
         let key = d.inputs.string(2);
-        match read_key_value(&path, &key) {
-            Some(v) => Ok(Value::Str(v)),
-            None => Ok(Value::Str(d.inputs.string(3))),
-        }
-    });
-
-    reg_void("写", 3, false, |d| {
-        let path = input_path(d, &d.inputs.string(1));
-        if path.is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        if file_ext(&path).eq_ignore_ascii_case(".json") {
-            write_json_key_file(&path, &d.inputs.string(2), &d.inputs.string(3))
-                .map_err(|e| err(format!("写文件失败：{}", e)))?;
-            return Ok(Value::Str(String::new()));
-        }
-        write_key_value(&path, &d.inputs.string(2), &d.inputs.string(3))
-            .map_err(|e| err(format!("写文件失败：{}", e)))?;
-        Ok(Value::Str(String::new()))
-    });
-
-    // 读写：键值存在则返回已有值；不存在时先写入默认值再返回默认值。
-    reg("读写", 3, false, |d| {
-        let path = input_path(d, &d.inputs.string(1));
         let default = d.inputs.string(3);
-        if path.is_empty() {
-            return Ok(Value::Str(default));
-        }
-        let key = d.inputs.string(2);
-        if file_ext(&path).eq_ignore_ascii_case(".json") {
-            if let Some(v) = read_json_key_opt(&path, &key) {
-                return Ok(Value::Str(v));
-            }
-            write_json_key_file(&path, &key, &default)
-                .map_err(|e| err(format!("写文件失败：{}", e)))?;
-            return Ok(Value::Str(default));
-        }
-        if let Some(v) = read_key_value(&path, &key) {
+        return Ok(Value::Str(read_json_key_file(&path, &key, &default)));
+    }
+    if d.inputs.len_ok(&["1"]) {
+        return Ok(Value::Str(
+            read_key_list(&path).unwrap_or_else(|| "[]".to_string()),
+        ));
+    }
+    let key = d.inputs.string(2);
+    match read_key_value(&path, &key) {
+        Some(v) => Ok(Value::Str(v)),
+        None => Ok(Value::Str(d.inputs.string(3))),
+    }
+}
+
+/// 内置函数「写」实现。
+pub(crate) fn 写(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = input_path(d, &d.inputs.string(1));
+    if path.is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    if file_ext(&path).eq_ignore_ascii_case(".json") {
+        write_json_key_file(&path, &d.inputs.string(2), &d.inputs.string(3))
+            .map_err(|e| err(format!("写文件失败：{}", e)))?;
+        return Ok(Value::Str(String::new()));
+    }
+    write_key_value(&path, &d.inputs.string(2), &d.inputs.string(3))
+        .map_err(|e| err(format!("写文件失败：{}", e)))?;
+    Ok(Value::Str(String::new()))
+}
+
+/// 内置函数「读写」实现。
+pub(crate) fn 读写(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = input_path(d, &d.inputs.string(1));
+    let default = d.inputs.string(3);
+    if path.is_empty() {
+        return Ok(Value::Str(default));
+    }
+    let key = d.inputs.string(2);
+    if file_ext(&path).eq_ignore_ascii_case(".json") {
+        if let Some(v) = read_json_key_opt(&path, &key) {
             return Ok(Value::Str(v));
         }
-        write_key_value(&path, &key, &default).map_err(|e| err(format!("写文件失败：{}", e)))?;
-        Ok(Value::Str(default))
-    });
+        write_json_key_file(&path, &key, &default)
+            .map_err(|e| err(format!("写文件失败：{}", e)))?;
+        return Ok(Value::Str(default));
+    }
+    if let Some(v) = read_key_value(&path, &key) {
+        return Ok(Value::Str(v));
+    }
+    write_key_value(&path, &key, &default).map_err(|e| err(format!("写文件失败：{}", e)))?;
+    Ok(Value::Str(default))
+}
 
-    reg_void("写文件", 2, false, |d| {
-        let path = input_path(d, &d.inputs.string(1));
-        match d.inputs.get(2) {
-            Some(Value::Bytes(b)) => write_bytes_to_file(&path, b),
-            _ => write_to_file(&path, &d.inputs.string(2)),
-        }
-        .map_err(|e| err(format!("写文件失败：{}", e)))?;
-        Ok(Value::Str(String::new()))
-    });
+/// 内置函数「写文件」实现。
+pub(crate) fn 写文件(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = input_path(d, &d.inputs.string(1));
+    match d.inputs.get(2) {
+        Some(Value::Bytes(b)) => write_bytes_to_file(&path, b),
+        _ => write_to_file(&path, &d.inputs.string(2)),
+    }
+    .map_err(|e| err(format!("写文件失败：{}", e)))?;
+    Ok(Value::Str(String::new()))
+}
 
-    // 追加写文件：把第二参数按 UTF-8 追加到文件末尾，自动创建父目录。
-    reg_void("追加写文件", 2, false, |d| {
-        let path = input_path(d, &d.inputs.string(1));
-        if path.trim().is_empty() {
-            return Err(err("追加写文件：路径不能为空"));
-        }
-        append_bytes_to_file(&path, d.inputs.string(2).as_bytes())
-            .map_err(|e| err(format!("追加写文件失败：{}", e)))?;
-        Ok(Value::Str(String::new()))
-    });
+/// 内置函数「追加写文件」实现。
+pub(crate) fn 追加写文件(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = input_path(d, &d.inputs.string(1));
+    if path.trim().is_empty() {
+        return Err(err("追加写文件：路径不能为空"));
+    }
+    append_bytes_to_file(&path, d.inputs.string(2).as_bytes())
+        .map_err(|e| err(format!("追加写文件失败：{}", e)))?;
+    Ok(Value::Str(String::new()))
+}
 
-    // 读文件：合法 UTF-8 返回文本，二进制（图片等）返回原始字节，便于直接做格式转换。
-    reg("读文件", 2, false, |d| {
-        match read_bytes(&input_path(d, &d.inputs.string(1))) {
-            Ok(b) => match String::from_utf8(b) {
-                Ok(s) => Ok(Value::Str(s)),
-                Err(e) => Ok(Value::Bytes(std::sync::Arc::new(e.into_bytes()))),
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                Err(err(format!("读文件失败：{}", e)))
-            }
-            Err(_) => Ok(Value::Str(d.inputs.string(2))),
-        }
-    });
-
-    reg("读字节", 1, false, |d| {
-        match read_bytes(&input_path(d, &d.inputs.string(1))) {
-            Ok(b) => Ok(Value::Bytes(std::sync::Arc::new(b))),
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                Err(err(format!("读字节失败：{}", e)))
-            }
-            Err(_) => Ok(Value::Bytes(std::sync::Arc::new(Vec::new()))),
-        }
-    });
-
-    // 读文件范围：从字节偏移处读取一段（按 UTF-8 字符边界裁剪），用于大文件分块懒加载。
-    reg("读文件范围", 3, false, |d| {
-        let path = input_path(d, &d.inputs.string(1));
-        let start = d.inputs.int_checked(2, 0, i64::MAX).map_err(err)? as u64;
-        let len = d.inputs.int_checked(3, 0, i64::MAX).map_err(err)? as usize;
-        crate::security::limits::check(len, "读取文件").map_err(err)?;
-        let buf = read_range_bytes(&path, start, len)
-            .map_err(|e| err(format!("读文件范围失败：{}", e)))?;
-        Ok(Value::Bytes(std::sync::Arc::new(buf)))
-    });
-
-    reg("读文件_随机一行", 2, false, |d| {
-        let path = input_path(d, &d.inputs.string(1));
-        let lines = match read_bytes(&path) {
-            Ok(b) => scan_lines(&b),
-            Err(_) => return Ok(Value::Str(d.inputs.string(2))),
-        };
-        if lines.is_empty() {
-            return Ok(Value::Str(d.inputs.string(2)));
-        }
-        let idx = crate::base::util::rand_num(0, lines.len() as i64 - 1) as usize;
-        Ok(Value::Str(lines[idx].clone()))
-    });
-
-    reg("读文件_行数", 2, false, |d| {
-        match read_bytes(&input_path(d, &d.inputs.string(1))) {
-            Ok(b) => Ok(Value::number(scan_lines(&b).len() as f64)),
-            Err(_) => Ok(Value::Str(d.inputs.string(2))),
-        }
-    });
-
-    reg("读文件行", 4, false, |d| {
-        let one = d.inputs.int_checked(2, 1, i64::MAX).map_err(err)? as usize;
-        let two = d.inputs.int_checked(3, 1, i64::MAX).map_err(err)? as usize;
-        let lines = match read_bytes(&input_path(d, &d.inputs.string(1))) {
-            Ok(b) => scan_lines(&b),
-            Err(_) => return Ok(Value::Str(d.inputs.string(4))),
-        };
-        let picked: Vec<String> = lines
-            .into_iter()
-            .enumerate()
-            .filter(|(i, _)| *i >= one)
-            .map(|(_, l)| l)
-            .take(two)
-            .collect();
-        match serde_json::to_string(&picked) {
+/// 内置函数「读文件」实现。
+pub(crate) fn 读文件(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    match read_bytes(&input_path(d, &d.inputs.string(1))) {
+        Ok(b) => match String::from_utf8(b) {
             Ok(s) => Ok(Value::Str(s)),
-            Err(_) => Ok(Value::Str(d.inputs.string(4))),
+            Err(e) => Ok(Value::Bytes(std::sync::Arc::new(e.into_bytes()))),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            Err(err(format!("读文件失败：{}", e)))
         }
-    });
+        Err(_) => Ok(Value::Str(d.inputs.string(2))),
+    }
+}
 
-    reg("读文件MD5", 1, false, |d| {
-        let data =
-            read_bytes(&input_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
-        use md5::{Digest, Md5};
-        let mut h = Md5::new();
-        h.update(&data);
-        Ok(Value::Str(format!("{:x}", h.finalize())))
-    });
-
-    reg("读文件SHA256", 1, false, |d| {
-        let data =
-            read_bytes(&input_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
-        use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(&data);
-        Ok(Value::Str(
-            digest.iter().map(|b| format!("{b:02x}")).collect(),
-        ))
-    });
-
-    reg("读文件SHA512", 1, false, |d| {
-        let data =
-            read_bytes(&input_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
-        use sha2::{Digest, Sha512};
-        let digest = Sha512::digest(&data);
-        Ok(Value::Str(
-            digest.iter().map(|b| format!("{b:02x}")).collect(),
-        ))
-    });
-
-    reg("文件后缀", 1, false, |d| {
-        Ok(Value::Str(file_ext(&d.inputs.string(1))))
-    });
-
-    reg("存在文件", 1, false, |d| {
-        Ok(Value::Bool(
-            fs::metadata(arg_path(d, 1))
-                .map(|m| m.is_file())
-                .unwrap_or(false),
-        ))
-    });
-
-    reg("存在文件夹", 1, false, |d| {
-        Ok(Value::Bool(
-            fs::metadata(arg_path(d, 1))
-                .map(|m| m.is_dir())
-                .unwrap_or(false),
-        ))
-    });
-
-    reg("存在文件或文件夹", 1, false, |d| {
-        Ok(Value::Bool(fs::metadata(arg_path(d, 1)).is_ok()))
-    });
-
-    reg_void("设置工作目录", 1, false, |d| {
-        let dir = crate::base::util::expand_env_path(&d.inputs.string(1));
-        if dir.is_empty() {
-            return Ok(Value::Str(String::new()));
+/// 内置函数「读字节」实现。
+pub(crate) fn 读字节(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    match read_bytes(&input_path(d, &d.inputs.string(1))) {
+        Ok(b) => Ok(Value::Bytes(std::sync::Arc::new(b))),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            Err(err(format!("读字节失败：{}", e)))
         }
-        // 工作目录是进程级状态，切进去会同时改掉所有租户的根，租户内直接拒绝。
-        if crate::security::tenant::current().is_some() {
-            return Err(err("租户作用域内不能设置工作目录"));
-        }
-        fs::create_dir_all(&dir).map_err(|e| err(e.to_string()))?;
-        std::env::set_current_dir(&dir).map_err(|e| err(e.to_string()))?;
-        if let Ok(abs) = std::env::current_dir() {
-            crate::base::paths::set_app_dir_force(&abs.to_string_lossy());
-            // 工作目录变了，lib/ 自动引入也要跟着换根；否则新目录的词库看不到 lib/。
-            let lib_dir = crate::base::paths::app_dir_path().join(crate::base::paths::LIB_DIR_NAME);
-            let _ = crate::runtime::dict::imports::refresh_auto_import_dir(crate::base::paths::LIB_DIR_NAME, &lib_dir);
-        }
-        Ok(Value::Str(String::new()))
-    });
+        Err(_) => Ok(Value::Bytes(std::sync::Arc::new(Vec::new()))),
+    }
+}
 
-    // 创建文件夹：连同父目录一起建；已存在视为成功（幂等）。
-    reg_void("创建文件夹", 1, false, |d| {
-        let p = arg_path(d, 1);
-        fs::create_dir_all(&p).map_err(|e| err(format!("创建文件夹失败：{}", e)))?;
-        Ok(Value::Str(String::new()))
-    });
+/// 内置函数「读文件范围」实现。
+pub(crate) fn 读文件范围(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = input_path(d, &d.inputs.string(1));
+    let start = d.inputs.int_checked(2, 0, i64::MAX).map_err(err)? as u64;
+    let len = d.inputs.int_checked(3, 0, i64::MAX).map_err(err)? as usize;
+    crate::security::limits::check(len, "读取文件").map_err(err)?;
+    let buf = read_range_bytes(&path, start, len)
+        .map_err(|e| err(format!("读文件范围失败：{}", e)))?;
+    Ok(Value::Bytes(std::sync::Arc::new(buf)))
+}
 
-    reg_void("删除文件", 1, false, |d| {
-        let _ = fs::remove_file(arg_path(d, 1));
-        Ok(Value::Str(String::new()))
-    });
+/// 内置函数「读文件_随机一行」实现。
+pub(crate) fn 读文件_随机一行(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = input_path(d, &d.inputs.string(1));
+    let lines = match read_bytes(&path) {
+        Ok(b) => scan_lines(&b),
+        Err(_) => return Ok(Value::Str(d.inputs.string(2))),
+    };
+    if lines.is_empty() {
+        return Ok(Value::Str(d.inputs.string(2)));
+    }
+    let idx = crate::base::util::rand_num(0, lines.len() as i64 - 1) as usize;
+    Ok(Value::Str(lines[idx].clone()))
+}
 
-    reg_void("删除文件夹", 1, false, |d| {
-        let _ = fs::remove_dir_all(arg_path(d, 1));
-        Ok(Value::Str(String::new()))
-    });
+/// 内置函数「读文件_行数」实现。
+pub(crate) fn 读文件_行数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    match read_bytes(&input_path(d, &d.inputs.string(1))) {
+        Ok(b) => Ok(Value::number(scan_lines(&b).len() as f64)),
+        Err(_) => Ok(Value::Str(d.inputs.string(2))),
+    }
+}
 
-    reg("文件夹列表", 1, false, |d| {
-        let p = arg_path(d, 1);
-        match fs::read_dir(&p) {
-            Ok(rd) => {
-                let mut list: Vec<String> = Vec::new();
-                for e in rd.flatten() {
-                    if e.path().is_dir() {
-                        list.push(e.file_name().to_string_lossy().into_owned());
-                    }
-                }
-                Ok(Value::Str(
-                    serde_json::to_string(&list).unwrap_or_else(|_| "{}".to_string()),
-                ))
-            }
-            Err(_) => Ok(Value::Str("{}".to_string())),
-        }
-    });
+/// 内置函数「读文件行」实现。
+pub(crate) fn 读文件行(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let one = d.inputs.int_checked(2, 1, i64::MAX).map_err(err)? as usize;
+    let two = d.inputs.int_checked(3, 1, i64::MAX).map_err(err)? as usize;
+    let lines = match read_bytes(&input_path(d, &d.inputs.string(1))) {
+        Ok(b) => scan_lines(&b),
+        Err(_) => return Ok(Value::Str(d.inputs.string(4))),
+    };
+    let picked: Vec<String> = lines
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| *i >= one)
+        .map(|(_, l)| l)
+        .take(two)
+        .collect();
+    match serde_json::to_string(&picked) {
+        Ok(s) => Ok(Value::Str(s)),
+        Err(_) => Ok(Value::Str(d.inputs.string(4))),
+    }
+}
 
-    // 目录条目：列目录（文件 + 子目录）并带元信息，供文件浏览类词库使用。
-    // 返回 JSON 数组，每项 {"name","dir","size","mtime"}，排序规则：目录在前，再按名字不区分大小写。
-    reg("目录条目", 1, false, |d| {
-        let p = arg_path(d, 1);
-        let rd = fs::read_dir(&p).map_err(|e| err(format!("读取目录失败：{}", e)))?;
-        let mut out: Vec<Json> = Vec::new();
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            // 注意：`DirEntry::metadata()` 对符号链接 / 目录联接（junction）返回**链接本身**的信息，
-            // `is_dir()` 为 false、`len()` 为 0，IDE 文件树会把 junction 显示成普通文件而无法展开。
-            // 改用 `fs::metadata`（跟随链接）判断，让 junction 按真实目标呈现。
-            let Ok(md) = fs::metadata(e.path()) else {
-                continue;
-            };
-            let mtime = md
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            let mut item = serde_json::Map::new();
-            item.insert("name".to_string(), Json::String(name.clone()));
-            item.insert("dir".to_string(), Json::Bool(md.is_dir()));
-            item.insert("size".to_string(), Json::from(md.len() as i64));
-            item.insert("mtime".to_string(), Json::from(mtime));
-            out.push(Json::Object(item));
-        }
-        out.sort_by(|a, b| {
-            let (ad, bd) = (
-                a["dir"].as_bool().unwrap_or(false),
-                b["dir"].as_bool().unwrap_or(false),
-            );
-            if ad != bd {
-                return bd.cmp(&ad);
-            }
-            let an = a["name"].as_str().unwrap_or("").to_lowercase();
-            let bn = b["name"].as_str().unwrap_or("").to_lowercase();
-            an.cmp(&bn)
-        });
-        Ok(Value::Str(
-            serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string()),
-        ))
-    });
+/// 内置函数「读文件MD5」实现。
+pub(crate) fn 读文件MD5(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let data =
+        read_bytes(&input_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
+    use md5::{Digest, Md5};
+    let mut h = Md5::new();
+    h.update(&data);
+    Ok(Value::Str(format!("{:x}", h.finalize())))
+}
 
-    // B64写文件：把 base64 文本解码成字节后写入（第三参为真时追加）。
-    // 上传场景拿到的都是 base64 文本，用它可以绕开「字节值在实参里会退化成文本」的限制。
-    reg_void("B64写文件", 3, false, |d| {
-        let path = input_path(d, &d.inputs.string(1));
-        if path.trim().is_empty() {
-            return Err(err("B64写文件：路径不能为空"));
-        }
-        let text = d.inputs.string(2);
-        let bytes = crate::base::util::base64_decode(&text)
-            .ok_or_else(|| err("B64写文件：内容不是合法的 base64"))?;
-        let appended = d.inputs.bool(3);
-        let res = if appended {
-            append_bytes_to_file(&path, &bytes)
-        } else {
-            write_bytes_to_file(&path, &bytes)
-        };
-        res.map_err(|e| err(format!("B64写文件失败：{}", e)))?;
-        Ok(Value::Str(String::new()))
-    });
+/// 内置函数「读文件SHA256」实现。
+pub(crate) fn 读文件SHA256(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let data =
+        read_bytes(&input_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(&data);
+    Ok(Value::Str(
+        digest.iter().map(|b| format!("{b:02x}")).collect(),
+    ))
+}
 
-    // 追加文件：把第二个文件的字节追加到第一个文件末尾（分块上传合并用）。
-    reg_void("追加文件", 2, false, |d| {
-        let dst = arg_path(d, 1);
-        let src = arg_path(d, 2);
-        let data = fs::read(&src).map_err(|e| err(format!("追加文件：读取源文件失败：{}", e)))?;
-        if let Some(dir) = dst.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
-        {
-            use std::io::Write;
-            let mut f = fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&dst)
-                .map_err(|e| err(format!("追加文件：打开目标失败：{}", e)))?;
-            f.write_all(&data)
-                .map_err(|e| err(format!("追加文件：写入失败：{}", e)))?;
-        }
-        Ok(Value::Str(String::new()))
-    });
+/// 内置函数「读文件SHA512」实现。
+pub(crate) fn 读文件SHA512(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let data =
+        read_bytes(&input_path(d, &d.inputs.string(1))).map_err(|e| err(e.to_string()))?;
+    use sha2::{Digest, Sha512};
+    let digest = Sha512::digest(&data);
+    Ok(Value::Str(
+        digest.iter().map(|b| format!("{b:02x}")).collect(),
+    ))
+}
 
-    // 文件名：从路径里取出最后一段（`a/b/c.txt` → `c.txt`）。
-    reg("文件名", 1, false, |d| {
-        let raw = d.inputs.string(1);
-        let base = raw
-            .trim_end_matches(['/', '\\'])
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or("")
-            .to_string();
-        Ok(Value::Str(base))
-    });
+/// 内置函数「文件后缀」实现。
+pub(crate) fn 文件后缀(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(file_ext(&d.inputs.string(1))))
+}
 
-    // 搜索文件：按名字过滤目录树，返回与 `$目录条目` 同结构、外加相对路径 `path`。
-    // 参数：目录、关键词（空=全部）、是否递归（默认 false）、是否正则（默认 false）。
-    reg("搜索文件", 4, false, |d| {
-        let root = arg_path(d, 1);
-        let kw = d.inputs.string(2).trim().to_string();
-        let deep = d.inputs.bool(3);
-        let use_regex = d.inputs.bool(4);
-        let compiled = if use_regex && !kw.is_empty() {
-            match regex::RegexBuilder::new(&kw).case_insensitive(true).build() {
-                Ok(re) => Some(re),
-                Err(e) => return Err(err(format!("正则表达式无效：{}", e))),
-            }
-        } else {
-            None
-        };
-        let kw_lower = kw.to_lowercase();
-        let matched = |name: &str| -> bool {
-            if kw.is_empty() {
-                return true;
-            }
-            match &compiled {
-                Some(re) => re.is_match(name),
-                None => name.to_lowercase().contains(&kw_lower),
-            }
-        };
-        let mut out: Vec<Json> = Vec::new();
-        collect_search(&root, "", deep, &matched, &mut out);
-        out.sort_by(|a, b| {
-            let (ad, bd) = (
-                a["dir"].as_bool().unwrap_or(false),
-                b["dir"].as_bool().unwrap_or(false),
-            );
-            if ad != bd {
-                return bd.cmp(&ad);
-            }
-            a["path"]
-                .as_str()
-                .unwrap_or("")
-                .to_lowercase()
-                .cmp(&b["path"].as_str().unwrap_or("").to_lowercase())
-        });
-        Ok(Value::Str(
-            serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string()),
-        ))
-    });
+/// 内置函数「存在文件」实现。
+pub(crate) fn 存在文件(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Bool(
+        fs::metadata(arg_path(d, 1))
+            .map(|m| m.is_file())
+            .unwrap_or(false),
+    ))
+}
 
-    reg("文件列表", 1, false, |d| {
-        let p = arg_path(d, 1);
-        match fs::read_dir(&p) {
-            Ok(rd) => {
-                let mut list: Vec<String> = Vec::new();
-                for e in rd.flatten() {
-                    if !e.path().is_dir() {
-                        list.push(e.file_name().to_string_lossy().into_owned());
-                    }
-                }
-                Ok(Value::Str(
-                    serde_json::to_string(&list).unwrap_or_else(|_| "{}".to_string()),
-                ))
-            }
-            Err(_) => Ok(Value::Str("{}".to_string())),
-        }
-    });
+/// 内置函数「存在文件夹」实现。
+pub(crate) fn 存在文件夹(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Bool(
+        fs::metadata(arg_path(d, 1))
+            .map(|m| m.is_dir())
+            .unwrap_or(false),
+    ))
+}
 
-    reg("随机文件名", 1, false, |d| {
-        let p = arg_path(d, 1);
-        let mut list: Vec<String> = Vec::new();
-        if let Ok(rd) = fs::read_dir(&p) {
-            for e in rd.flatten() {
-                if !e.path().is_dir() {
-                    list.push(e.file_name().to_string_lossy().into_owned());
-                }
-            }
-        }
-        if list.is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        let idx = crate::base::util::rand_num(0, list.len() as i64 - 1) as usize;
-        Ok(Value::Str(list[idx].clone()))
-    });
+/// 内置函数「存在文件或文件夹」实现。
+pub(crate) fn 存在文件或文件夹(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Bool(fs::metadata(arg_path(d, 1)).is_ok()))
+}
 
-    reg("随机文件夹名", 1, false, |d| {
-        let p = arg_path(d, 1);
-        let mut list: Vec<String> = Vec::new();
-        if let Ok(rd) = fs::read_dir(&p) {
+/// 内置函数「设置工作目录」实现。
+pub(crate) fn 设置工作目录(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let dir = crate::base::util::expand_env_path(&d.inputs.string(1));
+    if dir.is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    // 工作目录是进程级状态，切进去会同时改掉所有租户的根，租户内直接拒绝。
+    if crate::security::tenant::current().is_some() {
+        return Err(err("租户作用域内不能设置工作目录"));
+    }
+    fs::create_dir_all(&dir).map_err(|e| err(e.to_string()))?;
+    std::env::set_current_dir(&dir).map_err(|e| err(e.to_string()))?;
+    if let Ok(abs) = std::env::current_dir() {
+        crate::base::paths::set_app_dir_force(&abs.to_string_lossy());
+        // 工作目录变了，lib/ 自动引入也要跟着换根；否则新目录的词库看不到 lib/。
+        let lib_dir = crate::base::paths::app_dir_path().join(crate::base::paths::LIB_DIR_NAME);
+        let _ = crate::runtime::dict::imports::refresh_auto_import_dir(crate::base::paths::LIB_DIR_NAME, &lib_dir);
+    }
+    Ok(Value::Str(String::new()))
+}
+
+/// 内置函数「创建文件夹」实现。
+pub(crate) fn 创建文件夹(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let p = arg_path(d, 1);
+    fs::create_dir_all(&p).map_err(|e| err(format!("创建文件夹失败：{}", e)))?;
+    Ok(Value::Str(String::new()))
+}
+
+/// 内置函数「删除文件」实现。
+pub(crate) fn 删除文件(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let _ = fs::remove_file(arg_path(d, 1));
+    Ok(Value::Str(String::new()))
+}
+
+/// 内置函数「删除文件夹」实现。
+pub(crate) fn 删除文件夹(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let _ = fs::remove_dir_all(arg_path(d, 1));
+    Ok(Value::Str(String::new()))
+}
+
+/// 内置函数「文件夹列表」实现。
+pub(crate) fn 文件夹列表(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let p = arg_path(d, 1);
+    match fs::read_dir(&p) {
+        Ok(rd) => {
+            let mut list: Vec<String> = Vec::new();
             for e in rd.flatten() {
                 if e.path().is_dir() {
                     list.push(e.file_name().to_string_lossy().into_owned());
                 }
             }
+            Ok(Value::Str(
+                serde_json::to_string(&list).unwrap_or_else(|_| "{}".to_string()),
+            ))
         }
-        if list.is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        let idx = crate::base::util::rand_num(0, list.len() as i64 - 1) as usize;
-        Ok(Value::Str(list[idx].clone()))
-    });
-
-    reg("文件夹大小", 1, false, |d| {
-        let p = PathBuf::from(input_path(d, &d.inputs.string(1)));
-        let size = dir_size(&p).unwrap_or(0);
-        Ok(Value::number(size as f64))
-    });
-
-    reg("文件大小", 1, false, |d| {
-        // 与 读文件 / 写文件 / 存在文件 一致：相对路径按数据目录解析，
-        // 否则面板在「数据目录 ≠ 进程 cwd」时会拿到 0。
-        let size = match fs::metadata(arg_path(d, 1)) {
-            Ok(m) if !m.is_dir() => m.len() as f64,
-            _ => 0.0,
-        };
-        Ok(Value::number(size))
-    });
-
-    reg("重命名", 2, false, |d| {
-        // 相对路径按数据目录解析，与 读文件 / 写文件 / 目录条目 保持一致。
-        let src = arg_path(d, 1);
-        let new_name = d.inputs.string(2);
-        // 只写名字 → 在同目录内改名；带分隔符 → 当成相对（或绝对）路径，可用于跨目录移动。
-        let dst = if new_name.contains('/') || new_name.contains('\\') {
-            path_of(&input_path(d, &new_name))
-        } else {
-            match src.parent() {
-                Some(p) => p.join(&new_name),
-                None => PathBuf::from(&new_name),
-            }
-        };
-        Ok(Value::Bool(fs::rename(&src, &dst).is_ok()))
-    });
-
-    reg("复制粘贴", 2, false, |d| {
-        let src = arg_path(d, 1).to_string_lossy().into_owned();
-        let dst = arg_path(d, 2).to_string_lossy().into_owned();
-        if src == dst {
-            return Ok(Value::Bool(false));
-        }
-        match copy_path(&src, &dst) {
-            Ok(()) => Ok(Value::Bool(true)),
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Err(err("复制已取消")),
-            Err(_) => Ok(Value::Bool(false)),
-        }
-    });
-
-    #[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
-    reg("下载文件", 4, false, |d| {
-        if !d.inputs.len_ok(&["2", "3", "4"]) {
-            return Err(err("参数数量错误"));
-        }
-        let url = d.inputs.string(1);
-        let save = input_path(d, &d.inputs.string(2));
-        let st = do_download(&url, &save);
-        Ok(dl_class(Arc::new(Mutex::new(st))))
-    });
-
-    reg("文件属性", 1, false, |d| {
-        Ok(Value::Str(file_attr_get(&input_path(
-            d,
-            &d.inputs.string(1),
-        ))))
-    });
-
-    reg("设置文件属性", 2, false, |d| {
-        Ok(Value::Bool(file_attr_set(
-            &input_path(d, &d.inputs.string(1)),
-            &d.inputs.string(2),
-        )))
-    });
-
-    // 追加字节/文本到文件末尾（不存在则创建）。用于「运行器 + 编译产物」拼装。
-    reg_void("追加字节", 2, false, |d| {
-        let path = input_path(d, &d.inputs.string(1));
-        let data: Vec<u8> = match d.inputs.get(2) {
-            Some(Value::Bytes(b)) => b.to_vec(),
-            Some(v) => crate::runtime::core::value::convert::any_to_string(v).into_bytes(),
-            None => Vec::new(),
-        };
-        append_bytes_to_file(&path, &data).map_err(|e| err(format!("追加字节失败：{}", e)))?;
-        Ok(Value::Str(String::new()))
-    });
-
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        // 在应用私有 tmp 下创建唯一临时目录；进程退出时会自动清理。
-        reg("创建临时目录", 1, false, |d| {
-            let prefix = d.inputs.string(1);
-            match crate::base::fs::tempdir::create(&prefix) {
-                Ok(p) => Ok(Value::Str(p.to_string_lossy().into_owned())),
-                Err(e) => Err(err(format!("创建临时目录失败：{}", e))),
-            }
-        });
-
-        // 把文本写入应用私有 tmp 下的唯一临时文件并返回绝对路径；
-        // 进程退出时随临时目录一起清理。第 2 参是扩展名（n / .wn），省略默认 .n。
-        reg("临时写文件", 2, false, |d| {
-            let content = d.inputs.string(1);
-            let ext =
-                temp_file_ext(&d.inputs.string(2)).map_err(|e| err(format!("临时写文件：{e}")))?;
-            let dir = crate::base::fs::tempdir::create("文件")
-                .map_err(|e| err(format!("临时写文件：创建临时目录失败：{e}")))?;
-            let path = dir.join(format!("临时{ext}"));
-            std::fs::write(&path, content.as_bytes())
-                .map_err(|e| err(format!("临时写文件失败：{e}")))?;
-            Ok(Value::Str(path.to_string_lossy().into_owned()))
-        });
-
-        // 只删除由创建临时目录登记过的路径，避免变成任意目录删除。
-        reg("清理临时目录", 1, false, |d| {
-            let path = input_path(d, &d.inputs.string(1));
-            match crate::base::fs::tempdir::remove(Path::new(&path)) {
-                Ok(true) => Ok(Value::Bool(true)),
-                Ok(false) => Err(err(
-                    "清理临时目录：路径不是由创建临时目录创建的目录".to_string()
-                )),
-                Err(e) => Err(err(format!("清理临时目录失败：{}", e))),
-            }
-        });
-
-        reg("加文件锁", 3, false, |d| {
-            let path = input_path(d, &d.inputs.string(1));
-            if path.is_empty() {
-                return Err(err("加文件锁：路径不能为空".to_string()));
-            }
-            let mode = match crate::base::fs::filelock::LockMode::parse(&d.inputs.string(2)) {
-                Some(m) => m,
-                None => {
-                    return Err(err(
-                        "加文件锁：模式需要 独占/共享（也可写 exclusive/shared）".to_string(),
-                    ))
-                }
-            };
-            let timeout_ms = if d.inputs.get(3).is_some() {
-                d.inputs.int_checked(3, 0, 3_600_000).map_err(err)?
-            } else {
-                0
-            };
-            let lock = crate::base::fs::filelock::FileLock::acquire(
-                Path::new(&path),
-                mode,
-                Duration::from_millis(timeout_ms as u64),
-            )
-            .map_err(|e| err(e.to_string()))?;
-            let id = LOCK_NEXT.fetch_add(1, Ordering::Relaxed);
-            lock_table()
-                .lock()
-                .map_err(|_| err("加文件锁：锁表已损坏".to_string()))?
-                .insert(id, lock);
-            Ok(Value::Str(id.to_string()))
-        });
-
-        reg("释放文件锁", 1, false, |d| {
-            let raw = d.inputs.string(1);
-            let id = raw
-                .trim()
-                .parse::<u64>()
-                .map_err(|_| err(format!("释放文件锁：锁编号 {} 无效", raw)))?;
-            let lock = lock_table()
-                .lock()
-                .map_err(|_| err("释放文件锁：锁表已损坏".to_string()))?
-                .remove(&id)
-                .ok_or_else(|| err(format!("释放文件锁：锁 {} 不存在或已释放", id)))?;
-            let mut lock = lock;
-            lock.release()
-                .map_err(|e| err(format!("释放文件锁失败：{}", e)))?;
-            Ok(Value::Bool(true))
-        });
+        Err(_) => Ok(Value::Str("{}".to_string())),
     }
+}
+
+/// 内置函数「目录条目」实现。
+pub(crate) fn 目录条目(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let p = arg_path(d, 1);
+    let rd = fs::read_dir(&p).map_err(|e| err(format!("读取目录失败：{}", e)))?;
+    let mut out: Vec<Json> = Vec::new();
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        // 注意：`DirEntry::metadata()` 对符号链接 / 目录联接（junction）返回**链接本身**的信息，
+        // `is_dir()` 为 false、`len()` 为 0，IDE 文件树会把 junction 显示成普通文件而无法展开。
+        // 改用 `fs::metadata`（跟随链接）判断，让 junction 按真实目标呈现。
+        let Ok(md) = fs::metadata(e.path()) else {
+            continue;
+        };
+        let mtime = md
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let mut item = serde_json::Map::new();
+        item.insert("name".to_string(), Json::String(name.clone()));
+        item.insert("dir".to_string(), Json::Bool(md.is_dir()));
+        item.insert("size".to_string(), Json::from(md.len() as i64));
+        item.insert("mtime".to_string(), Json::from(mtime));
+        out.push(Json::Object(item));
+    }
+    out.sort_by(|a, b| {
+        let (ad, bd) = (
+            a["dir"].as_bool().unwrap_or(false),
+            b["dir"].as_bool().unwrap_or(false),
+        );
+        if ad != bd {
+            return bd.cmp(&ad);
+        }
+        let an = a["name"].as_str().unwrap_or("").to_lowercase();
+        let bn = b["name"].as_str().unwrap_or("").to_lowercase();
+        an.cmp(&bn)
+    });
+    Ok(Value::Str(
+        serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string()),
+    ))
+}
+
+/// 内置函数「B64写文件」实现。
+pub(crate) fn B64写文件(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = input_path(d, &d.inputs.string(1));
+    if path.trim().is_empty() {
+        return Err(err("B64写文件：路径不能为空"));
+    }
+    let text = d.inputs.string(2);
+    let bytes = crate::base::util::base64_decode(&text)
+        .ok_or_else(|| err("B64写文件：内容不是合法的 base64"))?;
+    let appended = d.inputs.bool(3);
+    let res = if appended {
+        append_bytes_to_file(&path, &bytes)
+    } else {
+        write_bytes_to_file(&path, &bytes)
+    };
+    res.map_err(|e| err(format!("B64写文件失败：{}", e)))?;
+    Ok(Value::Str(String::new()))
+}
+
+/// 内置函数「追加文件」实现。
+pub(crate) fn 追加文件(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let dst = arg_path(d, 1);
+    let src = arg_path(d, 2);
+    let data = fs::read(&src).map_err(|e| err(format!("追加文件：读取源文件失败：{}", e)))?;
+    if let Some(dir) = dst.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    {
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&dst)
+            .map_err(|e| err(format!("追加文件：打开目标失败：{}", e)))?;
+        f.write_all(&data)
+            .map_err(|e| err(format!("追加文件：写入失败：{}", e)))?;
+    }
+    Ok(Value::Str(String::new()))
+}
+
+/// 内置函数「文件名」实现。
+pub(crate) fn 文件名(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let raw = d.inputs.string(1);
+    let base = raw
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .to_string();
+    Ok(Value::Str(base))
+}
+
+/// 内置函数「搜索文件」实现。
+pub(crate) fn 搜索文件(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let root = arg_path(d, 1);
+    let kw = d.inputs.string(2).trim().to_string();
+    let deep = d.inputs.bool(3);
+    let use_regex = d.inputs.bool(4);
+    let compiled = if use_regex && !kw.is_empty() {
+        match regex::RegexBuilder::new(&kw).case_insensitive(true).build() {
+            Ok(re) => Some(re),
+            Err(e) => return Err(err(format!("正则表达式无效：{}", e))),
+        }
+    } else {
+        None
+    };
+    let kw_lower = kw.to_lowercase();
+    let matched = |name: &str| -> bool {
+        if kw.is_empty() {
+            return true;
+        }
+        match &compiled {
+            Some(re) => re.is_match(name),
+            None => name.to_lowercase().contains(&kw_lower),
+        }
+    };
+    let mut out: Vec<Json> = Vec::new();
+    collect_search(&root, "", deep, &matched, &mut out);
+    out.sort_by(|a, b| {
+        let (ad, bd) = (
+            a["dir"].as_bool().unwrap_or(false),
+            b["dir"].as_bool().unwrap_or(false),
+        );
+        if ad != bd {
+            return bd.cmp(&ad);
+        }
+        a["path"]
+            .as_str()
+            .unwrap_or("")
+            .to_lowercase()
+            .cmp(&b["path"].as_str().unwrap_or("").to_lowercase())
+    });
+    Ok(Value::Str(
+        serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string()),
+    ))
+}
+
+/// 内置函数「文件列表」实现。
+pub(crate) fn 文件列表(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let p = arg_path(d, 1);
+    match fs::read_dir(&p) {
+        Ok(rd) => {
+            let mut list: Vec<String> = Vec::new();
+            for e in rd.flatten() {
+                if !e.path().is_dir() {
+                    list.push(e.file_name().to_string_lossy().into_owned());
+                }
+            }
+            Ok(Value::Str(
+                serde_json::to_string(&list).unwrap_or_else(|_| "{}".to_string()),
+            ))
+        }
+        Err(_) => Ok(Value::Str("{}".to_string())),
+    }
+}
+
+/// 内置函数「随机文件名」实现。
+pub(crate) fn 随机文件名(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let p = arg_path(d, 1);
+    let mut list: Vec<String> = Vec::new();
+    if let Ok(rd) = fs::read_dir(&p) {
+        for e in rd.flatten() {
+            if !e.path().is_dir() {
+                list.push(e.file_name().to_string_lossy().into_owned());
+            }
+        }
+    }
+    if list.is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    let idx = crate::base::util::rand_num(0, list.len() as i64 - 1) as usize;
+    Ok(Value::Str(list[idx].clone()))
+}
+
+/// 内置函数「随机文件夹名」实现。
+pub(crate) fn 随机文件夹名(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let p = arg_path(d, 1);
+    let mut list: Vec<String> = Vec::new();
+    if let Ok(rd) = fs::read_dir(&p) {
+        for e in rd.flatten() {
+            if e.path().is_dir() {
+                list.push(e.file_name().to_string_lossy().into_owned());
+            }
+        }
+    }
+    if list.is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    let idx = crate::base::util::rand_num(0, list.len() as i64 - 1) as usize;
+    Ok(Value::Str(list[idx].clone()))
+}
+
+/// 内置函数「文件夹大小」实现。
+pub(crate) fn 文件夹大小(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let p = PathBuf::from(input_path(d, &d.inputs.string(1)));
+    let size = dir_size(&p).unwrap_or(0);
+    Ok(Value::number(size as f64))
+}
+
+/// 内置函数「文件大小」实现。
+pub(crate) fn 文件大小(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    // 与 读文件 / 写文件 / 存在文件 一致：相对路径按数据目录解析，
+    // 否则面板在「数据目录 ≠ 进程 cwd」时会拿到 0。
+    let size = match fs::metadata(arg_path(d, 1)) {
+        Ok(m) if !m.is_dir() => m.len() as f64,
+        _ => 0.0,
+    };
+    Ok(Value::number(size))
+}
+
+/// 内置函数「重命名」实现。
+pub(crate) fn 重命名(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    // 相对路径按数据目录解析，与 读文件 / 写文件 / 目录条目 保持一致。
+    let src = arg_path(d, 1);
+    let new_name = d.inputs.string(2);
+    // 只写名字 → 在同目录内改名；带分隔符 → 当成相对（或绝对）路径，可用于跨目录移动。
+    let dst = if new_name.contains('/') || new_name.contains('\\') {
+        path_of(&input_path(d, &new_name))
+    } else {
+        match src.parent() {
+            Some(p) => p.join(&new_name),
+            None => PathBuf::from(&new_name),
+        }
+    };
+    Ok(Value::Bool(fs::rename(&src, &dst).is_ok()))
+}
+
+/// 内置函数「复制粘贴」实现。
+pub(crate) fn 复制粘贴(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let src = arg_path(d, 1).to_string_lossy().into_owned();
+    let dst = arg_path(d, 2).to_string_lossy().into_owned();
+    if src == dst {
+        return Ok(Value::Bool(false));
+    }
+    match copy_path(&src, &dst) {
+        Ok(()) => Ok(Value::Bool(true)),
+        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Err(err("复制已取消")),
+        Err(_) => Ok(Value::Bool(false)),
+    }
+}
+
+#[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
+/// 内置函数「下载文件」实现。
+pub(crate) fn 下载文件(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    if !d.inputs.len_ok(&["2", "3", "4"]) {
+        return Err(err("参数数量错误"));
+    }
+    let url = d.inputs.string(1);
+    let save = input_path(d, &d.inputs.string(2));
+    let st = do_download(&url, &save);
+    Ok(dl_class(Arc::new(Mutex::new(st))))
+}
+
+/// 内置函数「文件属性」实现。
+pub(crate) fn 文件属性(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(file_attr_get(&input_path(
+        d,
+        &d.inputs.string(1),
+    ))))
+}
+
+/// 内置函数「设置文件属性」实现。
+pub(crate) fn 设置文件属性(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Bool(file_attr_set(
+        &input_path(d, &d.inputs.string(1)),
+        &d.inputs.string(2),
+    )))
+}
+
+/// 内置函数「追加字节」实现。
+pub(crate) fn 追加字节(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = input_path(d, &d.inputs.string(1));
+    let data: Vec<u8> = match d.inputs.get(2) {
+        Some(Value::Bytes(b)) => b.to_vec(),
+        Some(v) => crate::runtime::core::value::convert::any_to_string(v).into_bytes(),
+        None => Vec::new(),
+    };
+    append_bytes_to_file(&path, &data).map_err(|e| err(format!("追加字节失败：{}", e)))?;
+    Ok(Value::Str(String::new()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// 内置函数「创建临时目录」实现。
+pub(crate) fn 创建临时目录(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let prefix = d.inputs.string(1);
+    match crate::base::fs::tempdir::create(&prefix) {
+        Ok(p) => Ok(Value::Str(p.to_string_lossy().into_owned())),
+        Err(e) => Err(err(format!("创建临时目录失败：{}", e))),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// 内置函数「临时写文件」实现。
+pub(crate) fn 临时写文件(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let content = d.inputs.string(1);
+    let ext =
+        temp_file_ext(&d.inputs.string(2)).map_err(|e| err(format!("临时写文件：{e}")))?;
+    let dir = crate::base::fs::tempdir::create("文件")
+        .map_err(|e| err(format!("临时写文件：创建临时目录失败：{e}")))?;
+    let path = dir.join(format!("临时{ext}"));
+    std::fs::write(&path, content.as_bytes())
+        .map_err(|e| err(format!("临时写文件失败：{e}")))?;
+    Ok(Value::Str(path.to_string_lossy().into_owned()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// 内置函数「清理临时目录」实现。
+pub(crate) fn 清理临时目录(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = input_path(d, &d.inputs.string(1));
+    match crate::base::fs::tempdir::remove(Path::new(&path)) {
+        Ok(true) => Ok(Value::Bool(true)),
+        Ok(false) => Err(err(
+            "清理临时目录：路径不是由创建临时目录创建的目录".to_string()
+        )),
+        Err(e) => Err(err(format!("清理临时目录失败：{}", e))),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// 内置函数「加文件锁」实现。
+pub(crate) fn 加文件锁(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = input_path(d, &d.inputs.string(1));
+    if path.is_empty() {
+        return Err(err("加文件锁：路径不能为空".to_string()));
+    }
+    let mode = match crate::base::fs::filelock::LockMode::parse(&d.inputs.string(2)) {
+        Some(m) => m,
+        None => {
+            return Err(err(
+                "加文件锁：模式需要 独占/共享（也可写 exclusive/shared）".to_string(),
+            ))
+        }
+    };
+    let timeout_ms = if d.inputs.get(3).is_some() {
+        d.inputs.int_checked(3, 0, 3_600_000).map_err(err)?
+    } else {
+        0
+    };
+    let lock = crate::base::fs::filelock::FileLock::acquire(
+        Path::new(&path),
+        mode,
+        Duration::from_millis(timeout_ms as u64),
+    )
+    .map_err(|e| err(e.to_string()))?;
+    let id = LOCK_NEXT.fetch_add(1, Ordering::Relaxed);
+    lock_table()
+        .lock()
+        .map_err(|_| err("加文件锁：锁表已损坏".to_string()))?
+        .insert(id, lock);
+    Ok(Value::Str(id.to_string()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// 内置函数「释放文件锁」实现。
+pub(crate) fn 释放文件锁(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let raw = d.inputs.string(1);
+    let id = raw
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| err(format!("释放文件锁：锁编号 {} 无效", raw)))?;
+    let lock = lock_table()
+        .lock()
+        .map_err(|_| err("释放文件锁：锁表已损坏".to_string()))?
+        .remove(&id)
+        .ok_or_else(|| err(format!("释放文件锁：锁 {} 不存在或已释放", id)))?;
+    let mut lock = lock;
+    lock.release()
+        .map_err(|e| err(format!("释放文件锁失败：{}", e)))?;
+    Ok(Value::Bool(true))
 }
 
 /// 文件对象：`$打开文件 路径 模式$` 持有一个打开的句柄，后续读写都走同一个游标。
 /// 句柄挂在实例的原生载荷上，对象被丢弃时文件随 Arc 一起关闭。
 #[cfg(not(target_arch = "wasm32"))]
-mod file_object {
+pub(crate) mod file_object {
     use super::*;
     use crate::base::error::Result;
     use std::io::{Seek, SeekFrom, Write};
@@ -1477,9 +1594,9 @@ mod file_object {
 
     /// 打开文件：注册自由函数，并把方法表注册成原生类 `文件`（供 `$new 文件$` 与沙箱守卫使用）。
     pub(super) fn register() {
-        reg("打开文件", 2, false, open_func);
         crate::runtime::dict::imports::register_injected_class("文件", (*methods()).clone());
-    }
+    
+}
 
     /// 模式别名归一到 r / w / a / rw / x。
     fn normalize_mode(raw: &str) -> Option<&'static str> {
@@ -1562,7 +1679,7 @@ mod file_object {
         }))
     }
 
-    fn open_func(d: &mut DicInputs) -> Result<Value> {
+    pub(crate) fn open_func(d: &mut DicInputs) -> Result<Value> {
         let path = input_path(d, &d.inputs.string(1));
         if path.trim().is_empty() {
             return Err(err("打开文件：路径不能为空"));

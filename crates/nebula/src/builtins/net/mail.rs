@@ -21,16 +21,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::{err, reg};
+use super::{err};
 use crate::security::capability::ScopeSnapshot;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::exec::interp::call_func_value;
 use crate::runtime::core::model::{BuildValue, DicClass, FuncBox, NasFunc};
 use crate::runtime::core::value::{DicVal, Val, Value};
 
-pub fn register() {
-    reg("创建邮件", 5, false, email_create);
-}
 
 #[derive(Clone)]
 struct EmailConfig {
@@ -57,7 +54,7 @@ impl Drop for EmailState {
     }
 }
 
-fn email_create(d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn email_create(d: &mut DicInputs) -> crate::Result<Value> {
     let addr = format!("{}:{}", d.inputs.string(1), d.inputs.string(2));
     let cfg = EmailConfig {
         recv_addr: addr.clone(),

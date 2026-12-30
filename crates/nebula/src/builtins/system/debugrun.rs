@@ -12,7 +12,6 @@ use std::time::Duration;
 use serde_json::{json, Value as Json};
 
 use crate::base::error::EngineError;
-use crate::builtins::reg;
 use crate::runtime::core::value::Value;
 
 /// 文档示例沙箱：函数名包含这些片段的调用一律拦截。
@@ -69,368 +68,369 @@ const DOC_DENY_STEMS: &[&str] = &[
 /// 文档示例沙箱：这些函数名本身视为有副作用。
 const DOC_DENY_NAMES: &[&str] = &["读", "写", "重命名", "复制粘贴", "全局变量"];
 
-pub fn register() {
-    // 参数：路径 触发词 超时秒 文档沙箱 内联模式 内联源码 变量JSON。
-    // 返回调试结果 JSON 文本；致命错误用 Err（调用方转成 status=error）。
-    reg("调试执行", 7, false, |d| {
-        let path = d.inputs.string(1).trim().to_string();
-        let trigger = d.inputs.string(2);
-        let timeout_secs = match d.inputs.string(3).trim() {
-            "" => 0,
-            s => s
-                .parse::<i64>()
-                .map_err(|_| EngineError::new(format!("参数错误：超时秒需要整数，实际 {}", s)))?,
-        };
-        let sandbox = d.inputs.bool(4);
-        let inline_mode = d.inputs.bool(5);
-        let inline = d.inputs.string(6);
-        // 变量表允许直接传结构（Map / List），统一转成 JSON 文本再解析。
-        let vars_json = crate::runtime::core::value::convert::any_to_string(&d.inputs.get_cloned(7));
+/// 内置函数「调试执行」实现。
+pub(crate) fn 调试执行(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = d.inputs.string(1).trim().to_string();
+    let trigger = d.inputs.string(2);
+    let timeout_secs = match d.inputs.string(3).trim() {
+        "" => 0,
+        s => s
+            .parse::<i64>()
+            .map_err(|_| EngineError::new(format!("参数错误：超时秒需要整数，实际 {}", s)))?,
+    };
+    let sandbox = d.inputs.bool(4);
+    let inline_mode = d.inputs.bool(5);
+    let inline = d.inputs.string(6);
+    // 变量表允许直接传结构（Map / List），统一转成 JSON 文本再解析。
+    let vars_json = crate::runtime::core::value::convert::any_to_string(&d.inputs.get_cloned(7));
 
-        let mut timeout_ms = if timeout_secs > 0 {
-            (timeout_secs as u64) * 1000
-        } else {
-            0
-        };
-        // 文档示例必须短超时，避免示例里误写死循环把面板拖住。
-        if sandbox && (timeout_ms == 0 || timeout_ms > 5000) {
-            timeout_ms = 5000;
-        }
+    let mut timeout_ms = if timeout_secs > 0 {
+        (timeout_secs as u64) * 1000
+    } else {
+        0
+    };
+    // 文档示例必须短超时，避免示例里误写死循环把面板拖住。
+    if sandbox && (timeout_ms == 0 || timeout_ms > 5000) {
+        timeout_ms = 5000;
+    }
 
-        // 网页词库：按页面渲染，不走触发词；内联模式直接渲染内存文本。
-        // 下面的路径只是源码身份（相对导入 / 断点）用的虚拟路径，不会读写这个文件。
-        if path.to_lowercase().ends_with(".wn") {
-            let body = if inline_mode {
-                let rel = if path.is_empty() {
-                    "private/doc_example.wn"
-                } else {
-                    path.as_str()
-                };
-                web_debug_text(rel, &inline, timeout_ms).map_err(EngineError::new)?
+    // 网页词库：按页面渲染，不走触发词；内联模式直接渲染内存文本。
+    // 下面的路径只是源码身份（相对导入 / 断点）用的虚拟路径，不会读写这个文件。
+    if path.to_lowercase().ends_with(".wn") {
+        let body = if inline_mode {
+            let rel = if path.is_empty() {
+                "private/doc_example.wn"
             } else {
-                let full = resolve_rel(&path).map_err(EngineError::new)?;
-                web_debug(&path, &full.to_string_lossy(), timeout_ms).map_err(EngineError::new)?
+                path.as_str()
             };
-            return Ok(Value::Str(body.to_string()));
-        }
-
-        // 空路径只允许出现在内联模式：此时它只是虚拟源码身份，不读磁盘。
-        // 非内联模式必须给出真实路径，避免空路径悄悄落到默认文件上被执行。
-        if path.is_empty() && !inline_mode {
-            return Err(EngineError::new("词库路径不能为空"));
-        }
-        let rel = if path.is_empty() {
-            "private/doc_example.n"
+            web_debug_text(rel, &inline, timeout_ms).map_err(EngineError::new)?
         } else {
-            path.as_str()
+            let full = resolve_rel(&path).map_err(EngineError::new)?;
+            web_debug(&path, &full.to_string_lossy(), timeout_ms).map_err(EngineError::new)?
         };
-        let full = resolve_rel(rel).map_err(EngineError::new)?;
-        let full_str = full.to_string_lossy().to_string();
-        let content = if inline_mode {
-            inline
-        } else {
-            std::fs::read_to_string(&full)
-                .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?
-        };
+        return Ok(Value::Str(body.to_string()));
+    }
 
-        if sandbox {
-            let blocked = doc_sandbox_blocked(&content);
-            if !blocked.is_empty() {
-                return Ok(Value::Str(
-                    json!({
-                        "output": "",
-                        "timedOut": false,
-                        "segments": [],
-                        "compileError": format!(
-                            "文档示例沙箱模式已拦截可能产生副作用的调用：{}（仅允许纯计算类函数）",
-                            blocked.join("、")
-                        ),
-                        "hit": true,
-                        "vars": [],
-                    })
-                    .to_string(),
-                ));
-            }
-        }
+    // 空路径只允许出现在内联模式：此时它只是虚拟源码身份，不读磁盘。
+    // 非内联模式必须给出真实路径，避免空路径悄悄落到默认文件上被执行。
+    if path.is_empty() && !inline_mode {
+        return Err(EngineError::new("词库路径不能为空"));
+    }
+    let rel = if path.is_empty() {
+        "private/doc_example.n"
+    } else {
+        path.as_str()
+    };
+    let full = resolve_rel(rel).map_err(EngineError::new)?;
+    let full_str = full.to_string_lossy().to_string();
+    let content = if inline_mode {
+        inline
+    } else {
+        std::fs::read_to_string(&full)
+            .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?
+    };
 
-        let dic = if inline_mode {
-            crate::NebulaDic::from_text(&full_str, &content)
-        } else {
-            crate::NebulaDic::from_file(&full_str)
-                .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?
-        };
-
-        if dic.data.warnings.iter().any(|w| w.level == "error") {
+    if sandbox {
+        let blocked = doc_sandbox_blocked(&content);
+        if !blocked.is_empty() {
             return Ok(Value::Str(
                 json!({
                     "output": "",
                     "timedOut": false,
                     "segments": [],
-                    "warnings": warnings_json(&dic.data.warnings),
-                    "compileError": compile_error_text(&dic.data.warnings, &full_str),
+                    "compileError": format!(
+                        "文档示例沙箱模式已拦截可能产生副作用的调用：{}（仅允许纯计算类函数）",
+                        blocked.join("、")
+                    ),
+                    "hit": true,
                     "vars": [],
                 })
                 .to_string(),
             ));
         }
+    }
 
-        // 运行前注入变量（调试面板的「全局变量」）。
-        if !vars_json.trim().is_empty() {
-            if let Ok(Json::Object(m)) = serde_json::from_str::<Json>(&vars_json) {
-                for (k, v) in m {
-                    let text = match v {
-                        Json::String(s) => s,
-                        other => other.to_string(),
-                    };
-                    dic.val.root().set(&k, Value::Str(text));
-                }
+    let dic = if inline_mode {
+        crate::NebulaDic::from_text(&full_str, &content)
+    } else {
+        crate::NebulaDic::from_file(&full_str)
+            .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?
+    };
+
+    if dic.data.warnings.iter().any(|w| w.level == "error") {
+        return Ok(Value::Str(
+            json!({
+                "output": "",
+                "timedOut": false,
+                "segments": [],
+                "warnings": warnings_json(&dic.data.warnings),
+                "compileError": compile_error_text(&dic.data.warnings, &full_str),
+                "vars": [],
+            })
+            .to_string(),
+        ));
+    }
+
+    // 运行前注入变量（调试面板的「全局变量」）。
+    if !vars_json.trim().is_empty() {
+        if let Ok(Json::Object(m)) = serde_json::from_str::<Json>(&vars_json) {
+            for (k, v) in m {
+                let text = match v {
+                    Json::String(s) => s,
+                    other => other.to_string(),
+                };
+                dic.val.root().set(&k, Value::Str(text));
             }
         }
+    }
 
-        let _ = crate::net::http::take_response_headers();
-        let arc = Arc::new(dic);
-        let outcome = crate::runtime::dict::runner::dic_run_snapshot_timeout_dic(&arc, &trigger, timeout_ms);
-        let resp_headers: Vec<Json> = crate::net::http::take_response_headers()
-            .into_iter()
-            .map(|(k, v)| json!({ "key": k, "value": v }))
-            .collect();
+    let _ = crate::net::http::take_response_headers();
+    let arc = Arc::new(dic);
+    let outcome = crate::runtime::dict::runner::dic_run_snapshot_timeout_dic(&arc, &trigger, timeout_ms);
+    let resp_headers: Vec<Json> = crate::net::http::take_response_headers()
+        .into_iter()
+        .map(|(k, v)| json!({ "key": k, "value": v }))
+        .collect();
 
-        let mut output = outcome.output;
-        let mut fell_back = outcome.fell_back;
-        // 纯文本文件（例如整份文件只写一行 `ok`）：解析器会把它当作「触发词 ok + 空正文」，
-        // 默认触发词 main 什么都跑不到。这类文件按正文执行一次，让顶层文本照常产生输出。
-        if output.is_empty()
-            && fell_back
-            && !content.trim().is_empty()
-            && plain_text_dic(&arc, &full_str)
-        {
-            output = run_plain_text(&full_str, &content, timeout_ms);
-            if !output.is_empty() {
-                fell_back = false;
-            }
+    let mut output = outcome.output;
+    let mut fell_back = outcome.fell_back;
+    // 纯文本文件（例如整份文件只写一行 `ok`）：解析器会把它当作「触发词 ok + 空正文」，
+    // 默认触发词 main 什么都跑不到。这类文件按正文执行一次，让顶层文本照常产生输出。
+    if output.is_empty()
+        && fell_back
+        && !content.trim().is_empty()
+        && plain_text_dic(&arc, &full_str)
+    {
+        output = run_plain_text(&full_str, &content, timeout_ms);
+        if !output.is_empty() {
+            fell_back = false;
         }
-        let segments = crate::runtime::render::output_segments::parse(&output);
-        // 与暂停现场同名的三组作用域（函数名 / 文件作用域 / 库作用域），供面板左侧变量列表展示。
-        let var_scopes = crate::toolkit::debug::vars::scopes_from_maps(
-            &outcome.func,
-            &outcome.p,
-            &outcome.globals,
-            &outcome.lib,
-        );
-        let mut resp = json!({
-            "output": output,
-            "timedOut": outcome.timed_out,
-            "segments": segments,
-            "respStatus": "200",
-            "respHeaders": resp_headers,
-            "hit": !fell_back,
-            "vars": scopes_json(&var_scopes),
+    }
+    let segments = crate::runtime::render::output_segments::parse(&output);
+    // 与暂停现场同名的三组作用域（函数名 / 文件作用域 / 库作用域），供面板左侧变量列表展示。
+    let var_scopes = crate::toolkit::debug::vars::scopes_from_maps(
+        &outcome.func,
+        &outcome.p,
+        &outcome.globals,
+        &outcome.lib,
+    );
+    let mut resp = json!({
+        "output": output,
+        "timedOut": outcome.timed_out,
+        "segments": segments,
+        "respStatus": "200",
+        "respHeaders": resp_headers,
+        "hit": !fell_back,
+        "vars": scopes_json(&var_scopes),
+    });
+
+    let mut warnings = warnings_json(&arc.data.warnings);
+    if fell_back && !sandbox && !inline_mode {
+        if let Some(arr) = warnings.as_array_mut() {
+            arr.push(json!({
+                "line": 0,
+                "file": "",
+                "text": crate::toolkit::debug::dic::trigger_miss_warning(&trigger),
+                "level": "warning",
+            }));
+        }
+    }
+    if warnings.as_array().map(|a| !a.is_empty()).unwrap_or(false) {
+        resp["warnings"] = warnings;
+    }
+    if let Some(n) = error_line(resp["output"].as_str().unwrap_or("")) {
+        resp["errorLine"] = json!(n);
+    }
+    Ok(Value::Str(resp.to_string()))
+}
+
+/// 内置函数「测试词库」实现。
+pub(crate) fn 测试词库(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = d.inputs.string(1).trim().to_string();
+    let filter = d.inputs.string(2).trim().to_string();
+    let timeout_secs = match d.inputs.string(3).trim() {
+        "" => 30,
+        s => s
+            .parse::<u64>()
+            .map_err(|_| {
+                EngineError::new(format!("参数错误：超时秒需要非负整数，实际 {}", s))
+            })?,
+    };
+    let full = resolve_rel(&path).map_err(EngineError::new)?;
+    // 加载仍用原始相对路径：[测试] 词条的 source_path 与相对引入都按它解析，
+    // 传绝对路径会让 dic_funcs 的归属判定走到另一分支，发现不到测试词条。
+    // 但相对路径是按进程 cwd 读的，必须确认它与刚才校验过的 app_dir 路径是同一个文件，
+    // 否则 cwd 下的同名 .n 会成为绕过边界校验的入口。
+    ensure_same_file(&path, &full)?;
+    let full_str = path.clone();
+    // with_tests 会禁用编译缓存，所以整个词库只编译一次，各条测试复用同一份只读产物；
+    // 每条测试的作用域由 `dic_run_test` 内部新建，互不影响。
+    let dic = Arc::new(
+        crate::NebulaDic::from_file_with_tests(&full_str)
+            .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?,
+    );
+    if dic.data.warnings.iter().any(|w| w.level == "error") {
+        return Ok(Value::Str(
+            json!({
+                "tests": [], "total": 0, "passed": 0, "failed": 0,
+                "compileError": compile_error_text(&dic.data.warnings, &full_str),
+            })
+            .to_string(),
+        ));
+    }
+    // `*` 表示全部：词库里空字符串实参 `""` 会让整行原样输出，不能让调用方传空。
+    let all = filter.is_empty() || filter == "*";
+    let names: Vec<String> = crate::runtime::dict::runner::dic_list_tests(&dic)
+        .into_iter()
+        .filter(|n| all || n.contains(&filter))
+        .collect();
+    let timeout = Duration::from_secs(timeout_secs.clamp(1, 3600));
+    let mut results = Vec::new();
+    for name in &names {
+        // 每条测试单独线程 + 超时：死循环测试不能拖死 AI 整个工具循环。
+        let dic = dic.clone();
+        let n = name.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::runtime::dict::runner::dic_run_test(&dic, &n));
         });
+        let outcome = rx.recv_timeout(timeout).ok().flatten();
+        results.push(match outcome {
+            Some(o) => json!({
+                "name": o.name,
+                "passed": o.passed,
+                "error": o.error,
+                "output": o.output,
+                "duration_ms": o.duration_ms,
+                "timedOut": false,
+            }),
+            None => json!({
+                "name": name,
+                "passed": false,
+                "error": format!("测试超时（{} 秒）", timeout.as_secs()),
+                "output": "",
+                "duration_ms": 0,
+                "timedOut": true,
+            }),
+        });
+    }
+    let failed = results
+        .iter()
+        .filter(|r| !r["passed"].as_bool().unwrap_or(false))
+        .count();
+    Ok(Value::Str(
+        json!({
+            "tests": results,
+            "total": results.len(),
+            "passed": results.len() - failed,
+            "failed": failed,
+            "compileError": "",
+        })
+        .to_string(),
+    ))
+}
 
-        let mut warnings = warnings_json(&arc.data.warnings);
-        if fell_back && !sandbox && !inline_mode {
-            if let Some(arr) = warnings.as_array_mut() {
-                arr.push(json!({
-                    "line": 0,
-                    "file": "",
-                    "text": crate::toolkit::debug::dic::trigger_miss_warning(&trigger),
-                    "level": "warning",
-                }));
-            }
-        }
-        if warnings.as_array().map(|a| !a.is_empty()).unwrap_or(false) {
-            resp["warnings"] = warnings;
-        }
-        if let Some(n) = error_line(resp["output"].as_str().unwrap_or("")) {
-            resp["errorLine"] = json!(n);
-        }
-        Ok(Value::Str(resp.to_string()))
-    });
-
-    // 词库回归测试：发现并运行 [测试] 词条，返回逐条结果。参数：路径 过滤词 超时秒。
-    // 与 `调试执行` 共用路径校验（拒绝对路径 / .. / 非 .n）；测试词条用 with_tests 编译，
-    // 否则发布编译会剥离 [测试]。逐条独立执行，一条失败不影响下一条。
-    reg("测试词库", 3, false, |d| {
-        let path = d.inputs.string(1).trim().to_string();
-        let filter = d.inputs.string(2).trim().to_string();
-        let timeout_secs = match d.inputs.string(3).trim() {
-            "" => 30,
-            s => s
-                .parse::<u64>()
-                .map_err(|_| {
-                    EngineError::new(format!("参数错误：超时秒需要非负整数，实际 {}", s))
-                })?,
+/// 内置函数「词库规则检查」实现。
+pub(crate) fn 词库规则检查(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = d.inputs.string(1).trim().to_string();
+    let inline = d.inputs.string(2);
+    let strict = d.inputs.bool(3);
+    let (text, display) = if !inline.is_empty() {
+        let rel = if path.is_empty() {
+            "private/ai_check.n".to_string()
+        } else {
+            path.clone()
         };
+        (inline, rel)
+    } else {
         let full = resolve_rel(&path).map_err(EngineError::new)?;
-        // 加载仍用原始相对路径：[测试] 词条的 source_path 与相对引入都按它解析，
-        // 传绝对路径会让 dic_funcs 的归属判定走到另一分支，发现不到测试词条。
-        // 但相对路径是按进程 cwd 读的，必须确认它与刚才校验过的 app_dir 路径是同一个文件，
-        // 否则 cwd 下的同名 .n 会成为绕过边界校验的入口。
-        ensure_same_file(&path, &full)?;
-        let full_str = path.clone();
-        // with_tests 会禁用编译缓存，所以整个词库只编译一次，各条测试复用同一份只读产物；
-        // 每条测试的作用域由 `dic_run_test` 内部新建，互不影响。
-        let dic = Arc::new(
-            crate::NebulaDic::from_file_with_tests(&full_str)
-                .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?,
-        );
-        if dic.data.warnings.iter().any(|w| w.level == "error") {
-            return Ok(Value::Str(
-                json!({
-                    "tests": [], "total": 0, "passed": 0, "failed": 0,
-                    "compileError": compile_error_text(&dic.data.warnings, &full_str),
-                })
-                .to_string(),
-            ));
-        }
-        // `*` 表示全部：词库里空字符串实参 `""` 会让整行原样输出，不能让调用方传空。
-        let all = filter.is_empty() || filter == "*";
-        let names: Vec<String> = crate::runtime::dict::runner::dic_list_tests(&dic)
-            .into_iter()
-            .filter(|n| all || n.contains(&filter))
-            .collect();
-        let timeout = Duration::from_secs(timeout_secs.clamp(1, 3600));
-        let mut results = Vec::new();
-        for name in &names {
-            // 每条测试单独线程 + 超时：死循环测试不能拖死 AI 整个工具循环。
-            let dic = dic.clone();
-            let n = name.clone();
-            let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(crate::runtime::dict::runner::dic_run_test(&dic, &n));
-            });
-            let outcome = rx.recv_timeout(timeout).ok().flatten();
-            results.push(match outcome {
-                Some(o) => json!({
-                    "name": o.name,
-                    "passed": o.passed,
-                    "error": o.error,
-                    "output": o.output,
-                    "duration_ms": o.duration_ms,
-                    "timedOut": false,
-                }),
-                None => json!({
-                    "name": name,
-                    "passed": false,
-                    "error": format!("测试超时（{} 秒）", timeout.as_secs()),
-                    "output": "",
-                    "duration_ms": 0,
-                    "timedOut": true,
-                }),
-            });
-        }
-        let failed = results
-            .iter()
-            .filter(|r| !r["passed"].as_bool().unwrap_or(false))
-            .count();
-        Ok(Value::Str(
+        let body = std::fs::read_to_string(&full)
+            .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?;
+        (body, path)
+    };
+    let findings = if strict {
+        crate::toolkit::precompile::lint::lint_text_strict(&text, false)
+    } else {
+        crate::toolkit::precompile::lint::lint_text(&text, false)
+    };
+    let rows: Vec<Json> = findings
+        .iter()
+        .map(|f| {
             json!({
-                "tests": results,
-                "total": results.len(),
-                "passed": results.len() - failed,
-                "failed": failed,
-                "compileError": "",
+                "code": f.code,
+                "level": f.severity.as_str(),
+                "line": f.line,
+                "column": f.column,
+                "message": f.message,
+                "snippet": f.snippet,
             })
-            .to_string(),
-        ))
-    });
+        })
+        .collect();
+    let errors = rows.iter().filter(|r| r["level"] == "error").count();
+    Ok(Value::Str(
+        json!({
+            "path": display,
+            "findings": rows,
+            "count": findings.len(),
+            "errors": errors,
+        })
+        .to_string(),
+    ))
+}
 
-    // 词库规则检查：复用 CLI lint 的同一套规则（T1-xxx / T2-xxx / T3-xxx）。
-    // 参数：路径 内联源码（可空） strict（true 时追加静默失效检查）；内联模式走虚拟路径，不读磁盘。
-    reg("词库规则检查", 3, false, |d| {
-        let path = d.inputs.string(1).trim().to_string();
-        let inline = d.inputs.string(2);
-        let strict = d.inputs.bool(3);
-        let (text, display) = if !inline.is_empty() {
-            let rel = if path.is_empty() {
-                "private/ai_check.n".to_string()
-            } else {
-                path.clone()
-            };
-            (inline, rel)
+/// 内置函数「预编译检查」实现。
+pub(crate) fn 预编译检查(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = d.inputs.string(1).trim().to_string();
+    let inline = d.inputs.string(2);
+    let strict = d.inputs.bool(3);
+    let (text, display) = if !inline.is_empty() {
+        let rel = if path.is_empty() {
+            "private/ai_check.n".to_string()
         } else {
-            let full = resolve_rel(&path).map_err(EngineError::new)?;
-            let body = std::fs::read_to_string(&full)
-                .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?;
-            (body, path)
+            path.clone()
         };
-        let findings = if strict {
-            crate::toolkit::precompile::lint::lint_text_strict(&text, false)
-        } else {
-            crate::toolkit::precompile::lint::lint_text(&text, false)
-        };
-        let rows: Vec<Json> = findings
-            .iter()
-            .map(|f| {
-                json!({
-                    "code": f.code,
-                    "level": f.severity.as_str(),
-                    "line": f.line,
-                    "column": f.column,
-                    "message": f.message,
-                    "snippet": f.snippet,
-                })
-            })
-            .collect();
-        let errors = rows.iter().filter(|r| r["level"] == "error").count();
-        Ok(Value::Str(
-            json!({
-                "path": display,
-                "findings": rows,
-                "count": findings.len(),
-                "errors": errors,
-            })
-            .to_string(),
-        ))
-    });
-
-    // 预编译检查：编译期静态诊断（NEB 诊断），只保留当前文件的告警，供面板编辑器实时标注。
-    // 参数：路径 内联源码（可空） strict（true 时把可证明的问题提升为 error）；内联模式不读磁盘。
-    reg("预编译检查", 3, false, |d| {
-        let path = d.inputs.string(1).trim().to_string();
-        let inline = d.inputs.string(2);
-        let strict = d.inputs.bool(3);
-        let (text, display) = if !inline.is_empty() {
-            let rel = if path.is_empty() {
-                "private/ai_check.n".to_string()
-            } else {
-                path.clone()
-            };
-            (inline, rel)
-        } else {
-            let full = resolve_rel(&path).map_err(EngineError::new)?;
-            let body = std::fs::read_to_string(&full)
-                .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?;
-            (body, path)
-        };
-        let checked = if strict {
-            crate::runtime::dict::runner::check_dic_strict(&display, &text)
-        } else {
-            crate::runtime::dict::runner::check_dic(&display, &text)
-        };
-        let (rows, error) = match checked {
-            Ok(ws) => {
-                let ws = current_file_warnings(ws, &display);
-                (warnings_json(&ws), String::new())
-            }
-            Err(e) => (Json::Array(Vec::new()), e.to_string()),
-        };
-        let count = rows.as_array().map(|a| a.len()).unwrap_or(0);
-        let errors = rows
-            .as_array()
-            .map(|a| a.iter().filter(|r| r["level"] == "error").count())
-            .unwrap_or(0);
-        Ok(Value::Str(
-            json!({
-                "path": display,
-                "warnings": rows,
-                "count": count,
-                "errors": errors,
-                "error": error,
-            })
-            .to_string(),
-        ))
-    });
+        (inline, rel)
+    } else {
+        let full = resolve_rel(&path).map_err(EngineError::new)?;
+        let body = std::fs::read_to_string(&full)
+            .map_err(|e| EngineError::new(format!("词库加载失败: {e}")))?;
+        (body, path)
+    };
+    let checked = if strict {
+        crate::runtime::dict::runner::check_dic_strict(&display, &text)
+    } else {
+        crate::runtime::dict::runner::check_dic(&display, &text)
+    };
+    let (rows, error) = match checked {
+        Ok(ws) => {
+            let ws = current_file_warnings(ws, &display);
+            (warnings_json(&ws), String::new())
+        }
+        Err(e) => (Json::Array(Vec::new()), e.to_string()),
+    };
+    let count = rows.as_array().map(|a| a.len()).unwrap_or(0);
+    let errors = rows
+        .as_array()
+        .map(|a| a.iter().filter(|r| r["level"] == "error").count())
+        .unwrap_or(0);
+    Ok(Value::Str(
+        json!({
+            "path": display,
+            "warnings": rows,
+            "count": count,
+            "errors": errors,
+            "error": error,
+        })
+        .to_string(),
+    ))
 }
 
 /// 只保留当前文件的编译诊断：词库包会连带编译引入的文件，那些行列号与当前文档无关。

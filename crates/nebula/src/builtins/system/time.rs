@@ -4,43 +4,40 @@
     Weekday,
 };
 
-use super::reg;
 use crate::base::error::Result;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
-pub fn register() {
-    reg("当前时间戳", 0, false, |_d| {
-        Ok(Value::number(Local::now().timestamp() as f64))
-    });
-    reg("高精度时间", 0, false, |_d| {
-        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        let secs = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
-        Ok(Value::number(secs))
-    });
-    reg("时间戳转时间", 2, false, timestamp_to_time);
-    reg("时间转时间戳", 2, false, time_to_timestamp);
-    reg("时间间隔", 1, false, time_since);
+/// 内置函数「当前时间戳」实现。
+pub(crate) fn 当前时间戳(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::number(Local::now().timestamp() as f64))
+}
 
-    reg("当前日期", 0, false, |_d| {
-        Ok(Value::Str(Local::now().format("%Y-%m-%d").to_string()))
-    });
-    reg("当前时间", 0, false, |_d| {
-        Ok(Value::Str(
-            Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-        ))
-    });
-    reg("时间解析", 2, false, time_parse);
-    reg("时间格式化", 2, false, time_format);
-    reg("时间加减", 4, false, time_add);
-    reg("时间戳加减", 3, false, time_add_ts);
-    reg("时间差", 3, false, time_diff);
-    reg("时间比较", 2, false, time_cmp);
-    reg("工作日加减", 2, false, workday_add);
-    reg("是否周末", 1, false, is_weekend);
-    reg("月初", 1, false, month_start);
-    reg("月末", 1, false, month_end);
-    reg("相对时间", 1, false, relative_time);
+/// 内置函数「高精度时间」实现。
+pub(crate) fn 高精度时间(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let secs = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
+    Ok(Value::number(secs))
+}
+
+/// 内置函数「当前日期」实现。
+pub(crate) fn 当前日期(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(Local::now().format("%Y-%m-%d").to_string()))
+}
+
+/// 内置函数「当前时间」实现。
+pub(crate) fn 当前时间(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(
+        Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+    ))
 }
 
 /// 解析时长秒数：空值、非数字与负数都按 0 处理。
@@ -114,7 +111,7 @@ fn duration_mode(pattern: &str) -> Option<bool> {
 }
 
 /// 时间戳转时间：时间.Unix(ts).Format(layout)，默认 yyyy-MM-dd HH:mm:ss。
-fn timestamp_to_time(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn timestamp_to_time(d: &mut DicInputs) -> Result<Value> {
     let ts: i64 = d.inputs.string(1).trim().parse().unwrap_or(0);
     let layout = if d.inputs.len() == 2 {
         d.inputs.string(2)
@@ -129,7 +126,7 @@ fn timestamp_to_time(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// 时间转时间戳：给定格式或自动识别时间字符串，返回秒级时间戳。
-fn time_to_timestamp(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn time_to_timestamp(d: &mut DicInputs) -> Result<Value> {
     let raw = normalize_time_str(&d.inputs.string(1));
     let parsed = if d.inputs.len() == 2 {
         let fmt = layout_to_chrono(&d.inputs.string(2));
@@ -144,7 +141,7 @@ fn time_to_timestamp(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// 时间间隔：time.Since(t).String()。入参必须是时间值。
-fn time_since(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn time_since(d: &mut DicInputs) -> Result<Value> {
     match d.inputs.get(1) {
         Some(Value::Time(t)) => {
             let now = Local::now();
@@ -262,7 +259,7 @@ fn fmt_time(dt: &DateTime<Local>, pattern: &str) -> String {
     }
 }
 
-fn time_parse(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn time_parse(d: &mut DicInputs) -> Result<Value> {
     let raw = normalize_time_str(s_at(d, 1).trim());
     if raw.is_empty() {
         return Err(super::err("缺少时间文本"));
@@ -281,7 +278,7 @@ fn time_parse(d: &mut DicInputs) -> Result<Value> {
         .ok_or_else(|| super::err("时间格式解析失败：无法识别的时间格式"))
 }
 
-fn time_format(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn time_format(d: &mut DicInputs) -> Result<Value> {
     let pattern = if d.inputs.len() >= 2 {
         s_at(d, 2)
     } else {
@@ -301,7 +298,7 @@ fn time_format(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(fmt_time(&dt, &pattern)))
 }
 
-fn time_add(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn time_add(d: &mut DicInputs) -> Result<Value> {
     let dt = input_time(d, 1)?;
     let amount = parse_amount(&s_at(d, 2))?;
     let out = shift_time(&dt, amount, &s_at(d, 3))?;
@@ -313,7 +310,7 @@ fn time_add(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(fmt_time(&out, &pattern)))
 }
 
-fn time_add_ts(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn time_add_ts(d: &mut DicInputs) -> Result<Value> {
     let dt = input_time(d, 1)?;
     let amount = parse_amount(&s_at(d, 2))?;
     let out = shift_time(&dt, amount, &s_at(d, 3))?;
@@ -375,7 +372,7 @@ fn unit_seconds(unit: &str) -> Option<i64> {
     }
 }
 
-fn time_diff(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn time_diff(d: &mut DicInputs) -> Result<Value> {
     let start = input_time(d, 1)?;
     let end = input_time(d, 2)?;
     let unit = if d.inputs.len() >= 3 {
@@ -392,7 +389,7 @@ fn time_diff(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::number(secs / div))
 }
 
-fn time_cmp(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn time_cmp(d: &mut DicInputs) -> Result<Value> {
     let a = input_time(d, 1)?;
     let b = input_time(d, 2)?;
     let cmp = match a.timestamp().cmp(&b.timestamp()) {
@@ -403,7 +400,7 @@ fn time_cmp(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::number(cmp))
 }
 
-fn workday_add(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn workday_add(d: &mut DicInputs) -> Result<Value> {
     let dt = input_time(d, 1)?;
     let amount = parse_amount(&s_at(d, 2))?;
     let mut day = dt.date_naive();
@@ -418,7 +415,7 @@ fn workday_add(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(day.format("%Y-%m-%d").to_string()))
 }
 
-fn is_weekend(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn is_weekend(d: &mut DicInputs) -> Result<Value> {
     let dt = input_time(d, 1)?;
     Ok(Value::Bool(matches!(
         dt.weekday(),
@@ -426,13 +423,13 @@ fn is_weekend(d: &mut DicInputs) -> Result<Value> {
     )))
 }
 
-fn month_start(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn month_start(d: &mut DicInputs) -> Result<Value> {
     let dt = input_time(d, 1)?;
     let day = NaiveDate::from_ymd_opt(dt.year(), dt.month(), 1).unwrap_or_else(|| dt.date_naive());
     Ok(Value::Str(day.format("%Y-%m-%d").to_string()))
 }
 
-fn month_end(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn month_end(d: &mut DicInputs) -> Result<Value> {
     let dt = input_time(d, 1)?;
     let last = days_in_month(dt.year(), dt.month());
     let day =
@@ -440,7 +437,7 @@ fn month_end(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(day.format("%Y-%m-%d").to_string()))
 }
 
-fn relative_time(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn relative_time(d: &mut DicInputs) -> Result<Value> {
     let dt = input_time(d, 1)?;
     let secs = Local::now().timestamp() - dt.timestamp();
     let (abs, suffix) = if secs >= 0 {

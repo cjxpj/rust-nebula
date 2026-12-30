@@ -8,7 +8,7 @@ use crate::runtime::core::inputs::DicInputs;
 use crate::net::http::session;
 use crate::runtime::core::value::Value;
 
-use super::{err, reg};
+use super::{err};
 
 const LOGIN_MAX_FAILS: usize = 5;
 const LOGIN_WINDOW: Duration = Duration::from_secs(300);
@@ -70,7 +70,7 @@ fn cookie_name(d: &DicInputs, idx: usize, default: &str) -> Result<String, Strin
     Ok(name)
 }
 
-fn save_session(d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn save_session(d: &mut DicInputs) -> crate::Result<Value> {
     let name = cookie_name(d, 1, session::SESSION_COOKIE).map_err(err)?;
     let value = d.inputs.string(2);
     let ttl = if d.inputs.len() >= 3 {
@@ -95,7 +95,7 @@ fn save_session(d: &mut DicInputs) -> crate::Result<Value> {
     Ok(Value::Str(String::new()))
 }
 
-fn read_session(d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn read_session(d: &mut DicInputs) -> crate::Result<Value> {
     let name = cookie_name(d, 1, session::SESSION_COOKIE).map_err(err)?;
     let Some(raw) = crate::net::http::request_cookie(&name) else {
         return Ok(Value::Str(String::new()));
@@ -106,7 +106,7 @@ fn read_session(d: &mut DicInputs) -> crate::Result<Value> {
     Ok(Value::Str(value))
 }
 
-fn delete_session(d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn delete_session(d: &mut DicInputs) -> crate::Result<Value> {
     let name = cookie_name(d, 1, session::SESSION_COOKIE).map_err(err)?;
     crate::net::http::push_cookie(
         &name,
@@ -121,7 +121,7 @@ fn delete_session(d: &mut DicInputs) -> crate::Result<Value> {
     Ok(Value::Str(String::new()))
 }
 
-fn csrf_token(d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn csrf_token(d: &mut DicInputs) -> crate::Result<Value> {
     if crate::net::http::request_info().is_none() {
         return Err(err("CSRF令牌只能在 HTTP 请求处理中使用"));
     }
@@ -130,16 +130,16 @@ fn csrf_token(d: &mut DicInputs) -> crate::Result<Value> {
     Ok(Value::Str(token))
 }
 
-fn csrf_check(d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn csrf_check(d: &mut DicInputs) -> crate::Result<Value> {
     let token = d.inputs.string(1);
     Ok(Value::Bool(session::verify_csrf(token.trim())))
 }
 
-fn csrf_check_request(_d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn csrf_check_request(_d: &mut DicInputs) -> crate::Result<Value> {
     Ok(Value::Bool(session::verify_csrf_request()))
 }
 
-fn login_check(d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn login_check(d: &mut DicInputs) -> crate::Result<Value> {
     let account = d.inputs.string(1).trim().to_string();
     if account.is_empty() {
         return Err(err("登录检查：账号不能为空"));
@@ -195,7 +195,7 @@ fn login_check(d: &mut DicInputs) -> crate::Result<Value> {
     Ok(Value::Str(String::new()))
 }
 
-fn login_failed(d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn login_failed(d: &mut DicInputs) -> crate::Result<Value> {
     let account = d.inputs.string(1).trim().to_string();
     if account.is_empty() {
         return Err(err("登录失败：账号不能为空"));
@@ -240,7 +240,7 @@ fn login_failed(d: &mut DicInputs) -> crate::Result<Value> {
     Ok(Value::number(0.0))
 }
 
-fn login_success(d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn login_success(d: &mut DicInputs) -> crate::Result<Value> {
     let account = d.inputs.string(1).trim().to_string();
     if account.is_empty() {
         return Err(err("登录成功：账号不能为空"));
@@ -253,7 +253,7 @@ fn login_success(d: &mut DicInputs) -> crate::Result<Value> {
     Ok(Value::Str(String::new()))
 }
 
-fn read_cookie(d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn read_cookie(d: &mut DicInputs) -> crate::Result<Value> {
     let name = d.inputs.string(1);
     let default = d.inputs.string_default(2, "");
     match crate::net::http::request_cookie(&name) {
@@ -262,16 +262,3 @@ fn read_cookie(d: &mut DicInputs) -> crate::Result<Value> {
     }
 }
 
-pub fn register() {
-    reg("设置会话", 3, false, save_session);
-    reg("轮换会话", 3, false, save_session);
-    reg("读取会话", 1, false, read_session);
-    reg("删除会话", 1, false, delete_session);
-    reg("CSRF令牌", 0, false, csrf_token);
-    reg("CSRF校验", 1, false, csrf_check);
-    reg("CSRF校验请求", 0, false, csrf_check_request);
-    reg("cookie", 2, false, read_cookie);
-    reg("登录检查", 3, false, login_check);
-    reg("登录失败", 2, false, login_failed);
-    reg("登录成功", 1, false, login_success);
-}

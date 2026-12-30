@@ -11,16 +11,13 @@ use std::time::SystemTime;
 use indexmap::IndexMap;
 
 use crate::base::error::Result;
-use crate::builtins::{err, reg};
+use crate::builtins::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
-pub fn register() {
-    reg("程序信息", 1, false, program_info);
-}
 
 /// 程序信息：返回映射对象；`icon` 是图标原始字节；文件不存在时 exists=false、icon 为空字节。
-fn program_info(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn program_info(d: &mut DicInputs) -> Result<Value> {
     let raw = d.inputs.string(1);
     if raw.trim().is_empty() {
         return Err(err("程序信息：路径不能为空"));

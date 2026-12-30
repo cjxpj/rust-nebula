@@ -1,14 +1,10 @@
 //! 开机自启动：按当前用户写入 / 移除程序随系统登录启动的启动项。
 
 use crate::base::error::Result;
-use crate::builtins::{err, reg};
+use crate::builtins::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
-pub fn register() {
-    reg("设置自启动", 1, false, set_autostart);
-    reg("取自启动", 0, false, get_autostart);
-}
 
 /// 启动项里的程序与运行目录。
 struct StartupCommand {
@@ -29,7 +25,7 @@ fn startup_command() -> Result<StartupCommand> {
 }
 
 /// 设置自启动：true 写入当前用户登录启动项，false 移除；返回设置后的状态。
-fn set_autostart(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn set_autostart(d: &mut DicInputs) -> Result<Value> {
     let enable = d.inputs.bool(1);
     if enable {
         let spec = startup_command()?;
@@ -41,7 +37,7 @@ fn set_autostart(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// 取自启动：当前用户是否已有本程序的自启动项。
-fn get_autostart(_d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn get_autostart(_d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Bool(imp::enabled()))
 }
 

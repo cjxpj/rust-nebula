@@ -554,7 +554,7 @@ fn tenant_arg(d: &DicInputs, name: &str) -> Result<TenantId> {
 }
 
 /// `$设置租户 <名字>$`：切换当前线程并返回名字。
-fn builtin_set(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn builtin_set(d: &mut DicInputs) -> Result<Value> {
     let id = tenant_arg(d, "设置租户")?;
     ensure(&id).map_err(|e| EngineError::new(format!("设置租户：创建目录失败：{e}")))?;
     let name = id.as_str().to_string();
@@ -563,7 +563,7 @@ fn builtin_set(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// `$当前租户$`：没有租户时返回空串。
-fn builtin_current(_d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn builtin_current(_d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(
         current()
             .map(|id| id.as_str().to_string())
@@ -572,18 +572,18 @@ fn builtin_current(_d: &mut DicInputs) -> Result<Value> {
 }
 
 /// `$租户目录$`：返回当前租户根；没有租户时返回应用根。
-fn builtin_dir(_d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn builtin_dir(_d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(crate::base::paths::app_dir()))
 }
 
 /// `$清除租户$`：恢复为无租户；返回空串。
-fn builtin_clear(_d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn builtin_clear(_d: &mut DicInputs) -> Result<Value> {
     clear_current();
     Ok(Value::Str(String::new()))
 }
 
 /// 租户密钥：只读取当前租户根下的相对路径，拒绝越界与符号链接。
-fn builtin_key(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn builtin_key(d: &mut DicInputs) -> Result<Value> {
     let id = current().ok_or_else(|| EngineError::new("租户密钥：当前没有租户"))?;
     let raw = d.inputs.string(1);
     let path = resolve_path(&id, Path::new(&raw))
@@ -602,15 +602,6 @@ fn builtin_key(d: &mut DicInputs) -> Result<Value> {
     let text = fs::read_to_string(&path)
         .map_err(|e| EngineError::new(format!("读取租户密钥失败：{e}")))?;
     Ok(Value::Str(text.trim_end_matches(['\r', '\n']).to_string()))
-}
-
-/// 注册租户相关内置函数。
-pub fn register() {
-    crate::builtins::register("设置租户", 1, false, builtin_set);
-    crate::builtins::register("当前租户", 0, false, builtin_current);
-    crate::builtins::register("租户目录", 0, false, builtin_dir);
-    crate::builtins::register("清除租户", 0, false, builtin_clear);
-    crate::builtins::register("租户密钥", 1, false, builtin_key);
 }
 
 #[cfg(test)]

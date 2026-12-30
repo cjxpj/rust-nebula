@@ -366,7 +366,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--nebula-p
 .nebula-animate-type{animation:none}
 .nebula-animate-gradient,.nebula-animate-gradient *{background:linear-gradient(90deg,var(--nebula-primary),var(--nebula-hero-to),#67e8f9,var(--nebula-hero-to),var(--nebula-primary));background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;animation:nebula-gradient 3s linear infinite}
 .nebula-animate-gradient *{animation-delay:inherit}
-.nebula-hero .nebula-animate-gradient,.nebula-hero .nebula-animate-gradient *{background:linear-gradient(90deg,#fff,#c7d2fe,#67e8f9,#c7d2fe,#fff);background-size:200% 100%;color:transparent;-webkit-text-fill-color:transparent}
+.nebula-hero .nebula-animate-gradient,.nebula-hero .nebula-animate-gradient *{background:linear-gradient(90deg,#fff,#c7d2fe,#67e8f9,#c7d2fe,#fff);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
 @media (prefers-reduced-motion:reduce){.nebula-animate{animation:none}}
 .nebula-card{padding:20px;border:1px solid var(--nebula-border);border-radius:var(--nebula-radius);background:var(--nebula-surface);box-shadow:var(--nebula-shadow)}
 .nebula-card.nebula-flat{border:0;border-radius:0;box-shadow:none}

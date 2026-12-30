@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use crate::builtins::{err, reg, truthy};
+use crate::builtins::{err, truthy};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::model::FuncBox;
 use crate::runtime::core::value::Value;
@@ -41,7 +41,7 @@ fn call(d: &mut DicInputs, f: &Arc<FuncBox>, args: Vec<Value>) -> Result<Value, 
 }
 
 /// `流式映射 数组 回调 [上限]`：逐项映射；上限为 0 表示不限。
-fn stream_map(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn stream_map(d: &mut DicInputs) -> Result<Value, E> {
     let items = list_arg(d, 1)?;
     let f = func_arg(d, 2)?;
     let limit = d.inputs.int_checked(3, 0, i64::MAX).map_err(err)? as usize;
@@ -56,7 +56,7 @@ fn stream_map(d: &mut DicInputs) -> Result<Value, E> {
 }
 
 /// `流式过滤 数组 回调 [上限]`：逐项过滤；上限为 0 表示不限。
-fn stream_filter(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn stream_filter(d: &mut DicInputs) -> Result<Value, E> {
     let items = list_arg(d, 1)?;
     let f = func_arg(d, 2)?;
     let limit = d.inputs.int_checked(3, 0, i64::MAX).map_err(err)? as usize;
@@ -74,7 +74,7 @@ fn stream_filter(d: &mut DicInputs) -> Result<Value, E> {
 
 /// `流式取前N 数组 N [回调]`：取前 N 项；有回调时逐项映射，达到 N 立即停止。
 /// 返回 `{"结果":[...], "处理数":N}`，`处理数` 可用于验证短路（小于数组长度）。
-fn stream_take(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn stream_take(d: &mut DicInputs) -> Result<Value, E> {
     let items = list_arg(d, 1)?;
     let n = d.inputs.int_checked(2, 0, i64::MAX).map_err(err)? as usize;
     let f = match d.inputs.get(3) {
@@ -104,7 +104,7 @@ fn stream_take(d: &mut DicInputs) -> Result<Value, E> {
 }
 
 /// `流式归约 数组 初值 回调 [上限]`：逐项归约，支持提前终止。
-fn stream_reduce(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn stream_reduce(d: &mut DicInputs) -> Result<Value, E> {
     let items = list_arg(d, 1)?;
     let mut acc = d.inputs.get(2).cloned().unwrap_or(Value::Null);
     let f = func_arg(d, 3)?;
@@ -118,12 +118,6 @@ fn stream_reduce(d: &mut DicInputs) -> Result<Value, E> {
     Ok(acc)
 }
 
-pub fn register() {
-    reg("流式映射", 3, false, stream_map);
-    reg("流式过滤", 3, false, stream_filter);
-    reg("流式取前N", 3, false, stream_take);
-    reg("流式归约", 4, false, stream_reduce);
-}
 
 #[cfg(test)]
 mod tests {

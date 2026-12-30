@@ -2,7 +2,7 @@
 //! `dic_run_test` 用该变量判断通过/失败，避免与用户自己的 `%报错%` 混淆。
 
 use crate::base::error::EngineError;
-use crate::builtins::{err, reg};
+use crate::builtins::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
@@ -15,140 +15,136 @@ fn ok() -> Result<Value, EngineError> {
     Ok(Value::Str(String::new()))
 }
 
-pub fn register() {
-    reg("断言", 4, false, |d| {
-        let kind = d.inputs.string(1);
-        match kind.as_str() {
-            "相等" | "等于" => {
-                let actual = d.inputs.string(2);
-                let expected = d.inputs.string(3);
-                let eq = crate::runtime::core::value::convert::json_structures_equal(&actual, &expected)
-                    .unwrap_or_else(|| actual == expected);
-                if eq {
-                    ok()
-                } else {
-                    fail(
-                        d,
-                        format!("断言失败：期望「{}」，实际「{}」", expected, actual),
-                    )
-                }
+/// 内置函数「断言」实现。
+pub(crate) fn 断言(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let kind = d.inputs.string(1);
+    match kind.as_str() {
+        "相等" | "等于" => {
+            let actual = d.inputs.string(2);
+            let expected = d.inputs.string(3);
+            let eq = crate::runtime::core::value::convert::json_structures_equal(&actual, &expected)
+                .unwrap_or_else(|| actual == expected);
+            if eq {
+                ok()
+            } else {
+                fail(
+                    d,
+                    format!("断言失败：期望「{}」，实际「{}」", expected, actual),
+                )
             }
-            "不相等" | "不等于" => {
-                let actual = d.inputs.string(2);
-                let expected = d.inputs.string(3);
-                let eq = crate::runtime::core::value::convert::json_structures_equal(&actual, &expected)
-                    .unwrap_or_else(|| actual == expected);
-                if !eq {
-                    ok()
-                } else {
-                    fail(d, format!("断言失败：期望不等于「{}」", expected))
-                }
-            }
-            "为真" => {
-                if d.inputs.bool(2) {
-                    ok()
-                } else {
-                    fail(
-                        d,
-                        format!("断言失败：期望为真，实际「{}」", d.inputs.string(2)),
-                    )
-                }
-            }
-            "为假" => {
-                if !d.inputs.bool(2) {
-                    ok()
-                } else {
-                    fail(
-                        d,
-                        format!("断言失败：期望为假，实际「{}」", d.inputs.string(2)),
-                    )
-                }
-            }
-            "包含" => {
-                let text = d.inputs.string(2);
-                let sub = d.inputs.string(3);
-                if text.contains(&sub) {
-                    ok()
-                } else {
-                    fail(d, format!("断言失败：「{}」不包含「{}」", text, sub))
-                }
-            }
-            "不包含" => {
-                let text = d.inputs.string(2);
-                let sub = d.inputs.string(3);
-                if !text.contains(&sub) {
-                    ok()
-                } else {
-                    fail(d, format!("断言失败：「{}」不应包含「{}」", text, sub))
-                }
-            }
-            "大于" | "小于" | "大于等于" | "小于等于" => {
-                let a = d.inputs.float_checked(2).map_err(err)?;
-                let b = d.inputs.float_checked(3).map_err(err)?;
-                let pass = match kind.as_str() {
-                    "大于" => a > b,
-                    "小于" => a < b,
-                    "大于等于" => a >= b,
-                    _ => a <= b,
-                };
-                if pass {
-                    ok()
-                } else {
-                    fail(d, format!("断言失败：{} 与 {} 不满足 {}", a, b, kind))
-                }
-            }
-            "匹配" => {
-                let text = d.inputs.string(2);
-                let pattern = d.inputs.string(3);
-                match regex::Regex::new(&pattern) {
-                    Ok(re) if re.is_match(&text) => ok(),
-                    Ok(_) => fail(d, format!("断言失败：「{}」不匹配正则「{}」", text, pattern)),
-                    Err(e) => Err(err(format!("断言正则非法：{}", e))),
-                }
-            }
-            _ => Err(err(format!(
-                "未知断言类型：{}（支持 相等 / 不相等 / 为真 / 为假 / 包含 / 不包含 / 大于 / 小于 / 大于等于 / 小于等于 / 匹配）",
-                kind
-            ))),
         }
-    });
-
-    // 断言抛错 函数框：验证回调执行时产生错误（抛出 / 内置失败）。
-    reg("断言抛错", 2, false, |d| {
-        let Value::Func(f) = d.inputs.get(1).unwrap_or(&Value::Null) else {
-            return Err(err("断言抛错 需要函数框参数（[函数] … 结尾）"));
-        };
-        let expect = d.inputs.string(2);
-        match crate::runtime::exec::interp::call_func_value(&d.dic, &d.v, f, Vec::new()) {
-            Err(actual) => {
-                if expect.is_empty() || actual.contains(&expect) {
-                    ok()
-                } else {
-                    fail(
-                        d,
-                        format!("断言失败：期望错误含「{}」，实际「{}」", expect, actual),
-                    )
-                }
+        "不相等" | "不等于" => {
+            let actual = d.inputs.string(2);
+            let expected = d.inputs.string(3);
+            let eq = crate::runtime::core::value::convert::json_structures_equal(&actual, &expected)
+                .unwrap_or_else(|| actual == expected);
+            if !eq {
+                ok()
+            } else {
+                fail(d, format!("断言失败：期望不等于「{}」", expected))
             }
-            Ok(v) => fail(
-                d,
-                format!(
-                    "断言失败：期望函数抛错，实际正常返回「{}」",
-                    crate::runtime::core::value::convert::any_to_string(&v)
-                ),
-            ),
         }
-    });
-
-    // 断言报告：把一次断言结果累计到测试变量，供测试末尾输出覆盖率统计。
-    // 断言报告 名称 通过(1/0) [详情]
-    reg("断言报告", 3, false, assert_report);
-
-    // 断言覆盖率：返回 {"总数":N,"通过":N,"失败":N,"覆盖率":百分比}。
-    reg("断言覆盖率", 0, false, assert_coverage);
+        "为真" => {
+            if d.inputs.bool(2) {
+                ok()
+            } else {
+                fail(
+                    d,
+                    format!("断言失败：期望为真，实际「{}」", d.inputs.string(2)),
+                )
+            }
+        }
+        "为假" => {
+            if !d.inputs.bool(2) {
+                ok()
+            } else {
+                fail(
+                    d,
+                    format!("断言失败：期望为假，实际「{}」", d.inputs.string(2)),
+                )
+            }
+        }
+        "包含" => {
+            let text = d.inputs.string(2);
+            let sub = d.inputs.string(3);
+            if text.contains(&sub) {
+                ok()
+            } else {
+                fail(d, format!("断言失败：「{}」不包含「{}」", text, sub))
+            }
+        }
+        "不包含" => {
+            let text = d.inputs.string(2);
+            let sub = d.inputs.string(3);
+            if !text.contains(&sub) {
+                ok()
+            } else {
+                fail(d, format!("断言失败：「{}」不应包含「{}」", text, sub))
+            }
+        }
+        "大于" | "小于" | "大于等于" | "小于等于" => {
+            let a = d.inputs.float_checked(2).map_err(err)?;
+            let b = d.inputs.float_checked(3).map_err(err)?;
+            let pass = match kind.as_str() {
+                "大于" => a > b,
+                "小于" => a < b,
+                "大于等于" => a >= b,
+                _ => a <= b,
+            };
+            if pass {
+                ok()
+            } else {
+                fail(d, format!("断言失败：{} 与 {} 不满足 {}", a, b, kind))
+            }
+        }
+        "匹配" => {
+            let text = d.inputs.string(2);
+            let pattern = d.inputs.string(3);
+            match regex::Regex::new(&pattern) {
+                Ok(re) if re.is_match(&text) => ok(),
+                Ok(_) => fail(d, format!("断言失败：「{}」不匹配正则「{}」", text, pattern)),
+                Err(e) => Err(err(format!("断言正则非法：{}", e))),
+            }
+        }
+        _ => Err(err(format!(
+            "未知断言类型：{}（支持 相等 / 不相等 / 为真 / 为假 / 包含 / 不包含 / 大于 / 小于 / 大于等于 / 小于等于 / 匹配）",
+            kind
+        ))),
+    }
 }
 
-fn assert_report(d: &mut DicInputs) -> Result<Value, EngineError> {
+/// 内置函数「断言抛错」实现。
+pub(crate) fn 断言抛错(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let Value::Func(f) = d.inputs.get(1).unwrap_or(&Value::Null) else {
+        return Err(err("断言抛错 需要函数框参数（[函数] … 结尾）"));
+    };
+    let expect = d.inputs.string(2);
+    match crate::runtime::exec::interp::call_func_value(&d.dic, &d.v, f, Vec::new()) {
+        Err(actual) => {
+            if expect.is_empty() || actual.contains(&expect) {
+                ok()
+            } else {
+                fail(
+                    d,
+                    format!("断言失败：期望错误含「{}」，实际「{}」", expect, actual),
+                )
+            }
+        }
+        Ok(v) => fail(
+            d,
+            format!(
+                "断言失败：期望函数抛错，实际正常返回「{}」",
+                crate::runtime::core::value::convert::any_to_string(&v)
+            ),
+        ),
+    }
+}
+
+pub(crate) fn assert_report(d: &mut DicInputs) -> Result<Value, EngineError> {
     let mut report = report_items(d);
     report.push(Value::map(indexmap::IndexMap::from([
         ("名称".to_string(), Value::Str(d.inputs.string(1))),
@@ -160,7 +156,7 @@ fn assert_report(d: &mut DicInputs) -> Result<Value, EngineError> {
     Ok(Value::Str(crate::runtime::core::value::convert::any_to_string(&report)))
 }
 
-fn assert_coverage(d: &mut DicInputs) -> Result<Value, EngineError> {
+pub(crate) fn assert_coverage(d: &mut DicInputs) -> Result<Value, EngineError> {
     let items = report_items(d);
     let total = items.len();
     let passed = items

@@ -4,11 +4,11 @@
 //! Linux 依次尝试 paplay / aplay，macOS 走 afplay。播放异步进行，词库立即返回。
 
 use crate::base::error::Result;
-use crate::builtins::{err, reg};
+use crate::builtins::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
-fn play(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn play(d: &mut DicInputs) -> Result<Value> {
     let path = d.inputs.string(1).trim().to_string();
     if path.is_empty() {
         return Err(err("播放声音需要文件路径"));
@@ -29,16 +29,11 @@ fn play(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(String::new()))
 }
 
-fn stop(_d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn stop(_d: &mut DicInputs) -> Result<Value> {
     platform::stop();
     Ok(Value::Str(String::new()))
 }
 
-/// 注册声音播放内置函数。
-pub fn register() {
-    reg("播放声音", 2, false, play);
-    reg("停止声音", 0, false, stop);
-}
 
 #[cfg(windows)]
 mod platform {

@@ -9,7 +9,6 @@ use crate::runtime::core::model::FuncBox;
 use crate::runtime::core::value::Value;
 
 use super::super::err;
-use super::super::reg;
 use super::super::truthy;
 
 /// 读取数组参数：结构化列表或 JSON 数组文本。
@@ -66,7 +65,7 @@ fn cmp_key(a: &Value, b: &Value) -> Ordering {
 }
 
 /// `数组映射 数组 回调`：逐项调用，返回结果列表。
-fn map(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn map(d: &mut DicInputs) -> Result<Value> {
     let items = list_arg(d, 1)?;
     let f = func_arg(d, 2)?;
     let mut out = Vec::with_capacity(items.len());
@@ -77,7 +76,7 @@ fn map(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// `数组过滤 数组 回调`：保留回调结果为真的元素。
-fn filter(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn filter(d: &mut DicInputs) -> Result<Value> {
     let items = list_arg(d, 1)?;
     let f = func_arg(d, 2)?;
     let mut out = Vec::new();
@@ -90,7 +89,7 @@ fn filter(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// `数组归约 数组 初值 回调`：回调收到 `(累计值, 当前元素)`。
-fn reduce(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn reduce(d: &mut DicInputs) -> Result<Value> {
     let items = list_arg(d, 1)?;
     let mut acc = d.inputs.get(2).cloned().unwrap_or(Value::Null);
     let f = func_arg(d, 3)?;
@@ -101,7 +100,7 @@ fn reduce(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// `数组排序By 数组 回调 [倒序]`：回调返回排序键，稳定排序；第三个参数为 true 时降序。
-fn sort_by(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn sort_by(d: &mut DicInputs) -> Result<Value> {
     let items = list_arg(d, 1)?;
     let f = func_arg(d, 2)?;
     let desc = super::arg_bool(d, 3);
@@ -147,7 +146,7 @@ fn field_value(item: &Value, path: &str) -> Value {
 
 /// `数组排序键 数组 字段 [倒序]`：字段为空时按元素值排序，否则按对象字段排序；
 /// 稳定排序，两侧都能转数值时按数值，否则按文本。
-fn sort_by_key(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn sort_by_key(d: &mut DicInputs) -> Result<Value> {
     let items = list_arg(d, 1)?;
     let field = d.inputs.string(2).trim().to_string();
     let desc = super::arg_bool(d, 3);
@@ -173,11 +172,3 @@ fn sort_by_key(d: &mut DicInputs) -> Result<Value> {
     ))
 }
 
-/// 注册数组高阶函数。
-pub(super) fn register() {
-    reg("数组映射", 2, false, map);
-    reg("数组过滤", 2, false, filter);
-    reg("数组归约", 3, false, reduce);
-    reg("数组排序By", 3, false, sort_by);
-    reg("数组排序键", 3, false, sort_by_key);
-}

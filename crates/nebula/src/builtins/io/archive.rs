@@ -7,7 +7,7 @@
 use std::io::Read;
 use std::path::Path;
 
-use crate::builtins::{err, reg};
+use crate::builtins::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
@@ -93,7 +93,7 @@ fn parse_octal(field: &[u8]) -> Option<u64> {
 }
 
 /// `压缩包列表 压缩包路径`：返回条目名 JSON 数组。
-fn list(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn list(d: &mut DicInputs) -> Result<Value, E> {
     let archive_path = d.inputs.string(1);
     guard(&archive_path)?;
     let lower = archive_path.to_ascii_lowercase();
@@ -142,9 +142,6 @@ fn list(d: &mut DicInputs) -> Result<Value, E> {
     Ok(Value::list(names.into_iter().map(Value::Str).collect()))
 }
 
-pub fn register() {
-    reg("压缩包列表", 1, false, list);
-}
 
 #[cfg(test)]
 mod tests {

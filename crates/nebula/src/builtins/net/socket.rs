@@ -717,72 +717,79 @@ fn server_class(state: Arc<Mutex<SrvState>>, port: u16) -> Value {
     }))
 }
 
-pub fn register() {
-    crate::builtins::reg("创建TCP服务", 1, false, |d| {
-        let addr = listen_addr(&d.inputs.string(1));
-        // 与 $创建TCP连接$ 同一套守卫：沙箱启用时监听同样受网络白名单约束。
-        if crate::security::sandbox::active() {
-            crate::security::sandbox::guard_net_arg(&addr)?;
-        }
-        let listener = TcpListener::bind(&addr)
-            .map_err(|e| EngineError::new(format!("创建TCP服务：监听 {addr} 失败：{e}")))?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|e| EngineError::new(format!("创建TCP服务：设置非阻塞失败：{e}")))?;
-        // port=0 时由系统分配，回读实际端口写进对象，词库才能把端口告诉对方。
-        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-        let state = Arc::new(Mutex::new(SrvState {
-            listener: Some(listener),
-            closed: false,
-        }));
-        Ok(server_class(state, port))
-    });
+/// 内置函数「创建TCP服务」实现。
+pub(crate) fn 创建TCP服务(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let addr = listen_addr(&d.inputs.string(1));
+    // 与 $创建TCP连接$ 同一套守卫：沙箱启用时监听同样受网络白名单约束。
+    if crate::security::sandbox::active() {
+        crate::security::sandbox::guard_net_arg(&addr)?;
+    }
+    let listener = TcpListener::bind(&addr)
+        .map_err(|e| EngineError::new(format!("创建TCP服务：监听 {addr} 失败：{e}")))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| EngineError::new(format!("创建TCP服务：设置非阻塞失败：{e}")))?;
+    // port=0 时由系统分配，回读实际端口写进对象，词库才能把端口告诉对方。
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    let state = Arc::new(Mutex::new(SrvState {
+        listener: Some(listener),
+        closed: false,
+    }));
+    Ok(server_class(state, port))
+}
 
-    crate::builtins::reg("创建TCP连接", 2, false, |d| {
-        let host = d.inputs.string(1).trim().to_string();
-        let port = d
-            .inputs
-            .int_checked(2, 1, 65535)
-            .map_err(EngineError::new)? as u16;
-        if host.is_empty() {
-            return Err(EngineError::new("创建TCP连接：主机不能为空"));
-        }
-        if crate::security::sandbox::active() {
-            crate::security::sandbox::guard_net_arg(&host)?;
-        }
-        let tcp = connect_tcp(&host, port)?;
-        let _ = tcp.set_read_timeout(Some(Duration::from_secs(15)));
-        let _ = tcp.set_write_timeout(Some(Duration::from_secs(30)));
-        let state = Arc::new(Mutex::new(SockState {
-            inner: Some(Inner::Plain(tcp)),
-            closed: false,
-            buf: Vec::new(),
-        }));
-        Ok(socket_class(state))
-    });
+/// 内置函数「创建TCP连接」实现。
+pub(crate) fn 创建TCP连接(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let host = d.inputs.string(1).trim().to_string();
+    let port = d
+        .inputs
+        .int_checked(2, 1, 65535)
+        .map_err(EngineError::new)? as u16;
+    if host.is_empty() {
+        return Err(EngineError::new("创建TCP连接：主机不能为空"));
+    }
+    if crate::security::sandbox::active() {
+        crate::security::sandbox::guard_net_arg(&host)?;
+    }
+    let tcp = connect_tcp(&host, port)?;
+    let _ = tcp.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = tcp.set_write_timeout(Some(Duration::from_secs(30)));
+    let state = Arc::new(Mutex::new(SockState {
+        inner: Some(Inner::Plain(tcp)),
+        closed: false,
+        buf: Vec::new(),
+    }));
+    Ok(socket_class(state))
+}
 
-    crate::builtins::reg("创建TLS连接", 4, true, |d| {
-        let host = d.inputs.string(1).trim().to_string();
-        let port = d
-            .inputs
-            .int_checked(2, 1, 65535)
-            .map_err(EngineError::new)? as u16;
-        let sni = d.inputs.string(3).trim().to_string();
-        let ca = crate::builtins::expand_at_path(&d.inputs.string(4));
-        let mode = d.inputs.string_default(5, "");
-        let sni = if sni.is_empty() { host.clone() } else { sni };
-        if host.is_empty() {
-            return Err(EngineError::new("创建TLS连接：主机不能为空"));
-        }
-        if crate::security::sandbox::active() {
-            crate::security::sandbox::guard_net_arg(&host)?;
-        }
-        let inner = open_tls(&host, port, &sni, &ca, &mode)?;
-        let state = Arc::new(Mutex::new(SockState {
-            inner: Some(inner),
-            closed: false,
-            buf: Vec::new(),
-        }));
-        Ok(socket_class(state))
-    });
+/// 内置函数「创建TLS连接」实现。
+pub(crate) fn 创建TLS连接(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let host = d.inputs.string(1).trim().to_string();
+    let port = d
+        .inputs
+        .int_checked(2, 1, 65535)
+        .map_err(EngineError::new)? as u16;
+    let sni = d.inputs.string(3).trim().to_string();
+    let ca = crate::builtins::expand_at_path(&d.inputs.string(4));
+    let mode = d.inputs.string_default(5, "");
+    let sni = if sni.is_empty() { host.clone() } else { sni };
+    if host.is_empty() {
+        return Err(EngineError::new("创建TLS连接：主机不能为空"));
+    }
+    if crate::security::sandbox::active() {
+        crate::security::sandbox::guard_net_arg(&host)?;
+    }
+    let inner = open_tls(&host, port, &sni, &ca, &mode)?;
+    let state = Arc::new(Mutex::new(SockState {
+        inner: Some(inner),
+        closed: false,
+        buf: Vec::new(),
+    }));
+    Ok(socket_class(state))
 }

@@ -16,7 +16,7 @@ use rsa::pkcs8::{
 use rsa::{PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey};
 use sha2::{Digest, Sha512};
 
-use crate::builtins::{err, reg};
+use crate::builtins::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::base::util;
 use crate::runtime::core::value::Value;
@@ -500,273 +500,349 @@ fn bytes_value(b: Vec<u8>) -> Value {
     Value::Bytes(Arc::new(b))
 }
 
-pub fn register() {
-    reg("AES_CBC加密", 3, false, |d| {
-        let key = arg_bytes(d, 1);
-        let iv = arg_bytes(d, 2);
-        let pt = d.inputs.string(3);
-        cbc_encrypt(&key, &iv, pt.as_bytes())
-            .map(Value::Str)
-            .map_err(err)
-    });
-    reg("AES_CBC解密", 3, false, |d| {
-        let key = arg_bytes(d, 1);
-        let iv = arg_bytes(d, 2);
-        let ct = hex_decode(&d.inputs.string(3)).ok_or_else(|| err("密文hex解码失败"))?;
-        cbc_decrypt(&key, &iv, &ct).map(Value::Str).map_err(err)
-    });
+/// 内置函数「AES_CBC加密」实现。
+pub(crate) fn AES_CBC加密(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let iv = arg_bytes(d, 2);
+    let pt = d.inputs.string(3);
+    cbc_encrypt(&key, &iv, pt.as_bytes())
+        .map(Value::Str)
+        .map_err(err)
+}
 
-    reg("AES_CBC解密原始", 3, false, |d| {
-        let key = arg_bytes(d, 1);
-        let iv = arg_bytes(d, 2);
-        let ct =
-            util::base64_decode(&d.inputs.string(3)).ok_or_else(|| err("密文base64解码失败"))?;
-        cbc_decrypt_raw(&key, &iv, &ct)
-            .map(bytes_value)
-            .map_err(err)
-    });
+/// 内置函数「AES_CBC解密」实现。
+pub(crate) fn AES_CBC解密(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let iv = arg_bytes(d, 2);
+    let ct = hex_decode(&d.inputs.string(3)).ok_or_else(|| err("密文hex解码失败"))?;
+    cbc_decrypt(&key, &iv, &ct).map(Value::Str).map_err(err)
+}
 
-    reg("AES_CBC加密原始", 3, false, |d| {
-        let key = arg_bytes(d, 1);
-        let iv = arg_bytes(d, 2);
-        let pt = arg_bytes(d, 3);
-        cbc_encrypt_raw(&key, &iv, &pt)
-            .map(|b| Value::Str(util::base64_encode(&b)))
-            .map_err(err)
-    });
+/// 内置函数「AES_CBC解密原始」实现。
+pub(crate) fn AES_CBC解密原始(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let iv = arg_bytes(d, 2);
+    let ct =
+        util::base64_decode(&d.inputs.string(3)).ok_or_else(|| err("密文base64解码失败"))?;
+    cbc_decrypt_raw(&key, &iv, &ct)
+        .map(bytes_value)
+        .map_err(err)
+}
 
-    reg("AES_ECB加密原始", 2, false, |d| {
-        let key = arg_bytes(d, 1);
-        let pt = arg_bytes(d, 2);
-        ecb_encrypt(&key, &pt).map(bytes_value).map_err(err)
-    });
-    reg("AES_ECB解密原始", 2, false, |d| {
-        let key = arg_bytes(d, 1);
-        let ct = arg_bytes(d, 2);
-        ecb_decrypt(&key, &ct).map(bytes_value).map_err(err)
-    });
+/// 内置函数「AES_CBC加密原始」实现。
+pub(crate) fn AES_CBC加密原始(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let iv = arg_bytes(d, 2);
+    let pt = arg_bytes(d, 3);
+    cbc_encrypt_raw(&key, &iv, &pt)
+        .map(|b| Value::Str(util::base64_encode(&b)))
+        .map_err(err)
+}
 
-    reg("AES_GCM加密", 2, false, |d| {
-        let key = arg_bytes(d, 1);
-        let pt = d.inputs.string(2);
-        gcm_encrypt(&key, pt.as_bytes())
-            .map(Value::Str)
-            .map_err(err)
-    });
-    reg("AES_GCM解密", 2, false, |d| {
-        let key = arg_bytes(d, 1);
-        let ct = hex_decode(&d.inputs.string(2)).ok_or_else(|| err("密文hex解码失败"))?;
-        gcm_decrypt(&key, &ct).map(Value::Str).map_err(err)
-    });
+/// 内置函数「AES_ECB加密原始」实现。
+pub(crate) fn AES_ECB加密原始(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let pt = arg_bytes(d, 2);
+    ecb_encrypt(&key, &pt).map(bytes_value).map_err(err)
+}
 
-    reg("ChaCha20_Poly1305加密", 2, false, |d| {
-        let key = arg_bytes(d, 1);
-        let pt = d.inputs.string(2);
-        chacha_encrypt(&key, pt.as_bytes())
-            .map(Value::Str)
-            .map_err(err)
-    });
-    reg("ChaCha20_Poly1305解密", 2, false, |d| {
-        let key = arg_bytes(d, 1);
-        let ct = hex_decode(&d.inputs.string(2)).ok_or_else(|| err("密文hex解码失败"))?;
-        chacha_decrypt(&key, &ct).map(Value::Str).map_err(err)
-    });
+/// 内置函数「AES_ECB解密原始」实现。
+pub(crate) fn AES_ECB解密原始(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let ct = arg_bytes(d, 2);
+    ecb_decrypt(&key, &ct).map(bytes_value).map_err(err)
+}
 
-    reg("AES_CTR加密", 3, false, |d| {
-        let key = arg_bytes(d, 1);
-        let iv = arg_bytes(d, 2);
-        let pt = d.inputs.string(3);
-        let cipher = Aes::new(&key).map_err(err)?;
-        check_iv(&iv).map_err(err)?;
-        let out = ctr_xor(&cipher, &iv, pt.as_bytes());
-        Ok(Value::Str(hex_encode(&out)))
-    });
-    reg("AES_CTR解密", 3, false, |d| {
-        let key = arg_bytes(d, 1);
-        let iv = arg_bytes(d, 2);
-        let ct = hex_decode(&d.inputs.string(3)).ok_or_else(|| err("密文hex解码失败"))?;
-        let cipher = Aes::new(&key).map_err(err)?;
-        check_iv(&iv).map_err(err)?;
-        if ct.len() < AES_BLOCK {
-            return Err(err("密文太短"));
-        }
-        let out = ctr_xor(&cipher, &iv, &ct);
-        Ok(Value::Str(String::from_utf8_lossy(&out).into_owned()))
-    });
+/// 内置函数「AES_GCM加密」实现。
+pub(crate) fn AES_GCM加密(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let pt = d.inputs.string(2);
+    gcm_encrypt(&key, pt.as_bytes())
+        .map(Value::Str)
+        .map_err(err)
+}
 
-    reg("RSA生成密钥", 1, false, |d| {
-        let bits = match d.inputs.get(1) {
-            Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_lossy(n)
-                .unwrap_or(2048),
-            Some(Value::Str(s)) => {
-                let t = s.trim();
-                if t.is_empty() {
-                    2048
-                } else {
-                    crate::runtime::core::value::number::parse(t)
-                        .and_then(|v| crate::runtime::core::value::number::to_i64_lossy(&v))
-                        .unwrap_or(2048)
-                }
+/// 内置函数「AES_GCM解密」实现。
+pub(crate) fn AES_GCM解密(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let ct = hex_decode(&d.inputs.string(2)).ok_or_else(|| err("密文hex解码失败"))?;
+    gcm_decrypt(&key, &ct).map(Value::Str).map_err(err)
+}
+
+/// 内置函数「ChaCha20_Poly1305加密」实现。
+pub(crate) fn ChaCha20_Poly1305加密(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let pt = d.inputs.string(2);
+    chacha_encrypt(&key, pt.as_bytes())
+        .map(Value::Str)
+        .map_err(err)
+}
+
+/// 内置函数「ChaCha20_Poly1305解密」实现。
+pub(crate) fn ChaCha20_Poly1305解密(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let ct = hex_decode(&d.inputs.string(2)).ok_or_else(|| err("密文hex解码失败"))?;
+    chacha_decrypt(&key, &ct).map(Value::Str).map_err(err)
+}
+
+/// 内置函数「AES_CTR加密」实现。
+pub(crate) fn AES_CTR加密(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let iv = arg_bytes(d, 2);
+    let pt = d.inputs.string(3);
+    let cipher = Aes::new(&key).map_err(err)?;
+    check_iv(&iv).map_err(err)?;
+    let out = ctr_xor(&cipher, &iv, pt.as_bytes());
+    Ok(Value::Str(hex_encode(&out)))
+}
+
+/// 内置函数「AES_CTR解密」实现。
+pub(crate) fn AES_CTR解密(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let iv = arg_bytes(d, 2);
+    let ct = hex_decode(&d.inputs.string(3)).ok_or_else(|| err("密文hex解码失败"))?;
+    let cipher = Aes::new(&key).map_err(err)?;
+    check_iv(&iv).map_err(err)?;
+    if ct.len() < AES_BLOCK {
+        return Err(err("密文太短"));
+    }
+    let out = ctr_xor(&cipher, &iv, &ct);
+    Ok(Value::Str(String::from_utf8_lossy(&out).into_owned()))
+}
+
+/// 内置函数「RSA生成密钥」实现。
+pub(crate) fn RSA生成密钥(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let bits = match d.inputs.get(1) {
+        Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_lossy(n)
+            .unwrap_or(2048),
+        Some(Value::Str(s)) => {
+            let t = s.trim();
+            if t.is_empty() {
+                2048
+            } else {
+                crate::runtime::core::value::number::parse(t)
+                    .and_then(|v| crate::runtime::core::value::number::to_i64_lossy(&v))
+                    .unwrap_or(2048)
             }
-            _ => 2048,
-        };
-        if !(1024..=4096).contains(&bits) {
-            return Err(err("密钥位数必须在 1024~4096 之间"));
         }
-        let mut rng = Rng10(rand::thread_rng());
-        let key = RsaPrivateKey::new(&mut rng, bits as usize)
-            .map_err(|e| err(format!("生成RSA密钥失败: {}", e)))?;
-        let private_pem = key
-            .to_pkcs8_pem(LineEnding::LF)
-            .map_err(|e| err(format!("编码私钥失败: {}", e)))?;
-        let public_pem = key
-            .to_public_key()
-            .to_public_key_pem(LineEnding::LF)
-            .map_err(|e| err(format!("编码公钥失败: {}", e)))?;
-        Ok(Value::Str(json_obj(&[
-            ("公钥", Value::Str(public_pem)),
-            ("私钥", Value::Str(private_pem.as_str().to_string())),
-        ])))
-    });
-    reg("RSA加密", 2, false, |d| {
-        let pub_key = parse_rsa_public_key(&d.inputs.string(1)).map_err(err)?;
-        let ct = pub_key
-            .pkcs1v15_encrypt(d.inputs.string(2).as_bytes())
-            .map_err(|e| err(format!("RSA加密失败: {}", e)))?;
-        Ok(Value::Str(util::base64_encode(&ct)))
-    });
-    reg("RSA解密", 2, false, |d| {
-        let priv_key = parse_rsa_private_key(&d.inputs.string(1)).map_err(err)?;
-        let ct =
-            util::base64_decode(&d.inputs.string(2)).ok_or_else(|| err("密文base64解码失败"))?;
-        let pt = priv_key
-            .pkcs1v15_decrypt(&ct)
-            .map_err(|e| err(format!("RSA解密失败: {}", e)))?;
-        Ok(Value::Str(String::from_utf8_lossy(&pt).into_owned()))
-    });
+        _ => 2048,
+    };
+    if !(1024..=4096).contains(&bits) {
+        return Err(err("密钥位数必须在 1024~4096 之间"));
+    }
+    let mut rng = Rng10(rand::thread_rng());
+    let key = RsaPrivateKey::new(&mut rng, bits as usize)
+        .map_err(|e| err(format!("生成RSA密钥失败: {}", e)))?;
+    let private_pem = key
+        .to_pkcs8_pem(LineEnding::LF)
+        .map_err(|e| err(format!("编码私钥失败: {}", e)))?;
+    let public_pem = key
+        .to_public_key()
+        .to_public_key_pem(LineEnding::LF)
+        .map_err(|e| err(format!("编码公钥失败: {}", e)))?;
+    Ok(Value::Str(json_obj(&[
+        ("公钥", Value::Str(public_pem)),
+        ("私钥", Value::Str(private_pem.as_str().to_string())),
+    ])))
+}
 
-    reg("Ed25519种子大小", 0, false, |_d| Ok(Value::number(32.0)));
+/// 内置函数「RSA加密」实现。
+pub(crate) fn RSA加密(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let pub_key = parse_rsa_public_key(&d.inputs.string(1)).map_err(err)?;
+    let ct = pub_key
+        .pkcs1v15_encrypt(d.inputs.string(2).as_bytes())
+        .map_err(|e| err(format!("RSA加密失败: {}", e)))?;
+    Ok(Value::Str(util::base64_encode(&ct)))
+}
 
-    reg("Ed25519生成密钥", 0, false, |_d| {
-        let mut seed = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut seed);
-        let sk = SigningKey::from_bytes(&seed);
-        let vk = sk.verifying_key();
-        Ok(Value::map({
-            let mut m = indexmap::IndexMap::new();
-            m.insert("公钥".to_string(), bytes_value(vk.to_bytes().to_vec()));
-            m.insert(
-                "私钥".to_string(),
-                bytes_value(sk.to_keypair_bytes().to_vec()),
-            );
-            m
-        }))
-    });
+/// 内置函数「RSA解密」实现。
+pub(crate) fn RSA解密(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let priv_key = parse_rsa_private_key(&d.inputs.string(1)).map_err(err)?;
+    let ct =
+        util::base64_decode(&d.inputs.string(2)).ok_or_else(|| err("密文base64解码失败"))?;
+    let pt = priv_key
+        .pkcs1v15_decrypt(&ct)
+        .map_err(|e| err(format!("RSA解密失败: {}", e)))?;
+    Ok(Value::Str(String::from_utf8_lossy(&pt).into_owned()))
+}
 
-    reg("Ed25519从种子生成密钥", 1, false, |d| {
-        let seed = arg_bytes(d, 1);
-        if seed.len() != 32 {
-            return Err(err("seed 长度错误，必须为32字节"));
+/// 内置函数「Ed25519种子大小」实现。
+pub(crate) fn Ed25519种子大小(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::number(32.0))
+}
+
+/// 内置函数「Ed25519生成密钥」实现。
+pub(crate) fn Ed25519生成密钥(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let mut seed = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut seed);
+    let sk = SigningKey::from_bytes(&seed);
+    let vk = sk.verifying_key();
+    Ok(Value::map({
+        let mut m = indexmap::IndexMap::new();
+        m.insert("公钥".to_string(), bytes_value(vk.to_bytes().to_vec()));
+        m.insert(
+            "私钥".to_string(),
+            bytes_value(sk.to_keypair_bytes().to_vec()),
+        );
+        m
+    }))
+}
+
+/// 内置函数「Ed25519从种子生成密钥」实现。
+pub(crate) fn Ed25519从种子生成密钥(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let seed = arg_bytes(d, 1);
+    if seed.len() != 32 {
+        return Err(err("seed 长度错误，必须为32字节"));
+    }
+    let mut s = [0u8; 32];
+    s.copy_from_slice(&seed);
+    let sk = SigningKey::from_bytes(&s);
+    let vk = sk.verifying_key();
+    Ok(Value::map({
+        let mut m = indexmap::IndexMap::new();
+        m.insert("公钥".to_string(), bytes_value(vk.to_bytes().to_vec()));
+        m.insert(
+            "私钥".to_string(),
+            bytes_value(sk.to_keypair_bytes().to_vec()),
+        );
+        m
+    }))
+}
+
+/// 内置函数「Ed25519签名」实现。
+pub(crate) fn Ed25519签名(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = arg_bytes(d, 1);
+    let sk = match key.len() {
+        32 => {
+            let mut s = [0u8; 32];
+            s.copy_from_slice(&key);
+            SigningKey::from_bytes(&s)
         }
-        let mut s = [0u8; 32];
-        s.copy_from_slice(&seed);
-        let sk = SigningKey::from_bytes(&s);
-        let vk = sk.verifying_key();
-        Ok(Value::map({
-            let mut m = indexmap::IndexMap::new();
-            m.insert("公钥".to_string(), bytes_value(vk.to_bytes().to_vec()));
-            m.insert(
-                "私钥".to_string(),
-                bytes_value(sk.to_keypair_bytes().to_vec()),
-            );
-            m
-        }))
-    });
+        64 => {
+            let mut s = [0u8; 32];
+            s.copy_from_slice(&key[..32]);
+            SigningKey::from_bytes(&s)
+        }
+        _ => return Err(err("字符串私钥长度必须为32或64字节")),
+    };
+    let msg = arg_bytes(d, 2);
+    let sig = sk.sign(&msg);
+    Ok(bytes_value(sig.to_bytes().to_vec()))
+}
 
-    reg("Ed25519签名", 2, false, |d| {
-        let key = arg_bytes(d, 1);
-        let sk = match key.len() {
-            32 => {
-                let mut s = [0u8; 32];
-                s.copy_from_slice(&key);
-                SigningKey::from_bytes(&s)
-            }
-            64 => {
-                let mut s = [0u8; 32];
-                s.copy_from_slice(&key[..32]);
-                SigningKey::from_bytes(&s)
-            }
-            _ => return Err(err("字符串私钥长度必须为32或64字节")),
-        };
-        let msg = arg_bytes(d, 2);
-        let sig = sk.sign(&msg);
-        Ok(bytes_value(sig.to_bytes().to_vec()))
-    });
+/// 内置函数「Ed25519验证签名」实现。
+pub(crate) fn Ed25519验证签名(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let pk = arg_bytes(d, 1);
+    let msg = arg_bytes(d, 2);
+    let sig = arg_bytes(d, 3);
+    if pk.len() != 32 {
+        return Err(err("公钥长度错误，必须为32字节"));
+    }
+    if sig.len() != 64 {
+        return Err(err("签名长度错误，必须为64字节"));
+    }
+    let mut pkb = [0u8; 32];
+    pkb.copy_from_slice(&pk);
+    let mut sigb = [0u8; 64];
+    sigb.copy_from_slice(&sig);
+    let ok = match VerifyingKey::from_bytes(&pkb) {
+        Ok(vk) => vk
+            .verify_strict(&msg, &Signature::from_bytes(&sigb))
+            .is_ok(),
+        Err(_) => false,
+    };
+    Ok(Value::Bool(ok))
+}
 
-    reg("Ed25519验证签名", 3, false, |d| {
-        let pk = arg_bytes(d, 1);
-        let msg = arg_bytes(d, 2);
-        let sig = arg_bytes(d, 3);
-        if pk.len() != 32 {
-            return Err(err("公钥长度错误，必须为32字节"));
-        }
-        if sig.len() != 64 {
-            return Err(err("签名长度错误，必须为64字节"));
-        }
-        let mut pkb = [0u8; 32];
-        pkb.copy_from_slice(&pk);
-        let mut sigb = [0u8; 64];
-        sigb.copy_from_slice(&sig);
-        let ok = match VerifyingKey::from_bytes(&pkb) {
-            Ok(vk) => vk
-                .verify_strict(&msg, &Signature::from_bytes(&sigb))
-                .is_ok(),
-            Err(_) => false,
-        };
-        Ok(Value::Bool(ok))
-    });
+/// 内置函数「Ed25519公钥转换为Curve25519」实现。
+pub(crate) fn Ed25519公钥转换为Curve25519(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let pk = arg_bytes(d, 1);
+    if pk.len() != 32 {
+        return Err(err("公钥长度必须为32字节"));
+    }
+    let mut b = [0u8; 32];
+    b.copy_from_slice(&pk);
+    Ok(bytes_value(edwards_to_montgomery(&b).to_vec()))
+}
 
-    reg("Ed25519公钥转换为Curve25519", 1, false, |d| {
-        let pk = arg_bytes(d, 1);
-        if pk.len() != 32 {
-            return Err(err("公钥长度必须为32字节"));
-        }
-        let mut b = [0u8; 32];
-        b.copy_from_slice(&pk);
-        Ok(bytes_value(edwards_to_montgomery(&b).to_vec()))
-    });
+/// 内置函数「Ed25519私钥转换为Curve25519」实现。
+pub(crate) fn Ed25519私钥转换为Curve25519(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let pk = arg_bytes(d, 1);
+    if pk.len() < 32 {
+        return Err(err("私钥长度不足，必须至少32字节"));
+    }
+    Ok(bytes_value(
+        edwards_private_to_curve25519_scalar(&pk[..32]).to_vec(),
+    ))
+}
 
-    reg("Ed25519私钥转换为Curve25519", 1, false, |d| {
-        let pk = arg_bytes(d, 1);
-        if pk.len() < 32 {
-            return Err(err("私钥长度不足，必须至少32字节"));
-        }
-        Ok(bytes_value(
-            edwards_private_to_curve25519_scalar(&pk[..32]).to_vec(),
-        ))
-    });
-
-    reg("Ed25519从Curve25519生成密钥", 2, false, |d| {
-        if d.inputs.len() != 2 {
-            return Err(err("参数数量错误"));
-        }
-        let priv_key = arg_bytes(d, 1);
-        let pub_key = arg_bytes(d, 2);
-        if priv_key.len() != 32 || pub_key.len() != 32 {
-            return Err(err("curve25519 公私钥必须都是32字节"));
-        }
-        let mut k = [0u8; 32];
-        k.copy_from_slice(&priv_key);
-        let mut u = [0u8; 32];
-        u.copy_from_slice(&pub_key);
-        let shared = x25519_dalek::x25519(k, u);
-        Ok(Value::map({
-            let mut m = indexmap::IndexMap::new();
-            m.insert("共享密钥".to_string(), bytes_value(shared.to_vec()));
-            m.insert("私钥".to_string(), bytes_value(priv_key));
-            m
-        }))
-    });
+/// 内置函数「Ed25519从Curve25519生成密钥」实现。
+pub(crate) fn Ed25519从Curve25519生成密钥(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    if d.inputs.len() != 2 {
+        return Err(err("参数数量错误"));
+    }
+    let priv_key = arg_bytes(d, 1);
+    let pub_key = arg_bytes(d, 2);
+    if priv_key.len() != 32 || pub_key.len() != 32 {
+        return Err(err("curve25519 公私钥必须都是32字节"));
+    }
+    let mut k = [0u8; 32];
+    k.copy_from_slice(&priv_key);
+    let mut u = [0u8; 32];
+    u.copy_from_slice(&pub_key);
+    let shared = x25519_dalek::x25519(k, u);
+    Ok(Value::map({
+        let mut m = indexmap::IndexMap::new();
+        m.insert("共享密钥".to_string(), bytes_value(shared.to_vec()));
+        m.insert("私钥".to_string(), bytes_value(priv_key));
+        m
+    }))
 }
 
 #[cfg(test)]

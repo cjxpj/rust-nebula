@@ -1,5 +1,4 @@
-﻿use super::reg;
-use bigdecimal::{BigDecimal, RoundingMode};
+﻿use bigdecimal::{BigDecimal, RoundingMode};
 use num_bigint::BigInt;
 use num_traits::{Signed, Zero};
 
@@ -414,654 +413,1009 @@ fn determinant(a: &[Vec<BigDecimal>]) -> BigDecimal {
     BigDecimal::new(det, max_scale * n as i64)
 }
 
-pub fn register() {
-    reg("计算", 2, true, |d| {
-        crate::runtime::num::count::do_count(d).map_err(super::err)
-    });
+/// 内置函数「计算」实现。
+pub(crate) fn 计算(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    crate::runtime::num::count::do_count(d).map_err(super::err)
+}
 
-    reg("四舍五入", 3, false, |d| {
-        let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        let digits = if d.inputs.len_ok(&["2", "3"]) {
-            d.inputs.int_checked(2, -1000, 1000).map_err(super::err)?
-        } else {
-            0
-        };
-        let mode = if d.inputs.len() >= 3 {
-            let raw = d.inputs.string(3);
-            let t = raw.trim();
-            if t.is_empty() {
-                RoundingMode::HalfUp
-            } else {
-                number::parse_rounding_mode(t)
-                    .ok_or_else(|| super::err(format!("未知舍入模式：{t}")))?
-            }
-        } else {
+/// 内置函数「四舍五入」实现。
+pub(crate) fn 四舍五入(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.decimal_checked(1).map_err(super::err)?;
+    let digits = if d.inputs.len_ok(&["2", "3"]) {
+        d.inputs.int_checked(2, -1000, 1000).map_err(super::err)?
+    } else {
+        0
+    };
+    let mode = if d.inputs.len() >= 3 {
+        let raw = d.inputs.string(3);
+        let t = raw.trim();
+        if t.is_empty() {
             RoundingMode::HalfUp
-        };
-        Ok(Value::number(n.with_scale_round(digits, mode)))
-    });
-
-    reg("设置数值精度", 2, false, |d| {
-        let precision = d
-            .inputs
-            .int_checked(1, 1, number::MAX_PRECISION as i64)
-            .map_err(super::err)? as u64;
-        let mode = if d.inputs.len() >= 2 {
-            let raw = d.inputs.string(2);
-            let t = raw.trim();
-            if t.is_empty() {
-                None
-            } else {
-                Some(
-                    number::parse_rounding_mode(t)
-                        .ok_or_else(|| super::err(format!("未知舍入模式：{t}")))?,
-                )
-            }
         } else {
+            number::parse_rounding_mode(t)
+                .ok_or_else(|| super::err(format!("未知舍入模式：{t}")))?
+        }
+    } else {
+        RoundingMode::HalfUp
+    };
+    Ok(Value::number(n.with_scale_round(digits, mode)))
+}
+
+/// 内置函数「设置数值精度」实现。
+pub(crate) fn 设置数值精度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let precision = d
+        .inputs
+        .int_checked(1, 1, number::MAX_PRECISION as i64)
+        .map_err(super::err)? as u64;
+    let mode = if d.inputs.len() >= 2 {
+        let raw = d.inputs.string(2);
+        let t = raw.trim();
+        if t.is_empty() {
             None
-        };
-        number::set_context(precision, mode).map_err(super::err)?;
-        Ok(Value::Str(String::new()))
-    });
-
-    reg("数值精度", 0, false, |_d| {
-        let ctx = number::current_context();
-        Ok(Value::Str(format!(
-            "{{\"精度\":{},\"舍入\":\"{}\"}}",
-            ctx.precision,
-            number::rounding_name(ctx.rounding)
-        )))
-    });
-
-    reg("绝对值", 1, false, |d| {
-        let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        Ok(Value::number(n.abs()))
-    });
-    reg("abs", 1, false, |d| {
-        let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        Ok(Value::number(n.abs()))
-    });
-
-    reg("平方根", 1, false, |d| {
-        let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        number::sqrt(&n)
-            .map(Value::number)
-            .ok_or_else(|| super::err("负数不能开平方根"))
-    });
-    reg("sqrt", 1, false, |d| {
-        let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        number::sqrt(&n)
-            .map(Value::number)
-            .ok_or_else(|| super::err("负数不能开平方根"))
-    });
-
-    reg("幂运算", 2, false, |d| {
-        let a = d.inputs.decimal_checked(1).map_err(super::err)?;
-        let b = d.inputs.decimal_checked(2).map_err(super::err)?;
-        crate::runtime::num::number_ops::pow(&a, &b)
-            .map(Value::number)
-            .map_err(super::err)
-    });
-    reg("pow", 2, false, |d| {
-        let a = d.inputs.decimal_checked(1).map_err(super::err)?;
-        let b = d.inputs.decimal_checked(2).map_err(super::err)?;
-        crate::runtime::num::number_ops::pow(&a, &b)
-            .map(Value::number)
-            .map_err(super::err)
-    });
-
-    reg("向上取整", 1, false, |d| {
-        let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        Ok(Value::number(number::ceil(&n)))
-    });
-    reg("ceil", 1, false, |d| {
-        let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        Ok(Value::number(number::ceil(&n)))
-    });
-    reg("向下取整", 1, false, |d| {
-        let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        Ok(Value::number(number::floor(&n)))
-    });
-    reg("floor", 1, false, |d| {
-        let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        Ok(Value::number(number::floor(&n)))
-    });
-
-    reg("正弦", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.sin())
-    });
-    reg("sin", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.sin())
-    });
-    reg("余弦", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.cos())
-    });
-    reg("cos", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.cos())
-    });
-    reg("正切", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.tan())
-    });
-    reg("tan", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.tan())
-    });
-
-    reg("反正弦", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.asin())
-    });
-    reg("asin", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.asin())
-    });
-    reg("反余弦", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.acos())
-    });
-    reg("acos", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.acos())
-    });
-    reg("反正切", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.atan())
-    });
-    reg("atan", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.atan())
-    });
-    reg("反正切2", 2, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.atan2(d.inputs.float_checked(2).map_err(super::err)?))
-    });
-    reg("atan2", 2, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.atan2(d.inputs.float_checked(2).map_err(super::err)?))
-    });
-
-    reg("指数", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.exp())
-    });
-    reg("exp", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.exp())
-    });
-    reg("自然对数", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.ln())
-    });
-    reg("log", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.ln())
-    });
-    reg("ln", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.ln())
-    });
-    reg("常用对数", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.log10())
-    });
-    reg("log10", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.log10())
-    });
-    reg("二进制对数", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.log2())
-    });
-    reg("log2", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.log2())
-    });
-
-    reg("立方根", 1, false, |d| {
-        let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        let ctx = number::bigdecimal_context(number::current_context());
-        Ok(Value::number(n.cbrt_with_context(&ctx)))
-    });
-    reg("cbrt", 1, false, |d| {
-        let n = d.inputs.decimal_checked(1).map_err(super::err)?;
-        let ctx = number::bigdecimal_context(number::current_context());
-        Ok(Value::number(n.cbrt_with_context(&ctx)))
-    });
-
-    reg("角度转弧度", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD)
-    });
-    reg("deg2rad", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD)
-    });
-    reg("弧度转角度", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)? / DEG_TO_RAD)
-    });
-    reg("rad2deg", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)? / DEG_TO_RAD)
-    });
-    reg("百分度转弧度", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD)
-    });
-    reg("gon2rad", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD)
-    });
-    reg("弧度转百分度", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)? / GON_TO_RAD)
-    });
-    reg("rad2gon", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)? / GON_TO_RAD)
-    });
-    reg("密位转弧度", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD)
-    });
-    reg("mil2rad", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD)
-    });
-    reg("弧度转密位", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)? / MIL_TO_RAD)
-    });
-    reg("rad2mil", 1, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)? / MIL_TO_RAD)
-    });
-
-    reg("正弦度", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).sin())
-    });
-    reg("SinDeg", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).sin())
-    });
-    reg("余弦度", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).cos())
-    });
-    reg("CosDeg", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).cos())
-    });
-    reg("正切度", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).tan())
-    });
-    reg("TanDeg", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).tan())
-    });
-
-    reg("正弦百分度", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).sin())
-    });
-    reg("SinGon", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).sin())
-    });
-    reg("余弦百分度", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).cos())
-    });
-    reg("CosGon", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).cos())
-    });
-    reg("正切百分度", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).tan())
-    });
-    reg("TanGon", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).tan())
-    });
-
-    reg("正弦密位", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).sin())
-    });
-    reg("SinMil", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).sin())
-    });
-    reg("余弦密位", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).cos())
-    });
-    reg("CosMil", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).cos())
-    });
-    reg("正切密位", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).tan())
-    });
-    reg("TanMil", 1, false, |d| {
-        finite_value((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).tan())
-    });
-
-    reg("求和", 1, true, |d| {
-        let list = parse_decimal_list(d)?;
-        let s = list.into_iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        Ok(Value::number(s))
-    });
-    reg("sum", 1, true, |d| {
-        let list = parse_decimal_list(d)?;
-        let s = list.into_iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        Ok(Value::number(s))
-    });
-
-    reg("计数", 1, true, |d| {
-        Ok(Value::number(parse_decimal_list(d)?.len()))
-    });
-    reg("count", 1, true, |d| {
-        Ok(Value::number(parse_decimal_list(d)?.len()))
-    });
-
-    reg("平均值", 1, true, |d| {
-        let list = parse_decimal_list(d)?;
-        if list.is_empty() {
-            return Err(super::err("需要有效的数值输入"));
-        }
-        let n = BigDecimal::from(list.len() as u64);
-        let s = list.into_iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        number::div(&s, &n).map(Value::number).map_err(super::err)
-    });
-    reg("mean", 1, true, |d| {
-        let list = parse_decimal_list(d)?;
-        if list.is_empty() {
-            return Err(super::err("需要有效的数值输入"));
-        }
-        let n = BigDecimal::from(list.len() as u64);
-        let s = list.into_iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        number::div(&s, &n).map(Value::number).map_err(super::err)
-    });
-
-    reg("中位数", 1, true, |d| {
-        let list = parse_decimal_list(d)?;
-        if list.is_empty() {
-            return Err(super::err("需要有效的数值输入"));
-        }
-        let mut sorted = list;
-        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let n = sorted.len();
-        if n % 2 == 1 {
-            Ok(Value::number(sorted[n / 2].clone()))
         } else {
-            let sum = &sorted[n / 2 - 1] + &sorted[n / 2];
-            number::div(&sum, &BigDecimal::from(2))
-                .map(Value::number)
-                .map_err(super::err)
+            Some(
+                number::parse_rounding_mode(t)
+                    .ok_or_else(|| super::err(format!("未知舍入模式：{t}")))?,
+            )
         }
-    });
-    reg("median", 1, true, |d| {
-        let list = parse_decimal_list(d)?;
-        if list.is_empty() {
-            return Err(super::err("需要有效的数值输入"));
-        }
-        let mut sorted = list;
-        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let n = sorted.len();
-        if n % 2 == 1 {
-            Ok(Value::number(sorted[n / 2].clone()))
-        } else {
-            let sum = &sorted[n / 2 - 1] + &sorted[n / 2];
-            number::div(&sum, &BigDecimal::from(2))
-                .map(Value::number)
-                .map_err(super::err)
-        }
-    });
+    } else {
+        None
+    };
+    number::set_context(precision, mode).map_err(super::err)?;
+    Ok(Value::Str(String::new()))
+}
 
-    reg("方差", 1, true, |d| {
-        let list = parse_decimal_list(d)?;
-        let n = list.len();
-        if n == 0 {
-            return Err(super::err("需要有效的数值输入"));
-        }
-        let n_dec = BigDecimal::from(n as u64);
-        let s = list.iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        let mean = number::div(&s, &n_dec).map_err(super::err)?;
-        let ss = list.iter().fold(BigDecimal::from(0), |acc, v| {
-            let d = v - &mean;
-            acc + &d * &d
-        });
-        number::div(&ss, &n_dec).map(Value::number).map_err(super::err)
-    });
-    reg("variance", 1, true, |d| {
-        let list = parse_decimal_list(d)?;
-        let n = list.len();
-        if n == 0 {
-            return Err(super::err("需要有效的数值输入"));
-        }
-        let n_dec = BigDecimal::from(n as u64);
-        let s = list.iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        let mean = number::div(&s, &n_dec).map_err(super::err)?;
-        let ss = list.iter().fold(BigDecimal::from(0), |acc, v| {
-            let d = v - &mean;
-            acc + &d * &d
-        });
-        number::div(&ss, &n_dec).map(Value::number).map_err(super::err)
-    });
+/// 内置函数「数值精度」实现。
+pub(crate) fn 数值精度(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let ctx = number::current_context();
+    Ok(Value::Str(format!(
+        "{{\"精度\":{},\"舍入\":\"{}\"}}",
+        ctx.precision,
+        number::rounding_name(ctx.rounding)
+    )))
+}
 
-    reg("标准差", 1, true, |d| {
-        let list = parse_decimal_list(d)?;
-        let n = list.len();
-        if n == 0 {
-            return Err(super::err("需要有效的数值输入"));
-        }
-        let n_dec = BigDecimal::from(n as u64);
-        let s = list.iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        let mean = number::div(&s, &n_dec).map_err(super::err)?;
-        let ss = list.iter().fold(BigDecimal::from(0), |acc, v| {
-            let d = v - &mean;
-            acc + &d * &d
-        });
-        let var = number::div(&ss, &n_dec).map_err(super::err)?;
-        number::sqrt(&var)
-            .map(Value::number)
-            .ok_or_else(|| super::err("需要有效的数值输入"))
-    });
-    reg("stddev", 1, true, |d| {
-        let list = parse_decimal_list(d)?;
-        let n = list.len();
-        if n == 0 {
-            return Err(super::err("需要有效的数值输入"));
-        }
-        let n_dec = BigDecimal::from(n as u64);
-        let s = list.iter().fold(BigDecimal::from(0), |acc, v| acc + v);
-        let mean = number::div(&s, &n_dec).map_err(super::err)?;
-        let ss = list.iter().fold(BigDecimal::from(0), |acc, v| {
-            let d = v - &mean;
-            acc + &d * &d
-        });
-        let var = number::div(&ss, &n_dec).map_err(super::err)?;
-        number::sqrt(&var)
-            .map(Value::number)
-            .ok_or_else(|| super::err("需要有效的数值输入"))
-    });
+/// 内置函数「绝对值」实现。
+pub(crate) fn 绝对值(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.decimal_checked(1).map_err(super::err)?;
+    Ok(Value::number(n.abs()))
+}
 
-    reg("净现值", 2, true, |d| {
-        let rate = d.inputs.decimal_checked(1).map_err(super::err)?;
-        let flows = parse_flow_list(d, 2)?;
-        npv_at(&rate, &flows)
+/// 内置函数「abs」实现。
+pub(crate) fn abs(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.decimal_checked(1).map_err(super::err)?;
+    Ok(Value::number(n.abs()))
+}
+
+/// 内置函数「平方根」实现。
+pub(crate) fn 平方根(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.decimal_checked(1).map_err(super::err)?;
+    number::sqrt(&n)
+        .map(Value::number)
+        .ok_or_else(|| super::err("负数不能开平方根"))
+}
+
+/// 内置函数「sqrt」实现。
+pub(crate) fn sqrt(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.decimal_checked(1).map_err(super::err)?;
+    number::sqrt(&n)
+        .map(Value::number)
+        .ok_or_else(|| super::err("负数不能开平方根"))
+}
+
+/// 内置函数「幂运算」实现。
+pub(crate) fn 幂运算(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = d.inputs.decimal_checked(1).map_err(super::err)?;
+    let b = d.inputs.decimal_checked(2).map_err(super::err)?;
+    crate::runtime::num::number_ops::pow(&a, &b)
+        .map(Value::number)
+        .map_err(super::err)
+}
+
+/// 内置函数「pow」实现。
+pub(crate) fn pow(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = d.inputs.decimal_checked(1).map_err(super::err)?;
+    let b = d.inputs.decimal_checked(2).map_err(super::err)?;
+    crate::runtime::num::number_ops::pow(&a, &b)
+        .map(Value::number)
+        .map_err(super::err)
+}
+
+/// 内置函数「向上取整」实现。
+pub(crate) fn 向上取整(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.decimal_checked(1).map_err(super::err)?;
+    Ok(Value::number(number::ceil(&n)))
+}
+
+/// 内置函数「ceil」实现。
+pub(crate) fn ceil(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.decimal_checked(1).map_err(super::err)?;
+    Ok(Value::number(number::ceil(&n)))
+}
+
+/// 内置函数「向下取整」实现。
+pub(crate) fn 向下取整(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.decimal_checked(1).map_err(super::err)?;
+    Ok(Value::number(number::floor(&n)))
+}
+
+/// 内置函数「floor」实现。
+pub(crate) fn floor(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.decimal_checked(1).map_err(super::err)?;
+    Ok(Value::number(number::floor(&n)))
+}
+
+/// 内置函数「正弦」实现。
+pub(crate) fn 正弦(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.sin())
+}
+
+/// 内置函数「sin」实现。
+pub(crate) fn sin(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.sin())
+}
+
+/// 内置函数「余弦」实现。
+pub(crate) fn 余弦(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.cos())
+}
+
+/// 内置函数「cos」实现。
+pub(crate) fn cos(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.cos())
+}
+
+/// 内置函数「正切」实现。
+pub(crate) fn 正切(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.tan())
+}
+
+/// 内置函数「tan」实现。
+pub(crate) fn tan(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.tan())
+}
+
+/// 内置函数「反正弦」实现。
+pub(crate) fn 反正弦(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.asin())
+}
+
+/// 内置函数「asin」实现。
+pub(crate) fn asin(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.asin())
+}
+
+/// 内置函数「反余弦」实现。
+pub(crate) fn 反余弦(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.acos())
+}
+
+/// 内置函数「acos」实现。
+pub(crate) fn acos(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.acos())
+}
+
+/// 内置函数「反正切」实现。
+pub(crate) fn 反正切(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.atan())
+}
+
+/// 内置函数「atan」实现。
+pub(crate) fn atan(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.atan())
+}
+
+/// 内置函数「反正切2」实现。
+pub(crate) fn 反正切2(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.atan2(d.inputs.float_checked(2).map_err(super::err)?))
+}
+
+/// 内置函数「atan2」实现。
+pub(crate) fn atan2(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.atan2(d.inputs.float_checked(2).map_err(super::err)?))
+}
+
+/// 内置函数「指数」实现。
+pub(crate) fn 指数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.exp())
+}
+
+/// 内置函数「exp」实现。
+pub(crate) fn exp(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.exp())
+}
+
+/// 内置函数「自然对数」实现。
+pub(crate) fn 自然对数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.ln())
+}
+
+/// 内置函数「log」实现。
+pub(crate) fn log(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.ln())
+}
+
+/// 内置函数「ln」实现。
+pub(crate) fn ln(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.ln())
+}
+
+/// 内置函数「常用对数」实现。
+pub(crate) fn 常用对数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.log10())
+}
+
+/// 内置函数「log10」实现。
+pub(crate) fn log10(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.log10())
+}
+
+/// 内置函数「二进制对数」实现。
+pub(crate) fn 二进制对数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.log2())
+}
+
+/// 内置函数「log2」实现。
+pub(crate) fn log2(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.log2())
+}
+
+/// 内置函数「立方根」实现。
+pub(crate) fn 立方根(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.decimal_checked(1).map_err(super::err)?;
+    let ctx = number::bigdecimal_context(number::current_context());
+    Ok(Value::number(n.cbrt_with_context(&ctx)))
+}
+
+/// 内置函数「cbrt」实现。
+pub(crate) fn cbrt(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.decimal_checked(1).map_err(super::err)?;
+    let ctx = number::bigdecimal_context(number::current_context());
+    Ok(Value::number(n.cbrt_with_context(&ctx)))
+}
+
+/// 内置函数「角度转弧度」实现。
+pub(crate) fn 角度转弧度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD)
+}
+
+/// 内置函数「deg2rad」实现。
+pub(crate) fn deg2rad(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD)
+}
+
+/// 内置函数「弧度转角度」实现。
+pub(crate) fn 弧度转角度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)? / DEG_TO_RAD)
+}
+
+/// 内置函数「rad2deg」实现。
+pub(crate) fn rad2deg(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)? / DEG_TO_RAD)
+}
+
+/// 内置函数「百分度转弧度」实现。
+pub(crate) fn 百分度转弧度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD)
+}
+
+/// 内置函数「gon2rad」实现。
+pub(crate) fn gon2rad(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD)
+}
+
+/// 内置函数「弧度转百分度」实现。
+pub(crate) fn 弧度转百分度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)? / GON_TO_RAD)
+}
+
+/// 内置函数「rad2gon」实现。
+pub(crate) fn rad2gon(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)? / GON_TO_RAD)
+}
+
+/// 内置函数「密位转弧度」实现。
+pub(crate) fn 密位转弧度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD)
+}
+
+/// 内置函数「mil2rad」实现。
+pub(crate) fn mil2rad(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD)
+}
+
+/// 内置函数「弧度转密位」实现。
+pub(crate) fn 弧度转密位(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)? / MIL_TO_RAD)
+}
+
+/// 内置函数「rad2mil」实现。
+pub(crate) fn rad2mil(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)? / MIL_TO_RAD)
+}
+
+/// 内置函数「正弦度」实现。
+pub(crate) fn 正弦度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).sin())
+}
+
+/// 内置函数「SinDeg」实现。
+pub(crate) fn SinDeg(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).sin())
+}
+
+/// 内置函数「余弦度」实现。
+pub(crate) fn 余弦度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).cos())
+}
+
+/// 内置函数「CosDeg」实现。
+pub(crate) fn CosDeg(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).cos())
+}
+
+/// 内置函数「正切度」实现。
+pub(crate) fn 正切度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).tan())
+}
+
+/// 内置函数「TanDeg」实现。
+pub(crate) fn TanDeg(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * DEG_TO_RAD).tan())
+}
+
+/// 内置函数「正弦百分度」实现。
+pub(crate) fn 正弦百分度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).sin())
+}
+
+/// 内置函数「SinGon」实现。
+pub(crate) fn SinGon(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).sin())
+}
+
+/// 内置函数「余弦百分度」实现。
+pub(crate) fn 余弦百分度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).cos())
+}
+
+/// 内置函数「CosGon」实现。
+pub(crate) fn CosGon(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).cos())
+}
+
+/// 内置函数「正切百分度」实现。
+pub(crate) fn 正切百分度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).tan())
+}
+
+/// 内置函数「TanGon」实现。
+pub(crate) fn TanGon(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * GON_TO_RAD).tan())
+}
+
+/// 内置函数「正弦密位」实现。
+pub(crate) fn 正弦密位(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).sin())
+}
+
+/// 内置函数「SinMil」实现。
+pub(crate) fn SinMil(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).sin())
+}
+
+/// 内置函数「余弦密位」实现。
+pub(crate) fn 余弦密位(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).cos())
+}
+
+/// 内置函数「CosMil」实现。
+pub(crate) fn CosMil(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).cos())
+}
+
+/// 内置函数「正切密位」实现。
+pub(crate) fn 正切密位(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).tan())
+}
+
+/// 内置函数「TanMil」实现。
+pub(crate) fn TanMil(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value((d.inputs.float_checked(1).map_err(super::err)? * MIL_TO_RAD).tan())
+}
+
+/// 内置函数「求和」实现。
+pub(crate) fn 求和(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let list = parse_decimal_list(d)?;
+    let s = list.into_iter().fold(BigDecimal::from(0), |acc, v| acc + v);
+    Ok(Value::number(s))
+}
+
+/// 内置函数「sum」实现。
+pub(crate) fn sum(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let list = parse_decimal_list(d)?;
+    let s = list.into_iter().fold(BigDecimal::from(0), |acc, v| acc + v);
+    Ok(Value::number(s))
+}
+
+/// 内置函数「计数」实现。
+pub(crate) fn 计数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::number(parse_decimal_list(d)?.len()))
+}
+
+/// 内置函数「count」实现。
+pub(crate) fn count(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::number(parse_decimal_list(d)?.len()))
+}
+
+/// 内置函数「平均值」实现。
+pub(crate) fn 平均值(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let list = parse_decimal_list(d)?;
+    if list.is_empty() {
+        return Err(super::err("需要有效的数值输入"));
+    }
+    let n = BigDecimal::from(list.len() as u64);
+    let s = list.into_iter().fold(BigDecimal::from(0), |acc, v| acc + v);
+    number::div(&s, &n).map(Value::number).map_err(super::err)
+}
+
+/// 内置函数「mean」实现。
+pub(crate) fn mean(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let list = parse_decimal_list(d)?;
+    if list.is_empty() {
+        return Err(super::err("需要有效的数值输入"));
+    }
+    let n = BigDecimal::from(list.len() as u64);
+    let s = list.into_iter().fold(BigDecimal::from(0), |acc, v| acc + v);
+    number::div(&s, &n).map(Value::number).map_err(super::err)
+}
+
+/// 内置函数「中位数」实现。
+pub(crate) fn 中位数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let list = parse_decimal_list(d)?;
+    if list.is_empty() {
+        return Err(super::err("需要有效的数值输入"));
+    }
+    let mut sorted = list;
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = sorted.len();
+    if n % 2 == 1 {
+        Ok(Value::number(sorted[n / 2].clone()))
+    } else {
+        let sum = &sorted[n / 2 - 1] + &sorted[n / 2];
+        number::div(&sum, &BigDecimal::from(2))
             .map(Value::number)
             .map_err(super::err)
-    });
-    reg("NPV", 2, true, |d| {
-        let rate = d.inputs.decimal_checked(1).map_err(super::err)?;
-        let flows = parse_flow_list(d, 2)?;
-        npv_at(&rate, &flows)
+    }
+}
+
+/// 内置函数「median」实现。
+pub(crate) fn median(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let list = parse_decimal_list(d)?;
+    if list.is_empty() {
+        return Err(super::err("需要有效的数值输入"));
+    }
+    let mut sorted = list;
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = sorted.len();
+    if n % 2 == 1 {
+        Ok(Value::number(sorted[n / 2].clone()))
+    } else {
+        let sum = &sorted[n / 2 - 1] + &sorted[n / 2];
+        number::div(&sum, &BigDecimal::from(2))
             .map(Value::number)
             .map_err(super::err)
-    });
+    }
+}
 
-    reg("内部收益率", 1, true, |d| {
-        let cashflows = parse_decimal_list(d)?;
-        irr_at(&cashflows).map(Value::number).map_err(super::err)
+/// 内置函数「方差」实现。
+pub(crate) fn 方差(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let list = parse_decimal_list(d)?;
+    let n = list.len();
+    if n == 0 {
+        return Err(super::err("需要有效的数值输入"));
+    }
+    let n_dec = BigDecimal::from(n as u64);
+    let s = list.iter().fold(BigDecimal::from(0), |acc, v| acc + v);
+    let mean = number::div(&s, &n_dec).map_err(super::err)?;
+    let ss = list.iter().fold(BigDecimal::from(0), |acc, v| {
+        let d = v - &mean;
+        acc + &d * &d
     });
-    reg("IRR", 1, true, |d| {
-        let cashflows = parse_decimal_list(d)?;
-        irr_at(&cashflows).map(Value::number).map_err(super::err)
-    });
+    number::div(&ss, &n_dec).map(Value::number).map_err(super::err)
+}
 
-    reg("复数加", 4, false, |d| {
-        let (a, b) = complex_args(d)?;
-        Ok(Value::Str(format_complex(a.0 + b.0, a.1 + b.1)))
+/// 内置函数「variance」实现。
+pub(crate) fn variance(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let list = parse_decimal_list(d)?;
+    let n = list.len();
+    if n == 0 {
+        return Err(super::err("需要有效的数值输入"));
+    }
+    let n_dec = BigDecimal::from(n as u64);
+    let s = list.iter().fold(BigDecimal::from(0), |acc, v| acc + v);
+    let mean = number::div(&s, &n_dec).map_err(super::err)?;
+    let ss = list.iter().fold(BigDecimal::from(0), |acc, v| {
+        let d = v - &mean;
+        acc + &d * &d
     });
-    reg("复数减", 4, false, |d| {
-        let (a, b) = complex_args(d)?;
-        Ok(Value::Str(format_complex(a.0 - b.0, a.1 - b.1)))
-    });
-    reg("复数乘", 4, false, |d| {
-        let (a, b) = complex_args(d)?;
-        Ok(Value::Str(format_complex(
-            a.0 * b.0 - a.1 * b.1,
-            a.0 * b.1 + a.1 * b.0,
-        )))
-    });
-    reg("复数除", 4, false, |d| {
-        let (a, b) = complex_args(d)?;
-        let den = b.0 * b.0 + b.1 * b.1;
-        Ok(Value::Str(format_complex(
-            (a.0 * b.0 + a.1 * b.1) / den,
-            (a.1 * b.0 - a.0 * b.1) / den,
-        )))
-    });
-    reg("复数模", 2, false, |d| {
-        finite_value(d.inputs.float_checked(1).map_err(super::err)?.hypot(d.inputs.float_checked(2).map_err(super::err)?))
-    });
-    reg("复数共轭", 2, false, |d| {
-        Ok(Value::Str(format_complex(
-            d.inputs.float_checked(1).map_err(super::err)?,
-            -d.inputs.float_checked(2).map_err(super::err)?,
-        )))
-    });
+    number::div(&ss, &n_dec).map(Value::number).map_err(super::err)
+}
 
-    reg("矩阵加", 2, false, |d| {
-        let a = match matrix_arg(d, 1) {
-            Some(m) => m,
-            None => return Err(super::err("矩阵参数无效")),
-        };
-        let b = match matrix_arg(d, 2) {
-            Some(m) => m,
-            None => return Err(super::err("矩阵参数无效")),
-        };
-        if m_rows(&a) != m_rows(&b)
-            || m_cols(&a) != m_cols(&b)
-            || m_rows(&a) == 0
-            || m_cols(&a) == 0
-        {
-            return Err(super::err("矩阵维度不匹配"));
+/// 内置函数「标准差」实现。
+pub(crate) fn 标准差(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let list = parse_decimal_list(d)?;
+    let n = list.len();
+    if n == 0 {
+        return Err(super::err("需要有效的数值输入"));
+    }
+    let n_dec = BigDecimal::from(n as u64);
+    let s = list.iter().fold(BigDecimal::from(0), |acc, v| acc + v);
+    let mean = number::div(&s, &n_dec).map_err(super::err)?;
+    let ss = list.iter().fold(BigDecimal::from(0), |acc, v| {
+        let d = v - &mean;
+        acc + &d * &d
+    });
+    let var = number::div(&ss, &n_dec).map_err(super::err)?;
+    number::sqrt(&var)
+        .map(Value::number)
+        .ok_or_else(|| super::err("需要有效的数值输入"))
+}
+
+/// 内置函数「stddev」实现。
+pub(crate) fn stddev(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let list = parse_decimal_list(d)?;
+    let n = list.len();
+    if n == 0 {
+        return Err(super::err("需要有效的数值输入"));
+    }
+    let n_dec = BigDecimal::from(n as u64);
+    let s = list.iter().fold(BigDecimal::from(0), |acc, v| acc + v);
+    let mean = number::div(&s, &n_dec).map_err(super::err)?;
+    let ss = list.iter().fold(BigDecimal::from(0), |acc, v| {
+        let d = v - &mean;
+        acc + &d * &d
+    });
+    let var = number::div(&ss, &n_dec).map_err(super::err)?;
+    number::sqrt(&var)
+        .map(Value::number)
+        .ok_or_else(|| super::err("需要有效的数值输入"))
+}
+
+/// 内置函数「净现值」实现。
+pub(crate) fn 净现值(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let rate = d.inputs.decimal_checked(1).map_err(super::err)?;
+    let flows = parse_flow_list(d, 2)?;
+    npv_at(&rate, &flows)
+        .map(Value::number)
+        .map_err(super::err)
+}
+
+/// 内置函数「NPV」实现。
+pub(crate) fn NPV(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let rate = d.inputs.decimal_checked(1).map_err(super::err)?;
+    let flows = parse_flow_list(d, 2)?;
+    npv_at(&rate, &flows)
+        .map(Value::number)
+        .map_err(super::err)
+}
+
+/// 内置函数「内部收益率」实现。
+pub(crate) fn 内部收益率(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let cashflows = parse_decimal_list(d)?;
+    irr_at(&cashflows).map(Value::number).map_err(super::err)
+}
+
+/// 内置函数「IRR」实现。
+pub(crate) fn IRR(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let cashflows = parse_decimal_list(d)?;
+    irr_at(&cashflows).map(Value::number).map_err(super::err)
+}
+
+/// 内置函数「复数加」实现。
+pub(crate) fn 复数加(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let (a, b) = complex_args(d)?;
+    Ok(Value::Str(format_complex(a.0 + b.0, a.1 + b.1)))
+}
+
+/// 内置函数「复数减」实现。
+pub(crate) fn 复数减(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let (a, b) = complex_args(d)?;
+    Ok(Value::Str(format_complex(a.0 - b.0, a.1 - b.1)))
+}
+
+/// 内置函数「复数乘」实现。
+pub(crate) fn 复数乘(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let (a, b) = complex_args(d)?;
+    Ok(Value::Str(format_complex(
+        a.0 * b.0 - a.1 * b.1,
+        a.0 * b.1 + a.1 * b.0,
+    )))
+}
+
+/// 内置函数「复数除」实现。
+pub(crate) fn 复数除(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let (a, b) = complex_args(d)?;
+    let den = b.0 * b.0 + b.1 * b.1;
+    Ok(Value::Str(format_complex(
+        (a.0 * b.0 + a.1 * b.1) / den,
+        (a.1 * b.0 - a.0 * b.1) / den,
+    )))
+}
+
+/// 内置函数「复数模」实现。
+pub(crate) fn 复数模(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    finite_value(d.inputs.float_checked(1).map_err(super::err)?.hypot(d.inputs.float_checked(2).map_err(super::err)?))
+}
+
+/// 内置函数「复数共轭」实现。
+pub(crate) fn 复数共轭(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(format_complex(
+        d.inputs.float_checked(1).map_err(super::err)?,
+        -d.inputs.float_checked(2).map_err(super::err)?,
+    )))
+}
+
+/// 内置函数「矩阵加」实现。
+pub(crate) fn 矩阵加(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = match matrix_arg(d, 1) {
+        Some(m) => m,
+        None => return Err(super::err("矩阵参数无效")),
+    };
+    let b = match matrix_arg(d, 2) {
+        Some(m) => m,
+        None => return Err(super::err("矩阵参数无效")),
+    };
+    if m_rows(&a) != m_rows(&b)
+        || m_cols(&a) != m_cols(&b)
+        || m_rows(&a) == 0
+        || m_cols(&a) == 0
+    {
+        return Err(super::err("矩阵维度不匹配"));
+    }
+    let mut out = zero_matrix(m_rows(&a), m_cols(&a));
+    for i in 0..m_rows(&a) {
+        for j in 0..m_cols(&a) {
+            out[i][j] = &a[i][j] + &b[i][j];
         }
-        let mut out = zero_matrix(m_rows(&a), m_cols(&a));
-        for i in 0..m_rows(&a) {
-            for j in 0..m_cols(&a) {
-                out[i][j] = &a[i][j] + &b[i][j];
+    }
+    Ok(Value::Str(matrix_json(&out)))
+}
+
+/// 内置函数「矩阵减」实现。
+pub(crate) fn 矩阵减(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = match matrix_arg(d, 1) {
+        Some(m) => m,
+        None => return Err(super::err("矩阵参数无效")),
+    };
+    let b = match matrix_arg(d, 2) {
+        Some(m) => m,
+        None => return Err(super::err("矩阵参数无效")),
+    };
+    if m_rows(&a) != m_rows(&b)
+        || m_cols(&a) != m_cols(&b)
+        || m_rows(&a) == 0
+        || m_cols(&a) == 0
+    {
+        return Err(super::err("矩阵维度不匹配"));
+    }
+    let mut out = zero_matrix(m_rows(&a), m_cols(&a));
+    for i in 0..m_rows(&a) {
+        for j in 0..m_cols(&a) {
+            out[i][j] = &a[i][j] - &b[i][j];
+        }
+    }
+    Ok(Value::Str(matrix_json(&out)))
+}
+
+/// 内置函数「矩阵乘」实现。
+pub(crate) fn 矩阵乘(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = match matrix_arg(d, 1) {
+        Some(m) => m,
+        None => return Err(super::err("矩阵参数无效")),
+    };
+    let b = match matrix_arg(d, 2) {
+        Some(m) => m,
+        None => return Err(super::err("矩阵参数无效")),
+    };
+    if m_cols(&a) != m_rows(&b) || m_rows(&a) == 0 || m_cols(&b) == 0 {
+        return Err(super::err("矩阵维度不匹配"));
+    }
+    let (m, n, p) = (m_rows(&a), m_cols(&a), m_cols(&b));
+    let mut out = zero_matrix(m, p);
+    for i in 0..m {
+        for j in 0..p {
+            let mut s = BigDecimal::zero();
+            for k in 0..n {
+                s += &a[i][k] * &b[k][j];
+            }
+            out[i][j] = s;
+        }
+    }
+    Ok(Value::Str(matrix_json(&out)))
+}
+
+/// 内置函数「矩阵转置」实现。
+pub(crate) fn 矩阵转置(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = match matrix_arg(d, 1) {
+        Some(m) => m,
+        None => return Err(super::err("矩阵参数无效")),
+    };
+    if m_rows(&a) == 0 {
+        return Err(super::err("矩阵维度不匹配"));
+    }
+    let (r, c) = (m_rows(&a), m_cols(&a));
+    let mut out = zero_matrix(c, r);
+    for i in 0..c {
+        for j in 0..r {
+            out[i][j] = a[j][i].clone();
+        }
+    }
+    Ok(Value::Str(matrix_json(&out)))
+}
+
+/// 内置函数「矩阵行列式」实现。
+pub(crate) fn 矩阵行列式(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = match matrix_arg(d, 1) {
+        Some(m) => m,
+        None => return Err(super::err("矩阵参数无效")),
+    };
+    let n = m_rows(&a);
+    if n == 0 || m_cols(&a) != n {
+        return Err(super::err("需要有效的数值输入"));
+    }
+    Ok(Value::number(determinant(&a)))
+}
+
+/// 内置函数「矩阵逆」实现。
+pub(crate) fn 矩阵逆(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = match matrix_arg(d, 1) {
+        Some(m) => m,
+        None => return Err(super::err("矩阵参数无效")),
+    };
+    let n = m_rows(&a);
+    if n == 0 || m_cols(&a) != n {
+        return Err(super::err("需要有效的数值输入"));
+    }
+    let mut aug = zero_matrix(n, 2 * n);
+    for i in 0..n {
+        for j in 0..n {
+            aug[i][j] = a[i][j].clone();
+        }
+        aug[i][n + i] = BigDecimal::from(1);
+    }
+    for i in 0..n {
+        let mut piv = i;
+        for j in (i + 1)..n {
+            if aug[j][i].abs() > aug[piv][i].abs() {
+                piv = j;
             }
         }
-        Ok(Value::Str(matrix_json(&out)))
-    });
-
-    reg("矩阵减", 2, false, |d| {
-        let a = match matrix_arg(d, 1) {
-            Some(m) => m,
-            None => return Err(super::err("矩阵参数无效")),
-        };
-        let b = match matrix_arg(d, 2) {
-            Some(m) => m,
-            None => return Err(super::err("矩阵参数无效")),
-        };
-        if m_rows(&a) != m_rows(&b)
-            || m_cols(&a) != m_cols(&b)
-            || m_rows(&a) == 0
-            || m_cols(&a) == 0
-        {
-            return Err(super::err("矩阵维度不匹配"));
-        }
-        let mut out = zero_matrix(m_rows(&a), m_cols(&a));
-        for i in 0..m_rows(&a) {
-            for j in 0..m_cols(&a) {
-                out[i][j] = &a[i][j] - &b[i][j];
-            }
-        }
-        Ok(Value::Str(matrix_json(&out)))
-    });
-
-    reg("矩阵乘", 2, false, |d| {
-        let a = match matrix_arg(d, 1) {
-            Some(m) => m,
-            None => return Err(super::err("矩阵参数无效")),
-        };
-        let b = match matrix_arg(d, 2) {
-            Some(m) => m,
-            None => return Err(super::err("矩阵参数无效")),
-        };
-        if m_cols(&a) != m_rows(&b) || m_rows(&a) == 0 || m_cols(&b) == 0 {
-            return Err(super::err("矩阵维度不匹配"));
-        }
-        let (m, n, p) = (m_rows(&a), m_cols(&a), m_cols(&b));
-        let mut out = zero_matrix(m, p);
-        for i in 0..m {
-            for j in 0..p {
-                let mut s = BigDecimal::zero();
-                for k in 0..n {
-                    s += &a[i][k] * &b[k][j];
-                }
-                out[i][j] = s;
-            }
-        }
-        Ok(Value::Str(matrix_json(&out)))
-    });
-
-    reg("矩阵转置", 1, false, |d| {
-        let a = match matrix_arg(d, 1) {
-            Some(m) => m,
-            None => return Err(super::err("矩阵参数无效")),
-        };
-        if m_rows(&a) == 0 {
-            return Err(super::err("矩阵维度不匹配"));
-        }
-        let (r, c) = (m_rows(&a), m_cols(&a));
-        let mut out = zero_matrix(c, r);
-        for i in 0..c {
-            for j in 0..r {
-                out[i][j] = a[j][i].clone();
-            }
-        }
-        Ok(Value::Str(matrix_json(&out)))
-    });
-
-    reg("矩阵行列式", 1, false, |d| {
-        let a = match matrix_arg(d, 1) {
-            Some(m) => m,
-            None => return Err(super::err("矩阵参数无效")),
-        };
-        let n = m_rows(&a);
-        if n == 0 || m_cols(&a) != n {
+        if aug[piv][i].is_zero() {
             return Err(super::err("需要有效的数值输入"));
         }
-        Ok(Value::number(determinant(&a)))
-    });
-
-    reg("矩阵逆", 1, false, |d| {
-        let a = match matrix_arg(d, 1) {
-            Some(m) => m,
-            None => return Err(super::err("矩阵参数无效")),
-        };
-        let n = m_rows(&a);
-        if n == 0 || m_cols(&a) != n {
-            return Err(super::err("需要有效的数值输入"));
+        if piv != i {
+            aug.swap(i, piv);
         }
-        let mut aug = zero_matrix(n, 2 * n);
-        for i in 0..n {
-            for j in 0..n {
-                aug[i][j] = a[i][j].clone();
-            }
-            aug[i][n + i] = BigDecimal::from(1);
+        let div = aug[i][i].clone();
+        for slot in &mut aug[i] {
+            *slot = number::div(slot, &div).map_err(super::err)?;
         }
-        for i in 0..n {
-            let mut piv = i;
-            for j in (i + 1)..n {
-                if aug[j][i].abs() > aug[piv][i].abs() {
-                    piv = j;
-                }
+        let row_i = aug[i].clone();
+        for (j, row_j) in aug.iter_mut().enumerate() {
+            if j == i {
+                continue;
             }
-            if aug[piv][i].is_zero() {
-                return Err(super::err("需要有效的数值输入"));
+            let f = row_j[i].clone();
+            if f.is_zero() {
+                continue;
             }
-            if piv != i {
-                aug.swap(i, piv);
-            }
-            let div = aug[i][i].clone();
-            for slot in &mut aug[i] {
-                *slot = number::div(slot, &div).map_err(super::err)?;
-            }
-            let row_i = aug[i].clone();
-            for (j, row_j) in aug.iter_mut().enumerate() {
-                if j == i {
-                    continue;
-                }
-                let f = row_j[i].clone();
-                if f.is_zero() {
-                    continue;
-                }
-                for k in 0..(2 * n) {
-                    row_j[k] = &row_j[k] - &f * &row_i[k];
-                }
+            for k in 0..(2 * n) {
+                row_j[k] = &row_j[k] - &f * &row_i[k];
             }
         }
-        let mut inv = zero_matrix(n, n);
-        for i in 0..n {
-            for j in 0..n {
-                inv[i][j] = aug[i][n + j].clone();
-            }
+    }
+    let mut inv = zero_matrix(n, n);
+    for i in 0..n {
+        for j in 0..n {
+            inv[i][j] = aug[i][n + j].clone();
         }
-        Ok(Value::Str(matrix_json(&inv)))
-    });
+    }
+    Ok(Value::Str(matrix_json(&inv)))
 }
 
 #[cfg(test)]

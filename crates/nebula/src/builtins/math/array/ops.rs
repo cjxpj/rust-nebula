@@ -1,362 +1,572 @@
 ﻿use crate::base::error::Result;
-use crate::builtins::reg;
 use crate::runtime::core::value::Value;
 
 use super::super::err;
 use super::{arg_float, arg_text, array_arg, axis_arg, binary, reduce_fold, unary, Nd};
 
-pub(super) fn register() {
-    reg("数组加", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| x + y)?.into_value())
-    });
-    reg("数组减", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| x - y)?.into_value())
-    });
-    reg("数组乘", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| x * y)?.into_value())
-    });
-    reg("数组除", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| x / y)?.into_value())
-    });
-    reg("数组整除", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| (x / y).floor())?.into_value())
-    });
-    reg("数组取余", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
-            x - y * (x / y).floor()
-        })?
-        .into_value())
-    });
-    reg("数组幂", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| x.powf(y))?.into_value())
-    });
-    reg("数组取负", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, |x| -x).into_value())
-    });
+/// 内置函数「数组加」实现。
+pub(crate) fn 数组加(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| x + y)?.into_value())
+}
 
-    reg("数组绝对值", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::abs).into_value())
-    });
-    reg("数组平方根", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::sqrt).into_value())
-    });
-    reg("数组平方", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, |x| x * x).into_value())
-    });
-    reg("数组指数", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::exp).into_value())
-    });
-    reg("数组自然对数", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::ln).into_value())
-    });
-    reg("数组对数", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        if d.inputs.len() >= 2 {
-            let base = arg_float(d, 2, "底数")?;
-            Ok(unary(&a, |x| x.log(base)).into_value())
+/// 内置函数「数组减」实现。
+pub(crate) fn 数组减(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| x - y)?.into_value())
+}
+
+/// 内置函数「数组乘」实现。
+pub(crate) fn 数组乘(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| x * y)?.into_value())
+}
+
+/// 内置函数「数组除」实现。
+pub(crate) fn 数组除(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| x / y)?.into_value())
+}
+
+/// 内置函数「数组整除」实现。
+pub(crate) fn 数组整除(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| (x / y).floor())?.into_value())
+}
+
+/// 内置函数「数组取余」实现。
+pub(crate) fn 数组取余(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
+        x - y * (x / y).floor()
+    })?
+    .into_value())
+}
+
+/// 内置函数「数组幂」实现。
+pub(crate) fn 数组幂(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| x.powf(y))?.into_value())
+}
+
+/// 内置函数「数组取负」实现。
+pub(crate) fn 数组取负(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, |x| -x).into_value())
+}
+
+/// 内置函数「数组绝对值」实现。
+pub(crate) fn 数组绝对值(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::abs).into_value())
+}
+
+/// 内置函数「数组平方根」实现。
+pub(crate) fn 数组平方根(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::sqrt).into_value())
+}
+
+/// 内置函数「数组平方」实现。
+pub(crate) fn 数组平方(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, |x| x * x).into_value())
+}
+
+/// 内置函数「数组指数」实现。
+pub(crate) fn 数组指数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::exp).into_value())
+}
+
+/// 内置函数「数组自然对数」实现。
+pub(crate) fn 数组自然对数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::ln).into_value())
+}
+
+/// 内置函数「数组对数」实现。
+pub(crate) fn 数组对数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    if d.inputs.len() >= 2 {
+        let base = arg_float(d, 2, "底数")?;
+        Ok(unary(&a, |x| x.log(base)).into_value())
+    } else {
+        Ok(unary(&a, f64::ln).into_value())
+    }
+}
+
+/// 内置函数「数组正弦」实现。
+pub(crate) fn 数组正弦(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::sin).into_value())
+}
+
+/// 内置函数「数组余弦」实现。
+pub(crate) fn 数组余弦(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::cos).into_value())
+}
+
+/// 内置函数「数组正切」实现。
+pub(crate) fn 数组正切(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::tan).into_value())
+}
+
+/// 内置函数「数组反正弦」实现。
+pub(crate) fn 数组反正弦(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::asin).into_value())
+}
+
+/// 内置函数「数组反余弦」实现。
+pub(crate) fn 数组反余弦(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::acos).into_value())
+}
+
+/// 内置函数「数组反正切」实现。
+pub(crate) fn 数组反正切(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::atan).into_value())
+}
+
+/// 内置函数「数组双曲正弦」实现。
+pub(crate) fn 数组双曲正弦(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::sinh).into_value())
+}
+
+/// 内置函数「数组双曲余弦」实现。
+pub(crate) fn 数组双曲余弦(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::cosh).into_value())
+}
+
+/// 内置函数「数组双曲正切」实现。
+pub(crate) fn 数组双曲正切(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::tanh).into_value())
+}
+
+/// 内置函数「数组向下取整」实现。
+pub(crate) fn 数组向下取整(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::floor).into_value())
+}
+
+/// 内置函数「数组向上取整」实现。
+pub(crate) fn 数组向上取整(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::ceil).into_value())
+}
+
+/// 内置函数「数组四舍五入」实现。
+pub(crate) fn 数组四舍五入(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::round).into_value())
+}
+
+/// 内置函数「数组取整」实现。
+pub(crate) fn 数组取整(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, f64::trunc).into_value())
+}
+
+/// 内置函数「数组符号」实现。
+pub(crate) fn 数组符号(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, |x| {
+        if x > 0.0 {
+            1.0
+        } else if x < 0.0 {
+            -1.0
         } else {
-            Ok(unary(&a, f64::ln).into_value())
+            x
         }
-    });
-    reg("数组正弦", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::sin).into_value())
-    });
-    reg("数组余弦", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::cos).into_value())
-    });
-    reg("数组正切", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::tan).into_value())
-    });
-    reg("数组反正弦", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::asin).into_value())
-    });
-    reg("数组反余弦", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::acos).into_value())
-    });
-    reg("数组反正切", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::atan).into_value())
-    });
-    reg("数组双曲正弦", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::sinh).into_value())
-    });
-    reg("数组双曲余弦", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::cosh).into_value())
-    });
-    reg("数组双曲正切", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::tanh).into_value())
-    });
+    })
+    .into_value())
+}
 
-    reg("数组向下取整", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::floor).into_value())
-    });
-    reg("数组向上取整", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::ceil).into_value())
-    });
-    reg("数组四舍五入", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::round).into_value())
-    });
-    reg("数组取整", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, f64::trunc).into_value())
-    });
-    reg("数组符号", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, |x| {
-            if x > 0.0 {
+/// 内置函数「数组裁剪」实现。
+pub(crate) fn 数组裁剪(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let lo = arg_float(d, 2, "最小值")?;
+    let hi = arg_float(d, 3, "最大值")?;
+    Ok(unary(&a, |x| x.max(lo).min(hi)).into_value())
+}
+
+/// 内置函数「数组大于」实现。
+pub(crate) fn 数组大于(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| bool_num(x > y))?.into_value())
+}
+
+/// 内置函数「数组小于」实现。
+pub(crate) fn 数组小于(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| bool_num(x < y))?.into_value())
+}
+
+/// 内置函数「数组大于等于」实现。
+pub(crate) fn 数组大于等于(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
+        bool_num(x >= y)
+    })?
+    .into_value())
+}
+
+/// 内置函数「数组小于等于」实现。
+pub(crate) fn 数组小于等于(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
+        bool_num(x <= y)
+    })?
+    .into_value())
+}
+
+/// 内置函数「数组等于」实现。
+pub(crate) fn 数组等于(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
+        bool_num(x == y)
+    })?
+    .into_value())
+}
+
+/// 内置函数「数组不等于」实现。
+pub(crate) fn 数组不等于(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
+        bool_num(x != y)
+    })?
+    .into_value())
+}
+
+/// 内置函数「数组近似相等」实现。
+pub(crate) fn 数组近似相等(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let atol = if d.inputs.len() >= 3 {
+        arg_float(d, 3, "绝对容差")?
+    } else {
+        1e-8
+    };
+    let rtol = if d.inputs.len() >= 4 {
+        arg_float(d, 4, "相对容差")?
+    } else {
+        1e-5
+    };
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
+        bool_num((x - y).abs() <= atol + rtol * y.abs())
+    })?
+    .into_value())
+}
+
+/// 内置函数「数组逻辑与」实现。
+pub(crate) fn 数组逻辑与(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
+        bool_num(x != 0.0 && y != 0.0)
+    })?
+    .into_value())
+}
+
+/// 内置函数「数组逻辑或」实现。
+pub(crate) fn 数组逻辑或(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
+        bool_num(x != 0.0 || y != 0.0)
+    })?
+    .into_value())
+}
+
+/// 内置函数「数组逻辑异或」实现。
+pub(crate) fn 数组逻辑异或(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
+        bool_num((x != 0.0) != (y != 0.0))
+    })?
+    .into_value())
+}
+
+/// 内置函数「数组逻辑非」实现。
+pub(crate) fn 数组逻辑非(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(unary(&array_arg(d, 1)?, |x| bool_num(x == 0.0)).into_value())
+}
+
+/// 内置函数「数组逐元素最大」实现。
+pub(crate) fn 数组逐元素最大(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
+        if x.is_nan() || y.is_nan() {
+            f64::NAN
+        } else if x > y {
+            x
+        } else {
+            y
+        }
+    })?
+    .into_value())
+}
+
+/// 内置函数「数组逐元素最小」实现。
+pub(crate) fn 数组逐元素最小(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
+        if x.is_nan() || y.is_nan() {
+            f64::NAN
+        } else if x < y {
+            x
+        } else {
+            y
+        }
+    })?
+    .into_value())
+}
+
+/// 内置函数「数组求和」实现。
+pub(crate) fn 数组求和(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    Ok(reduce_fold(&a, ax, 0.0, |x, y| x + y).into_value())
+}
+
+/// 内置函数「数组乘积」实现。
+pub(crate) fn 数组乘积(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    Ok(reduce_fold(&a, ax, 1.0, |x, y| x * y).into_value())
+}
+
+/// 内置函数「数组平均值」实现。
+pub(crate) fn 数组平均值(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    let n = match ax {
+        None => a.size(),
+        Some(x) => a.shape[x],
+    };
+    let mut s = reduce_fold(&a, ax, 0.0, |x, y| x + y);
+    if n == 0 {
+        s.data.fill(f64::NAN);
+    } else {
+        for v in &mut s.data {
+            *v /= n as f64;
+        }
+    }
+    Ok(s.into_value())
+}
+
+/// 内置函数「数组最大值」实现。
+pub(crate) fn 数组最大值(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    Ok(reduce_extreme(&a, ax, true).into_value())
+}
+
+/// 内置函数「数组最小值」实现。
+pub(crate) fn 数组最小值(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    Ok(reduce_extreme(&a, ax, false).into_value())
+}
+
+/// 内置函数「数组最大值下标」实现。
+pub(crate) fn 数组最大值下标(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    arg_extreme(&a, ax, true)
+}
+
+/// 内置函数「数组最小值下标」实现。
+pub(crate) fn 数组最小值下标(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    arg_extreme(&a, ax, false)
+}
+
+/// 内置函数「数组极差」实现。
+pub(crate) fn 数组极差(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    let hi = reduce_extreme(&a, ax, true);
+    let lo = reduce_extreme(&a, ax, false);
+    Ok(binary(&hi, &lo, |x, y| x - y)?.into_value())
+}
+
+/// 内置函数「数组全部」实现。
+pub(crate) fn 数组全部(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    let r = reduce_fold(
+        &a,
+        ax,
+        1.0,
+        |acc, x| {
+            if acc != 0.0 && x != 0.0 {
                 1.0
-            } else if x < 0.0 {
-                -1.0
             } else {
+                0.0
+            }
+        },
+    );
+    Ok(reduce_bool_value(r))
+}
+
+/// 内置函数「数组任意」实现。
+pub(crate) fn 数组任意(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    let r = reduce_fold(
+        &a,
+        ax,
+        0.0,
+        |acc, x| {
+            if acc != 0.0 || x != 0.0 {
+                1.0
+            } else {
+                0.0
+            }
+        },
+    );
+    Ok(reduce_bool_value(r))
+}
+
+/// 内置函数「数组累计和」实现。
+pub(crate) fn 数组累计和(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    Ok(cumulative(&a, ax, false)?.into_value())
+}
+
+/// 内置函数「数组累计乘积」实现。
+pub(crate) fn 数组累计乘积(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    Ok(cumulative(&a, ax, true)?.into_value())
+}
+
+/// 内置函数「数组范数」实现。
+pub(crate) fn 数组范数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let p = if d.inputs.len() >= 2 {
+        let s = arg_text(d, 2);
+        let t = s.trim().to_lowercase();
+        if t.is_empty() {
+            2.0
+        } else if t == "inf" || t == "∞" || t == "无穷" {
+            f64::INFINITY
+        } else if t == "-inf" || t == "-∞" || t == "负无穷" {
+            f64::NEG_INFINITY
+        } else {
+            t.parse::<f64>()
+                .map_err(|_| err(format!("阶不是数字：{s}")))?
+        }
+    } else {
+        2.0
+    };
+    let ax = axis_arg(d, 3, a.ndim())?;
+    if p < 0.0 && p != f64::NEG_INFINITY {
+        return Err(err("范数阶不能为负数"));
+    }
+    let r = if p == f64::INFINITY {
+        reduce_fold(&unary(&a, f64::abs), ax, f64::NEG_INFINITY, |acc, x| {
+            if x > acc {
                 x
+            } else {
+                acc
             }
         })
-        .into_value())
-    });
-    reg("数组裁剪", 3, false, |d| {
-        let a = array_arg(d, 1)?;
-        let lo = arg_float(d, 2, "最小值")?;
-        let hi = arg_float(d, 3, "最大值")?;
-        Ok(unary(&a, |x| x.max(lo).min(hi)).into_value())
-    });
-
-    reg("数组大于", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| bool_num(x > y))?.into_value())
-    });
-    reg("数组小于", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| bool_num(x < y))?.into_value())
-    });
-    reg("数组大于等于", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
-            bool_num(x >= y)
-        })?
-        .into_value())
-    });
-    reg("数组小于等于", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
-            bool_num(x <= y)
-        })?
-        .into_value())
-    });
-    reg("数组等于", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
-            bool_num(x == y)
-        })?
-        .into_value())
-    });
-    reg("数组不等于", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
-            bool_num(x != y)
-        })?
-        .into_value())
-    });
-    reg("数组近似相等", 4, false, |d| {
-        let atol = if d.inputs.len() >= 3 {
-            arg_float(d, 3, "绝对容差")?
-        } else {
-            1e-8
-        };
-        let rtol = if d.inputs.len() >= 4 {
-            arg_float(d, 4, "相对容差")?
-        } else {
-            1e-5
-        };
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
-            bool_num((x - y).abs() <= atol + rtol * y.abs())
-        })?
-        .into_value())
-    });
-    reg("数组逻辑与", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
-            bool_num(x != 0.0 && y != 0.0)
-        })?
-        .into_value())
-    });
-    reg("数组逻辑或", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
-            bool_num(x != 0.0 || y != 0.0)
-        })?
-        .into_value())
-    });
-    reg("数组逻辑异或", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
-            bool_num((x != 0.0) != (y != 0.0))
-        })?
-        .into_value())
-    });
-    reg("数组逻辑非", 1, false, |d| {
-        Ok(unary(&array_arg(d, 1)?, |x| bool_num(x == 0.0)).into_value())
-    });
-
-    reg("数组逐元素最大", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
-            if x.is_nan() || y.is_nan() {
-                f64::NAN
-            } else if x > y {
+    } else if p == f64::NEG_INFINITY {
+        reduce_fold(&unary(&a, f64::abs), ax, f64::INFINITY, |acc, x| {
+            if x < acc {
                 x
             } else {
-                y
+                acc
             }
-        })?
-        .into_value())
-    });
-    reg("数组逐元素最小", 2, false, |d| {
-        Ok(binary(&array_arg(d, 1)?, &array_arg(d, 2)?, |x, y| {
-            if x.is_nan() || y.is_nan() {
-                f64::NAN
-            } else if x < y {
-                x
-            } else {
-                y
-            }
-        })?
-        .into_value())
-    });
-
-    reg("数组求和", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        Ok(reduce_fold(&a, ax, 0.0, |x, y| x + y).into_value())
-    });
-    reg("数组乘积", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        Ok(reduce_fold(&a, ax, 1.0, |x, y| x * y).into_value())
-    });
-    reg("数组平均值", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        let n = match ax {
-            None => a.size(),
-            Some(x) => a.shape[x],
-        };
-        let mut s = reduce_fold(&a, ax, 0.0, |x, y| x + y);
-        if n == 0 {
-            s.data.fill(f64::NAN);
-        } else {
-            for v in &mut s.data {
-                *v /= n as f64;
-            }
-        }
-        Ok(s.into_value())
-    });
-    reg("数组最大值", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        Ok(reduce_extreme(&a, ax, true).into_value())
-    });
-    reg("数组最小值", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        Ok(reduce_extreme(&a, ax, false).into_value())
-    });
-    reg("数组最大值下标", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        arg_extreme(&a, ax, true)
-    });
-    reg("数组最小值下标", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        arg_extreme(&a, ax, false)
-    });
-    reg("数组极差", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        let hi = reduce_extreme(&a, ax, true);
-        let lo = reduce_extreme(&a, ax, false);
-        Ok(binary(&hi, &lo, |x, y| x - y)?.into_value())
-    });
-    reg("数组全部", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        let r = reduce_fold(
-            &a,
-            ax,
-            1.0,
-            |acc, x| {
-                if acc != 0.0 && x != 0.0 {
-                    1.0
-                } else {
-                    0.0
-                }
-            },
-        );
-        Ok(reduce_bool_value(r))
-    });
-    reg("数组任意", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        let r = reduce_fold(
-            &a,
-            ax,
-            0.0,
-            |acc, x| {
-                if acc != 0.0 || x != 0.0 {
-                    1.0
-                } else {
-                    0.0
-                }
-            },
-        );
-        Ok(reduce_bool_value(r))
-    });
-    reg("数组累计和", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        Ok(cumulative(&a, ax, false)?.into_value())
-    });
-    reg("数组累计乘积", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        Ok(cumulative(&a, ax, true)?.into_value())
-    });
-
-    reg("数组范数", 3, false, |d| {
-        let a = array_arg(d, 1)?;
-        let p = if d.inputs.len() >= 2 {
-            let s = arg_text(d, 2);
-            let t = s.trim().to_lowercase();
-            if t.is_empty() {
-                2.0
-            } else if t == "inf" || t == "∞" || t == "无穷" {
-                f64::INFINITY
-            } else if t == "-inf" || t == "-∞" || t == "负无穷" {
-                f64::NEG_INFINITY
-            } else {
-                t.parse::<f64>()
-                    .map_err(|_| err(format!("阶不是数字：{s}")))?
-            }
-        } else {
-            2.0
-        };
-        let ax = axis_arg(d, 3, a.ndim())?;
-        if p < 0.0 && p != f64::NEG_INFINITY {
-            return Err(err("范数阶不能为负数"));
-        }
-        let r = if p == f64::INFINITY {
-            reduce_fold(&unary(&a, f64::abs), ax, f64::NEG_INFINITY, |acc, x| {
-                if x > acc {
-                    x
-                } else {
-                    acc
-                }
-            })
-        } else if p == f64::NEG_INFINITY {
-            reduce_fold(&unary(&a, f64::abs), ax, f64::INFINITY, |acc, x| {
-                if x < acc {
-                    x
-                } else {
-                    acc
-                }
-            })
-        } else if p == 0.0 {
-            reduce_fold(&a, ax, 0.0, |acc, x| if x != 0.0 { acc + 1.0 } else { acc })
-        } else if p == 1.0 {
-            reduce_fold(&unary(&a, f64::abs), ax, 0.0, |acc, x| acc + x)
-        } else {
-            let s = reduce_fold(&unary(&a, |x| x.abs().powf(p)), ax, 0.0, |acc, x| acc + x);
-            unary(&s, |x| x.powf(1.0 / p))
-        };
-        Ok(r.into_value())
-    });
+        })
+    } else if p == 0.0 {
+        reduce_fold(&a, ax, 0.0, |acc, x| if x != 0.0 { acc + 1.0 } else { acc })
+    } else if p == 1.0 {
+        reduce_fold(&unary(&a, f64::abs), ax, 0.0, |acc, x| acc + x)
+    } else {
+        let s = reduce_fold(&unary(&a, |x| x.abs().powf(p)), ax, 0.0, |acc, x| acc + x);
+        unary(&s, |x| x.powf(1.0 / p))
+    };
+    Ok(r.into_value())
 }
 
 fn bool_num(b: bool) -> f64 {

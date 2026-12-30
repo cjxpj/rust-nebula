@@ -10,16 +10,10 @@ use crate::base::error::Result;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
-use super::reg;
 
 /// DNS 查询等待上限：hickory 自身有单次查询超时，这里再兜底，避免进程被卡死。
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub fn register() {
-    reg("解析域名", 2, false, dns_resolve);
-    reg("域名解析", 2, false, dns_resolve);
-    reg("DNS解析", 2, false, dns_resolve);
-}
 
 /// 进程级专用 tokio 运行时：hickory 0.26 只提供 async 接口，内置函数是同步的，
 /// 用独立运行时执行查询，避免与宿主运行时嵌套 block_on。
@@ -41,7 +35,7 @@ fn resolver() -> Option<&'static TokioResolver> {
         .as_ref()
 }
 
-fn dns_resolve(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn dns_resolve(d: &mut DicInputs) -> Result<Value> {
     let name = dns_host_of(&d.inputs.string(1));
     if name.is_empty() {
         return Ok(empty());

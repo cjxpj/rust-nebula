@@ -150,7 +150,7 @@ fn channel_object(channel: Arc<Channel>) -> Value {
 }
 
 /// 创建通道 [容量]：返回通道对象。
-fn create_channel(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn create_channel(d: &mut DicInputs) -> Result<Value> {
     let capacity = capacity(d)?;
     Ok(channel_object(channel::create(capacity)))
 }
@@ -225,7 +225,7 @@ fn shown_value(value: &Value) -> String {
 }
 
 /// 选择通道 通道...（或通道列表） [超时毫秒]：返回第一个有数据的通道与值。
-fn select(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn select(d: &mut DicInputs) -> Result<Value> {
     let (channels, timeout) = select_args(d)?;
     let deadline = match timeout {
         Timeout::Wait(limit) => Some(Instant::now() + limit),
@@ -264,8 +264,3 @@ fn selected(channel: Value, text: &str) -> Value {
     Value::map(map)
 }
 
-/// 注册通道相关的内置函数。
-pub fn register() {
-    super::reg("创建通道", 2, false, create_channel);
-    super::reg("选择通道", 1, true, select);
-}

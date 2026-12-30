@@ -8,7 +8,6 @@ use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use indexmap::IndexMap;
 
-use super::reg;
 use crate::base::error::EngineError;
 #[cfg(target_os = "android")]
 use crate::runtime::core::inputs::Args;
@@ -860,184 +859,207 @@ fn process_json(pid: sysinfo::Pid, p: &sysinfo::Process) -> serde_json::Value {
     })
 }
 
+
 #[cfg(not(target_arch = "wasm32"))]
-fn register_process() {
-    reg("启动进程", 1, true, |d| {
-        if d.inputs.len() > 3 {
-            return Err(EngineError::new(
-                "启动进程：最多 3 个参数（程序、参数、选项）",
-            ));
-        }
-        let program = d.inputs.string(1);
-        if program.trim().is_empty() {
-            return Err(EngineError::new("启动进程：程序不能为空"));
-        }
+/// 内置函数「启动进程」实现。
+pub(crate) fn 启动进程(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    if d.inputs.len() > 3 {
+        return Err(EngineError::new(
+            "启动进程：最多 3 个参数（程序、参数、选项）",
+        ));
+    }
+    let program = d.inputs.string(1);
+    if program.trim().is_empty() {
+        return Err(EngineError::new("启动进程：程序不能为空"));
+    }
 
-        let second = d.inputs.get_cloned(2);
-        let (args, options_val) = if matches!(second, Value::Map(_)) {
-            (Vec::new(), second)
-        } else {
-            (
-                parse_process_args(&second).map_err(EngineError::new)?,
-                d.inputs.get_cloned(3),
-            )
-        };
-        let opts = parse_process_options(&options_val).map_err(EngineError::new)?;
+    let second = d.inputs.get_cloned(2);
+    let (args, options_val) = if matches!(second, Value::Map(_)) {
+        (Vec::new(), second)
+    } else {
+        (
+            parse_process_args(&second).map_err(EngineError::new)?,
+            d.inputs.get_cloned(3),
+        )
+    };
+    let opts = parse_process_options(&options_val).map_err(EngineError::new)?;
 
-        if looks_like_path(&program) {
-            crate::security::sandbox::guard_path_arg(&program)?;
-        }
-        if let Some(cwd) = &opts.cwd {
-            crate::security::sandbox::guard_path_arg(cwd)?;
-        }
+    if looks_like_path(&program) {
+        crate::security::sandbox::guard_path_arg(&program)?;
+    }
+    if let Some(cwd) = &opts.cwd {
+        crate::security::sandbox::guard_path_arg(cwd)?;
+    }
 
-        let mut spec = process::ProcessSpec::new(program.clone());
-        spec.args = args;
-        spec.cwd = opts.cwd.as_ref().map(std::path::PathBuf::from);
-        spec.env = opts.env;
-        spec.clear_env = opts.clear_env;
-        spec.timeout = opts.timeout;
-        spec.output_limit = opts.output_limit;
+    let mut spec = process::ProcessSpec::new(program.clone());
+    spec.args = args;
+    spec.cwd = opts.cwd.as_ref().map(std::path::PathBuf::from);
+    spec.env = opts.env;
+    spec.clear_env = opts.clear_env;
+    spec.timeout = opts.timeout;
+    spec.output_limit = opts.output_limit;
 
-        let out =
-            process::run(&spec).map_err(|e| EngineError::new(format!("启动进程失败：{e}")))?;
-        Ok(process_output_value(&program, &opts.decoder, &out))
-    });
-
-    // 进程列表 [名称过滤]：只读快照，按 pid 升序返回 JSON 数组。
-    reg("进程列表", 1, false, |d| {
-        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
-
-        let filter = d.inputs.string(1).trim().to_lowercase();
-        let mut sys = System::new();
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::everything(),
-        );
-        let mut items: Vec<_> = sys.processes().iter().collect();
-        items.sort_by_key(|(pid, _)| pid.as_u32());
-        let mut rows = Vec::new();
-        for (pid, p) in items {
-            let name = p.name().to_string_lossy().into_owned();
-            let exe = p
-                .exe()
-                .map(|x| x.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if !filter.is_empty()
-                && !name.to_lowercase().contains(&filter)
-                && !exe.to_lowercase().contains(&filter)
-            {
-                continue;
-            }
-            rows.push(process_json(*pid, p));
-            if rows.len() >= 500 {
-                break;
-            }
-        }
-        Ok(Value::Str(serde_json::Value::Array(rows).to_string()))
-    });
-
-    // 进程信息 pid：查不到返回空对象。
-    reg("进程信息", 1, false, |d| {
-        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
-
-        let pid = pid_of(d)?;
-        let mut sys = System::new();
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[pid]),
-            true,
-            ProcessRefreshKind::everything(),
-        );
-        match sys.process(pid) {
-            Some(p) => Ok(Value::Str(process_json(pid, p).to_string())),
-            None => Ok(Value::Str("{}".to_string())),
-        }
-    });
-
-    // 结束进程 pid [强制]：默认先发终止信号，失败再强杀；查不到返回 false。
-    reg("结束进程", 2, false, |d| {
-        use sysinfo::{ProcessesToUpdate, Signal, System};
-
-        let pid = pid_of(d)?;
-        if pid.as_u32() == std::process::id() {
-            return Err(EngineError::new("结束进程：不能结束引擎自身"));
-        }
-        let force = d.inputs.len() >= 2 && d.inputs.bool(2);
-        let mut sys = System::new();
-        sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
-        let Some(p) = sys.process(pid) else {
-            return Ok(Value::Bool(false));
-        };
-        let ok = if force {
-            p.kill()
-        } else {
-            p.kill_with(Signal::Term).unwrap_or_else(|| p.kill())
-        };
-        Ok(Value::Bool(ok))
-    });
+    let out =
+        process::run(&spec).map_err(|e| EngineError::new(format!("启动进程失败：{e}")))?;
+    Ok(process_output_value(&program, &opts.decoder, &out))
 }
 
-pub fn register() {
-    reg("创建终端", 1, true, |d| {
-        let program = d.inputs.string(1);
-        // 第二个参数可以直接传 JSON 数组（同 `启动进程`），也可以像原来那样逐个写参数。
-        let args: Vec<String> = if d.inputs.list.len() > 2 {
-            let second = d.inputs.get_cloned(2);
-            let array_like = match &second {
-                Value::List(_) | Value::Tuple(_) => true,
-                Value::Str(s) => s.trim_start().starts_with('['),
-                _ => false,
-            };
-            if array_like {
-                parse_process_args(&second).map_err(EngineError::new)?
-            } else {
-                d.inputs.list[2..]
-                    .iter()
-                    .filter_map(|v| match v {
-                        Value::Str(s) => Some(s.clone()),
-                        _ => None,
-                    })
-                    .collect()
-            }
-        } else {
-            Vec::new()
+#[cfg(not(target_arch = "wasm32"))]
+/// 内置函数「进程列表」实现。
+pub(crate) fn 进程列表(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let filter = d.inputs.string(1).trim().to_lowercase();
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::everything(),
+    );
+    let mut items: Vec<_> = sys.processes().iter().collect();
+    items.sort_by_key(|(pid, _)| pid.as_u32());
+    let mut rows = Vec::new();
+    for (pid, p) in items {
+        let name = p.name().to_string_lossy().into_owned();
+        let exe = p
+            .exe()
+            .map(|x| x.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !filter.is_empty()
+            && !name.to_lowercase().contains(&filter)
+            && !exe.to_lowercase().contains(&filter)
+        {
+            continue;
+        }
+        rows.push(process_json(*pid, p));
+        if rows.len() >= 500 {
+            break;
+        }
+    }
+    Ok(Value::Str(serde_json::Value::Array(rows).to_string()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// 内置函数「进程信息」实现。
+pub(crate) fn 进程信息(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let pid = pid_of(d)?;
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::everything(),
+    );
+    match sys.process(pid) {
+        Some(p) => Ok(Value::Str(process_json(pid, p).to_string())),
+        None => Ok(Value::Str("{}".to_string())),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// 内置函数「结束进程」实现。
+pub(crate) fn 结束进程(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    use sysinfo::{ProcessesToUpdate, Signal, System};
+
+    let pid = pid_of(d)?;
+    if pid.as_u32() == std::process::id() {
+        return Err(EngineError::new("结束进程：不能结束引擎自身"));
+    }
+    let force = d.inputs.len() >= 2 && d.inputs.bool(2);
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+    let Some(p) = sys.process(pid) else {
+        return Ok(Value::Bool(false));
+    };
+    let ok = if force {
+        p.kill()
+    } else {
+        p.kill_with(Signal::Term).unwrap_or_else(|| p.kill())
+    };
+    Ok(Value::Bool(ok))
+}
+
+/// 内置函数「创建终端」实现。
+pub(crate) fn 创建终端(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let program = d.inputs.string(1);
+    // 第二个参数可以直接传 JSON 数组（同 `启动进程`），也可以像原来那样逐个写参数。
+    let args: Vec<String> = if d.inputs.list.len() > 2 {
+        let second = d.inputs.get_cloned(2);
+        let array_like = match &second {
+            Value::List(_) | Value::Tuple(_) => true,
+            Value::Str(s) => s.trim_start().starts_with('['),
+            _ => false,
         };
-        let state = Arc::new(Mutex::new(CmdState {
-            program,
-            args,
-            shell: false,
-            command_text: String::new(),
-            dir: None,
-            env: Vec::new(),
-            decoder: "utf-8".to_string(),
-            child: None,
-            stdin: None,
-        }));
-        Ok(build_cmd_class(state))
-    });
+        if array_like {
+            parse_process_args(&second).map_err(EngineError::new)?
+        } else {
+            d.inputs.list[2..]
+                .iter()
+                .filter_map(|v| match v {
+                    Value::Str(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+    } else {
+        Vec::new()
+    };
+    let state = Arc::new(Mutex::new(CmdState {
+        program,
+        args,
+        shell: false,
+        command_text: String::new(),
+        dir: None,
+        env: Vec::new(),
+        decoder: "utf-8".to_string(),
+        child: None,
+        stdin: None,
+    }));
+    Ok(build_cmd_class(state))
+}
 
-    reg("创建Shell终端", 1, true, |d| {
-        let text = d.inputs.string_after(1);
-        let state = Arc::new(Mutex::new(CmdState {
-            program: String::new(),
-            args: Vec::new(),
-            shell: true,
-            command_text: text,
-            dir: None,
-            env: Vec::new(),
-            decoder: "utf-8".to_string(),
-            child: None,
-            stdin: None,
-        }));
-        Ok(build_cmd_class(state))
-    });
+/// 内置函数「创建Shell终端」实现。
+pub(crate) fn 创建Shell终端(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let text = d.inputs.string_after(1);
+    let state = Arc::new(Mutex::new(CmdState {
+        program: String::new(),
+        args: Vec::new(),
+        shell: true,
+        command_text: text,
+        dir: None,
+        env: Vec::new(),
+        decoder: "utf-8".to_string(),
+        child: None,
+        stdin: None,
+    }));
+    Ok(build_cmd_class(state))
+}
 
-    reg("MC终端颜色", 1, false, |d| {
-        Ok(Value::Str(mc_inline_to_ansi(&d.inputs.string(1))))
-    });
+/// 内置函数「MC终端颜色」实现。
+pub(crate) fn MC终端颜色(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(mc_inline_to_ansi(&d.inputs.string(1))))
+}
 
-    reg("输入", 0, false, |_d| loop {
+/// 内置函数「输入」实现。
+pub(crate) fn 输入(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    loop {
         let mut buf = String::new();
         match std::io::stdin().read_line(&mut buf) {
             // EOF：挂起等待（不返回空串，避免调用方循环空转）。
@@ -1045,8 +1067,5 @@ pub fn register() {
             Ok(_) => return Ok(Value::Str(buf.trim_end_matches(['\r', '\n']).to_string())),
             Err(e) => return Err(EngineError::new(format!("输入：{e}"))),
         }
-    });
-
-    #[cfg(not(target_arch = "wasm32"))]
-    register_process();
+    }
 }

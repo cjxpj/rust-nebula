@@ -9,7 +9,6 @@ use pinyin::ToPinyinMulti;
 use rand::RngCore;
 use sha2::Sha256;
 
-use crate::builtins::reg;
 use crate::runtime::core::value::Value;
 
 /// 中文转拼音（pinyin.Tone2 + 多音字）。依赖拼音表，只在启用 `pinyin` 的非 wasm 构建编译。
@@ -240,21 +239,28 @@ fn hajimi_decrypt(data: &str, token: &str) -> String {
     decompress_lz77(&triples)
 }
 
-pub fn register() {
-    #[cfg(all(feature = "pinyin", not(target_arch = "wasm32")))]
-    reg("中文转拼音", 1, false, |d| {
-        Ok(Value::Str(pin_yin(&d.inputs.string(1))))
-    });
+#[cfg(all(feature = "pinyin", not(target_arch = "wasm32")))]
+/// 内置函数「中文转拼音」实现。
+pub(crate) fn 中文转拼音(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(pin_yin(&d.inputs.string(1))))
+}
 
-    reg("哈基米加密", 2, false, |d| {
-        let text = d.inputs.string(1);
-        let token = d.inputs.string_default(2, "cjxpj");
-        Ok(Value::Str(hajimi_encrypt(&text, &token)))
-    });
+/// 内置函数「哈基米加密」实现。
+pub(crate) fn 哈基米加密(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let text = d.inputs.string(1);
+    let token = d.inputs.string_default(2, "cjxpj");
+    Ok(Value::Str(hajimi_encrypt(&text, &token)))
+}
 
-    reg("哈基米解密", 2, false, |d| {
-        let data = d.inputs.string(1);
-        let token = d.inputs.string_default(2, "cjxpj");
-        Ok(Value::Str(hajimi_decrypt(&data, &token)))
-    });
+/// 内置函数「哈基米解密」实现。
+pub(crate) fn 哈基米解密(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let data = d.inputs.string(1);
+    let token = d.inputs.string_default(2, "cjxpj");
+    Ok(Value::Str(hajimi_decrypt(&data, &token)))
 }

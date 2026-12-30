@@ -6,7 +6,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use crate::builtins::{err, reg};
+use crate::builtins::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
@@ -173,7 +173,7 @@ fn ordered_insert(d: &DicInputs) -> Result<Value, E> {
 /// 队列 / 堆句柄：JSON 对象文本 `{"类型":"队列","数据":[...]}`。
 /// 这里用数组文本承载，配合专门的出队/入队函数返回结果与余量。
 /// `队列创建`：返回空队列 JSON。
-fn queue_new(_d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn queue_new(_d: &mut DicInputs) -> Result<Value, E> {
     Ok(Value::Str("{\"类型\":\"队列\",\"数据\":[]}".to_string()))
 }
 
@@ -193,14 +193,14 @@ fn queue_to_json(items: &[Value]) -> Value {
 }
 
 /// `入队 队列 值`：返回新队列。
-fn queue_push(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn queue_push(d: &mut DicInputs) -> Result<Value, E> {
     let mut items = queue_data(d)?;
     items.push(d.inputs.get_cloned(2));
     Ok(queue_to_json(&items))
 }
 
 /// `出队 队列`：返回 `{"值":..., "队列":...}`。
-fn queue_pop(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn queue_pop(d: &mut DicInputs) -> Result<Value, E> {
     let mut items = queue_data(d)?;
     if items.is_empty() {
         return Ok(Value::Str(
@@ -219,7 +219,7 @@ fn queue_pop(d: &mut DicInputs) -> Result<Value, E> {
 }
 
 /// `堆创建`：返回空堆对象。
-fn heap_new(_d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn heap_new(_d: &mut DicInputs) -> Result<Value, E> {
     Ok(Value::Str("{\"类型\":\"堆\",\"数据\":[]}".to_string()))
 }
 
@@ -242,7 +242,7 @@ fn heap_to_json(items: &[f64]) -> Value {
 }
 
 /// `堆压入 堆 值`：二分插入保持升序（整堆重排是 O(n log n)，插入是 O(n)）。
-fn heap_push(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn heap_push(d: &mut DicInputs) -> Result<Value, E> {
     let mut items = heap_data(d)?;
     let x = util_f64(d.inputs.get(2).unwrap_or(&Value::Null));
     let pos = items.partition_point(|v| *v < x);
@@ -251,7 +251,7 @@ fn heap_push(d: &mut DicInputs) -> Result<Value, E> {
 }
 
 /// `堆弹出 堆`：返回 `{"值":..., "堆":...}`，空堆值为 null。
-fn heap_pop(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn heap_pop(d: &mut DicInputs) -> Result<Value, E> {
     let mut items = heap_data(d)?;
     // 外部传入的堆对象不保证有序，弹出前补一次排序。
     items.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
@@ -269,17 +269,32 @@ fn heap_pop(d: &mut DicInputs) -> Result<Value, E> {
     )))
 }
 
-pub fn register() {
-    reg("最大N个", 2, false, |d| largest_n(d));
-    reg("最小N个", 2, false, |d| smallest_n(d));
-    reg("二分查找", 2, false, |d| binary_search(d));
-    reg("有序插入", 2, false, |d| ordered_insert(d));
-    reg("队列创建", 0, false, queue_new);
-    reg("入队", 2, false, queue_push);
-    reg("出队", 1, false, queue_pop);
-    reg("堆创建", 0, false, heap_new);
-    reg("堆压入", 2, false, heap_push);
-    reg("堆弹出", 1, false, heap_pop);
+/// 内置函数「最大N个」实现。
+pub(crate) fn 最大N个(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    largest_n(d)
+}
+
+/// 内置函数「最小N个」实现。
+pub(crate) fn 最小N个(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    smallest_n(d)
+}
+
+/// 内置函数「二分查找」实现。
+pub(crate) fn 二分查找(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    binary_search(d)
+}
+
+/// 内置函数「有序插入」实现。
+pub(crate) fn 有序插入(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    ordered_insert(d)
 }
 
 #[cfg(test)]

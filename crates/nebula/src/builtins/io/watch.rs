@@ -22,18 +22,15 @@ use std::time::Duration;
 use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 
-use super::{err, reg};
+use super::{err};
 use crate::security::capability::ScopeSnapshot;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::exec::interp::call_func_value;
 use crate::runtime::core::model::{BuildValue, DicClass, FuncBox, NasFunc};
 use crate::runtime::core::value::{DicVal, Val, Value};
 
-pub fn register() {
-    reg("监视目录", 5, false, start_watch);
-}
 
-fn start_watch(d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn start_watch(d: &mut DicInputs) -> crate::Result<Value> {
     let callback = d.inputs.get_cloned(1);
     let dir = resolve_path(d, &d.inputs.string(2));
     let ignores = parse_ignores(&d.inputs.string(3));

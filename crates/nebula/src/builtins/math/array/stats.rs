@@ -1,7 +1,6 @@
 use rand::Rng;
 
 use crate::base::error::Result;
-use crate::builtins::reg;
 use crate::runtime::core::value::Value;
 
 use super::super::err;
@@ -10,112 +9,149 @@ use super::{
     lane_index, reduce_fold, Nd,
 };
 
-pub(super) fn register() {
-    reg("数组中位数", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        Ok(quantile_axis(&a, ax, 0.5)?.into_value())
-    });
+/// 内置函数「数组中位数」实现。
+pub(crate) fn 数组中位数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    Ok(quantile_axis(&a, ax, 0.5)?.into_value())
+}
 
-    reg("数组分位数", 3, false, |d| {
-        let a = array_arg(d, 1)?;
-        let q = arg_float(d, 2, "分位")?;
-        if !(0.0..=1.0).contains(&q) {
-            return Err(err("分位必须在 0~1 之间"));
-        }
-        let ax = axis_arg(d, 3, a.ndim())?;
-        Ok(quantile_axis(&a, ax, q)?.into_value())
-    });
+/// 内置函数「数组分位数」实现。
+pub(crate) fn 数组分位数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let q = arg_float(d, 2, "分位")?;
+    if !(0.0..=1.0).contains(&q) {
+        return Err(err("分位必须在 0~1 之间"));
+    }
+    let ax = axis_arg(d, 3, a.ndim())?;
+    Ok(quantile_axis(&a, ax, q)?.into_value())
+}
 
-    reg("数组方差", 3, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        let ddof = optional_float(d, 3)?.unwrap_or(0.0);
-        Ok(variance(&a, ax, ddof)?.into_value())
-    });
+/// 内置函数「数组方差」实现。
+pub(crate) fn 数组方差(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    let ddof = optional_float(d, 3)?.unwrap_or(0.0);
+    Ok(variance(&a, ax, ddof)?.into_value())
+}
 
-    reg("数组标准差", 3, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ax = axis_arg(d, 2, a.ndim())?;
-        let ddof = optional_float(d, 3)?.unwrap_or(0.0);
-        let v = variance(&a, ax, ddof)?;
-        Ok(super::unary(&v, f64::sqrt).into_value())
-    });
+/// 内置函数「数组标准差」实现。
+pub(crate) fn 数组标准差(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ax = axis_arg(d, 2, a.ndim())?;
+    let ddof = optional_float(d, 3)?.unwrap_or(0.0);
+    let v = variance(&a, ax, ddof)?;
+    Ok(super::unary(&v, f64::sqrt).into_value())
+}
 
-    reg("数组协方差", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let ddof = optional_float(d, 2)?.unwrap_or(1.0);
-        Ok(covariance(&a, ddof, false)?.into_value())
-    });
+/// 内置函数「数组协方差」实现。
+pub(crate) fn 数组协方差(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let ddof = optional_float(d, 2)?.unwrap_or(1.0);
+    Ok(covariance(&a, ddof, false)?.into_value())
+}
 
-    reg("数组相关系数", 1, false, |d| {
-        let a = array_arg(d, 1)?;
-        Ok(covariance(&a, 1.0, true)?.into_value())
-    });
+/// 内置函数「数组相关系数」实现。
+pub(crate) fn 数组相关系数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    Ok(covariance(&a, 1.0, true)?.into_value())
+}
 
-    reg("数组直方图", 4, false, |d| {
-        let a = array_arg(d, 1)?;
-        let bins = arg_int(d, 2, "箱数")?;
-        histogram(&a, bins, optional_float(d, 3)?, optional_float(d, 4)?)
-    });
+/// 内置函数「数组直方图」实现。
+pub(crate) fn 数组直方图(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let bins = arg_int(d, 2, "箱数")?;
+    histogram(&a, bins, optional_float(d, 3)?, optional_float(d, 4)?)
+}
 
-    reg("数组随机", 0, true, |d| {
-        let shape = super::shape_args(d, 1)?;
-        Ok(random_uniform(&shape, 0.0, 1.0)?.into_value())
-    });
+/// 内置函数「数组随机」实现。
+pub(crate) fn 数组随机(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let shape = super::shape_args(d, 1)?;
+    Ok(random_uniform(&shape, 0.0, 1.0)?.into_value())
+}
 
-    reg("数组随机均匀", 2, true, |d| {
-        let lo = arg_float(d, 1, "下界")?;
-        let hi = arg_float(d, 2, "上界")?;
-        let shape = super::shape_args(d, 3)?;
-        Ok(random_uniform(&shape, lo, hi)?.into_value())
-    });
+/// 内置函数「数组随机均匀」实现。
+pub(crate) fn 数组随机均匀(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let lo = arg_float(d, 1, "下界")?;
+    let hi = arg_float(d, 2, "上界")?;
+    let shape = super::shape_args(d, 3)?;
+    Ok(random_uniform(&shape, lo, hi)?.into_value())
+}
 
-    reg("数组随机正态", 2, true, |d| {
-        let mean = arg_float(d, 1, "均值")?;
-        let std = arg_float(d, 2, "标准差")?;
-        if std < 0.0 {
-            return Err(err("标准差不能为负"));
-        }
-        let shape = super::shape_args(d, 3)?;
-        Ok(random_normal(&shape, mean, std)?.into_value())
-    });
+/// 内置函数「数组随机正态」实现。
+pub(crate) fn 数组随机正态(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let mean = arg_float(d, 1, "均值")?;
+    let std = arg_float(d, 2, "标准差")?;
+    if std < 0.0 {
+        return Err(err("标准差不能为负"));
+    }
+    let shape = super::shape_args(d, 3)?;
+    Ok(random_normal(&shape, mean, std)?.into_value())
+}
 
-    reg("数组随机整数", 2, true, |d| {
-        let lo = arg_int(d, 1, "下界")?;
-        let hi = arg_int(d, 2, "上界")?;
-        if hi <= lo {
-            return Err(err("上界必须大于下界"));
-        }
-        let shape = super::shape_args(d, 3)?;
-        Ok(random_int(&shape, lo, hi)?.into_value())
-    });
+/// 内置函数「数组随机整数」实现。
+pub(crate) fn 数组随机整数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let lo = arg_int(d, 1, "下界")?;
+    let hi = arg_int(d, 2, "上界")?;
+    if hi <= lo {
+        return Err(err("上界必须大于下界"));
+    }
+    let shape = super::shape_args(d, 3)?;
+    Ok(random_int(&shape, lo, hi)?.into_value())
+}
 
-    reg("数组随机选择", 3, false, |d| {
-        let a = array_arg(d, 1)?;
-        let count = arg_int(d, 2, "个数")?;
-        let replace = if d.inputs.len() >= 3 {
-            arg_bool(d, 3)
-        } else {
-            true
-        };
-        Ok(random_choice(&a, count, replace)?.into_value())
-    });
+/// 内置函数「数组随机选择」实现。
+pub(crate) fn 数组随机选择(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let count = arg_int(d, 2, "个数")?;
+    let replace = if d.inputs.len() >= 3 {
+        arg_bool(d, 3)
+    } else {
+        true
+    };
+    Ok(random_choice(&a, count, replace)?.into_value())
+}
 
-    reg("数组打乱", 1, false, |d| {
-        let a = array_arg(d, 1)?;
-        if a.ndim() == 0 {
-            return Err(err("标量无法打乱"));
-        }
-        let n = a.shape[0];
-        let mut idx: Vec<usize> = (0..n).collect();
-        let mut rng = rand::thread_rng();
-        for i in (1..n).rev() {
-            let j = rng.gen_range(0..=i);
-            idx.swap(i, j);
-        }
-        Ok(super::take_axis(&a, 0, &idx)?.into_value())
-    });
+/// 内置函数「数组打乱」实现。
+pub(crate) fn 数组打乱(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    if a.ndim() == 0 {
+        return Err(err("标量无法打乱"));
+    }
+    let n = a.shape[0];
+    let mut idx: Vec<usize> = (0..n).collect();
+    let mut rng = rand::thread_rng();
+    for i in (1..n).rev() {
+        let j = rng.gen_range(0..=i);
+        idx.swap(i, j);
+    }
+    Ok(super::take_axis(&a, 0, &idx)?.into_value())
 }
 
 /// 读取可选浮点参数（缺省 / 空串 → None）。

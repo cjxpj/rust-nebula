@@ -1,4 +1,6 @@
-//! 内置函数实现：按领域分组，注册表位于 runtime::registry。
+//! 内置函数实现：按领域分组，统一注册表位于 [`register`]，运行时注册表位于 runtime::registry。
+
+#![allow(non_snake_case)]
 
 #[path = "codec/mod.rs"]
 mod g_codec;
@@ -113,6 +115,9 @@ pub use crate::runtime::registry::{
 pub mod official;
 pub use official::{official_compat_of, official_packages, OfficialCompat, OFFICIAL_COMPAT};
 
+mod register;
+pub use register::register_all;
+
 /// 原生窗口主线程泵：macOS 需要宿主主线程周期性调用（启动器主循环已自动接入）；
 /// 其他平台无需调用，为空操作。
 pub fn ui_pump() {
@@ -144,105 +149,6 @@ pub(crate) fn reg_void(
     f: impl Fn(&mut DicInputs) -> Result<Value> + Send + Sync + 'static,
 ) {
     register_void(name, l, unlimited, f);
-}
-
-/// 注册全部内置函数。引擎启动时调用一次。
-pub fn register_all() {
-    with_scope(Scope::new(BuiltinCategory::Class), type_methods::install);
-    #[cfg(not(target_arch = "wasm32"))]
-    with_scope(Scope::new(BuiltinCategory::Io).desktop(), archive::register);
-    with_scope(Scope::new(BuiltinCategory::System), log::register);
-    with_scope(Scope::new(BuiltinCategory::System), memory::register);
-    with_scope(Scope::new(BuiltinCategory::System), monitor::register);
-    with_scope(Scope::new(BuiltinCategory::Core), var::register);
-    with_scope(Scope::new(BuiltinCategory::System), crate::security::tenant::register);
-    with_scope(Scope::new(BuiltinCategory::Core), flow::register);
-    with_scope(Scope::new(BuiltinCategory::Core), types::register);
-    with_scope(Scope::new(BuiltinCategory::Codec), auth::register);
-    with_scope(Scope::new(BuiltinCategory::Math), math::register);
-    with_scope(Scope::new(BuiltinCategory::Math), array::register);
-    with_scope(Scope::new(BuiltinCategory::Text), string::register);
-    with_scope(Scope::new(BuiltinCategory::Core), stream::register);
-    with_scope(Scope::new(BuiltinCategory::Core), testing::register);
-    with_scope(Scope::new(BuiltinCategory::Text), regexp::register);
-    with_scope(Scope::new(BuiltinCategory::Data), json::register);
-    with_scope(Scope::new(BuiltinCategory::Codec), encode::register);
-    with_scope(Scope::new(BuiltinCategory::Data), xml::register);
-    with_scope(Scope::new(BuiltinCategory::Data), toml_doc::register);
-    with_scope(Scope::new(BuiltinCategory::Io), file::register);
-    with_scope(Scope::new(BuiltinCategory::Data), config::register);
-    with_scope(Scope::new(BuiltinCategory::System), info::register);
-    with_scope(Scope::new(BuiltinCategory::System), cmd::register);
-    with_scope(Scope::new(BuiltinCategory::Core), collections::register);
-    with_scope(Scope::new(BuiltinCategory::System), time::register);
-    with_scope(Scope::new(BuiltinCategory::Text), tztext::register);
-    with_scope(Scope::new(BuiltinCategory::Math), rand::register);
-    with_scope(Scope::new(BuiltinCategory::Io), path::register);
-    with_scope(Scope::new(BuiltinCategory::Io), zip::register);
-    with_scope(Scope::new(BuiltinCategory::Codec), crypto::register);
-    #[cfg(not(target_arch = "wasm32"))]
-    with_scope(Scope::new(BuiltinCategory::Net).desktop(), bot::register);
-    #[cfg(not(target_arch = "wasm32"))]
-    with_scope(Scope::new(BuiltinCategory::Class).desktop(), classes::register);
-    with_scope(Scope::new(BuiltinCategory::Core), misc::register);
-    with_scope(Scope::new(BuiltinCategory::Core), sync::register);
-    #[cfg(not(target_arch = "wasm32"))]
-    with_scope(Scope::new(BuiltinCategory::System).desktop(), sys::register);
-    #[cfg(not(target_arch = "wasm32"))]
-    with_scope(Scope::new(BuiltinCategory::System).desktop(), autostart::register);
-    #[cfg(not(target_arch = "wasm32"))]
-    with_scope(Scope::new(BuiltinCategory::System).desktop(), background::register);
-    #[cfg(not(target_arch = "wasm32"))]
-    with_scope(Scope::new(BuiltinCategory::System).desktop(), program_info::register);
-    #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
-    with_scope(
-        Scope::new(BuiltinCategory::Media).desktop().feature("image"),
-        image::register,
-    );
-    #[cfg(not(target_arch = "wasm32"))]
-    with_scope(Scope::new(BuiltinCategory::Media).desktop(), audio::register);
-    with_scope(Scope::new(BuiltinCategory::Media), qr::register);
-    with_scope(Scope::new(BuiltinCategory::Core), extra::register);
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        with_scope(Scope::new(BuiltinCategory::Core).desktop(), enums::register);
-        with_scope(Scope::new(BuiltinCategory::Net).desktop(), channel::register);
-        #[cfg(feature = "http-client")]
-        with_scope(
-            Scope::new(BuiltinCategory::Net)
-                .desktop()
-                .feature("http-client"),
-            net::register,
-        );
-        with_scope(Scope::new(BuiltinCategory::Net).desktop(), server::register);
-        with_scope(Scope::new(BuiltinCategory::Data).desktop(), db::register);
-        with_scope(Scope::new(BuiltinCategory::System).desktop(), debugrun::register);
-        with_scope(
-            Scope::new(BuiltinCategory::System).desktop(),
-            debug_session::register,
-        );
-        #[cfg(feature = "dns")]
-        with_scope(
-            Scope::new(BuiltinCategory::Net).desktop().feature("dns"),
-            dns::register,
-        );
-        with_scope(Scope::new(BuiltinCategory::System).desktop(), ext::register);
-        #[cfg(feature = "ui")]
-        with_scope(
-            Scope::new(BuiltinCategory::Media).desktop().feature("ui"),
-            ui::register,
-        );
-        with_scope(Scope::new(BuiltinCategory::Net).desktop(), mail::register);
-        with_scope(Scope::new(BuiltinCategory::Net).desktop(), http::register);
-        with_scope(Scope::new(BuiltinCategory::Net).desktop(), session::register);
-        with_scope(Scope::new(BuiltinCategory::Net).desktop(), socket::register);
-        #[cfg(feature = "notify")]
-        with_scope(
-            Scope::new(BuiltinCategory::Io).desktop().feature("notify"),
-            watch::register,
-        );
-    }
-    publish_catalog_metadata();
 }
 
 /// 别名表：`(别名, 主名称)`，文档只写主名称，补全默认折叠到主名。

@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use crate::builtins::{err, reg};
+use crate::builtins::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
@@ -61,7 +61,7 @@ fn zone_offset(name: &str) -> Option<i32> {
 }
 
 /// `时区列表`：返回 JSON 数组。
-fn zone_list(_d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn zone_list(_d: &mut DicInputs) -> Result<Value, E> {
     let names = [
         "UTC",
         "本地",
@@ -90,7 +90,7 @@ fn zone_list(_d: &mut DicInputs) -> Result<Value, E> {
 }
 
 /// `当前时区`：返回本地 UTC 偏移（如 `+08:00`）。
-fn current_zone(_d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn current_zone(_d: &mut DicInputs) -> Result<Value, E> {
     let secs = chrono::Local::now().offset().local_minus_utc();
     Ok(Value::Str(format_offset(secs)))
 }
@@ -103,7 +103,7 @@ fn format_offset(secs: i32) -> String {
 
 /// `时区转换 时间戳 [源时区] [目标时区] [格式]`：
 /// 把 Unix 秒级时间戳从源时区（默认 UTC）换算到目标时区（默认 UTC）并格式化。
-fn zone_convert(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn zone_convert(d: &mut DicInputs) -> Result<Value, E> {
     let ts = d
         .inputs
         .int_checked(1, i64::MIN, i64::MAX)
@@ -179,7 +179,7 @@ fn diff_entry(kind: &str, text: String) -> serde_json::Value {
 }
 
 /// `文本差异 原文 新文 [模式]`：模式 `行`（默认）或 `字符`。
-fn text_diff(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn text_diff(d: &mut DicInputs) -> Result<Value, E> {
     let a = d.inputs.string(1);
     let b = d.inputs.string(2);
     let entries = if d.inputs.string(3) == "字符" {
@@ -199,7 +199,7 @@ fn text_diff(d: &mut DicInputs) -> Result<Value, E> {
 /// `解析命令行 参数文本 [规格]`：
 /// 规格形如 `-a --alpha #flag`，`#` 前缀为开关（布尔），其余为带值选项。
 /// 返回 JSON 对象：选项 → 值，另有 `_位置` 数组。
-fn parse_cli(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn parse_cli(d: &mut DicInputs) -> Result<Value, E> {
     let text = d.inputs.string(1);
     let spec = d.inputs.string(2);
     let mut flags: HashMap<String, bool> = HashMap::new();
@@ -264,13 +264,6 @@ fn parse_cli(d: &mut DicInputs) -> Result<Value, E> {
     ))
 }
 
-pub fn register() {
-    reg("时区转换", 4, false, zone_convert);
-    reg("当前时区", 0, false, current_zone);
-    reg("时区列表", 0, false, zone_list);
-    reg("文本差异", 3, false, text_diff);
-    reg("解析命令行", 2, false, parse_cli);
-}
 
 #[cfg(test)]
 mod tests {

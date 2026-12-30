@@ -9,7 +9,7 @@ use crate::runtime::core::value::Value;
 use super::err;
 
 /// 枚举 枚举名 变体 [载荷...]：构造枚举值，按声明校验变体与载荷个数。
-fn construct(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn construct(d: &mut DicInputs) -> Result<Value> {
     let enum_name = d.inputs.string(1).trim().to_string();
     let variant_name = d.inputs.string(2).trim().to_string();
     if enum_name.is_empty() || variant_name.is_empty() {
@@ -53,7 +53,3 @@ fn construct(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::map(map))
 }
 
-/// 注册枚举相关的内置函数。
-pub fn register() {
-    super::reg("枚举", 3, true, construct);
-}

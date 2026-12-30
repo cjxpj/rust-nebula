@@ -5,7 +5,7 @@ use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::Serialize;
 use serde_json::Value as J;
 
-use crate::builtins::{err, reg};
+use crate::builtins::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
@@ -189,7 +189,7 @@ impl<'de> Visitor<'de> for DupVisitor {
 }
 
 /// JSON解析 / json解析：参数 1 是 JSON，参数 2.. 每个参数是一层键（字面键，不按 . 拆分）。
-fn query_json(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+pub(crate) fn query_json(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     let len = d.inputs.len();
     if len < 2 {
         return Err(err("参数错误"));
@@ -251,7 +251,7 @@ fn query_json(d: &mut DicInputs) -> crate::base::error::Result<Value> {
 }
 
 /// JSON判断
-fn is_json_fn(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+pub(crate) fn is_json_fn(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     let ok = json_input_j(d, 1).is_some();
     Ok(Value::Bool(ok))
 }
@@ -363,7 +363,7 @@ fn json_add_impl(d: &mut DicInputs, as_string: bool) -> crate::base::error::Resu
 }
 
 /// JSON删：参数 2.. 每个是一层键（不按 . 拆分），共享容器就地删除。
-fn json_delete(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+pub(crate) fn json_delete(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     let len = d.inputs.len();
     if len < 2 {
         return Err(err("参数错误"));
@@ -397,7 +397,7 @@ fn json_delete(d: &mut DicInputs) -> crate::base::error::Result<Value> {
 }
 
 /// JSON存在
-fn json_is_key(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+pub(crate) fn json_is_key(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     let Some(obj) = json_input(d, 1) else {
         return Ok(Value::Bool(false));
     };
@@ -435,7 +435,7 @@ fn json_is_key(d: &mut DicInputs) -> crate::base::error::Result<Value> {
 }
 
 /// JSON长度
-fn json_len(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+pub(crate) fn json_len(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     if is_empty_arg(d, 1) {
         return Err(err("不是json格式"));
     }
@@ -451,7 +451,7 @@ fn json_len(d: &mut DicInputs) -> crate::base::error::Result<Value> {
 }
 
 /// JSON全部键
-fn json_keys(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+pub(crate) fn json_keys(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     if is_empty_arg(d, 1) {
         return Ok(str_value("[]"));
     }
@@ -474,7 +474,7 @@ fn json_keys(d: &mut DicInputs) -> crate::base::error::Result<Value> {
 }
 
 /// JSON美化
-fn json_pretty_print(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+pub(crate) fn json_pretty_print(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     if d.inputs.len() != 1 && d.inputs.len() != 2 {
         return Err(err("参数错误"));
     }
@@ -500,7 +500,7 @@ fn json_pretty_print(d: &mut DicInputs) -> crate::base::error::Result<Value> {
 }
 
 /// JSON重名解析
-fn json_query_by_name(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+pub(crate) fn json_query_by_name(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     if d.inputs.len() != 2 {
         return Err(err("参数错误"));
     }
@@ -646,7 +646,7 @@ fn json_find(d: &mut DicInputs, mode: FindMode) -> crate::base::error::Result<Va
 }
 
 /// JSON拆分
-fn json_split(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+pub(crate) fn json_split(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     if d.inputs.len() != 2 {
         return Err(err("参数错误"));
     }
@@ -699,7 +699,7 @@ fn json_split(d: &mut DicInputs) -> crate::base::error::Result<Value> {
 /// 值：Map/List/标量原样使用；字符串先按 JSON 文本解析，解析失败则当作普通字符串。
 /// schema：字符串必须是合法 JSON；Map/List/布尔等直接转换。
 /// 返回 Map{有效: 布尔, 错误: 列表<Map{路径,规则,预期,实际}>, 截断: 布尔}。
-fn json_validate(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+pub(crate) fn json_validate(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     if d.inputs.len() != 2 {
         return Err(err("参数错误"));
     }
@@ -797,7 +797,7 @@ fn same_value(a: &Value, b: &Value) -> bool {
 }
 
 /// JSON删值：删除数组中所有等于任一指定值的元素，共享列表就地修改。
-fn json_delete_value(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+pub(crate) fn json_delete_value(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     if d.inputs.len() < 2 {
         return Err(err("缺少要删除的值"));
     }
@@ -824,7 +824,7 @@ fn json_delete_value(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     }
 }
 
-fn json_schema_of_type(d: &mut DicInputs) -> crate::base::error::Result<Value> {
+pub(crate) fn json_schema_of_type(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     if d.inputs.len() != 1 {
         return Err(err("参数错误"));
     }
@@ -838,33 +838,51 @@ fn json_schema_of_type(d: &mut DicInputs) -> crate::base::error::Result<Value> {
     Ok(str_value(to_json_str(&schema)))
 }
 
-pub fn register() {
-    reg("JSON解析", 2, true, query_json);
-    reg("json解析", 2, true, query_json);
-    reg("JSON判断", 1, false, is_json_fn);
-    reg("JSON设置", 3, true, |d| json_set_impl(d, false));
-    reg("JSON设置文本", 3, true, |d| json_set_impl(d, true));
-    reg("JSON追加", 3, false, |d| json_add_impl(d, false));
-    reg("JSON追加文本", 3, false, |d| json_add_impl(d, true));
-    reg("JSON删", 2, true, json_delete);
-    reg("JSON删值", 2, true, json_delete_value);
-    reg("JSON存在", 2, false, json_is_key);
-    reg("JSON长度", 1, false, json_len);
-    reg("JSON全部键", 1, false, json_keys);
-    reg("JSON美化", 2, false, json_pretty_print);
-    reg("JSON重名解析", 2, false, json_query_by_name);
-    reg("JSON查找文本", 2, false, |d| {
-        json_find(d, FindMode::Exact)
-    });
-    reg("JSON模糊查找文本", 2, false, |d| {
-        json_find(d, FindMode::Fuzzy)
-    });
-    reg("JSON正则查找文本", 2, false, |d| {
-        json_find(d, FindMode::Regex)
-    });
-    reg("JSON拆分", 2, false, json_split);
-    reg("校验JSON", 2, false, json_validate);
-    reg("json校验", 2, false, json_validate);
-    reg("JSON模式", 1, false, json_schema_of_type);
-    reg("json模式", 1, false, json_schema_of_type);
+/// 内置函数「JSON设置」实现。
+pub(crate) fn JSON设置(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    json_set_impl(d, false)
+}
+
+/// 内置函数「JSON设置文本」实现。
+pub(crate) fn JSON设置文本(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    json_set_impl(d, true)
+}
+
+/// 内置函数「JSON追加」实现。
+pub(crate) fn JSON追加(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    json_add_impl(d, false)
+}
+
+/// 内置函数「JSON追加文本」实现。
+pub(crate) fn JSON追加文本(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    json_add_impl(d, true)
+}
+
+/// 内置函数「JSON查找文本」实现。
+pub(crate) fn JSON查找文本(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    json_find(d, FindMode::Exact)
+}
+
+/// 内置函数「JSON模糊查找文本」实现。
+pub(crate) fn JSON模糊查找文本(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    json_find(d, FindMode::Fuzzy)
+}
+
+/// 内置函数「JSON正则查找文本」实现。
+pub(crate) fn JSON正则查找文本(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    json_find(d, FindMode::Regex)
 }

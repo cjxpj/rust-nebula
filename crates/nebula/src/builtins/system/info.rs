@@ -1,4 +1,4 @@
-use super::{err, reg};
+use super::{err};
 use crate::runtime::core::value::Value;
 
 /// 解析版本号：忽略开头的 `v` / `V`，按 `.` 拆段取每段开头的数字，非数字段按 0。
@@ -31,44 +31,51 @@ fn version_newer(local: &[u64], remote: &[u64]) -> bool {
     false
 }
 
-pub fn register() {
-    reg("比较最新版本号", 2, false, |d| {
-        let local = parse_version(&d.inputs.string(1));
-        let remote = parse_version(&d.inputs.string(2));
-        let newer = match (local, remote) {
-            (Some(local), Some(remote)) => version_newer(&local, &remote),
-            _ => false,
-        };
-        Ok(Value::Bool(newer))
-    });
+/// 内置函数「比较最新版本号」实现。
+pub(crate) fn 比较最新版本号(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let local = parse_version(&d.inputs.string(1));
+    let remote = parse_version(&d.inputs.string(2));
+    let newer = match (local, remote) {
+        (Some(local), Some(remote)) => version_newer(&local, &remote),
+        _ => false,
+    };
+    Ok(Value::Bool(newer))
+}
 
-    reg("环境变量", 2, false, |d| {
-        let name = d.inputs.string(1);
-        if name.trim().is_empty() {
-            return Ok(Value::Str(d.inputs.string(2)));
-        }
-        Ok(Value::Str(crate::base::config::env_var(
-            &name,
-            &d.inputs.string(2),
-        )))
-    });
+/// 内置函数「环境变量」实现。
+pub(crate) fn 环境变量(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let name = d.inputs.string(1);
+    if name.trim().is_empty() {
+        return Ok(Value::Str(d.inputs.string(2)));
+    }
+    Ok(Value::Str(crate::base::config::env_var(
+        &name,
+        &d.inputs.string(2),
+    )))
+}
 
-    reg("主机", 1, false, |d| {
-        let item = d.inputs.string(1);
-        let res = match item.as_str() {
-            "程序CPU" => "0".to_string(),
-            "程序内存" => "0".to_string(),
-            "CPU" => "0.00".to_string(),
-            "CPU百分比" => "0".to_string(),
-            "CPU信息" => "[]".to_string(),
-            "内存" => "{}".to_string(),
-            "内存百分比" => "0".to_string(),
-            "磁盘" => "[]".to_string(),
-            "网络" => "[]".to_string(),
-            _ => return Err(err("未知参数")),
-        };
-        Ok(Value::Str(res))
-    });
+/// 内置函数「主机」实现。
+pub(crate) fn 主机(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let item = d.inputs.string(1);
+    let res = match item.as_str() {
+        "程序CPU" => "0".to_string(),
+        "程序内存" => "0".to_string(),
+        "CPU" => "0.00".to_string(),
+        "CPU百分比" => "0".to_string(),
+        "CPU信息" => "[]".to_string(),
+        "内存" => "{}".to_string(),
+        "内存百分比" => "0".to_string(),
+        "磁盘" => "[]".to_string(),
+        "网络" => "[]".to_string(),
+        _ => return Err(err("未知参数")),
+    };
+    Ok(Value::Str(res))
 }
 
 #[cfg(test)]

@@ -1,4 +1,3 @@
-use super::reg;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 use serde_json::Value as J;
@@ -461,256 +460,331 @@ fn num_to_string(s0: &str) -> String {
     final_str
 }
 
-pub fn register() {
-    reg("文本长度", 1, false, |d| {
-        Ok(Value::number(d.inputs.string(1).chars().count() as f64))
-    });
-    reg("长度", 1, false, |d| {
-        Ok(Value::number(d.inputs.string(1).len() as f64))
-    });
+/// 内置函数「文本长度」实现。
+pub(crate) fn 文本长度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::number(d.inputs.string(1).chars().count() as f64))
+}
 
-    reg("去除左右", 2, false, |d| {
-        let s = d.inputs.string(1);
-        if d.inputs.len_ok(&["2"]) {
-            let cut = d.inputs.string(2);
-            Ok(Value::Str(s.trim_matches(|c| cut.contains(c)).to_string()))
-        } else {
-            Ok(Value::Str(s.trim().to_string()))
-        }
-    });
-    reg("去除左", 2, false, |d| {
-        let s = d.inputs.string(1);
-        let cut = d.inputs.string_default(2, " ");
-        Ok(Value::Str(
-            s.trim_start_matches(|c| cut.contains(c)).to_string(),
-        ))
-    });
-    reg("去除右", 2, false, |d| {
-        let s = d.inputs.string(1);
-        let cut = d.inputs.string_default(2, " ");
-        Ok(Value::Str(
-            s.trim_end_matches(|c| cut.contains(c)).to_string(),
-        ))
-    });
+/// 内置函数「长度」实现。
+pub(crate) fn 长度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::number(d.inputs.string(1).len() as f64))
+}
 
-    reg("字符拼接", 2, false, |d| {
-        let sep = d.inputs.string(1);
-        let items: Option<Vec<Value>> = match d.inputs.get(2) {
-            Some(Value::List(items)) => Some(items.snapshot()),
-            Some(Value::Tuple(items)) => Some((**items).clone()),
-            _ => None,
-        };
-        let arr: Vec<String> = match items {
-            Some(items) => {
-                let mut out = Vec::with_capacity(items.len());
-                for v in items.iter() {
-                    match v {
-                        Value::Str(s) => out.push(s.clone()),
-                        _ => return Ok(Value::Str(String::new())),
-                    }
+/// 内置函数「去除左右」实现。
+pub(crate) fn 去除左右(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let s = d.inputs.string(1);
+    if d.inputs.len_ok(&["2"]) {
+        let cut = d.inputs.string(2);
+        Ok(Value::Str(s.trim_matches(|c| cut.contains(c)).to_string()))
+    } else {
+        Ok(Value::Str(s.trim().to_string()))
+    }
+}
+
+/// 内置函数「去除左」实现。
+pub(crate) fn 去除左(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let s = d.inputs.string(1);
+    let cut = d.inputs.string_default(2, " ");
+    Ok(Value::Str(
+        s.trim_start_matches(|c| cut.contains(c)).to_string(),
+    ))
+}
+
+/// 内置函数「去除右」实现。
+pub(crate) fn 去除右(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let s = d.inputs.string(1);
+    let cut = d.inputs.string_default(2, " ");
+    Ok(Value::Str(
+        s.trim_end_matches(|c| cut.contains(c)).to_string(),
+    ))
+}
+
+/// 内置函数「字符拼接」实现。
+pub(crate) fn 字符拼接(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let sep = d.inputs.string(1);
+    let items: Option<Vec<Value>> = match d.inputs.get(2) {
+        Some(Value::List(items)) => Some(items.snapshot()),
+        Some(Value::Tuple(items)) => Some((**items).clone()),
+        _ => None,
+    };
+    let arr: Vec<String> = match items {
+        Some(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for v in items.iter() {
+                match v {
+                    Value::Str(s) => out.push(s.clone()),
+                    _ => return Ok(Value::Str(String::new())),
                 }
-                out
             }
-            None => match serde_json::from_str(&d.inputs.string(2)) {
-                Ok(a) => a,
-                Err(_) => return Ok(Value::Str(String::new())),
-            },
-        };
-        Ok(Value::Str(arr.join(&sep)))
-    });
+            out
+        }
+        None => match serde_json::from_str(&d.inputs.string(2)) {
+            Ok(a) => a,
+            Err(_) => return Ok(Value::Str(String::new())),
+        },
+    };
+    Ok(Value::Str(arr.join(&sep)))
+}
 
-    reg("查找字", 2, false, |d| {
-        let s = d.inputs.string(1);
-        let sub = d.inputs.string(2);
-        let idx = s.find(&sub).map(|i| i as f64).unwrap_or(-1.0);
-        Ok(Value::number(idx))
-    });
+/// 内置函数「查找字」实现。
+pub(crate) fn 查找字(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let s = d.inputs.string(1);
+    let sub = d.inputs.string(2);
+    let idx = s.find(&sub).map(|i| i as f64).unwrap_or(-1.0);
+    Ok(Value::number(idx))
+}
 
-    reg("取中间", 3, false, |d| {
-        let s = d.inputs.string(1);
-        let start_str = d.inputs.string(2);
-        let start_index = match s.find(&start_str) {
-            Some(i) => i,
+/// 内置函数「取中间」实现。
+pub(crate) fn 取中间(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let s = d.inputs.string(1);
+    let start_str = d.inputs.string(2);
+    let start_index = match s.find(&start_str) {
+        Some(i) => i,
+        None => return Ok(Value::Str(String::new())),
+    };
+    let start_index = start_index + start_str.len();
+    let mut res = &s[start_index..];
+    if d.inputs.len_ok(&["3"]) {
+        let end_str = d.inputs.string(3);
+        match res.find(&end_str) {
+            Some(i) => res = &res[..i],
             None => return Ok(Value::Str(String::new())),
-        };
-        let start_index = start_index + start_str.len();
-        let mut res = &s[start_index..];
-        if d.inputs.len_ok(&["3"]) {
-            let end_str = d.inputs.string(3);
-            match res.find(&end_str) {
-                Some(i) => res = &res[..i],
-                None => return Ok(Value::Str(String::new())),
-            }
         }
-        Ok(Value::Str(res.to_string()))
-    });
+    }
+    Ok(Value::Str(res.to_string()))
+}
 
-    reg("首末之间", 3, false, |d| {
-        let s = d.inputs.string(1);
-        let start = d.inputs.string(2);
-        let end = d.inputs.string(3);
-        match (s.find(&start), s.rfind(&end)) {
-            (Some(a), Some(b)) if !end.is_empty() && b + end.len() >= a + start.len() => {
-                Ok(Value::Str(s[a..b + end.len()].to_string()))
-            }
-            _ => Ok(Value::Str(String::new())),
+/// 内置函数「首末之间」实现。
+pub(crate) fn 首末之间(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let s = d.inputs.string(1);
+    let start = d.inputs.string(2);
+    let end = d.inputs.string(3);
+    match (s.find(&start), s.rfind(&end)) {
+        (Some(a), Some(b)) if !end.is_empty() && b + end.len() >= a + start.len() => {
+            Ok(Value::Str(s[a..b + end.len()].to_string()))
         }
-    });
+        _ => Ok(Value::Str(String::new())),
+    }
+}
 
-    reg("截取", 3, false, |d| {
-        let s = d.inputs.string(1);
-        let str_len = s.len();
-        let start = match int_ok(d, 2) {
-            Some(v) => v,
-            None => return Err(super::err("参数2所需为数字")),
-        };
-        if start < 0 || start >= str_len as i64 {
-            return Ok(Value::Str(String::new()));
+/// 内置函数「截取」实现。
+pub(crate) fn 截取(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let s = d.inputs.string(1);
+    let str_len = s.len();
+    let start = match int_ok(d, 2) {
+        Some(v) => v,
+        None => return Err(super::err("参数2所需为数字")),
+    };
+    if start < 0 || start >= str_len as i64 {
+        return Ok(Value::Str(String::new()));
+    }
+    let start = start as usize;
+    if d.inputs.len_ok(&["3"]) {
+        let length = int_ok(d, 3).ok_or_else(|| super::err("参数3所需为整数"))?;
+        if length < 0 || start as i64 + length > str_len as i64 {
+            return Ok(Value::Str(byte_slice(&s, start, None)));
         }
-        let start = start as usize;
-        if d.inputs.len_ok(&["3"]) {
-            let length = int_ok(d, 3).ok_or_else(|| super::err("参数3所需为整数"))?;
-            if length < 0 || start as i64 + length > str_len as i64 {
-                return Ok(Value::Str(byte_slice(&s, start, None)));
-            }
-            return Ok(Value::Str(byte_slice(
-                &s,
-                start,
-                Some(start + length as usize),
-            )));
-        }
-        Ok(Value::Str(byte_slice(&s, start, None)))
-    });
-
-    reg("取前字符", 2, false, |d| {
-        let n = int_ok(d, 1).ok_or_else(|| super::err("参数1所需为整数"))?;
-        let s = d.inputs.string(2);
-        if n <= 0 {
-            return Ok(Value::Str(String::new()));
-        }
-        let runes: Vec<char> = s.chars().collect();
-        let n = (n as usize).min(runes.len());
-        Ok(Value::Str(runes[..n].iter().collect()))
-    });
-    reg("取后字符", 2, false, |d| {
-        let n = int_ok(d, 1).ok_or_else(|| super::err("参数1所需为整数"))?;
-        let s = d.inputs.string(2);
-        if n <= 0 {
-            return Ok(Value::Str(String::new()));
-        }
-        let runes: Vec<char> = s.chars().collect();
-        let l = runes.len();
-        let n = (n as usize).min(l);
-        Ok(Value::Str(runes[l - n..].iter().collect()))
-    });
-    reg("截取前", 2, false, |d| {
-        let s = d.inputs.string(1);
-        let n = int_ok(d, 2)
-            .ok_or_else(|| super::err("参数2所需为整数"))?
-            .max(0) as usize;
-        Ok(Value::Str(byte_slice(&s, n, None)))
-    });
-    reg("截取后", 2, false, |d| {
-        let s = d.inputs.string(1);
-        let n = int_ok(d, 2)
-            .ok_or_else(|| super::err("参数2所需为整数"))?
-            .max(0) as usize;
-        Ok(Value::Str(byte_slice(
+        return Ok(Value::Str(byte_slice(
             &s,
-            0,
-            Some(s.len().saturating_sub(n)),
-        )))
-    });
+            start,
+            Some(start + length as usize),
+        )));
+    }
+    Ok(Value::Str(byte_slice(&s, start, None)))
+}
 
-    reg("替换", 4, false, |d| {
-        let s = d.inputs.string(1);
-        let from = d.inputs.string(2);
-        let to = d.inputs.string(3);
-        if d.inputs.len_ok(&["4"]) {
-            let num = match d.inputs.string(4).parse::<i64>() {
-                Ok(v) => v,
-                Err(_) => return Err(super::err("非数字")),
-            };
-            let res = if num < 0 {
-                s.replace(&from, &to)
-            } else {
-                s.replacen(&from, &to, num as usize)
-            };
-            return Ok(Value::Str(res));
-        }
-        Ok(Value::Str(s.replace(&from, &to)))
-    });
+/// 内置函数「取前字符」实现。
+pub(crate) fn 取前字符(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = int_ok(d, 1).ok_or_else(|| super::err("参数1所需为整数"))?;
+    let s = d.inputs.string(2);
+    if n <= 0 {
+        return Ok(Value::Str(String::new()));
+    }
+    let runes: Vec<char> = s.chars().collect();
+    let n = (n as usize).min(runes.len());
+    Ok(Value::Str(runes[..n].iter().collect()))
+}
 
-    reg("分割", 3, false, |d| {
-        let sep = d.inputs.string(1);
-        let s = d.inputs.string(2);
-        let parts = if d.inputs.len_ok(&["3"]) {
-            let z = int_ok(d, 3).unwrap_or(0);
-            go_split_n(&s, &sep, z)
+/// 内置函数「取后字符」实现。
+pub(crate) fn 取后字符(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = int_ok(d, 1).ok_or_else(|| super::err("参数1所需为整数"))?;
+    let s = d.inputs.string(2);
+    if n <= 0 {
+        return Ok(Value::Str(String::new()));
+    }
+    let runes: Vec<char> = s.chars().collect();
+    let l = runes.len();
+    let n = (n as usize).min(l);
+    Ok(Value::Str(runes[l - n..].iter().collect()))
+}
+
+/// 内置函数「截取前」实现。
+pub(crate) fn 截取前(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let s = d.inputs.string(1);
+    let n = int_ok(d, 2)
+        .ok_or_else(|| super::err("参数2所需为整数"))?
+        .max(0) as usize;
+    Ok(Value::Str(byte_slice(&s, n, None)))
+}
+
+/// 内置函数「截取后」实现。
+pub(crate) fn 截取后(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let s = d.inputs.string(1);
+    let n = int_ok(d, 2)
+        .ok_or_else(|| super::err("参数2所需为整数"))?
+        .max(0) as usize;
+    Ok(Value::Str(byte_slice(
+        &s,
+        0,
+        Some(s.len().saturating_sub(n)),
+    )))
+}
+
+/// 内置函数「替换」实现。
+pub(crate) fn 替换(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let s = d.inputs.string(1);
+    let from = d.inputs.string(2);
+    let to = d.inputs.string(3);
+    if d.inputs.len_ok(&["4"]) {
+        let num = match d.inputs.string(4).parse::<i64>() {
+            Ok(v) => v,
+            Err(_) => return Err(super::err("非数字")),
+        };
+        let res = if num < 0 {
+            s.replace(&from, &to)
         } else {
-            Some(go_split(&s, &sep))
+            s.replacen(&from, &to, num as usize)
         };
-        let v = match parts {
-            Some(p) => J::Array(p.into_iter().map(J::String).collect()),
-            None => J::Null,
-        };
-        Ok(Value::Str(go_json_marshal_j(&v)))
-    });
+        return Ok(Value::Str(res));
+    }
+    Ok(Value::Str(s.replace(&from, &to)))
+}
 
-    reg("分割匹配", 3, false, |d| {
-        let parts = go_split(&d.inputs.string(2), &d.inputs.string(1));
-        let is_str = d.inputs.string(3);
-        Ok(Value::Bool(parts.iter().any(|p| p == &is_str)))
-    });
+/// 内置函数「分割」实现。
+pub(crate) fn 分割(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let sep = d.inputs.string(1);
+    let s = d.inputs.string(2);
+    let parts = if d.inputs.len_ok(&["3"]) {
+        let z = int_ok(d, 3).unwrap_or(0);
+        go_split_n(&s, &sep, z)
+    } else {
+        Some(go_split(&s, &sep))
+    };
+    let v = match parts {
+        Some(p) => J::Array(p.into_iter().map(J::String).collect()),
+        None => J::Null,
+    };
+    Ok(Value::Str(go_json_marshal_j(&v)))
+}
 
-    reg("字符切片", 1, false, |d| {
-        let arr: Vec<J> = d
-            .inputs
-            .string(1)
-            .chars()
-            .map(|c| J::String(c.to_string()))
-            .collect();
-        Ok(Value::Str(format!(
-            "{}\n",
-            marshal_j(&J::Array(arr), false)
-        )))
-    });
+/// 内置函数「分割匹配」实现。
+pub(crate) fn 分割匹配(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let parts = go_split(&d.inputs.string(2), &d.inputs.string(1));
+    let is_str = d.inputs.string(3);
+    Ok(Value::Bool(parts.iter().any(|p| p == &is_str)))
+}
 
-    reg("大写字母", 1, false, |d| {
-        Ok(Value::Str(d.inputs.string(1).to_uppercase()))
-    });
-    reg("小写字母", 1, false, |d| {
-        Ok(Value::Str(d.inputs.string(1).to_lowercase()))
-    });
+/// 内置函数「字符切片」实现。
+pub(crate) fn 字符切片(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let arr: Vec<J> = d
+        .inputs
+        .string(1)
+        .chars()
+        .map(|c| J::String(c.to_string()))
+        .collect();
+    Ok(Value::Str(format!(
+        "{}\n",
+        marshal_j(&J::Array(arr), false)
+    )))
+}
 
-    reg("数字格式化", 3, false, |d| {
-        let mut ftype = 'f';
-        if d.inputs.len_ok(&["3"]) {
-            let s = d.inputs.string(3);
-            match s.as_str() {
-                "b" | "e" | "E" | "f" | "g" | "G" => {
-                    ftype = s.chars().next().unwrap_or('f');
-                }
-                _ => return Err(super::err("参数3未知格式")),
+/// 内置函数「大写字母」实现。
+pub(crate) fn 大写字母(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(d.inputs.string(1).to_uppercase()))
+}
+
+/// 内置函数「小写字母」实现。
+pub(crate) fn 小写字母(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(d.inputs.string(1).to_lowercase()))
+}
+
+/// 内置函数「数字格式化」实现。
+pub(crate) fn 数字格式化(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let mut ftype = 'f';
+    if d.inputs.len_ok(&["3"]) {
+        let s = d.inputs.string(3);
+        match s.as_str() {
+            "b" | "e" | "E" | "f" | "g" | "G" => {
+                ftype = s.chars().next().unwrap_or('f');
             }
+            _ => return Err(super::err("参数3未知格式")),
         }
-        let ff = match float_ok(d, 1) {
-            Some(v) => v,
-            None => return Err(super::err("参数1非数字")),
-        };
-        let fff = match int_ok(d, 2) {
-            Some(v) => v,
-            None => return Err(super::err("参数2非数字")),
-        };
-        Ok(Value::Str(go_format_float(ff, ftype, fff)))
-    });
+    }
+    let ff = match float_ok(d, 1) {
+        Some(v) => v,
+        None => return Err(super::err("参数1非数字")),
+    };
+    let fff = match int_ok(d, 2) {
+        Some(v) => v,
+        None => return Err(super::err("参数2非数字")),
+    };
+    Ok(Value::Str(go_format_float(ff, ftype, fff)))
+}
 
-    reg("数字转中文", 1, false, |d| {
-        Ok(Value::Str(num_to_string(&plain_number_arg(d))))
-    });
-    reg("数字转中文单位", 1, false, |d| {
-        Ok(Value::Str(number_to_unit(&plain_number_arg(d))))
-    });
+/// 内置函数「数字转中文」实现。
+pub(crate) fn 数字转中文(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(num_to_string(&plain_number_arg(d))))
+}
+
+/// 内置函数「数字转中文单位」实现。
+pub(crate) fn 数字转中文单位(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(number_to_unit(&plain_number_arg(d))))
 }
 
 #[cfg(test)]

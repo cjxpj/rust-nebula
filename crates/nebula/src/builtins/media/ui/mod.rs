@@ -17,37 +17,44 @@ pub(crate) mod image;
 pub(crate) mod model;
 pub(crate) mod style;
 
-/// 注册 `$创建窗口$`、`$屏幕尺寸$`、`$屏幕列表$` 内置函数。
-pub(crate) fn register() {
-    crate::builtins::reg("创建窗口", 1, false, builder::window_new);
-    crate::builtins::reg("等待垂直同步", 0, false, |_d| {
-        super::ui_native::wait_vsync();
-        Ok(crate::runtime::core::value::Value::Str(String::new()))
-    });
-    crate::builtins::reg("屏幕尺寸", 0, false, |_d| {
-        let (w, h) = super::ui_native::screen_size().unwrap_or((1920, 1080));
-        Ok(crate::runtime::core::value::Value::Str(format!(
-            "{w},{h}"
-        )))
-    });
-    crate::builtins::reg("屏幕列表", 0, false, |_d| {
-        let list = super::ui_native::screens();
-        let arr: Vec<serde_json::Value> = list
-            .iter()
-            .map(|s| {
-                serde_json::json!({
-                    "x": s.x,
-                    "y": s.y,
-                    "w": s.w,
-                    "h": s.h,
-                    "primary": s.primary,
-                })
+/// 内置函数「等待垂直同步」实现。
+pub(crate) fn 等待垂直同步(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    super::ui_native::wait_vsync();
+    Ok(crate::runtime::core::value::Value::Str(String::new()))
+}
+
+/// 内置函数「屏幕尺寸」实现。
+pub(crate) fn 屏幕尺寸(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let (w, h) = super::ui_native::screen_size().unwrap_or((1920, 1080));
+    Ok(crate::runtime::core::value::Value::Str(format!(
+        "{w},{h}"
+    )))
+}
+
+/// 内置函数「屏幕列表」实现。
+pub(crate) fn 屏幕列表(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let list = super::ui_native::screens();
+    let arr: Vec<serde_json::Value> = list
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "x": s.x,
+                "y": s.y,
+                "w": s.w,
+                "h": s.h,
+                "primary": s.primary,
             })
-            .collect();
-        Ok(crate::runtime::core::value::Value::Str(
-            serde_json::to_string(&arr).unwrap_or_else(|_| "[]".to_string()),
-        ))
-    });
+        })
+        .collect();
+    Ok(crate::runtime::core::value::Value::Str(
+        serde_json::to_string(&arr).unwrap_or_else(|_| "[]".to_string()),
+    ))
 }
 
 #[cfg(test)]
@@ -302,6 +309,12 @@ mod tests {
         assert!(out.contains("<h1>标题</h1>"), "{out}");
         assert!(out.contains("animation-delay:0.1s"), "{out}");
         assert!(out.contains("@keyframes nebula-gradient"), "{out}");
+        let hero_rule = out
+            .lines()
+            .find(|l| l.starts_with(".nebula-hero .nebula-animate-gradient,"))
+            .expect("hero gradient rule");
+        assert!(hero_rule.contains("-webkit-background-clip:text"), "{hero_rule}");
+        assert!(hero_rule.contains("background-clip:text"), "{hero_rule}");
     }
 
     #[test]

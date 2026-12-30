@@ -16,7 +16,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value as Json};
 
-use super::reg;
 use crate::runtime::core::value::Value;
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(4);
@@ -584,11 +583,12 @@ pub fn handle(raw: &str) -> Json {
     }
 }
 
-pub fn register() {
-    reg("调试会话", 1, false, |d| {
-        let raw = d.inputs.string(1);
-        Ok(Value::Str(handle(&raw).to_string()))
-    });
+/// 内置函数「调试会话」实现。
+pub(crate) fn 调试会话(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let raw = d.inputs.string(1);
+    Ok(Value::Str(handle(&raw).to_string()))
 }
 
 #[cfg(test)]

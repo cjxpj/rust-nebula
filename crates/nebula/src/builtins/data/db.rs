@@ -15,7 +15,7 @@ use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
-use super::{err, reg};
+use super::{err};
 #[cfg(feature = "sqlite")]
 use crate::data::db_pool::PooledConn;
 use crate::base::error::Result;
@@ -26,7 +26,7 @@ use crate::runtime::core::value::{ErrorValue, Val, Value};
 
 
 #[cfg(feature = "sqlite")]
-mod sqlite;
+pub(crate) mod sqlite;
 #[cfg(feature = "sqlite")]
 use sqlite::*;
 
@@ -811,35 +811,38 @@ fn supported_db_kinds() -> String {
     }
 }
 
-pub fn register() {
+/// 模块初始化辅助（内置函数条目见 `builtins::register`）。
+pub(crate) fn setup() {
     crate::runtime::dict::tx::install(tx_begin, tx_commit, tx_rollback);
-    #[cfg(feature = "sqlite")]
-    register_sqlite();
 
-    reg("打开数据库", 3, false, |d| {
-        let kind = d.inputs.string(1).trim().to_ascii_lowercase();
-        #[cfg_attr(not(feature = "sqlite"), allow(unused_variables))]
-        let raw = d.inputs.string(2);
-        #[cfg_attr(not(feature = "sqlite"), allow(unused_variables))]
-        let fail = d.inputs.string_default(3, "打开失败");
-        if kind.is_empty() || kind == "sqlite" {
-            #[cfg(feature = "sqlite")]
-            {
-                open_sqlite_value(d, &raw, &fail)
-            }
-            #[cfg(not(feature = "sqlite"))]
-            {
-                Err(database_error(
-                    "当前构建未启用 sqlite 支持（需启用 feature = \"sqlite\"）",
-                ))
-            }
-        } else {
-            Err(database_error(format!(
-                "不支持的数据库类型：{kind}（当前支持 {}）",
-                supported_db_kinds()
-            )))
+}
+
+/// 内置函数「打开数据库」实现。
+pub(crate) fn 打开数据库(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let kind = d.inputs.string(1).trim().to_ascii_lowercase();
+    #[cfg_attr(not(feature = "sqlite"), allow(unused_variables))]
+    let raw = d.inputs.string(2);
+    #[cfg_attr(not(feature = "sqlite"), allow(unused_variables))]
+    let fail = d.inputs.string_default(3, "打开失败");
+    if kind.is_empty() || kind == "sqlite" {
+        #[cfg(feature = "sqlite")]
+        {
+            open_sqlite_value(d, &raw, &fail)
         }
-    });
+        #[cfg(not(feature = "sqlite"))]
+        {
+            Err(database_error(
+                "当前构建未启用 sqlite 支持（需启用 feature = \"sqlite\"）",
+            ))
+        }
+    } else {
+        Err(database_error(format!(
+            "不支持的数据库类型：{kind}（当前支持 {}）",
+            supported_db_kinds()
+        )))
+    }
 }
 
 

@@ -3,7 +3,7 @@
 //! 分隔符统一按 `/` 处理，同时接受 Windows 的 `\`。保留盘符（`C:`）与 UNC 前缀
 //! （`\\server\share`），跨平台行为一致。
 
-use crate::builtins::{err, reg};
+use crate::builtins::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
@@ -90,7 +90,7 @@ fn take_parent(p: &str, levels: usize) -> String {
 }
 
 /// `路径合并`：多个片段用 `/` 连接后规范化。
-fn join(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn join(d: &mut DicInputs) -> Result<Value, E> {
     let parts = d.inputs.string_after_list(1);
     if parts.is_empty() {
         return Ok(Value::Str(String::new()));
@@ -113,7 +113,7 @@ fn join(d: &mut DicInputs) -> Result<Value, E> {
 }
 
 /// `绝对路径`：基于进程当前工作目录解析（此处只用 cwd 字符串，不校验存在）。
-fn absolute(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn absolute(d: &mut DicInputs) -> Result<Value, E> {
     let p = normalize_sep(&d.inputs.string(1));
     let (root, _) = split_root(&p);
     if !root.is_empty() {
@@ -126,7 +126,7 @@ fn absolute(d: &mut DicInputs) -> Result<Value, E> {
 }
 
 /// `父路径`：取父级，可选层数（默认 1）。
-fn parent(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn parent(d: &mut DicInputs) -> Result<Value, E> {
     let levels = if d.inputs.len() >= 2 {
         d.inputs
             .int_checked(2, 0, i64::MAX)
@@ -138,7 +138,7 @@ fn parent(d: &mut DicInputs) -> Result<Value, E> {
 }
 
 /// `路径规范`：消解 `.` / `..`、统一分隔符、去尾部斜杠。
-fn canonical(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn canonical(d: &mut DicInputs) -> Result<Value, E> {
     if d.inputs.is_empty() {
         return Err(err("路径规范 缺少路径参数"));
     }
@@ -148,7 +148,7 @@ fn canonical(d: &mut DicInputs) -> Result<Value, E> {
 }
 
 /// `相对路径`：计算 target 相对于 base 的路径。
-fn relative(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn relative(d: &mut DicInputs) -> Result<Value, E> {
     let target = lexical_normalize(&normalize_sep(&d.inputs.string(1)));
     let base = lexical_normalize(&normalize_sep(&d.inputs.string(2)));
     let (tr, trs) = split_root(&target);
@@ -172,7 +172,7 @@ fn relative(d: &mut DicInputs) -> Result<Value, E> {
 }
 
 /// `路径后缀`：最后一段的扩展名（不含点），无扩展名返回空文本。
-fn extension(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn extension(d: &mut DicInputs) -> Result<Value, E> {
     let p = lexical_normalize(&normalize_sep(&d.inputs.string(1)));
     let name = p.rsplit('/').next().unwrap_or("");
     let ext = name
@@ -184,26 +184,16 @@ fn extension(d: &mut DicInputs) -> Result<Value, E> {
 }
 
 /// `路径文件名`：最后一段（不含目录）。
-fn file_name(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn file_name(d: &mut DicInputs) -> Result<Value, E> {
     let p = lexical_normalize(&normalize_sep(&d.inputs.string(1)));
     Ok(Value::Str(p.rsplit('/').next().unwrap_or("").to_string()))
 }
 
 /// `路径目录`：去掉最后一段后的目录部分（与 `父路径` 的纯字符串语义一致）。
-fn directory(d: &mut DicInputs) -> Result<Value, E> {
+pub(crate) fn directory(d: &mut DicInputs) -> Result<Value, E> {
     Ok(Value::Str(take_parent(&d.inputs.string(1), 1)))
 }
 
-pub fn register() {
-    reg("路径合并", 1, true, join);
-    reg("绝对路径", 1, false, absolute);
-    reg("父路径", 2, false, parent);
-    reg("路径规范", 1, false, canonical);
-    reg("相对路径", 2, false, relative);
-    reg("路径后缀", 1, false, extension);
-    reg("路径文件名", 1, false, file_name);
-    reg("路径目录", 1, false, directory);
-}
 
 #[cfg(test)]
 mod tests {

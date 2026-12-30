@@ -1,7 +1,6 @@
 use std::sync::atomic::AtomicI64;
 use std::sync::atomic::Ordering;
 
-use super::reg;
 use crate::runtime::num::count;
 use crate::runtime::core::model::{ExecCtx, SingleValue, SysState};
 use crate::runtime::core::value::convert::any_to_string;
@@ -33,240 +32,289 @@ fn is_num_like(v: Option<&Value>) -> bool {
     }
 }
 
-pub fn register() {
-    reg("判断", 1, true, |d| {
-        let raw_after = match &d.raw {
-            Some(r) => r.string_after(1),
-            None => d.inputs.string_after(1),
-        };
-        let resolve = |operand: &str| -> String {
-            let c = count::run_count_text(&d.v, &Value::Str(operand.to_string()), None);
-            any_to_string(&crate::runtime::render::template::dic_val_text(&d.v, &c))
-        };
-        match crate::lang::cond::eval(&raw_after, &resolve) {
-            Ok(v) => Ok(Value::Bool(v)),
-            Err(e) => Err(super::err(e)),
-        }
-    });
+/// 内置函数「判断」实现。
+pub(crate) fn 判断(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let raw_after = match &d.raw {
+        Some(r) => r.string_after(1),
+        None => d.inputs.string_after(1),
+    };
+    let resolve = |operand: &str| -> String {
+        let c = count::run_count_text(&d.v, &Value::Str(operand.to_string()), None);
+        any_to_string(&crate::runtime::render::template::dic_val_text(&d.v, &c))
+    };
+    match crate::lang::cond::eval(&raw_after, &resolve) {
+        Ok(v) => Ok(Value::Bool(v)),
+        Err(e) => Err(super::err(e)),
+    }
+}
 
-    reg("判断空值", 1, false, |d| {
-        Ok(Value::Bool(is_null_like(&d.inputs.string(1))))
-    });
+/// 内置函数「判断空值」实现。
+pub(crate) fn 判断空值(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Bool(is_null_like(&d.inputs.string(1))))
+}
 
-    reg("判断值", 1, false, |d| {
-        Ok(Value::Bool(!is_null_like(&d.inputs.string(1))))
-    });
+/// 内置函数「判断值」实现。
+pub(crate) fn 判断值(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Bool(!is_null_like(&d.inputs.string(1))))
+}
 
-    // 严格区分 Null 与空文本；判断空值 使用启发式集合。
-    reg("是空", 1, false, |d| {
-        Ok(Value::Bool(matches!(d.inputs.get(1), Some(Value::Null))))
-    });
+/// 内置函数「是空」实现。
+pub(crate) fn 是空(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Bool(matches!(d.inputs.get(1), Some(Value::Null))))
+}
 
-    reg("是空文本", 1, false, |d| {
-        Ok(Value::Bool(match d.inputs.get(1) {
-            Some(Value::Null) => true,
-            Some(Value::Str(s)) => s.is_empty(),
-            _ => false,
-        }))
-    });
+/// 内置函数「是空文本」实现。
+pub(crate) fn 是空文本(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Bool(match d.inputs.get(1) {
+        Some(Value::Null) => true,
+        Some(Value::Str(s)) => s.is_empty(),
+        _ => false,
+    }))
+}
 
-    reg("匹配整数", 1, false, |d| {
-        Ok(Value::Bool(is_int_like(d.inputs.get(1))))
-    });
+/// 内置函数「匹配整数」实现。
+pub(crate) fn 匹配整数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Bool(is_int_like(d.inputs.get(1))))
+}
 
-    reg("匹配数字", 1, false, |d| {
-        Ok(Value::Bool(is_num_like(d.inputs.get(1))))
-    });
+/// 内置函数「匹配数字」实现。
+pub(crate) fn 匹配数字(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Bool(is_num_like(d.inputs.get(1))))
+}
 
-    reg("STOP", 0, false, |_d| Err(super::err("STOP")));
+/// 内置函数「STOP」实现。
+pub(crate) fn STOP(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Err(super::err("STOP"))
+}
 
-    reg("报错", 1, true, |d| {
-        // 消息按空格拼回整段：`$报错 全局数据库未连接：请先设置全局变量$` 这类多词消息不能被切成多参。
-        let msg = d.inputs.string_after(1);
-        let msg = msg.trim();
-        if msg.is_empty() {
-            Err(super::err("主动报错"))
-        } else {
-            Err(super::err(msg))
-        }
-    });
+/// 内置函数「报错」实现。
+pub(crate) fn 报错(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    // 消息按空格拼回整段：`$报错 全局数据库未连接：请先设置全局变量$` 这类多词消息不能被切成多参。
+    let msg = d.inputs.string_after(1);
+    let msg = msg.trim();
+    if msg.is_empty() {
+        Err(super::err("主动报错"))
+    } else {
+        Err(super::err(msg))
+    }
+}
 
-    // $抛出 信息$ 等价于 $报错 信息$；$抛出 类型 信息 [详情]$ 带上结构化字段；
-    // $抛出 %错误%$ 原样重抛（保留位置与原因链）。
-    reg("抛出", 3, false, |d| {
-        if let Some(Value::Error(e)) = d.inputs.get(1) {
-            return Err(super::err(e.encode()));
-        }
-        let a = d.inputs.string(1);
-        let b = d.inputs.string(2);
-        if a.is_empty() && b.is_empty() {
-            return Err(super::err("主动报错"));
-        }
-        let (kind, msg) = if b.is_empty() {
-            (String::new(), a)
-        } else {
-            (a, b)
-        };
-        let mut err = ErrorValue::new(kind, msg);
-        if let Some(v) = d.inputs.get(3) {
-            let map = match v {
-                Value::Map(m) => Some(m.snapshot()),
-                Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s) {
-                    Ok(serde_json::Value::Object(o)) => {
-                        let mut m = indexmap::IndexMap::new();
-                        for (k, val) in o {
-                            m.insert(k, crate::runtime::core::value::convert::json_to_value(&val));
-                        }
-                        Some(m)
+/// 内置函数「抛出」实现。
+pub(crate) fn 抛出(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    if let Some(Value::Error(e)) = d.inputs.get(1) {
+        return Err(super::err(e.encode()));
+    }
+    let a = d.inputs.string(1);
+    let b = d.inputs.string(2);
+    if a.is_empty() && b.is_empty() {
+        return Err(super::err("主动报错"));
+    }
+    let (kind, msg) = if b.is_empty() {
+        (String::new(), a)
+    } else {
+        (a, b)
+    };
+    let mut err = ErrorValue::new(kind, msg);
+    if let Some(v) = d.inputs.get(3) {
+        let map = match v {
+            Value::Map(m) => Some(m.snapshot()),
+            Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s) {
+                Ok(serde_json::Value::Object(o)) => {
+                    let mut m = indexmap::IndexMap::new();
+                    for (k, val) in o {
+                        m.insert(k, crate::runtime::core::value::convert::json_to_value(&val));
                     }
-                    _ => None,
-                },
+                    Some(m)
+                }
                 _ => None,
-            };
-            match map {
-                Some(m) => err.details = m,
-                None => return Err(super::err("抛出：详情必须是 JSON 对象")),
-            }
+            },
+            _ => None,
+        };
+        match map {
+            Some(m) => err.details = m,
+            None => return Err(super::err("抛出：详情必须是 JSON 对象")),
         }
-        Err(super::err(err.encode()))
-    });
+    }
+    Err(super::err(err.encode()))
+}
 
-    // $错误链 %错误%$：外层错误在前，用 <- 连接原因。
-    reg("错误链", 1, false, |d| match d.inputs.get(1) {
+/// 内置函数「错误链」实现。
+pub(crate) fn 错误链(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    match d.inputs.get(1) {
         Some(Value::Error(e)) => Ok(Value::Str(e.chain_text())),
         Some(v) => Ok(Value::Str(any_to_string(v))),
         None => Ok(Value::Str(String::new())),
-    });
+    }
+}
 
-    // $成功 值$：构造成功结果；`%结果.成功%` 为真，`%结果.值%` 取内部值。
-    reg("成功", 1, true, |d| {
-        let value = match d.inputs.get(2) {
-            Some(_) => Value::Str(d.inputs.string_after(1)),
-            None => match d.inputs.get(1) {
-                Some(v) => v.clone(),
-                None => Value::Str(String::new()),
-            },
-        };
-        Ok(Value::Result(ResultValue::ok(value)))
-    });
+/// 内置函数「成功」实现。
+pub(crate) fn 成功(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let value = match d.inputs.get(2) {
+        Some(_) => Value::Str(d.inputs.string_after(1)),
+        None => match d.inputs.get(1) {
+            Some(v) => v.clone(),
+            None => Value::Str(String::new()),
+        },
+    };
+    Ok(Value::Result(ResultValue::ok(value)))
+}
 
-    // $失败 %错%$ / $失败 类型 信息 [详情]$：构造失败结果，复用 ErrorValue 字段契约。
-    reg("失败", 3, true, |d| {
-        if let Some(Value::Error(e)) = d.inputs.get(1) {
-            return Ok(Value::Result(ResultValue::fail(e.clone())));
-        }
-        let a = d.inputs.string(1);
-        let b = d.inputs.string(2);
-        let (kind, msg) = if b.is_empty() {
-            ("运行时".to_string(), a)
-        } else {
-            (a, b)
-        };
-        let msg = if msg.is_empty() {
-            "失败".to_string()
-        } else {
-            msg
-        };
-        let mut err = ErrorValue::new(kind, msg);
-        if let Some(v) = d.inputs.get(3) {
-            let map = match v {
-                Value::Map(m) => Some(m.snapshot()),
-                Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s) {
-                    Ok(serde_json::Value::Object(o)) => {
-                        let mut m = indexmap::IndexMap::new();
-                        for (k, val) in o {
-                            m.insert(k, crate::runtime::core::value::convert::json_to_value(&val));
-                        }
-                        Some(m)
+/// 内置函数「失败」实现。
+pub(crate) fn 失败(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    if let Some(Value::Error(e)) = d.inputs.get(1) {
+        return Ok(Value::Result(ResultValue::fail(e.clone())));
+    }
+    let a = d.inputs.string(1);
+    let b = d.inputs.string(2);
+    let (kind, msg) = if b.is_empty() {
+        ("运行时".to_string(), a)
+    } else {
+        (a, b)
+    };
+    let msg = if msg.is_empty() {
+        "失败".to_string()
+    } else {
+        msg
+    };
+    let mut err = ErrorValue::new(kind, msg);
+    if let Some(v) = d.inputs.get(3) {
+        let map = match v {
+            Value::Map(m) => Some(m.snapshot()),
+            Value::Str(s) => match serde_json::from_str::<serde_json::Value>(s) {
+                Ok(serde_json::Value::Object(o)) => {
+                    let mut m = indexmap::IndexMap::new();
+                    for (k, val) in o {
+                        m.insert(k, crate::runtime::core::value::convert::json_to_value(&val));
                     }
-                    _ => None,
-                },
+                    Some(m)
+                }
                 _ => None,
-            };
-            match map {
-                Some(m) => err.details = m,
-                None => return Err(super::err("失败：详情必须是 JSON 对象")),
-            }
-        }
-        Ok(Value::Result(ResultValue::fail(std::sync::Arc::new(err))))
-    });
-
-    reg("跳行", 1, false, |_d| Ok(Value::Str(String::new())));
-
-    reg("回调", 1, true, |d| {
-        let trigger = d.inputs.string_after(1);
-        let list = match d.v.scope.get("Class") {
-            Some(Value::Class(c)) => c.dic_funcs.get("内部").cloned().unwrap_or_default(),
-            _ => d.dic.dic_funcs.get("内部").cloned().unwrap_or_default(),
+            },
+            _ => None,
         };
-        let m = crate::runtime::exec::interp::run_for(&list, &trigger, 0);
-        let hit = match &m {
-            Some((_, _, i)) => list.get(*i),
-            None => None,
-        };
-        let owner = hit.and_then(|e| e.owner.clone());
-        let source_lib = hit.and_then(|e| e.source_lib.clone());
-        let (text, tstr) = match m {
-            Some((t, tt, _)) => (t, tt),
-            None => (Vec::new(), String::new()),
-        };
-        let funcv = Val::arc();
-        funcv.set_call_frame(true);
-        funcv.reset(d.v.scope.get_all());
-        let module_name = module_name(d, owner.as_deref(), source_lib.as_deref());
-        if let Some(name) = module_name.as_deref() {
-            funcv.set_parent(Some(crate::runtime::dict::runner::lib_module(name)));
+        match map {
+            Some(m) => err.details = m,
+            None => return Err(super::err("失败：详情必须是 JSON 对象")),
         }
-        funcv.set("触发词", Value::Str(trigger.clone()));
-        funcv.set("触发", Value::Str(tstr.clone()));
-        crate::runtime::exec::interp::run_trigger(&trigger, &tstr, &funcv);
-        let ctx = child_ctx(d.dic.clone(), d.v.root().clone(), funcv, owner);
-        let out = crate::runtime::exec::interp::dic_run_line_boundary(&ctx, &text, &[]);
-        Ok(Value::Str(out))
-    });
+    }
+    Ok(Value::Result(ResultValue::fail(std::sync::Arc::new(err))))
+}
 
-    reg("重定向触发词", 1, false, |d| {
-        if !d.dic.in_header.load(Ordering::Relaxed) {
-            return Err(super::err("重定向触发词：仅允许在词库头部使用"));
-        }
-        let text = d.inputs.string(1);
-        if text.is_empty() {
-            return Err(super::err("重定向触发词：触发词不能为空"));
-        }
-        d.v.scope.set("触发词", Value::Str(text.clone()));
-        crate::runtime::exec::interp::run_trigger(&text, &text, &d.v.scope);
-        Ok(Value::Str(String::new()))
-    });
+/// 内置函数「跳行」实现。
+pub(crate) fn 跳行(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(String::new()))
+}
 
-    reg("继续执行", 0, false, |d| {
-        if !d.in_trigger {
-            return Err(super::err("继续执行：仅允许在正则触发词下使用"));
-        }
-        let cur = match d.v.scope.get_raw("_触发词下标_") {
-            Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_lossy(&n).unwrap_or(0),
-            _ => 0,
+/// 内置函数「回调」实现。
+pub(crate) fn 回调(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let trigger = d.inputs.string_after(1);
+    let list = match d.v.scope.get("Class") {
+        Some(Value::Class(c)) => c.dic_funcs.get("内部").cloned().unwrap_or_default(),
+        _ => d.dic.dic_funcs.get("内部").cloned().unwrap_or_default(),
+    };
+    let m = crate::runtime::exec::interp::run_for(&list, &trigger, 0);
+    let hit = match &m {
+        Some((_, _, i)) => list.get(*i),
+        None => None,
+    };
+    let owner = hit.and_then(|e| e.owner.clone());
+    let source_lib = hit.and_then(|e| e.source_lib.clone());
+    let (text, tstr) = match m {
+        Some((t, tt, _)) => (t, tt),
+        None => (Vec::new(), String::new()),
+    };
+    let funcv = Val::arc();
+    funcv.set_call_frame(true);
+    funcv.reset(d.v.scope.get_all());
+    let module_name = module_name(d, owner.as_deref(), source_lib.as_deref());
+    if let Some(name) = module_name.as_deref() {
+        funcv.set_parent(Some(crate::runtime::dict::runner::lib_module(name)));
+    }
+    funcv.set("触发词", Value::Str(trigger.clone()));
+    funcv.set("触发", Value::Str(tstr.clone()));
+    crate::runtime::exec::interp::run_trigger(&trigger, &tstr, &funcv);
+    let ctx = child_ctx(d.dic.clone(), d.v.root().clone(), funcv, owner);
+    let out = crate::runtime::exec::interp::dic_run_line_boundary(&ctx, &text, &[]);
+    Ok(Value::Str(out))
+}
+
+/// 内置函数「重定向触发词」实现。
+pub(crate) fn 重定向触发词(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    if !d.dic.in_header.load(Ordering::Relaxed) {
+        return Err(super::err("重定向触发词：仅允许在词库头部使用"));
+    }
+    let text = d.inputs.string(1);
+    if text.is_empty() {
+        return Err(super::err("重定向触发词：触发词不能为空"));
+    }
+    d.v.scope.set("触发词", Value::Str(text.clone()));
+    crate::runtime::exec::interp::run_trigger(&text, &text, &d.v.scope);
+    Ok(Value::Str(String::new()))
+}
+
+/// 内置函数「继续执行」实现。
+pub(crate) fn 继续执行(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    if !d.in_trigger {
+        return Err(super::err("继续执行：仅允许在正则触发词下使用"));
+    }
+    let cur = match d.v.scope.get_raw("_触发词下标_") {
+        Some(Value::Number(n)) => crate::runtime::core::value::number::to_i64_lossy(&n).unwrap_or(0),
+        _ => 0,
+    };
+    let trigger = d.v.scope.get_str("触发词");
+    let data = d.dic.clone();
+    let idx = data.get_trigger_index();
+    let list = &data.dic;
+    let (_text, mt, next_idx) =
+        match crate::runtime::exec::interp::run_for_indexed(&idx, list, &trigger, (cur + 1).max(0) as usize) {
+            Some(t) => t,
+            None => return Ok(Value::Str(String::new())),
         };
-        let trigger = d.v.scope.get_str("触发词");
-        let data = d.dic.clone();
-        let idx = data.get_trigger_index();
-        let list = &data.dic;
-        let (_text, mt, next_idx) =
-            match crate::runtime::exec::interp::run_for_indexed(&idx, list, &trigger, (cur + 1).max(0) as usize) {
-                Some(t) => t,
-                None => return Ok(Value::Str(String::new())),
-            };
-        d.v.scope
-            .set_raw("_触发词下标_", Value::number(next_idx));
-        d.v.scope.set("触发", Value::Str(mt.clone()));
-        crate::runtime::exec::interp::run_trigger(&trigger, &mt, &d.v.scope);
-        let owner = list.get(next_idx).and_then(|e| e.owner.clone());
-        let entry = list.get(next_idx).cloned();
-        let ctx = child_ctx(data, d.v.root().clone(), d.v.scope.clone(), owner);
-        Ok(Value::Str(match entry {
-            Some(entry) => crate::runtime::exec::interp::dic_run_entry(&ctx, &entry),
-            None => String::new(),
-        }))
-    });
+    d.v.scope
+        .set_raw("_触发词下标_", Value::number(next_idx));
+    d.v.scope.set("触发", Value::Str(mt.clone()));
+    crate::runtime::exec::interp::run_trigger(&trigger, &mt, &d.v.scope);
+    let owner = list.get(next_idx).and_then(|e| e.owner.clone());
+    let entry = list.get(next_idx).cloned();
+    let ctx = child_ctx(data, d.v.root().clone(), d.v.scope.clone(), owner);
+    Ok(Value::Str(match entry {
+        Some(entry) => crate::runtime::exec::interp::dic_run_entry(&ctx, &entry),
+        None => String::new(),
+    }))
 }
 
 /// 当前执行上下文所属的库模块名：优先命中词条的 owner，其次按 _词库路径_ 归属。

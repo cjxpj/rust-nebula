@@ -263,7 +263,7 @@ fn quote_non_ascii_keys(text: &str) -> String {
     out
 }
 
-fn toml_parse(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn toml_parse(d: &mut DicInputs) -> Result<Value> {
     let text = d.inputs.string(1);
     if text.trim().is_empty() {
         return Err(err("TOML解析：文本不能为空"));
@@ -273,7 +273,7 @@ fn toml_parse(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(toml_to_json(&value).to_string()))
 }
 
-fn toml_generate(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn toml_generate(d: &mut DicInputs) -> Result<Value> {
     let json = value_to_json(d, 1)?;
     if !json.is_object() {
         return Err(err("TOML生成：顶层必须是对象（表）"));
@@ -283,10 +283,6 @@ fn toml_generate(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(text))
 }
 
-pub fn register() {
-    super::reg("TOML解析", 1, false, toml_parse);
-    super::reg("TOML生成", 1, false, toml_generate);
-}
 
 #[cfg(test)]
 mod tests {

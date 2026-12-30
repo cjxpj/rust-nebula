@@ -8,17 +8,17 @@ use serde_json::json;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use super::{err, reg};
+use super::{err};
 use crate::base::error::Result;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::model::{ClassInstance, DicClass, NasFunc};
 use crate::runtime::core::value::{Val, Value};
 
-pub fn register() {
-    #[cfg(not(target_arch = "wasm32"))]
-    reg("备份服务器", 0, false, backup_server);
+/// 模块初始化辅助（内置函数条目见 `builtins::register`）。
+pub(crate) fn setup() {
     register_zip_class();
     register_zip_tool_class();
+
 }
 
 /// 模式别名归一到 r / w / a / x。
@@ -191,12 +191,12 @@ fn build_tool_methods() -> HashMap<String, NasFunc> {
 
 fn register_zip_tool_class() {
     crate::runtime::dict::imports::register_injected_class("ZIP工具", (*tool_methods()).clone());
-    reg("打开压缩文件", 1, true, open_zip_file);
+
 }
 
 /// `$打开压缩文件 路径 [模式]$`：返回已绑定 zip 路径的 ZIP工具 对象，直接调用其全套方法。
 /// 第二参省略时为 `r`；传 `w` / `a` / `x` 可创建或改写 zip。
-fn open_zip_file(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn open_zip_file(d: &mut DicInputs) -> Result<Value> {
     let file = d.inputs.string(1).trim().to_string();
     if file.is_empty() {
         return Err(err("打开压缩文件：未指定 zip 路径"));
@@ -358,7 +358,7 @@ fn register_zip_class() {
 
 /// 备份服务器：先确定备份 zip 的相对名字并立即返回，压缩在后台线程进行。
 #[cfg(not(target_arch = "wasm32"))]
-fn backup_server(_d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn backup_server(_d: &mut DicInputs) -> Result<Value> {
     let root = crate::base::paths::app_dir_path();
     let backup_dir = root.join("backup");
     std::fs::create_dir_all(&backup_dir).map_err(|e| err(format!("创建备份目录失败：{}", e)))?;

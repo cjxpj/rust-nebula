@@ -739,49 +739,59 @@ fn migrate_sqlite(d: &DicInputs, id: i64, raw: &str) -> Result<Value> {
     })
 }
 
-pub(super) fn register_sqlite() {
-    reg("打开sqlite", 2, false, |d| {
-        let raw = d.inputs.string(1);
-        let fail = d.inputs.string_default(2, "打开失败");
-        open_sqlite_value(d, &raw, &fail)
-    });
+#[cfg(feature = "sqlite")]
+/// 内置函数「打开sqlite」实现。
+pub(crate) fn 打开sqlite(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let raw = d.inputs.string(1);
+    let fail = d.inputs.string_default(2, "打开失败");
+    open_sqlite_value(d, &raw, &fail)
+}
 
-    reg("读sqlite", 3, false, |d| {
-        let raw = d.inputs.string(1);
-        let path = resolve_sqlite_path(d, &raw)?;
-        let conn = match open_sqlite(&path) {
-            Ok(c) => c,
-            Err(_) => return Ok(Value::Str(d.inputs.string(3))),
-        };
-        if d.inputs.len_ok(&["1"]) {
-            return Ok(str_list_json(fs_keys(&conn, FS_TABLE)));
-        }
-        let key = d.inputs.string(2);
-        let default = d.inputs.string(3);
-        match fs_read(&conn, FS_TABLE, &key) {
-            Some(v) => Ok(Value::Str(v)),
-            None => Ok(Value::Str(default)),
-        }
-    });
+#[cfg(feature = "sqlite")]
+/// 内置函数「读sqlite」实现。
+pub(crate) fn 读sqlite(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let raw = d.inputs.string(1);
+    let path = resolve_sqlite_path(d, &raw)?;
+    let conn = match open_sqlite(&path) {
+        Ok(c) => c,
+        Err(_) => return Ok(Value::Str(d.inputs.string(3))),
+    };
+    if d.inputs.len_ok(&["1"]) {
+        return Ok(str_list_json(fs_keys(&conn, FS_TABLE)));
+    }
+    let key = d.inputs.string(2);
+    let default = d.inputs.string(3);
+    match fs_read(&conn, FS_TABLE, &key) {
+        Some(v) => Ok(Value::Str(v)),
+        None => Ok(Value::Str(default)),
+    }
+}
 
-    reg("写sqlite", 3, false, |d| {
-        let raw = d.inputs.string(1);
-        let path = resolve_sqlite_path(d, &raw)?;
-        let conn = match open_sqlite(&path) {
-            Ok(c) => c,
-            Err(e) => return Err(err(format!("写sqlite：打开数据库失败：{e}"))),
-        };
-        if let Err(e) = ensure_fs_table(&conn, FS_TABLE) {
-            return Err(err(format!("写sqlite：初始化表失败：{e}")));
-        }
-        let key = d.inputs.string(2);
-        if key.is_empty() {
-            return Err(err("写sqlite：键不能为空"));
-        }
-        let data = d.inputs.string(3);
-        fs_upsert(&conn, FS_TABLE, &key, &data).map_err(|e| err(e.to_string()))?;
-        Ok(Value::Str(String::new()))
-    });
+#[cfg(feature = "sqlite")]
+/// 内置函数「写sqlite」实现。
+pub(crate) fn 写sqlite(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let raw = d.inputs.string(1);
+    let path = resolve_sqlite_path(d, &raw)?;
+    let conn = match open_sqlite(&path) {
+        Ok(c) => c,
+        Err(e) => return Err(err(format!("写sqlite：打开数据库失败：{e}"))),
+    };
+    if let Err(e) = ensure_fs_table(&conn, FS_TABLE) {
+        return Err(err(format!("写sqlite：初始化表失败：{e}")));
+    }
+    let key = d.inputs.string(2);
+    if key.is_empty() {
+        return Err(err("写sqlite：键不能为空"));
+    }
+    let data = d.inputs.string(3);
+    fs_upsert(&conn, FS_TABLE, &key, &data).map_err(|e| err(e.to_string()))?;
+    Ok(Value::Str(String::new()))
 }
 
 #[cfg(test)]

@@ -1,201 +1,231 @@
 ﻿use crate::base::error::Result;
-use crate::builtins::reg;
 use crate::runtime::core::value::Value;
 
 use super::super::err;
 use super::{array_arg, binary, Nd};
 
-pub(super) fn register() {
-    reg("数组点积", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let b = array_arg(d, 2)?;
-        dot(&a, &b)
-    });
+/// 内置函数「数组点积」实现。
+pub(crate) fn 数组点积(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let b = array_arg(d, 2)?;
+    dot(&a, &b)
+}
 
-    reg("数组矩阵乘", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let b = array_arg(d, 2)?;
-        if a.ndim() != 2 || b.ndim() != 2 {
-            return Err(err("矩阵乘要求两个二维数组"));
+/// 内置函数「数组矩阵乘」实现。
+pub(crate) fn 数组矩阵乘(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let b = array_arg(d, 2)?;
+    if a.ndim() != 2 || b.ndim() != 2 {
+        return Err(err("矩阵乘要求两个二维数组"));
+    }
+    Ok(matmul2(&a, &b)?.into_value())
+}
+
+/// 内置函数「数组外积」实现。
+pub(crate) fn 数组外积(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let b = array_arg(d, 2)?;
+    let (m, n) = (a.size(), b.size());
+    let total = m
+        .checked_mul(n)
+        .filter(|&v| v <= super::MAX_ELEMS)
+        .ok_or_else(|| err("数组元素过多"))?;
+    let mut data = Vec::with_capacity(total);
+    for &x in &a.data {
+        for &y in &b.data {
+            data.push(x * y);
         }
-        Ok(matmul2(&a, &b)?.into_value())
-    });
+    }
+    Ok(Nd::new(vec![m, n], data)?.into_value())
+}
 
-    reg("数组外积", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let b = array_arg(d, 2)?;
-        let (m, n) = (a.size(), b.size());
-        let total = m
-            .checked_mul(n)
-            .filter(|&v| v <= super::MAX_ELEMS)
-            .ok_or_else(|| err("数组元素过多"))?;
-        let mut data = Vec::with_capacity(total);
-        for &x in &a.data {
-            for &y in &b.data {
-                data.push(x * y);
+/// 内置函数「数组行列式」实现。
+pub(crate) fn 数组行列式(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    if a.ndim() != 2 || a.shape[0] != a.shape[1] {
+        return Err(err("行列式要求方阵"));
+    }
+    Ok(Value::number(determinant(&a.data, a.shape[0])))
+}
+
+/// 内置函数「数组逆矩阵」实现。
+pub(crate) fn 数组逆矩阵(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    if a.ndim() != 2 || a.shape[0] != a.shape[1] {
+        return Err(err("逆矩阵要求方阵"));
+    }
+    let n = a.shape[0];
+    let mut rhs = vec![0.0; n * n];
+    for i in 0..n {
+        rhs[i * n + i] = 1.0;
+    }
+    let x = solve(&a.data, n, &rhs, n)?;
+    Ok(Nd::new(vec![n, n], x)?.into_value())
+}
+
+/// 内置函数「数组解方程」实现。
+pub(crate) fn 数组解方程(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let b = array_arg(d, 2)?;
+    if a.ndim() != 2 || a.shape[0] != a.shape[1] {
+        return Err(err("解方程要求系数为方阵"));
+    }
+    let n = a.shape[0];
+    let k = match b.ndim() {
+        1 => {
+            if b.shape[0] != n {
+                return Err(err("右端项长度与方程阶数不一致"));
             }
+            1
         }
-        Ok(Nd::new(vec![m, n], data)?.into_value())
-    });
-
-    reg("数组行列式", 1, false, |d| {
-        let a = array_arg(d, 1)?;
-        if a.ndim() != 2 || a.shape[0] != a.shape[1] {
-            return Err(err("行列式要求方阵"));
-        }
-        Ok(Value::number(determinant(&a.data, a.shape[0])))
-    });
-
-    reg("数组逆矩阵", 1, false, |d| {
-        let a = array_arg(d, 1)?;
-        if a.ndim() != 2 || a.shape[0] != a.shape[1] {
-            return Err(err("逆矩阵要求方阵"));
-        }
-        let n = a.shape[0];
-        let mut rhs = vec![0.0; n * n];
-        for i in 0..n {
-            rhs[i * n + i] = 1.0;
-        }
-        let x = solve(&a.data, n, &rhs, n)?;
-        Ok(Nd::new(vec![n, n], x)?.into_value())
-    });
-
-    reg("数组解方程", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let b = array_arg(d, 2)?;
-        if a.ndim() != 2 || a.shape[0] != a.shape[1] {
-            return Err(err("解方程要求系数为方阵"));
-        }
-        let n = a.shape[0];
-        let k = match b.ndim() {
-            1 => {
-                if b.shape[0] != n {
-                    return Err(err("右端项长度与方程阶数不一致"));
-                }
-                1
+        2 => {
+            if b.shape[0] != n {
+                return Err(err("右端项行数与方程阶数不一致"));
             }
-            2 => {
-                if b.shape[0] != n {
-                    return Err(err("右端项行数与方程阶数不一致"));
-                }
-                b.shape[1]
-            }
-            _ => return Err(err("右端项必须是一维或二维数组")),
-        };
-        let x = solve(&a.data, n, &b.data, k)?;
-        if b.ndim() == 1 {
-            Ok(Nd::new(vec![n], x)?.into_value())
-        } else {
-            Ok(Nd::new(vec![n, k], x)?.into_value())
+            b.shape[1]
         }
-    });
+        _ => return Err(err("右端项必须是一维或二维数组")),
+    };
+    let x = solve(&a.data, n, &b.data, k)?;
+    if b.ndim() == 1 {
+        Ok(Nd::new(vec![n], x)?.into_value())
+    } else {
+        Ok(Nd::new(vec![n, k], x)?.into_value())
+    }
+}
 
-    reg("数组最小二乘", 2, false, |d| {
-        let a = array_arg(d, 1)?;
-        let b = array_arg(d, 2)?;
-        if a.ndim() != 2 {
-            return Err(err("最小二乘要求系数为二维数组"));
-        }
-        let (m, n) = (a.shape[0], a.shape[1]);
-        let k = match b.ndim() {
-            1 => {
-                if b.shape[0] != m {
-                    return Err(err("观测值长度与系数行数不一致"));
-                }
-                1
+/// 内置函数「数组最小二乘」实现。
+pub(crate) fn 数组最小二乘(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    let b = array_arg(d, 2)?;
+    if a.ndim() != 2 {
+        return Err(err("最小二乘要求系数为二维数组"));
+    }
+    let (m, n) = (a.shape[0], a.shape[1]);
+    let k = match b.ndim() {
+        1 => {
+            if b.shape[0] != m {
+                return Err(err("观测值长度与系数行数不一致"));
             }
-            2 => {
-                if b.shape[0] != m {
-                    return Err(err("观测值行数与系数行数不一致"));
-                }
-                b.shape[1]
-            }
-            _ => return Err(err("观测值必须是一维或二维数组")),
-        };
-        let mut ata = vec![0.0; n * n];
-        for p in 0..n {
-            for q in 0..n {
-                let mut s = 0.0;
-                for i in 0..m {
-                    s += a.data[i * n + p] * a.data[i * n + q];
-                }
-                ata[p * n + q] = s;
-            }
+            1
         }
-        let mut atb = vec![0.0; n * k];
-        for p in 0..n {
-            for c in 0..k {
-                let mut s = 0.0;
-                for i in 0..m {
-                    s += a.data[i * n + p] * b.data[i * k + c];
-                }
-                atb[p * k + c] = s;
+        2 => {
+            if b.shape[0] != m {
+                return Err(err("观测值行数与系数行数不一致"));
             }
+            b.shape[1]
         }
-        let x = solve(&ata, n, &atb, k)?;
-        if b.ndim() == 1 {
-            Ok(Nd::new(vec![n], x)?.into_value())
-        } else {
-            Ok(Nd::new(vec![n, k], x)?.into_value())
+        _ => return Err(err("观测值必须是一维或二维数组")),
+    };
+    let mut ata = vec![0.0; n * n];
+    for p in 0..n {
+        for q in 0..n {
+            let mut s = 0.0;
+            for i in 0..m {
+                s += a.data[i * n + p] * a.data[i * n + q];
+            }
+            ata[p * n + q] = s;
         }
-    });
+    }
+    let mut atb = vec![0.0; n * k];
+    for p in 0..n {
+        for c in 0..k {
+            let mut s = 0.0;
+            for i in 0..m {
+                s += a.data[i * n + p] * b.data[i * k + c];
+            }
+            atb[p * k + c] = s;
+        }
+    }
+    let x = solve(&ata, n, &atb, k)?;
+    if b.ndim() == 1 {
+        Ok(Nd::new(vec![n], x)?.into_value())
+    } else {
+        Ok(Nd::new(vec![n, k], x)?.into_value())
+    }
+}
 
-    reg("数组迹", 1, false, |d| {
-        let a = array_arg(d, 1)?;
-        if a.ndim() != 2 {
-            return Err(err("迹要求二维数组"));
-        }
-        let n = a.shape[0].min(a.shape[1]);
-        let mut s = 0.0;
-        for i in 0..n {
-            s += a.data[i * a.shape[1] + i];
-        }
-        Ok(Value::number(s))
-    });
+/// 内置函数「数组迹」实现。
+pub(crate) fn 数组迹(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    if a.ndim() != 2 {
+        return Err(err("迹要求二维数组"));
+    }
+    let n = a.shape[0].min(a.shape[1]);
+    let mut s = 0.0;
+    for i in 0..n {
+        s += a.data[i * a.shape[1] + i];
+    }
+    Ok(Value::number(s))
+}
 
-    reg("数组特征值", 1, false, |d| {
-        let a = array_arg(d, 1)?;
-        if a.ndim() != 2 || a.shape[0] != a.shape[1] {
-            return Err(err("特征值要求方阵"));
-        }
-        let n = a.shape[0];
-        let (mut vals, _) = jacobi(&a.data, n);
-        vals.sort_by(f64::total_cmp);
-        Ok(Nd::new(vec![n], vals)?.into_value())
-    });
+/// 内置函数「数组特征值」实现。
+pub(crate) fn 数组特征值(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    if a.ndim() != 2 || a.shape[0] != a.shape[1] {
+        return Err(err("特征值要求方阵"));
+    }
+    let n = a.shape[0];
+    let (mut vals, _) = jacobi(&a.data, n);
+    vals.sort_by(f64::total_cmp);
+    Ok(Nd::new(vec![n], vals)?.into_value())
+}
 
-    reg("数组特征分解", 1, false, |d| {
-        let a = array_arg(d, 1)?;
-        if a.ndim() != 2 || a.shape[0] != a.shape[1] {
-            return Err(err("特征分解要求方阵"));
+/// 内置函数「数组特征分解」实现。
+pub(crate) fn 数组特征分解(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    if a.ndim() != 2 || a.shape[0] != a.shape[1] {
+        return Err(err("特征分解要求方阵"));
+    }
+    let n = a.shape[0];
+    let (vals, vecs) = jacobi(&a.data, n);
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| vals[i].total_cmp(&vals[j]));
+    let mut ev = Vec::with_capacity(n);
+    let mut vv = vec![0.0; n * n];
+    for (col, &src) in order.iter().enumerate() {
+        ev.push(vals[src]);
+        for row in 0..n {
+            vv[row * n + col] = vecs[row * n + src];
         }
-        let n = a.shape[0];
-        let (vals, vecs) = jacobi(&a.data, n);
-        let mut order: Vec<usize> = (0..n).collect();
-        order.sort_by(|&i, &j| vals[i].total_cmp(&vals[j]));
-        let mut ev = Vec::with_capacity(n);
-        let mut vv = vec![0.0; n * n];
-        for (col, &src) in order.iter().enumerate() {
-            ev.push(vals[src]);
-            for row in 0..n {
-                vv[row * n + col] = vecs[row * n + src];
-            }
-        }
-        let ev_json = Nd::new(vec![n], ev)?.to_json();
-        let vv_json = Nd::new(vec![n, n], vv)?.to_json();
-        Ok(Value::Str(format!(
-            "{{\"特征值\":{},\"特征向量\":{}}}",
-            ev_json, vv_json
-        )))
-    });
+    }
+    let ev_json = Nd::new(vec![n], ev)?.to_json();
+    let vv_json = Nd::new(vec![n, n], vv)?.to_json();
+    Ok(Value::Str(format!(
+        "{{\"特征值\":{},\"特征向量\":{}}}",
+        ev_json, vv_json
+    )))
+}
 
-    reg("数组秩", 1, false, |d| {
-        let a = array_arg(d, 1)?;
-        if a.ndim() != 2 {
-            return Err(err("秩要求二维数组"));
-        }
-        Ok(Value::number((rank(&a.data, a.shape[0], a.shape[1]) as i64) as f64))
-    });
+/// 内置函数「数组秩」实现。
+pub(crate) fn 数组秩(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let a = array_arg(d, 1)?;
+    if a.ndim() != 2 {
+        return Err(err("秩要求二维数组"));
+    }
+    Ok(Value::number((rank(&a.data, a.shape[0], a.shape[1]) as i64) as f64))
 }
 
 /// 点积：标量 / 一维 / 二维按矩阵乘法规则。

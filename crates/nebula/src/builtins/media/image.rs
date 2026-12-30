@@ -19,7 +19,7 @@ use image::{
 use rand::Rng;
 use serde_json::Value as Json;
 
-use super::{err, reg};
+use super::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::model::{DicClass, NasFunc};
 use crate::base::util::{base64_decode, base64_encode};
@@ -2713,149 +2713,171 @@ fn fill_polygon_with(
     }
 }
 
-pub fn register() {
-    reg("创建画布", 4, false, |d| {
-        let p1 = v_int(d.inputs.get(1));
-        let p2 = v_int(d.inputs.get(2));
-        let img = if let (Some(a), Some(b)) = (p1, p2) {
-            if a > 0 && b > 0 {
-                let bg = parse_color(d.inputs.get(3)).unwrap_or(Rgba([0, 0, 0, 255]));
-                RgbaImage::from_pixel(b as u32, a as u32, bg)
-            } else {
-                return Err(err("参数错误"));
-            }
+/// 内置函数「创建画布」实现。
+pub(crate) fn 创建画布(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let p1 = v_int(d.inputs.get(1));
+    let p2 = v_int(d.inputs.get(2));
+    let img = if let (Some(a), Some(b)) = (p1, p2) {
+        if a > 0 && b > 0 {
+            let bg = parse_color(d.inputs.get(3)).unwrap_or(Rgba([0, 0, 0, 255]));
+            RgbaImage::from_pixel(b as u32, a as u32, bg)
         } else {
-            let src = match d.inputs.get(1) {
-                Some(v) => resolve_rgba(d, v)?,
-                None => return Err(err("参数错误")),
-            };
-            let h = v_int(d.inputs.get(2))
-                .filter(|v| *v > 0)
-                .unwrap_or(src.height() as i64);
-            let w = v_int(d.inputs.get(3))
-                .filter(|v| *v > 0)
-                .unwrap_or(src.width() as i64);
-            let resized = resize_rgba(&src, w as u32, h as u32);
-            let bg = parse_color(d.inputs.get(4)).unwrap_or(Rgba([0, 0, 0, 0]));
-            let mut base = RgbaImage::from_pixel(w as u32, h as u32, bg);
-            image::imageops::overlay(&mut base, &resized, 0, 0);
-            base
+            return Err(err("参数错误"));
+        }
+    } else {
+        let src = match d.inputs.get(1) {
+            Some(v) => resolve_rgba(d, v)?,
+            None => return Err(err("参数错误")),
         };
-        Ok(make_canvas_class(Arc::new(Mutex::new(Canvas::new(img)))))
-    });
+        let h = v_int(d.inputs.get(2))
+            .filter(|v| *v > 0)
+            .unwrap_or(src.height() as i64);
+        let w = v_int(d.inputs.get(3))
+            .filter(|v| *v > 0)
+            .unwrap_or(src.width() as i64);
+        let resized = resize_rgba(&src, w as u32, h as u32);
+        let bg = parse_color(d.inputs.get(4)).unwrap_or(Rgba([0, 0, 0, 0]));
+        let mut base = RgbaImage::from_pixel(w as u32, h as u32, bg);
+        image::imageops::overlay(&mut base, &resized, 0, 0);
+        base
+    };
+    Ok(make_canvas_class(Arc::new(Mutex::new(Canvas::new(img)))))
+}
 
-    reg("获取画笔颜色", 4, false, |d| {
-        if let Some(Value::Str(s)) = d.inputs.get(1) {
-            if s == "随机" {
-                let mut rng = rand::thread_rng();
-                return Ok(Value::Str(rgba_to_hex(Rgba([
-                    rng.gen(),
-                    rng.gen(),
-                    rng.gen(),
-                    255,
-                ]))));
-            }
-            if s.starts_with('#') {
-                let c = hex_to_rgba(s).ok_or_else(|| err("十六进制颜色解析失败"))?;
-                return Ok(Value::Str(rgba_to_hex(c)));
-            }
+/// 内置函数「获取画笔颜色」实现。
+pub(crate) fn 获取画笔颜色(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    if let Some(Value::Str(s)) = d.inputs.get(1) {
+        if s == "随机" {
+            let mut rng = rand::thread_rng();
+            return Ok(Value::Str(rgba_to_hex(Rgba([
+                rng.gen(),
+                rng.gen(),
+                rng.gen(),
+                255,
+            ]))));
         }
-        let a = v_int(d.inputs.get(4)).unwrap_or(255) as u8;
-        let c = Rgba([i_at(d, 1) as u8, i_at(d, 2) as u8, i_at(d, 3) as u8, a]);
-        Ok(Value::Str(rgba_to_hex(c)))
-    });
-
-    reg("写图片", 2, false, |d| {
-        let path = s_at(d, 1);
-        let data = s_at(d, 2);
-        let bytes = std::fs::read(&path).map_err(|e| err(format!("打开图片失败: {}", e)))?;
-        let img = decode_bytes(&bytes).ok_or_else(|| err("无法打开或解码图片文件"))?;
-        let stego =
-            stego_embed(img, data.as_bytes()).ok_or_else(|| err("图片太小，写不下隐藏数据"))?;
-        let png = encode_bytes(&stego, ImageFormat::Png).ok_or_else(|| err("PNG 编码失败"))?;
-        Ok(Value::Bytes(Arc::new(png)))
-    });
-
-    reg("读图片", 2, false, |d| {
-        let path = s_at(d, 1);
-        let default = s_at(d, 2);
-        let Ok(bytes) = std::fs::read(&path) else {
-            return Ok(Value::Str(default));
-        };
-        let Some(img) = decode_bytes(&bytes) else {
-            return Ok(Value::Str(default));
-        };
-        let data = stego_extract(&img);
-        const HEADER: &[u8] = b"Nebula";
-        if data.len() < HEADER.len() || &data[..HEADER.len()] != HEADER {
-            return Ok(Value::Str(default));
+        if s.starts_with('#') {
+            let c = hex_to_rgba(s).ok_or_else(|| err("十六进制颜色解析失败"))?;
+            return Ok(Value::Str(rgba_to_hex(c)));
         }
-        let payload = &data[HEADER.len()..];
-        Ok(Value::Str(String::from_utf8_lossy(payload).into_owned()))
-    });
+    }
+    let a = v_int(d.inputs.get(4)).unwrap_or(255) as u8;
+    let c = Rgba([i_at(d, 1) as u8, i_at(d, 2) as u8, i_at(d, 3) as u8, a]);
+    Ok(Value::Str(rgba_to_hex(c)))
+}
 
-    reg("GIF拆帧", 1, false, |d| {
-        let v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
-        let bytes = resolve_bytes(d, &v)?;
-        let json = split_gif(&bytes)?;
-        Ok(Value::Str(json))
-    });
+/// 内置函数「写图片」实现。
+pub(crate) fn 写图片(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = s_at(d, 1);
+    let data = s_at(d, 2);
+    let bytes = std::fs::read(&path).map_err(|e| err(format!("打开图片失败: {}", e)))?;
+    let img = decode_bytes(&bytes).ok_or_else(|| err("无法打开或解码图片文件"))?;
+    let stego =
+        stego_embed(img, data.as_bytes()).ok_or_else(|| err("图片太小，写不下隐藏数据"))?;
+    let png = encode_bytes(&stego, ImageFormat::Png).ok_or_else(|| err("PNG 编码失败"))?;
+    Ok(Value::Bytes(Arc::new(png)))
+}
 
-    reg("图片相似度", 2, false, |d| {
-        if d.len() != 2 {
-            return Err(err("参数数量错误，应为2个图片"));
-        }
-        let v1 = d.inputs.get(1).cloned().unwrap_or(Value::Null);
-        let v2 = d.inputs.get(2).cloned().unwrap_or(Value::Null);
-        let img1 = resolve_rgba(d, &v1)?;
-        let img2 = resolve_rgba(d, &v2)?;
-        let h1 = phash(&img1);
-        let h2 = phash(&img2);
-        let distance = (h1 ^ h2).count_ones();
-        let similarity = 1.0 - distance as f64 / 64.0;
-        Ok(Value::number(similarity))
-    });
+/// 内置函数「读图片」实现。
+pub(crate) fn 读图片(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = s_at(d, 1);
+    let default = s_at(d, 2);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Ok(Value::Str(default));
+    };
+    let Some(img) = decode_bytes(&bytes) else {
+        return Ok(Value::Str(default));
+    };
+    let data = stego_extract(&img);
+    const HEADER: &[u8] = b"Nebula";
+    if data.len() < HEADER.len() || &data[..HEADER.len()] != HEADER {
+        return Ok(Value::Str(default));
+    }
+    let payload = &data[HEADER.len()..];
+    Ok(Value::Str(String::from_utf8_lossy(payload).into_owned()))
+}
 
-    reg("图片最多颜色", 1, false, |d| {
-        let v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
-        let img = resolve_rgba(d, &v)?;
-        let mut count: HashMap<[u8; 3], u64> = HashMap::new();
-        for p in img.pixels() {
-            *count.entry([p[0], p[1], p[2]]).or_insert(0) += 1;
-        }
-        let max = count
-            .into_iter()
-            .max_by_key(|(_, c)| *c)
-            .ok_or_else(|| err("图片为空"))?;
-        Ok(Value::Str(format!(
-            "#{:02X}{:02X}{:02X}",
-            max.0[0], max.0[1], max.0[2]
-        )))
-    });
+/// 内置函数「GIF拆帧」实现。
+pub(crate) fn GIF拆帧(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
+    let bytes = resolve_bytes(d, &v)?;
+    let json = split_gif(&bytes)?;
+    Ok(Value::Str(json))
+}
 
-    reg("图片平均颜色", 1, false, |d| {
-        let v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
-        let img = resolve_rgba(d, &v)?;
-        let mut rs = 0u64;
-        let mut gs = 0u64;
-        let mut bs = 0u64;
-        let mut n = 0u64;
-        for p in img.pixels() {
-            rs += p[0] as u64;
-            gs += p[1] as u64;
-            bs += p[2] as u64;
-            n += 1;
-        }
-        if n == 0 {
-            return Err(err("图片为空"));
-        }
-        Ok(Value::Str(format!(
-            "#{:02X}{:02X}{:02X}",
-            (rs / n) as u8,
-            (gs / n) as u8,
-            (bs / n) as u8
-        )))
-    });
+/// 内置函数「图片相似度」实现。
+pub(crate) fn 图片相似度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    if d.len() != 2 {
+        return Err(err("参数数量错误，应为2个图片"));
+    }
+    let v1 = d.inputs.get(1).cloned().unwrap_or(Value::Null);
+    let v2 = d.inputs.get(2).cloned().unwrap_or(Value::Null);
+    let img1 = resolve_rgba(d, &v1)?;
+    let img2 = resolve_rgba(d, &v2)?;
+    let h1 = phash(&img1);
+    let h2 = phash(&img2);
+    let distance = (h1 ^ h2).count_ones();
+    let similarity = 1.0 - distance as f64 / 64.0;
+    Ok(Value::number(similarity))
+}
+
+/// 内置函数「图片最多颜色」实现。
+pub(crate) fn 图片最多颜色(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
+    let img = resolve_rgba(d, &v)?;
+    let mut count: HashMap<[u8; 3], u64> = HashMap::new();
+    for p in img.pixels() {
+        *count.entry([p[0], p[1], p[2]]).or_insert(0) += 1;
+    }
+    let max = count
+        .into_iter()
+        .max_by_key(|(_, c)| *c)
+        .ok_or_else(|| err("图片为空"))?;
+    Ok(Value::Str(format!(
+        "#{:02X}{:02X}{:02X}",
+        max.0[0], max.0[1], max.0[2]
+    )))
+}
+
+/// 内置函数「图片平均颜色」实现。
+pub(crate) fn 图片平均颜色(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
+    let img = resolve_rgba(d, &v)?;
+    let mut rs = 0u64;
+    let mut gs = 0u64;
+    let mut bs = 0u64;
+    let mut n = 0u64;
+    for p in img.pixels() {
+        rs += p[0] as u64;
+        gs += p[1] as u64;
+        bs += p[2] as u64;
+        n += 1;
+    }
+    if n == 0 {
+        return Err(err("图片为空"));
+    }
+    Ok(Value::Str(format!(
+        "#{:02X}{:02X}{:02X}",
+        (rs / n) as u8,
+        (gs / n) as u8,
+        (bs / n) as u8
+    )))
 }
 
 const NEBULA_HEADER: &[u8] = b"Nebula";

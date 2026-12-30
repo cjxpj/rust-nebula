@@ -9,7 +9,6 @@
 //!   它依赖 `image` crate，因此 `#[cfg(not(wasm32))]`。
 
 use crate::base::error::EngineError;
-use crate::builtins::reg;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 use qrcode::{EcLevel, QrCode};
@@ -63,12 +62,6 @@ pub fn qr_matrix(d: &mut DicInputs) -> Result<Value, EngineError> {
     Ok(Value::Str(crate::runtime::core::value::convert::any_to_string(&Value::map(map))))
 }
 
-pub fn register() {
-    // 名字不能叫 `二维码`：`lib/绘图工具.n` 里已有 `[公开函数]二维码`，
-    // 公开函数与内置同名会让整库加载失败（禁止覆盖系统内置函数）。
-    // 而且两者语义不同 —— 那个返回图片，这个返回矩阵。
-    reg("二维码矩阵", 2, false, qr_matrix);
-}
 
 /// 生成二维码并拉伸覆盖整幅画布（`$绘图$.二维码` 用）。
 ///

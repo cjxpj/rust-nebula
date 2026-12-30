@@ -7,7 +7,6 @@ use tungstenite::stream::MaybeTlsStream;
 use tungstenite::WebSocket;
 
 use crate::base::error::EngineError;
-use crate::builtins::reg;
 use crate::net::http::types::{HttpRequest, HttpResponse, RouteRegistry};
 use crate::net::http::{self as httpd, HttpServer, WsWriter};
 use crate::runtime::core::inputs::DicInputs;
@@ -41,68 +40,74 @@ pub fn register_object_method(
     }
 }
 
-/// 注册服务器族内置函数（引擎启动时调用）。
-pub fn register() {
+/// 内置函数「创建服务器」实现。
+pub(crate) fn 创建服务器(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let routes = httpd::routes();
+    create_server(d, &routes)
+}
 
-    {
-        let routes = routes.clone();
-        reg("创建服务器", 1, false, move |d| {
-            create_server(d, &routes)
-        });
+/// 内置函数「创建WS」实现。
+pub(crate) fn 创建WS(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let routes = httpd::routes();
+    create_ws(d, &routes)
+}
+
+/// 内置函数「终止服务器」实现。
+pub(crate) fn 终止服务器(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let raw = d.inputs.string(1);
+    let raw = raw.trim();
+    let ms = if raw.is_empty() {
+        0
+    } else {
+        raw.parse::<u64>()
+            .map_err(|_| EngineError::new("终止服务器：延迟毫秒需要 0 到 300000 之间的整数"))?
+    };
+    if ms > 300_000 {
+        return Err(EngineError::new(
+            "终止服务器：延迟毫秒需要 0 到 300000 之间的整数",
+        ));
     }
-
-    {
-        let routes = routes.clone();
-        reg("创建WS", 4, false, move |d| create_ws(d, &routes));
+    if ms == 0 {
+        for srv in httpd::all() {
+            srv.close();
+        }
+    } else {
+        httpd::shutdown_and_drain(Duration::from_millis(ms));
     }
+    Ok(Value::Str(String::new()))
+}
 
-    // 终止进程内全部服务器（含托管 WS 的服务器），不退出主程序。
-    // 可选延迟毫秒：0 或不给立即关闭；大于 0 时先停止监听并置 /readyz 未就绪，再多等该毫秒数让在飞请求结束。
-    reg("终止服务器", 1, false, |d| {
-        let raw = d.inputs.string(1);
-        let raw = raw.trim();
-        let ms = if raw.is_empty() {
-            0
-        } else {
-            raw.parse::<u64>()
-                .map_err(|_| EngineError::new("终止服务器：延迟毫秒需要 0 到 300000 之间的整数"))?
-        };
-        if ms > 300_000 {
-            return Err(EngineError::new(
-                "终止服务器：延迟毫秒需要 0 到 300000 之间的整数",
-            ));
-        }
-        if ms == 0 {
-            for srv in httpd::all() {
-                srv.close();
-            }
-        } else {
-            httpd::shutdown_and_drain(Duration::from_millis(ms));
-        }
-        Ok(Value::Str(String::new()))
-    });
+/// 内置函数「WS广播」实现。
+pub(crate) fn WS广播(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let prefix = d.inputs.string(1);
+    if prefix.trim().is_empty() {
+        return Err(EngineError::new("WS广播：路径前缀不能为空"));
+    }
+    let sent = httpd::broadcast_ws_text(prefix.trim(), &d.inputs.string(2));
+    // 返回成功入队的连接数，便于调用方判断有没有页面在接收。
+    Ok(Value::number((sent as i64) as f64))
+}
 
-    reg("WS连接", 4, false, ws_connect);
-    // WS广播：向指定路径前缀的所有服务端 WS 连接推送一条文本帧。
-    // 面板 / 事件监听等没有连接句柄的场景（如目录监视回调）用它主动通知所有页面。
-    reg("WS广播", 2, false, |d| {
-        let prefix = d.inputs.string(1);
-        if prefix.trim().is_empty() {
-            return Err(EngineError::new("WS广播：路径前缀不能为空"));
-        }
-        let sent = httpd::broadcast_ws_text(prefix.trim(), &d.inputs.string(2));
-        // 返回成功入队的连接数，便于调用方判断有没有页面在接收。
-        Ok(Value::number((sent as i64) as f64))
-    });
+/// 内置函数「注册路由」实现。
+pub(crate) fn 注册路由(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    register_route_value(&httpd::routes(), d, 1)
+}
 
-    reg("注册路由", 5, false, |d| {
-        register_route_value(&httpd::routes(), d, 1)
-    });
-
-    reg("取消路由", 2, false, |d| {
-        unregister_route_value(&httpd::routes(), d, 1)
-    });
+/// 内置函数「取消路由」实现。
+pub(crate) fn 取消路由(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    unregister_route_value(&httpd::routes(), d, 1)
 }
 
 /// 从指定服务器的路由表撤回一条 HTTP 路由（全局取消 / `服务器.取消路由` 共用）。
@@ -2093,7 +2098,7 @@ fn ws_proxy_tunnel(proxy_raw: &str, host: &str, port: u16) -> Result<std::net::T
 }
 
 /// WS连接 <地址> [自动重连] [心跳毫秒] [请求头JSON]：返回 WS 客户端对象（尚未连接）， 通过对象方法配置后再 启动：
-fn ws_connect(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn ws_connect(d: &mut DicInputs) -> Result<Value> {
     let addr = d.inputs.string(1);
     if addr.trim().is_empty() {
         return Err(EngineError::new("WS连接：地址不能为空"));

@@ -9,20 +9,11 @@ use crate::runtime::core::value::Value;
 
 use super::err;
 
-mod create;
-mod hof;
-mod linalg;
-mod ops;
-mod stats;
-
-/// 注册全部数组内置函数。
-pub fn register() {
-    create::register();
-    ops::register();
-    stats::register();
-    linalg::register();
-    hof::register();
-}
+pub(crate) mod create;
+pub(crate) mod hof;
+pub(crate) mod linalg;
+pub(crate) mod ops;
+pub(crate) mod stats;
 
 const MAX_ELEMS: usize = 50_000_000;
 

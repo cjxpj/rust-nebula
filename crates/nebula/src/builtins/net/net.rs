@@ -8,18 +8,7 @@ use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::model::{DicClass, NasFunc};
 use crate::runtime::core::value::{Val, Value};
 
-use super::reg;
 
-pub fn register() {
-    reg("访问", 2, false, access_get);
-    reg("访问POST", 3, false, access_post);
-    reg("访问上传", 6, false, access_upload);
-    reg("访问方法", 4, false, access_method);
-    reg("访问转发", 1, false, request_forward);
-    reg("创建访问", 1, false, new_request);
-
-    reg("腾讯接口", 7, false, tencent_get_api);
-}
 
 fn ensure_scheme(url: &str) -> String {
     if url.starts_with("http://") || url.starts_with("https://") {
@@ -246,7 +235,7 @@ fn json_headers(v: Option<&Value>) -> Option<HashMap<String, String>> {
 }
 
 /// $访问 <url> [header]$：GET；响应体是合法 UTF-8 时返回文本，否则返回原始字节。
-fn access_get(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn access_get(d: &mut DicInputs) -> Result<Value> {
     let url = ensure_scheme(&d.inputs.string(1));
     let agent = build_agent(&url, Some(30))?;
     let mut req = agent.get(&url).set("User-Agent", "Nebula-Client/1.0");
@@ -264,7 +253,7 @@ fn access_get(d: &mut DicInputs) -> Result<Value> {
     }
 }
 
-fn access_post(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn access_post(d: &mut DicInputs) -> Result<Value> {
     let url = ensure_scheme(&d.inputs.string(1));
     let body = d.inputs.string(2);
     let ctype = if crate::runtime::core::value::convert::is_json(&body) {
@@ -292,7 +281,7 @@ fn access_post(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// $访问方法 <方法> <url> [体] [header]$：任意 HTTP 方法（PUT / PATCH / DELETE …），返回响应体文本。
-fn access_method(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn access_method(d: &mut DicInputs) -> Result<Value> {
     let method = d.inputs.string(1).trim().to_uppercase();
     if method.is_empty() {
         return Err(super::err("访问方法失败: 方法为空"));
@@ -362,7 +351,7 @@ fn resolve_bytes(v: Option<&Value>, text: &str) -> std::result::Result<Vec<u8>, 
 }
 
 /// $访问上传 <url> <字段名> <文件名> <数据> [header] [附加字段JSON]$：POST multipart/form-data，返回响应体文本。
-fn access_upload(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn access_upload(d: &mut DicInputs) -> Result<Value> {
     let url = ensure_scheme(&d.inputs.string(1));
     let field = d.inputs.string(2);
     let name = d.inputs.string(3);
@@ -392,7 +381,7 @@ fn access_upload(d: &mut DicInputs) -> Result<Value> {
     }
 }
 
-fn request_forward(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn request_forward(d: &mut DicInputs) -> Result<Value> {
     let target = ensure_scheme(&d.inputs.string(1));
     let Some(reqv) = d.v.root().get_raw("_请求数据_") else {
         return Err(super::err("无法获取原始请求"));
@@ -455,7 +444,7 @@ struct AccessRequest {
     proxy: ProxyMode,
 }
 
-fn new_request(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn new_request(d: &mut DicInputs) -> Result<Value> {
     let set_url = ensure_scheme(&d.inputs.string(1));
     let state = Arc::new(Mutex::new(AccessRequest {
         type_: "get".to_string(),
@@ -1038,7 +1027,7 @@ struct TencentApi {
     region: String,
 }
 
-fn tencent_get_api(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn tencent_get_api(d: &mut DicInputs) -> Result<Value> {
     let api = Arc::new(TencentApi {
         secret_id: d.inputs.string(1),
         secret_key: d.inputs.string(2),

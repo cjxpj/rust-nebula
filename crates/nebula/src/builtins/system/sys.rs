@@ -6,7 +6,6 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use crate::builtins::reg;
 use crate::runtime::core::value::Value;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,148 +21,166 @@ pub(crate) fn mark_start() {
     START_TS.get_or_init(|| secs);
 }
 
-pub fn register() {
-    // 库已加载：库入口 [f]初始化 已执行（启动词库 $引入 或按库管理勾选自启动加载）时返回 true。
-    // 只查运行期状态，不读磁盘、不触发加载；库不存在或尚未加载返回 false。
-    reg("库已加载", 1, false, |d| {
-        let name = d.inputs.string(1);
-        Ok(Value::Bool(
-            !name.trim().is_empty()
-                && crate::runtime::dict::runner::lib_entry_initialized(name.trim()),
-        ))
-    });
+/// 内置函数「库已加载」实现。
+pub(crate) fn 库已加载(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let name = d.inputs.string(1);
+    Ok(Value::Bool(
+        !name.trim().is_empty()
+            && crate::runtime::dict::runner::lib_entry_initialized(name.trim()),
+    ))
+}
 
-    // 库已启用：库管理里勾选了自启动（缺省读 nebula.ini 的 自启动），下次启动会被引擎加载。
-    // 只读配置，不触发加载；用于面板在库尚未加载完时也能稳定生成左侧菜单。
-    reg("库已启用", 1, false, |d| {
-        let name = d.inputs.string(1);
-        Ok(Value::Bool(
-            !name.trim().is_empty() && crate::runtime::dict::lib_boot::lib_enabled(name.trim()),
-        ))
-    });
+/// 内置函数「库已启用」实现。
+pub(crate) fn 库已启用(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let name = d.inputs.string(1);
+    Ok(Value::Bool(
+        !name.trim().is_empty() && crate::runtime::dict::lib_boot::lib_enabled(name.trim()),
+    ))
+}
 
-    // 回收库：运行期按库名关闭并自动完全回收该库登记的事件、路由、函数、扩展、缓存等。
-    // 加载库用运行期 `$引入 <库名>$`（与启动时自启动加载同一套库初始化语义）。
-    // 失败写引擎日志并返回 false。管理面板由引擎固定持有，拒绝回收。
-    reg("回收库", 1, false, |d| {
-        let name = d.inputs.string(1);
-        match crate::runtime::dict::lib_boot::unload_library(&name) {
-            Ok(()) => Ok(Value::Bool(true)),
-            Err(e) => {
-                eprintln!("[插件] 回收库 {} 失败：{}", name.trim(), e.message);
-                Ok(Value::Bool(false))
-            }
+/// 内置函数「回收库」实现。
+pub(crate) fn 回收库(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let name = d.inputs.string(1);
+    match crate::runtime::dict::lib_boot::unload_library(&name) {
+        Ok(()) => Ok(Value::Bool(true)),
+        Err(e) => {
+            eprintln!("[插件] 回收库 {} 失败：{}", name.trim(), e.message);
+            Ok(Value::Bool(false))
         }
-    });
+    }
+}
 
-    // SHA256：返回小写十六进制摘要，用于通用校验/缓存键，不用于口令存储；口令请用 $密码哈希$。
-    reg("SHA256", 1, false, |d| {
-        use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(d.inputs.string(1).as_bytes());
-        Ok(Value::Str(
-            digest.iter().map(|b| format!("{b:02x}")).collect(),
-        ))
-    });
+/// 内置函数「SHA256」实现。
+pub(crate) fn SHA256(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(d.inputs.string(1).as_bytes());
+    Ok(Value::Str(
+        digest.iter().map(|b| format!("{b:02x}")).collect(),
+    ))
+}
 
-    // 程序参数：进程 argv（去掉可执行文件路径）的 JSON 数组。
-    // 扩展被宿主启动时会追加 --nebula-plugin-port 等参数，词库靠它知道自己该监听哪里。
-    reg("程序参数", 0, false, |_d| {
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        Ok(Value::Str(serde_json::json!(args).to_string()))
-    });
+/// 内置函数「程序参数」实现。
+pub(crate) fn 程序参数(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    Ok(Value::Str(serde_json::json!(args).to_string()))
+}
 
-    // 读参数：按 `--名称 值` / `--名称=值` 取一个参数值，找不到返回空串。
-    // 名称可以写 `--nebula-plugin-port`，也可以写 `nebula-plugin-port`（自动补前缀）。
-    reg("读参数", 1, false, |d| {
-        let raw = d.inputs.string(1);
-        let want = raw.trim().to_string();
-        if want.is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        let bare = want.trim_start_matches('-').to_string();
-        let dashed = format!("--{bare}");
-        let single = format!("-{bare}");
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        let mut out = String::new();
-        for i in 0..args.len() {
-            let a = args[i].trim();
-            if a == want || a == dashed || a == single {
-                if i + 1 < args.len() {
-                    out = args[i + 1].clone();
-                }
-                break;
+/// 内置函数「读参数」实现。
+pub(crate) fn 读参数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let raw = d.inputs.string(1);
+    let want = raw.trim().to_string();
+    if want.is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    let bare = want.trim_start_matches('-').to_string();
+    let dashed = format!("--{bare}");
+    let single = format!("-{bare}");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut out = String::new();
+    for i in 0..args.len() {
+        let a = args[i].trim();
+        if a == want || a == dashed || a == single {
+            if i + 1 < args.len() {
+                out = args[i + 1].clone();
             }
-            if let Some(v) = a.strip_prefix(&dashed).and_then(|r| r.strip_prefix('=')) {
-                out = v.to_string();
-                break;
-            }
+            break;
         }
-        Ok(Value::Str(out))
-    });
-
-    // 词库信息：读词库头部 [函数]词库信息 的键值，返回 JSON 对象文本（读不到返回 {}）。
-    reg("词库信息", 1, false, |d| {
-        let rel = crate::builtins::expand_at_path(&d.inputs.string(1));
-        let path = resolve_app_path(&rel);
-        let json = match crate::NebulaDic::from_file(&path.to_string_lossy()) {
-            Ok(dic) => dic
-                .read_info_all()
-                .unwrap_or_else(|_| serde_json::json!({})),
-            Err(_) => serde_json::json!({}),
-        };
-        Ok(Value::Str(json.to_string()))
-    });
-
-    // 函数签名：列出内置函数与自动引入函数，返回 [{name,no_arg,rule}]（面板命令补全用）。
-    reg("函数签名", 0, false, |_d| {
-        let mut seen = std::collections::HashSet::new();
-        let mut out: Vec<serde_json::Value> = Vec::new();
-        for (name, rule) in crate::builtins::list_funcs() {
-            if !seen.insert(name.clone()) {
-                continue;
-            }
-            out.push(serde_json::json!({
-                "name": name,
-                "no_arg": rule == "0",
-                "rule": rule,
-            }));
+        if let Some(v) = a.strip_prefix(&dashed).and_then(|r| r.strip_prefix('=')) {
+            out = v.to_string();
+            break;
         }
-        for (name, rule) in crate::runtime::dict::imports::auto_import_funcs() {
-            if !seen.insert(name.clone()) {
-                continue;
-            }
-            out.push(serde_json::json!({
-                "name": name,
-                "no_arg": rule == "0",
-                "rule": rule,
-            }));
+    }
+    Ok(Value::Str(out))
+}
+
+/// 内置函数「词库信息」实现。
+pub(crate) fn 词库信息(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let rel = crate::builtins::expand_at_path(&d.inputs.string(1));
+    let path = resolve_app_path(&rel);
+    let json = match crate::NebulaDic::from_file(&path.to_string_lossy()) {
+        Ok(dic) => dic
+            .read_info_all()
+            .unwrap_or_else(|_| serde_json::json!({})),
+        Err(_) => serde_json::json!({}),
+    };
+    Ok(Value::Str(json.to_string()))
+}
+
+/// 内置函数「函数签名」实现。
+pub(crate) fn 函数签名(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    for (name, rule) in crate::builtins::list_funcs() {
+        if !seen.insert(name.clone()) {
+            continue;
         }
-        Ok(Value::Str(
-            serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string()),
-        ))
-    });
+        out.push(serde_json::json!({
+            "name": name,
+            "no_arg": rule == "0",
+            "rule": rule,
+        }));
+    }
+    for (name, rule) in crate::runtime::dict::imports::auto_import_funcs() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        out.push(serde_json::json!({
+            "name": name,
+            "no_arg": rule == "0",
+            "rule": rule,
+        }));
+    }
+    Ok(Value::Str(
+        serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string()),
+    ))
+}
 
-    // 词库格式化：与编辑器「格式化」按钮同一套缩进算法。
-    reg("格式化词库", 1, false, |d| {
-        Ok(Value::Str(crate::toolkit::format::format_dic(&d.inputs.string(1))))
-    });
+/// 内置函数「格式化词库」实现。
+pub(crate) fn 格式化词库(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(crate::toolkit::format::format_dic(&d.inputs.string(1))))
+}
 
-    // 网页词库（.wn）格式化：与 .n 是两套排版规则，按扩展名分开调用。
-    reg("格式化网页词库", 1, false, |d| {
-        Ok(Value::Str(crate::toolkit::format::format_web_dic(
-            &d.inputs.string(1),
-        )))
-    });
+/// 内置函数「格式化网页词库」实现。
+pub(crate) fn 格式化网页词库(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(crate::toolkit::format::format_web_dic(
+        &d.inputs.string(1),
+    )))
+}
 
-    #[cfg(not(target_arch = "wasm32"))]
-    reg("系统状态", 0, false, |_d| {
-        Ok(Value::Str(collect_sys_status().to_string()))
-    });
+#[cfg(not(target_arch = "wasm32"))]
+/// 内置函数「系统状态」实现。
+pub(crate) fn 系统状态(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(collect_sys_status().to_string()))
+}
 
-    #[cfg(target_arch = "wasm32")]
-    reg("系统状态", 0, false, |_d| {
-        Ok(Value::Str("{}".to_string()))
-    });
+#[cfg(target_arch = "wasm32")]
+/// 内置函数「系统状态」实现。
+pub(crate) fn 系统状态_wasm(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str("{}".to_string()))
 }
 
 fn round1(v: f64) -> f64 {

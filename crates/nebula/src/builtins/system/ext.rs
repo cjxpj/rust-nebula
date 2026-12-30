@@ -12,37 +12,47 @@ use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
 use crate::base::error::Result;
-use crate::builtins::{err, reg};
+use crate::builtins::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
-pub fn register() {
-    reg("捕获输出", 0, false, capture_output);
-    reg("拦截输出", 0, false, intercept_output);
-    reg("延迟", 1, false, app_sleep);
-    reg("重启", 0, false, restart_process);
+#[cfg(feature = "html")]
+/// 内置函数「HTML解析」实现。
+pub(crate) fn HTML解析(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    html_parse(d, false)
+}
 
-    #[cfg(feature = "html")]
-    reg("HTML解析", 1, true, |d| html_parse(d, false));
-    #[cfg(feature = "html")]
-    reg("HTML文本", 1, true, |d| html_parse(d, true));
-    reg("HTML编码", 1, false, |d| {
-        Ok(Value::Str(html_escape(&d.inputs.string(1))))
-    });
-    reg("HTML解码", 1, false, |d| {
-        Ok(Value::Str(html_unescape(&d.inputs.string(1))))
-    });
-    #[cfg(feature = "markdown")]
-    reg("MD转HTML", 1, false, markdown_to_html);
+#[cfg(feature = "html")]
+/// 内置函数「HTML文本」实现。
+pub(crate) fn HTML文本(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    html_parse(d, true)
+}
+
+/// 内置函数「HTML编码」实现。
+pub(crate) fn HTML编码(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(html_escape(&d.inputs.string(1))))
+}
+
+/// 内置函数「HTML解码」实现。
+pub(crate) fn HTML解码(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(html_unescape(&d.inputs.string(1))))
 }
 
 /// 捕获输出：返回当前执行上下文累计的输出缓冲内容。
-fn capture_output(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn capture_output(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(d.output.get()))
 }
 
 /// 拦截输出：清空当前输出缓冲并返回空串。
-fn intercept_output(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn intercept_output(d: &mut DicInputs) -> Result<Value> {
     d.output.clear();
     Ok(Value::Str(String::new()))
 }
@@ -62,7 +72,7 @@ fn input_int_ok(v: Option<&Value>) -> Option<i64> {
 }
 
 /// 延迟 <毫秒|s|m|h|d|整点|整分>：睡眠。
-fn app_sleep(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn app_sleep(d: &mut DicInputs) -> Result<Value> {
     let ms = if let Some(ms) = input_int_ok(d.inputs.get(1)) {
         ms.max(0) as u64
     } else {
@@ -142,7 +152,7 @@ fn shutdown_before_restart() {
 /// Unix 原地 exec 替换进程镜像（PID 不变，容器 / systemd / 终端下都不留孤儿）；
 /// Windows 无法 exec，起新进程后退出自身。
 #[cfg(not(target_arch = "wasm32"))]
-fn restart_process(_d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn restart_process(_d: &mut DicInputs) -> Result<Value> {
     let exe = current_exe_path()?;
     if !exe.is_file() {
         return Err(err(format!("重启失败: 程序文件不存在: {}", exe.display())));
@@ -183,7 +193,7 @@ fn restart_process(_d: &mut DicInputs) -> Result<Value> {
 
 /// 重启：wasm 没有可执行文件与子进程，直接报错。
 #[cfg(target_arch = "wasm32")]
-fn restart_process(_d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn restart_process(_d: &mut DicInputs) -> Result<Value> {
     Err(err("重启失败: 当前平台不支持重启"))
 }
 
@@ -379,7 +389,7 @@ fn html_parse(d: &mut DicInputs, text_mode: bool) -> Result<Value> {
 }
 
 #[cfg(feature = "markdown")]
-fn markdown_to_html(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn markdown_to_html(d: &mut DicInputs) -> Result<Value> {
     let mut options = comrak::Options::default();
     options.render.r#unsafe = true;
     options.extension.table = true;

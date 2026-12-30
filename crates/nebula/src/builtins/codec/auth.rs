@@ -11,28 +11,12 @@ use serde_json::Value as J;
 use sha1::Sha1;
 use sha2::Sha256;
 
-use super::reg;
 use crate::base::error::Result;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
 use super::err;
 
-pub fn register() {
-    reg("令牌签发", 4, false, token_sign);
-    reg("令牌校验", 3, false, token_verify);
-    reg("令牌载荷", 1, false, token_payload);
-
-    reg("动态口令", 4, false, totp_code);
-    reg("动态口令校验", 5, false, totp_verify);
-
-    reg("密码哈希", 1, false, password_hash);
-    reg("密码校验", 2, false, password_verify);
-
-    reg("随机令牌", 1, false, random_token);
-    reg("随机字节", 1, false, random_bytes);
-    reg("随机整数", 2, false, random_int);
-}
 
 fn s_at(d: &DicInputs, i: usize) -> String {
     match d.inputs.get(i) {
@@ -107,7 +91,7 @@ fn now_ts() -> i64 {
         .unwrap_or(0)
 }
 
-fn token_sign(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn token_sign(d: &mut DicInputs) -> Result<Value> {
     let secret = s_at(d, 2);
     if secret.is_empty() {
         return Err(err("密钥不能为空"));
@@ -147,7 +131,7 @@ fn token_sign(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(format!("{}.{}", signing, b64url(&sig))))
 }
 
-fn token_verify(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn token_verify(d: &mut DicInputs) -> Result<Value> {
     let token = s_at(d, 1);
     let secret = s_at(d, 2);
     if secret.is_empty() {
@@ -195,7 +179,7 @@ fn token_verify(d: &mut DicInputs) -> Result<Value> {
     ))
 }
 
-fn token_payload(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn token_payload(d: &mut DicInputs) -> Result<Value> {
     let token = s_at(d, 1);
     let parts: Vec<&str> = token.trim().split('.').collect();
     if parts.len() != 3 {
@@ -261,7 +245,7 @@ fn totp_at(secret: &[u8], ts: i64, step: i64, digits: u32) -> String {
     format!("{:0width$}", bin % modulo, width = digits as usize)
 }
 
-fn totp_code(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn totp_code(d: &mut DicInputs) -> Result<Value> {
     let secret = decode_secret(&s_at(d, 1))?;
     let ts = if d.inputs.len() >= 2 && !s_at(d, 2).trim().is_empty() {
         s_at(d, 2)
@@ -280,7 +264,7 @@ fn totp_code(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(totp_at(&secret, ts, step.max(1), digits)))
 }
 
-fn totp_verify(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn totp_verify(d: &mut DicInputs) -> Result<Value> {
     let secret = decode_secret(&s_at(d, 1))?;
     let code = s_at(d, 2).trim().to_string();
     if code.is_empty() {
@@ -323,7 +307,7 @@ fn argon2id() -> Result<Argon2<'static>> {
     Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
 }
 
-fn password_hash(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn password_hash(d: &mut DicInputs) -> Result<Value> {
     let password = s_at(d, 1);
     let argon2 = argon2id()?;
     let mut salt = [0u8; 16];
@@ -355,13 +339,13 @@ fn verify_argon2(password: &str, stored: &str) -> bool {
         .is_ok()
 }
 
-fn password_verify(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn password_verify(d: &mut DicInputs) -> Result<Value> {
     let password = s_at(d, 1);
     let stored = s_at(d, 2);
     Ok(Value::Bool(verify_argon2(&password, stored.trim())))
 }
 
-fn random_token(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn random_token(d: &mut DicInputs) -> Result<Value> {
     let n = if !d.inputs.is_empty() && !s_at(d, 1).trim().is_empty() {
         d.inputs
             .int_checked(1, 1, 1024)
@@ -374,7 +358,7 @@ fn random_token(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(b64url(&buf)))
 }
 
-fn random_bytes(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn random_bytes(d: &mut DicInputs) -> Result<Value> {
     let raw = s_at(d, 1);
     let raw = raw.trim();
     let n = if raw.is_empty() {
@@ -389,7 +373,7 @@ fn random_bytes(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Bytes(Arc::new(buf)))
 }
 
-fn random_int(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn random_int(d: &mut DicInputs) -> Result<Value> {
     let limit = crate::runtime::core::value::number::MAX_SAFE_INT as i64;
     let min = d
         .inputs

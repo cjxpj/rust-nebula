@@ -288,7 +288,7 @@ fn json_arg(d: &DicInputs, index: usize) -> Result<J> {
     }
 }
 
-fn xml_parse(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn xml_parse(d: &mut DicInputs) -> Result<Value> {
     let text = d.inputs.string(1);
     if text.trim().is_empty() {
         return Err(err("XML解析：文本不能为空"));
@@ -317,7 +317,7 @@ fn xml_parse(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(J::Object(object).to_string()))
 }
 
-fn xml_generate(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn xml_generate(d: &mut DicInputs) -> Result<Value> {
     let json = json_arg(d, 1)?;
     let mut out = String::new();
     match json {
@@ -344,10 +344,6 @@ fn xml_generate(d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(out))
 }
 
-pub fn register() {
-    super::reg("XML解析", 1, false, xml_parse);
-    super::reg("XML生成", 1, false, xml_generate);
-}
 
 #[cfg(test)]
 mod tests {

@@ -106,7 +106,7 @@ fn method(
 }
 
 /// 创建锁：返回带「加锁 / 尝试加锁 / 解锁」方法的锁对象。
-fn create_lock(_d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn create_lock(_d: &mut DicInputs) -> Result<Value> {
     let handle = shared_state::create_lock();
     let mut methods: HashMap<String, NasFunc> = HashMap::new();
     {
@@ -134,7 +134,7 @@ fn create_lock(_d: &mut DicInputs) -> Result<Value> {
 }
 
 /// 创建原子 [初值]：返回带「读 / 写 / 加 / 交换 / 比较并交换」方法的原子对象，初值缺省 0。
-fn create_atomic(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn create_atomic(d: &mut DicInputs) -> Result<Value> {
     let initial = int_arg(d, 1, 0)?;
     let handle = shared_state::create_atomic(initial);
     let mut methods: HashMap<String, NasFunc> = HashMap::new();
@@ -176,7 +176,7 @@ fn create_atomic(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// 创建限流器 速率 [容量]：返回带「限流 / 状态」方法的令牌桶对象，容量缺省取速率（至少 1）。
-fn create_limiter(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn create_limiter(d: &mut DicInputs) -> Result<Value> {
     let rate = float_arg(d, 1)?;
     let capacity = if d.inputs.len() >= 2 {
         float_arg(d, 2)?
@@ -214,9 +214,3 @@ fn create_limiter(d: &mut DicInputs) -> Result<Value> {
     Ok(handle_object("限流器", handle, methods))
 }
 
-/// 注册共享状态相关的内置函数。
-pub fn register() {
-    super::reg("创建锁", 0, false, create_lock);
-    super::reg("创建原子", 1, false, create_atomic);
-    super::reg("创建限流器", 2, false, create_limiter);
-}

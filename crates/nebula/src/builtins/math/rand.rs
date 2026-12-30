@@ -1,45 +1,66 @@
 ﻿use rand::Rng;
 
-use super::reg;
 use crate::base::error::Result;
 use crate::runtime::core::inputs::DicInputs;
 use crate::base::util::rand_num;
 use crate::runtime::core::value::Value;
 
-pub fn register() {
-    reg("设置随机种子", 1, false, rand_seed);
-    reg("随机种子", 1, false, rand_seed);
-    reg("seed", 1, false, rand_seed);
+/// 内置函数「随机大小字母」实现。
+pub(crate) fn 随机大小字母(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    rand_letter(d, 0)
+}
 
-    reg("随机小数", 2, false, rand_float);
-    reg("randfloat", 2, false, rand_float);
+/// 内置函数「随机大写字母」实现。
+pub(crate) fn 随机大写字母(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    rand_letter(d, 1)
+}
 
-    reg("正态分布", 2, false, rand_normal);
-    reg("normal", 2, false, rand_normal);
+/// 内置函数「随机小写字母」实现。
+pub(crate) fn 随机小写字母(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    rand_letter(d, 2)
+}
 
-    reg("指数分布", 1, false, rand_exp_dist);
-    reg("expdist", 1, false, rand_exp_dist);
+/// 内置函数「随机大小字母数字」实现。
+pub(crate) fn 随机大小字母数字(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    rand_letter(d, 3)
+}
 
-    reg("随机文本", 2, false, rand_string);
+/// 内置函数「随机小写字母数字」实现。
+pub(crate) fn 随机小写字母数字(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    rand_letter(d, 4)
+}
 
-    reg("随机数", 2, false, do_rand_num);
+/// 内置函数「随机大写字母数字」实现。
+pub(crate) fn 随机大写字母数字(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    rand_letter(d, 5)
+}
 
-    reg("随机大小字母", 1, false, |d| rand_letter(d, 0));
-    reg("随机大写字母", 1, false, |d| rand_letter(d, 1));
-    reg("随机小写字母", 1, false, |d| rand_letter(d, 2));
-    reg("随机大小字母数字", 1, false, |d| rand_letter(d, 3));
-    reg("随机小写字母数字", 1, false, |d| rand_letter(d, 4));
-    reg("随机大写字母数字", 1, false, |d| rand_letter(d, 5));
-    reg("随机数字", 1, false, |d| rand_letter(d, 6));
+/// 内置函数「随机数字」实现。
+pub(crate) fn 随机数字(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    rand_letter(d, 6)
 }
 
 /// 设置随机种子：Rust 用线程 RNG，此处为无操作。
-fn rand_seed(_d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn rand_seed(_d: &mut DicInputs) -> Result<Value> {
     Ok(Value::Str(String::new()))
 }
 
 /// 随机小数：无参返回 [0,1)；两参返回 [min,max)。
-fn rand_float(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn rand_float(d: &mut DicInputs) -> Result<Value> {
     let mut rng = rand::thread_rng();
     if d.inputs.len() >= 2 {
         let mut min = d.inputs.float_checked(1).map_err(crate::builtins::err)?;
@@ -55,7 +76,7 @@ fn rand_float(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// 正态分布：无参返回标准正态，两参返回 N(均值, 标准差)。采用 Box-Muller 变换。
-fn rand_normal(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn rand_normal(d: &mut DicInputs) -> Result<Value> {
     let (mean, std) = if d.inputs.len() >= 2 {
         (
             d.inputs.float_checked(1).map_err(crate::builtins::err)?,
@@ -72,7 +93,7 @@ fn rand_normal(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// 指数分布：参数 λ（率参数），均值 1/λ。
-fn rand_exp_dist(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn rand_exp_dist(d: &mut DicInputs) -> Result<Value> {
     let mut lambda = 1.0f64;
     if !d.inputs.is_empty() && !d.inputs.string(1).trim().is_empty() {
         let v = d.inputs.float_checked(1).map_err(crate::builtins::err)?;
@@ -87,7 +108,7 @@ fn rand_exp_dist(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// 随机文本：单参时从字符串随机取一个字符；双参时按分隔符切分后随机取一段。
-fn rand_string(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn rand_string(d: &mut DicInputs) -> Result<Value> {
     if d.inputs.len() == 1 {
         let s = d.inputs.string(1);
         let chars: Vec<char> = s.chars().collect();
@@ -117,7 +138,7 @@ fn rand_string(d: &mut DicInputs) -> Result<Value> {
 }
 
 /// 随机数：严格整数校验上下界，返回闭区间随机整数。
-fn do_rand_num(d: &mut DicInputs) -> Result<Value> {
+pub(crate) fn do_rand_num(d: &mut DicInputs) -> Result<Value> {
     let limit = crate::runtime::core::value::number::MAX_SAFE_INT as i64;
     let min = d.inputs.int_checked(1, -limit, limit).map_err(crate::builtins::err)?;
     let max = d.inputs.int_checked(2, -limit, limit).map_err(crate::builtins::err)?;

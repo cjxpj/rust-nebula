@@ -10,11 +10,11 @@ use crate::runtime::core::model::{DicClass, NasFunc};
 use crate::runtime::dict::runner::{dic_run_with_p, NebulaDic};
 use crate::runtime::core::value::{Val, Value};
 
-use super::{err, reg, reg_void};
+use super::{err};
 
 /// 设置响应 Cookie：`$设置cookie 名称 值 [有效期秒] [路径] [HttpOnly] [SameSite] [Secure]$`。
 /// 默认 HttpOnly、SameSite=Lax；HTTPS 请求自动加 Secure。同名覆盖。
-fn set_cookie(d: &mut DicInputs) -> crate::Result<Value> {
+pub(crate) fn set_cookie(d: &mut DicInputs) -> crate::Result<Value> {
     let name = d.inputs.string(1);
     let value = d.inputs.string(2);
     let argc = d.inputs.len();
@@ -93,191 +93,232 @@ fn map_all_json(map: &HashMap<String, String>) -> String {
     serde_json::to_string(&serde_json::Value::Object(obj)).unwrap_or_else(|_| "{}".to_string())
 }
 
-pub fn register() {
-    reg("设置头部", 2, false, |d| {
-        let key = match d.inputs.get(1) {
-            Some(Value::Str(s)) => s.clone(),
-            _ => return Err(super::err("参数错误1")),
-        };
-        let val = match d.inputs.get(2) {
-            Some(Value::Str(s)) => s.clone(),
-            _ => return Err(super::err("参数错误2")),
-        };
-        crate::net::http::set_response_header(&key, &val);
-        Ok(Value::Str(String::new()))
-    });
+/// 内置函数「设置头部」实现。
+pub(crate) fn 设置头部(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let key = match d.inputs.get(1) {
+        Some(Value::Str(s)) => s.clone(),
+        _ => return Err(super::err("参数错误1")),
+    };
+    let val = match d.inputs.get(2) {
+        Some(Value::Str(s)) => s.clone(),
+        _ => return Err(super::err("参数错误2")),
+    };
+    crate::net::http::set_response_header(&key, &val);
+    Ok(Value::Str(String::new()))
+}
 
-    reg_void("设置cookie", 7, false, set_cookie);
+/// 内置函数「响应状态」实现。
+pub(crate) fn 响应状态(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let code = d.inputs.int_checked(1, 100, 599).map_err(super::err)? as u16;
+    crate::net::http::set_response_status(code);
+    Ok(Value::Str(String::new()))
+}
 
-    reg("响应状态", 1, false, |d| {
-        let code = d.inputs.int_checked(1, 100, 599).map_err(super::err)? as u16;
-        crate::net::http::set_response_status(code);
-        Ok(Value::Str(String::new()))
-    });
-
-    reg("get", 2, false, |d| {
-        // `$get$` 取全部查询参数；`$get 键$` 取单个（读不到返回空串）；`$get 键 默认值$` 带缺省值。
-        if d.inputs.is_empty() {
-            return Ok(Value::Str(query_all_json()));
-        }
-        let key = d.inputs.string(1);
-        if !key.is_empty() {
-            if let Some(info) = crate::net::http::request_info() {
-                if let Some(v) = info.query.get(&key) {
-                    if !v.is_empty() {
-                        return Ok(Value::Str(v.clone()));
-                    }
-                }
-            }
-        }
-        if d.inputs.len_ok(&["2"]) {
-            return Ok(Value::Str(d.inputs.string(2)));
-        }
-        Ok(Value::Str(String::new()))
-    });
-
-    reg("post", 2, false, |d| {
-        // `$post$` 取全部表单 / JSON 字段；`$post 键$` / `$post 键 默认值$` 与 get 一致。
-        if d.inputs.is_empty() {
-            return Ok(Value::Str(form_all_json()));
-        }
-        let key = d.inputs.string(1);
-        if !key.is_empty() {
-            if let Some(v) = crate::net::http::request_form_get(&key) {
+/// 内置函数「get」实现。
+pub(crate) fn get(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    // `$get$` 取全部查询参数；`$get 键$` 取单个（读不到返回空串）；`$get 键 默认值$` 带缺省值。
+    if d.inputs.is_empty() {
+        return Ok(Value::Str(query_all_json()));
+    }
+    let key = d.inputs.string(1);
+    if !key.is_empty() {
+        if let Some(info) = crate::net::http::request_info() {
+            if let Some(v) = info.query.get(&key) {
                 if !v.is_empty() {
-                    return Ok(Value::Str(v));
+                    return Ok(Value::Str(v.clone()));
                 }
             }
         }
-        if d.inputs.len_ok(&["2"]) {
-            return Ok(Value::Str(d.inputs.string(2)));
-        }
-        Ok(Value::Str(String::new()))
-    });
+    }
+    if d.inputs.len_ok(&["2"]) {
+        return Ok(Value::Str(d.inputs.string(2)));
+    }
+    Ok(Value::Str(String::new()))
+}
 
-    reg("输出片段", 1, false, |d| {
-        // 流式输出一段正文：HTTP/1.1 立即以 chunked 下发，HTTP/2 走 DATA 帧；
-        // 不能流式时暂存，随响应一次性返回。
-        let data = match d.inputs.get(1) {
-            Some(Value::Bytes(b)) => b.to_vec(),
-            _ => d.inputs.string(1).into_bytes(),
-        };
-        crate::net::http::write_stream_chunk(&data);
-        Ok(Value::Str(String::new()))
-    });
-
-    reg("输出文件", 1, false, |d| {
-        let path = d.inputs.string(1);
-        if path.trim().is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                crate::net::http::set_response_body(bytes);
-                Ok(Value::Str(String::new()))
-            }
-            Err(_) => {
-                crate::net::http::set_response_status(404);
-                Ok(Value::Str(String::new()))
+/// 内置函数「post」实现。
+pub(crate) fn post(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    // `$post$` 取全部表单 / JSON 字段；`$post 键$` / `$post 键 默认值$` 与 get 一致。
+    if d.inputs.is_empty() {
+        return Ok(Value::Str(form_all_json()));
+    }
+    let key = d.inputs.string(1);
+    if !key.is_empty() {
+        if let Some(v) = crate::net::http::request_form_get(&key) {
+            if !v.is_empty() {
+                return Ok(Value::Str(v));
             }
         }
-    });
+    }
+    if d.inputs.len_ok(&["2"]) {
+        return Ok(Value::Str(d.inputs.string(2)));
+    }
+    Ok(Value::Str(String::new()))
+}
 
-    reg("输出静态", 2, false, |d| {
-        // 静态直出：按 Accept-Encoding 选择同目录 .br/.gz，处理 ETag/304 与 Range。
-        // 第 2 参数是浏览器缓存秒数，0 表示 no-cache（适合 index.html）。
-        let path = crate::builtins::expand_at_path(&d.inputs.string(1));
-        if path.trim().is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        let secs = if d.inputs.len_ok(&["2"]) {
-            match d.inputs.string(2) {
-                s if s.trim().is_empty() => 0,
-                s => s.trim().parse::<i64>().map_err(|_| {
-                    crate::base::error::EngineError::new(format!(
-                        "参数错误：缓存秒数需要整数，实际 {}",
-                        s.trim()
-                    ))
-                })?,
-            }
-        } else {
-            0
-        };
-        let cache = if secs > 0 {
-            format!("public, max-age={secs}")
-        } else {
-            "no-cache".to_string()
-        };
-        if crate::net::http::serve_static_file(std::path::Path::new(&path), Some(&cache)) {
+/// 内置函数「输出片段」实现。
+pub(crate) fn 输出片段(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    // 流式输出一段正文：HTTP/1.1 立即以 chunked 下发，HTTP/2 走 DATA 帧；
+    // 不能流式时暂存，随响应一次性返回。
+    let data = match d.inputs.get(1) {
+        Some(Value::Bytes(b)) => b.to_vec(),
+        _ => d.inputs.string(1).into_bytes(),
+    };
+    crate::net::http::write_stream_chunk(&data);
+    Ok(Value::Str(String::new()))
+}
+
+/// 内置函数「输出文件」实现。
+pub(crate) fn 输出文件(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let path = d.inputs.string(1);
+    if path.trim().is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            crate::net::http::set_response_body(bytes);
             Ok(Value::Str(String::new()))
-        } else {
+        }
+        Err(_) => {
             crate::net::http::set_response_status(404);
             Ok(Value::Str(String::new()))
         }
-    });
+    }
+}
 
-    reg("执行词库函数", 2, true, |d| {
-        crate::runtime::dict::compiled::ensure_external_dic_allowed("执行词库函数")?;
-        let path = d.inputs.string(1);
-        if path.trim().is_empty() {
-            return Ok(Value::Str(String::new()));
+/// 内置函数「输出静态」实现。
+pub(crate) fn 输出静态(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    // 静态直出：按 Accept-Encoding 选择同目录 .br/.gz，处理 ETag/304 与 Range。
+    // 第 2 参数是浏览器缓存秒数，0 表示 no-cache（适合 index.html）。
+    let path = crate::builtins::expand_at_path(&d.inputs.string(1));
+    if path.trim().is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    let secs = if d.inputs.len_ok(&["2"]) {
+        match d.inputs.string(2) {
+            s if s.trim().is_empty() => 0,
+            s => s.trim().parse::<i64>().map_err(|_| {
+                crate::base::error::EngineError::new(format!(
+                    "参数错误：缓存秒数需要整数，实际 {}",
+                    s.trim()
+                ))
+            })?,
         }
-        let func = d.inputs.string(2);
-        if func.trim().is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        let args: Vec<String> = d
-            .inputs
-            .list
-            .iter()
-            .skip(3)
-            .map(crate::runtime::core::value::convert::any_to_string)
-            .collect();
-        match exec_dic_func(d, &path, &func, &args, None) {
-            Ok(out) => Ok(Value::Str(out)),
-            Err(e) => Err(err(format!("执行词库函数：{}", e.message))),
-        }
-    });
+    } else {
+        0
+    };
+    let cache = if secs > 0 {
+        format!("public, max-age={secs}")
+    } else {
+        "no-cache".to_string()
+    };
+    if crate::net::http::serve_static_file(std::path::Path::new(&path), Some(&cache)) {
+        Ok(Value::Str(String::new()))
+    } else {
+        crate::net::http::set_response_status(404);
+        Ok(Value::Str(String::new()))
+    }
+}
 
-    reg("执行网页词库文件", 1, false, |d| {
-        crate::runtime::dict::compiled::ensure_external_dic_allowed("执行网页词库文件")?;
-        let path = crate::builtins::expand_at_path(&d.inputs.string(1));
-        if path.trim().is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        match crate::net::webdic::run_web_file(&path) {
-            Ok(o) => Ok(Value::Str(String::from_utf8_lossy(&o.body).to_string())),
-            Err(e) => Err(err(format!("执行网页词库文件：{}", e.message))),
-        }
-    });
+/// 内置函数「执行词库函数」实现。
+pub(crate) fn 执行词库函数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    crate::runtime::dict::compiled::ensure_external_dic_allowed("执行词库函数")?;
+    let path = d.inputs.string(1);
+    if path.trim().is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    let func = d.inputs.string(2);
+    if func.trim().is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    let args: Vec<String> = d
+        .inputs
+        .list
+        .iter()
+        .skip(3)
+        .map(crate::runtime::core::value::convert::any_to_string)
+        .collect();
+    match exec_dic_func(d, &path, &func, &args, None) {
+        Ok(out) => Ok(Value::Str(out)),
+        Err(e) => Err(err(format!("执行词库函数：{}", e.message))),
+    }
+}
 
-    reg("执行网页词库", 1, false, |d| {
-        crate::runtime::dict::compiled::ensure_external_dic_allowed("执行网页词库")?;
-        let data = d.inputs.string(1);
-        if data.is_empty() {
-            return Ok(Value::Str(String::new()));
-        }
-        match exec_web_data(&data) {
-            Ok(out) => Ok(Value::Str(out)),
-            Err(e) => Err(err(format!("执行网页词库：{}", e.message))),
-        }
-    });
+/// 内置函数「执行网页词库文件」实现。
+pub(crate) fn 执行网页词库文件(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    crate::runtime::dict::compiled::ensure_external_dic_allowed("执行网页词库文件")?;
+    let path = crate::builtins::expand_at_path(&d.inputs.string(1));
+    if path.trim().is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    match crate::net::webdic::run_web_file(&path) {
+        Ok(o) => Ok(Value::Str(String::from_utf8_lossy(&o.body).to_string())),
+        Err(e) => Err(err(format!("执行网页词库文件：{}", e.message))),
+    }
+}
 
-    reg("执行PHP网页词库", 1, false, |_d| {
-        Err(err("执行PHP网页词库：暂未实现（引擎未内置 PHP 运行时）"))
-    });
-    reg("执行PHP网页词库文件", 1, false, |_d| {
-        Err(err(
-            "执行PHP网页词库文件：暂未实现（引擎未内置 PHP 运行时）",
-        ))
-    });
+/// 内置函数「执行网页词库」实现。
+pub(crate) fn 执行网页词库(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    crate::runtime::dict::compiled::ensure_external_dic_allowed("执行网页词库")?;
+    let data = d.inputs.string(1);
+    if data.is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    match exec_web_data(&data) {
+        Ok(out) => Ok(Value::Str(out)),
+        Err(e) => Err(err(format!("执行网页词库：{}", e.message))),
+    }
+}
 
-    reg("编译词库", 1, false, |d| {
-        crate::runtime::dict::compiled::ensure_external_dic_allowed("编译词库")?;
-        compile_dic(&d.inputs.string(1))
-    });
+/// 内置函数「执行PHP网页词库」实现。
+pub(crate) fn 执行PHP网页词库(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Err(err("执行PHP网页词库：暂未实现（引擎未内置 PHP 运行时）"))
+}
 
-    reg("创建执行", 2, false, |d| Ok(create_runner(d)));
+/// 内置函数「执行PHP网页词库文件」实现。
+pub(crate) fn 执行PHP网页词库文件(
+    _d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Err(err(
+        "执行PHP网页词库文件：暂未实现（引擎未内置 PHP 运行时）",
+    ))
+}
+
+/// 内置函数「编译词库」实现。
+pub(crate) fn 编译词库(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    crate::runtime::dict::compiled::ensure_external_dic_allowed("编译词库")?;
+    compile_dic(&d.inputs.string(1))
+}
+
+/// 内置函数「创建执行」实现。
+pub(crate) fn 创建执行(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(create_runner(d))
 }
 
 /// 注入函数的处理器：调用时把执行器 `设置变量` 的变量作为函数局部变量带入目标函数。

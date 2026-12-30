@@ -2,7 +2,7 @@
 
 use encoding_rs::{GB18030, GBK};
 
-use crate::builtins::{err, reg};
+use crate::builtins::{err};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
@@ -349,448 +349,526 @@ fn path_unescape(s: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
-pub fn register() {
-    reg("编码", 2, false, |d| {
-        if d.inputs.len() != 2 {
-            return Err(err("参数错误"));
+/// 内置函数「编码」实现。
+pub(crate) fn 编码(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    if d.inputs.len() != 2 {
+        return Err(err("参数错误"));
+    }
+    let kind = d.inputs.string(1);
+    match kind.as_str() {
+        "GBK" => match encode_with(GBK, &arg_text(d, 2)) {
+            Some(b) => Ok(bytes_value(b)),
+            None => Err(err("报错")),
+        },
+        "GB18030" => match encode_with(GB18030, &arg_text(d, 2)) {
+            Some(b) => Ok(bytes_value(b)),
+            None => Err(err("报错")),
+        },
+        "HZGB2312" => match hz_encode(&arg_text(d, 2)) {
+            Some(b) => Ok(bytes_value(b)),
+            None => Err(err("报错")),
+        },
+        "ASCII" => {
+            let text = arg_text(d, 2);
+            let parts: Vec<String> = text.chars().map(|c| (c as u32).to_string()).collect();
+            Ok(Value::Str(parts.join(" ")))
         }
-        let kind = d.inputs.string(1);
-        match kind.as_str() {
-            "GBK" => match encode_with(GBK, &arg_text(d, 2)) {
-                Some(b) => Ok(bytes_value(b)),
-                None => Err(err("报错")),
-            },
-            "GB18030" => match encode_with(GB18030, &arg_text(d, 2)) {
-                Some(b) => Ok(bytes_value(b)),
-                None => Err(err("报错")),
-            },
-            "HZGB2312" => match hz_encode(&arg_text(d, 2)) {
-                Some(b) => Ok(bytes_value(b)),
-                None => Err(err("报错")),
-            },
-            "ASCII" => {
-                let text = arg_text(d, 2);
-                let parts: Vec<String> = text.chars().map(|c| (c as u32).to_string()).collect();
-                Ok(Value::Str(parts.join(" ")))
-            }
-            "ISO-8859-1" => match latin1_encode(&arg_text(d, 2)) {
-                Some(b) => Ok(bytes_value(b)),
-                None => Err(err("报错")),
-            },
-            "十六进制" => Ok(Value::Str(hex_encode(&arg_bytes(d, 2)))),
-            "二进制" => Ok(Value::Str(bin_encode(&arg_bytes(d, 2)))),
-            _ => Err(err("未知编码")),
-        }
-    });
+        "ISO-8859-1" => match latin1_encode(&arg_text(d, 2)) {
+            Some(b) => Ok(bytes_value(b)),
+            None => Err(err("报错")),
+        },
+        "十六进制" => Ok(Value::Str(hex_encode(&arg_bytes(d, 2)))),
+        "二进制" => Ok(Value::Str(bin_encode(&arg_bytes(d, 2)))),
+        _ => Err(err("未知编码")),
+    }
+}
 
-    reg("解码", 2, false, |d| {
-        if d.inputs.len() != 2 {
-            return Err(err("参数错误"));
-        }
-        let kind = d.inputs.string(1);
-        match kind.as_str() {
-            "GBK" => Ok(Value::Str(decode_with(GBK, &arg_bytes(d, 2)))),
-            "GB18030" => Ok(Value::Str(decode_with(GB18030, &arg_bytes(d, 2)))),
-            "HZGB2312" => Ok(Value::Str(hz_decode(&arg_bytes(d, 2)))),
-            "ASCII" => {
-                let text = arg_text(d, 2);
-                let mut out = String::new();
-                for part in text.split(' ') {
-                    match part.parse::<i64>() {
-                        Ok(code) => match char::from_u32(code as u32) {
-                            Some(ch) => out.push(ch),
-                            None => out.push('\u{FFFD}'),
-                        },
-                        Err(_) => return Err(err("报错")),
-                    }
+/// 内置函数「解码」实现。
+pub(crate) fn 解码(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    if d.inputs.len() != 2 {
+        return Err(err("参数错误"));
+    }
+    let kind = d.inputs.string(1);
+    match kind.as_str() {
+        "GBK" => Ok(Value::Str(decode_with(GBK, &arg_bytes(d, 2)))),
+        "GB18030" => Ok(Value::Str(decode_with(GB18030, &arg_bytes(d, 2)))),
+        "HZGB2312" => Ok(Value::Str(hz_decode(&arg_bytes(d, 2)))),
+        "ASCII" => {
+            let text = arg_text(d, 2);
+            let mut out = String::new();
+            for part in text.split(' ') {
+                match part.parse::<i64>() {
+                    Ok(code) => match char::from_u32(code as u32) {
+                        Some(ch) => out.push(ch),
+                        None => out.push('\u{FFFD}'),
+                    },
+                    Err(_) => return Err(err("报错")),
                 }
-                Ok(Value::Str(out))
             }
-            "ISO-8859-1" => Ok(Value::Str(latin1_decode(&arg_bytes(d, 2)))),
-            "十六进制" => match hex_decode(&d.inputs.string(2)) {
-                Some(b) => Ok(match String::from_utf8(b) {
-                    Ok(s) => Value::Str(s),
-                    Err(e) => bytes_value(e.into_bytes()),
-                }),
-                None => Err(err("报错")),
-            },
-            "二进制" => {
-                let s = d.inputs.string(2);
-                let bytes = s.as_bytes();
-                if bytes.len() % 8 != 0 {
-                    return Err(err("error1"));
-                }
-                let mut out = Vec::with_capacity(bytes.len() / 8);
-                let mut i = 0;
-                while i < bytes.len() {
-                    let parsed = std::str::from_utf8(&bytes[i..i + 8])
-                        .ok()
-                        .and_then(|cs| u8::from_str_radix(cs, 2).ok());
-                    match parsed {
-                        Some(v) => out.push(v),
-                        None => return Err(err("error2")),
-                    }
-                    i += 8;
-                }
-                Ok(Value::Str(String::from_utf8_lossy(&out).into_owned()))
-            }
-            _ => Err(err("未知编码")),
+            Ok(Value::Str(out))
         }
-    });
+        "ISO-8859-1" => Ok(Value::Str(latin1_decode(&arg_bytes(d, 2)))),
+        "十六进制" => match hex_decode(&d.inputs.string(2)) {
+            Some(b) => Ok(match String::from_utf8(b) {
+                Ok(s) => Value::Str(s),
+                Err(e) => bytes_value(e.into_bytes()),
+            }),
+            None => Err(err("报错")),
+        },
+        "二进制" => {
+            let s = d.inputs.string(2);
+            let bytes = s.as_bytes();
+            if bytes.len() % 8 != 0 {
+                return Err(err("error1"));
+            }
+            let mut out = Vec::with_capacity(bytes.len() / 8);
+            let mut i = 0;
+            while i < bytes.len() {
+                let parsed = std::str::from_utf8(&bytes[i..i + 8])
+                    .ok()
+                    .and_then(|cs| u8::from_str_radix(cs, 2).ok());
+                match parsed {
+                    Some(v) => out.push(v),
+                    None => return Err(err("error2")),
+                }
+                i += 8;
+            }
+            Ok(Value::Str(String::from_utf8_lossy(&out).into_owned()))
+        }
+        _ => Err(err("未知编码")),
+    }
+}
 
-    reg("MD5编码", 1, false, |d| {
-        use md5::{Digest, Md5};
-        let digest = Md5::digest(d.inputs.string(1).as_bytes());
-        Ok(Value::Str(hex_encode(&digest)))
-    });
+/// 内置函数「MD5编码」实现。
+pub(crate) fn MD5编码(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    use md5::{Digest, Md5};
+    let digest = Md5::digest(d.inputs.string(1).as_bytes());
+    Ok(Value::Str(hex_encode(&digest)))
+}
 
-    // B64 编码：自动识别字节串、图片字节标记与普通文本，按原始字节编码。
-    reg("B64编码", 1, false, |d| {
-        Ok(Value::Str(crate::base::util::base64_encode(&arg_bytes(d, 1))))
-    });
+/// 内置函数「B64编码」实现。
+pub(crate) fn B64编码(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(crate::base::util::base64_encode(&arg_bytes(d, 1))))
+}
 
-    reg(
-        "B64解码",
-        1,
-        false,
-        |d| match crate::base::util::base64_decode(&d.inputs.string(1)) {
+/// 内置函数「B64解码」实现。
+pub(crate) fn B64解码(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    match crate::base::util::base64_decode(&d.inputs.string(1)) {
             Some(b) => Ok(match String::from_utf8(b) {
                 Ok(s) => Value::Str(s),
                 Err(e) => bytes_value(e.into_bytes()),
             }),
             None => Ok(Value::Str(String::new())),
-        },
-    );
-
-    reg("URL编码", 1, false, |d| {
-        Ok(Value::Str(query_escape(&d.inputs.string(1))))
-    });
-
-    reg("URL解码", 1, false, |d| {
-        match query_unescape(&d.inputs.string(1)) {
-            Some(s) => Ok(Value::Str(s)),
-            None => Ok(Value::Str(String::new())),
         }
-    });
+}
 
-    reg("URL链接编码", 1, false, |d| {
-        Ok(Value::Str(path_escape(&d.inputs.string(1))))
-    });
+/// 内置函数「URL编码」实现。
+pub(crate) fn URL编码(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(query_escape(&d.inputs.string(1))))
+}
 
-    // 严格 RFC 3986 百分号编码（S3 SigV4 的 canonical URI / query 用）：仅保留
-    // `A-Za-z0-9-_.~`，其余字节按 UTF-8 编码为 `%XX`（大写 hex）；`/` 也会被编码，
-    // 路径需调用方按 `/` 分段后逐段编码再拼回。
-    reg("URL规范编码", 1, false, |d| {
-        Ok(Value::Str(rfc3986_encode(&arg_bytes(d, 1))))
-    });
+/// 内置函数「URL解码」实现。
+pub(crate) fn URL解码(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    match query_unescape(&d.inputs.string(1)) {
+        Some(s) => Ok(Value::Str(s)),
+        None => Ok(Value::Str(String::new())),
+    }
+}
 
-    reg("URL链接解码", 1, false, |d| {
-        match path_unescape(&d.inputs.string(1)) {
-            Some(s) => Ok(Value::Str(s)),
-            None => Ok(Value::Str(String::new())),
-        }
-    });
+/// 内置函数「URL链接编码」实现。
+pub(crate) fn URL链接编码(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(path_escape(&d.inputs.string(1))))
+}
 
-    reg("sha256", 1, false, |d| {
-        use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(arg_bytes(d, 1));
-        Ok(bytes_value(digest.to_vec()))
-    });
+/// 内置函数「URL规范编码」实现。
+pub(crate) fn URL规范编码(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(rfc3986_encode(&arg_bytes(d, 1))))
+}
 
-    reg("sha512", 1, false, |d| {
-        use sha2::{Digest, Sha512};
-        let digest = Sha512::digest(arg_bytes(d, 1));
-        Ok(bytes_value(digest.to_vec()))
-    });
+/// 内置函数「URL链接解码」实现。
+pub(crate) fn URL链接解码(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    match path_unescape(&d.inputs.string(1)) {
+        Some(s) => Ok(Value::Str(s)),
+        None => Ok(Value::Str(String::new())),
+    }
+}
 
-    // SHA512：返回小写十六进制，与 `$SHA256$` 对称。
-    reg("SHA512", 1, false, |d| {
-        use sha2::{Digest, Sha512};
-        let digest = Sha512::digest(d.inputs.string(1).as_bytes());
-        Ok(Value::Str(hex_encode(&digest)))
-    });
+/// 内置函数「sha256」实现。
+pub(crate) fn sha256(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(arg_bytes(d, 1));
+    Ok(bytes_value(digest.to_vec()))
+}
 
-    reg("字节转文本", 1, false, |d| {
-        Ok(Value::Str(
-            String::from_utf8_lossy(&arg_bytes(d, 1)).into_owned(),
-        ))
-    });
+/// 内置函数「sha512」实现。
+pub(crate) fn sha512(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    use sha2::{Digest, Sha512};
+    let digest = Sha512::digest(arg_bytes(d, 1));
+    Ok(bytes_value(digest.to_vec()))
+}
 
-    // 文本转字节：自动识别字节串、图片字节标记与文本（空参返回空字节串）。
-    reg("文本转字节", 1, false, |d| {
-        Ok(bytes_value(arg_bytes(d, 1)))
-    });
+/// 内置函数「SHA512」实现。
+pub(crate) fn SHA512(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    use sha2::{Digest, Sha512};
+    let digest = Sha512::digest(d.inputs.string(1).as_bytes());
+    Ok(Value::Str(hex_encode(&digest)))
+}
 
-    // 字节是否是可显示的 UTF-8 文本：含 NUL 或非法 UTF-8 视为二进制。
-    reg("是文本字节", 1, false, |d| {
-        let b = arg_bytes(d, 1);
-        let text = !b.contains(&0) && std::str::from_utf8(&b).is_ok();
-        Ok(Value::Bool(text))
-    });
+/// 内置函数「字节转文本」实现。
+pub(crate) fn 字节转文本(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(
+        String::from_utf8_lossy(&arg_bytes(d, 1)).into_owned(),
+    ))
+}
 
-    reg("字节截取", 3, false, |d| {
-        let b = arg_bytes(d, 1);
-        let start = d.inputs.usize_checked(2).map_err(err)?;
-        let len = if d.inputs.get(3).is_some() {
-            d.inputs.usize_checked(3).map_err(err)?
-        } else {
-            0
-        };
-        if start >= b.len() {
-            return Ok(bytes_value(Vec::new()));
-        }
-        let end = if len == 0 {
-            b.len()
-        } else {
-            (start + len).min(b.len())
-        };
-        Ok(bytes_value(b[start..end].to_vec()))
-    });
+/// 内置函数「文本转字节」实现。
+pub(crate) fn 文本转字节(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(bytes_value(arg_bytes(d, 1)))
+}
 
-    reg("sha1", 1, false, |d| {
-        use sha1::{Digest, Sha1};
-        let digest = Sha1::digest(arg_bytes(d, 1));
-        Ok(bytes_value(digest.to_vec()))
-    });
+/// 内置函数「是文本字节」实现。
+pub(crate) fn 是文本字节(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let b = arg_bytes(d, 1);
+    let text = !b.contains(&0) && std::str::from_utf8(&b).is_ok();
+    Ok(Value::Bool(text))
+}
 
-    reg("HMAC_SHA1", 2, false, |d| {
-        use hmac::{Hmac, Mac};
-        use sha1::Sha1;
-        let mut mac =
-            Hmac::<Sha1>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
-        mac.update(&arg_bytes(d, 2));
-        Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
-    });
+/// 内置函数「字节截取」实现。
+pub(crate) fn 字节截取(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let b = arg_bytes(d, 1);
+    let start = d.inputs.usize_checked(2).map_err(err)?;
+    let len = if d.inputs.get(3).is_some() {
+        d.inputs.usize_checked(3).map_err(err)?
+    } else {
+        0
+    };
+    if start >= b.len() {
+        return Ok(bytes_value(Vec::new()));
+    }
+    let end = if len == 0 {
+        b.len()
+    } else {
+        (start + len).min(b.len())
+    };
+    Ok(bytes_value(b[start..end].to_vec()))
+}
 
-    reg("HMAC_SHA256", 2, false, |d| {
-        use hmac::{Hmac, Mac};
-        use sha2::Sha256;
-        let mut mac =
-            Hmac::<Sha256>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
-        mac.update(&arg_bytes(d, 2));
-        Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
-    });
+/// 内置函数「sha1」实现。
+pub(crate) fn sha1(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    use sha1::{Digest, Sha1};
+    let digest = Sha1::digest(arg_bytes(d, 1));
+    Ok(bytes_value(digest.to_vec()))
+}
 
-    reg("HMAC_SHA512", 2, false, |d| {
-        use hmac::{Hmac, Mac};
-        use sha2::Sha512;
-        let mut mac =
-            Hmac::<Sha512>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
-        mac.update(&arg_bytes(d, 2));
-        Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
-    });
+/// 内置函数「HMAC_SHA1」实现。
+pub(crate) fn HMAC_SHA1(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    use hmac::{Hmac, Mac};
+    use sha1::Sha1;
+    let mut mac =
+        Hmac::<Sha1>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
+    mac.update(&arg_bytes(d, 2));
+    Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
+}
 
-    // PBKDF2 密码派生：密码 / 盐 / 迭代次数 / 输出字节数 / 算法(sha1|sha256|sha512，默认 sha256)。
-    reg("PBKDF2", 5, false, |d| {
-        let password = arg_bytes(d, 1);
-        let salt = arg_bytes(d, 2);
-        let iterations = d.inputs.int_checked(3, 1, 10_000_000).map_err(err)? as u32;
-        let out_len = d.inputs.int_checked(4, 1, 256).map_err(err)? as usize;
-        let alg = d.inputs.string_default(5, "sha256").to_ascii_lowercase();
-        let derive = |hash_alg: &str| -> crate::base::error::Result<Vec<u8>> {
-            macro_rules! run {
-                ($hash:ty) => {{
-                    use hmac::{Hmac, Mac};
-                    let prf = |msg: &[u8]| -> Vec<u8> {
-                        let mut mac = Hmac::<$hash>::new_from_slice(&password)
-                            .expect("HMAC 接受任意长度密钥");
-                        mac.update(msg);
-                        mac.finalize().into_bytes().to_vec()
-                    };
-                    let hlen = <$hash as sha2::Digest>::output_size();
-                    let blocks = out_len.div_ceil(hlen);
-                    let mut out = Vec::with_capacity(blocks * hlen);
-                    for block in 1..=blocks as u32 {
-                        let mut input = salt.clone();
-                        input.extend_from_slice(&block.to_be_bytes());
-                        let mut u = prf(&input);
-                        let mut t = u.clone();
-                        for _ in 1..iterations {
-                            u = prf(&u);
-                            for (a, b) in t.iter_mut().zip(u.iter()) {
-                                *a ^= *b;
-                            }
+/// 内置函数「HMAC_SHA256」实现。
+pub(crate) fn HMAC_SHA256(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
+    mac.update(&arg_bytes(d, 2));
+    Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
+}
+
+/// 内置函数「HMAC_SHA512」实现。
+pub(crate) fn HMAC_SHA512(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha512;
+    let mut mac =
+        Hmac::<Sha512>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
+    mac.update(&arg_bytes(d, 2));
+    Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
+}
+
+/// 内置函数「PBKDF2」实现。
+pub(crate) fn PBKDF2(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let password = arg_bytes(d, 1);
+    let salt = arg_bytes(d, 2);
+    let iterations = d.inputs.int_checked(3, 1, 10_000_000).map_err(err)? as u32;
+    let out_len = d.inputs.int_checked(4, 1, 256).map_err(err)? as usize;
+    let alg = d.inputs.string_default(5, "sha256").to_ascii_lowercase();
+    let derive = |hash_alg: &str| -> crate::base::error::Result<Vec<u8>> {
+        macro_rules! run {
+            ($hash:ty) => {{
+                use hmac::{Hmac, Mac};
+                let prf = |msg: &[u8]| -> Vec<u8> {
+                    let mut mac = Hmac::<$hash>::new_from_slice(&password)
+                        .expect("HMAC 接受任意长度密钥");
+                    mac.update(msg);
+                    mac.finalize().into_bytes().to_vec()
+                };
+                let hlen = <$hash as sha2::Digest>::output_size();
+                let blocks = out_len.div_ceil(hlen);
+                let mut out = Vec::with_capacity(blocks * hlen);
+                for block in 1..=blocks as u32 {
+                    let mut input = salt.clone();
+                    input.extend_from_slice(&block.to_be_bytes());
+                    let mut u = prf(&input);
+                    let mut t = u.clone();
+                    for _ in 1..iterations {
+                        u = prf(&u);
+                        for (a, b) in t.iter_mut().zip(u.iter()) {
+                            *a ^= *b;
                         }
-                        out.extend_from_slice(&t);
                     }
-                    out.truncate(out_len);
-                    Ok(out)
-                }};
-            }
-            match hash_alg {
-                "sha1" => run!(sha1::Sha1),
-                "sha256" => run!(sha2::Sha256),
-                "sha512" => run!(sha2::Sha512),
-                other => Err(err(format!("PBKDF2：不支持的算法 {}", other))),
-            }
-        };
-        Ok(bytes_value(derive(&alg)?))
-    });
-
-    // 整数 → 小端字节（默认 8 字节，最多 8）。用于二进制尾部长度等。
-    reg("整数转字节", 2, false, |d| {
-        let n = d.inputs.int_checked(1, i64::MIN, i64::MAX).map_err(err)? as u64;
-        let width = if d.inputs.get(2).is_some() {
-            d.inputs.int_checked(2, 1, 8).map_err(err)? as usize
-        } else {
-            8
-        };
-        Ok(bytes_value(n.to_le_bytes()[..width].to_vec()))
-    });
-
-    // 整数 → 大端字节（默认 4 字节，最多 8）。用于二进制协议头。
-    reg("整数转字节大端", 2, false, |d| {
-        let n = d.inputs.int_checked(1, i64::MIN, i64::MAX).map_err(err)? as u64;
-        let width = if d.inputs.get(2).is_some() {
-            d.inputs.int_checked(2, 1, 8).map_err(err)? as usize
-        } else {
-            4
-        };
-        Ok(bytes_value(n.to_be_bytes()[8 - width..].to_vec()))
-    });
-
-    // 字节长度：字节串的原始长度（不按文本解码）。
-    reg("字节长度", 1, false, |d| {
-        Ok(Value::number((arg_bytes(d, 1).len() as i64) as f64))
-    });
-
-    // 字节转整数 字节 [起始] [长度] [大端]：默认从头取全部、按大端解析。
-    reg("字节转整数", 4, false, |d| {
-        let b = arg_bytes(d, 1);
-        let start = if d.inputs.get(2).is_some() {
-            d.inputs.usize_checked(2).map_err(err)?
-        } else {
-            0
-        };
-        if start >= b.len() {
-            return Ok(Value::number(0.0));
+                    out.extend_from_slice(&t);
+                }
+                out.truncate(out_len);
+                Ok(out)
+            }};
         }
-        let len = if d.inputs.get(3).is_some() {
-            d.inputs.usize_checked(3).map_err(err)?
-        } else {
-            0
-        };
-        let end = if len == 0 {
-            b.len()
-        } else {
-            (start + len).min(b.len())
-        };
-        let big = d.inputs.len() < 4 || d.inputs.bool(4);
-        let slice = &b[start..end];
-        let mut v: u64 = 0;
-        if big {
-            for &x in slice {
-                v = (v << 8) | x as u64;
-            }
-        } else {
-            for (i, &x) in slice.iter().enumerate() {
-                v |= (x as u64) << (8 * i);
-            }
+        match hash_alg {
+            "sha1" => run!(sha1::Sha1),
+            "sha256" => run!(sha2::Sha256),
+            "sha512" => run!(sha2::Sha512),
+            other => Err(err(format!("PBKDF2：不支持的算法 {}", other))),
         }
-        Ok(Value::number((v as i64) as f64))
-    });
+    };
+    Ok(bytes_value(derive(&alg)?))
+}
 
-    // 字节拼接：把多个字节串按顺序拼成一个新字节串。
-    reg("字节拼接", 2, true, |d| {
-        let mut out: Vec<u8> = Vec::new();
-        for i in 1..=d.inputs.len() {
-            out.extend_from_slice(&arg_bytes(d, i));
-        }
-        Ok(bytes_value(out))
-    });
+/// 内置函数「整数转字节」实现。
+pub(crate) fn 整数转字节(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.int_checked(1, i64::MIN, i64::MAX).map_err(err)? as u64;
+    let width = if d.inputs.get(2).is_some() {
+        d.inputs.int_checked(2, 1, 8).map_err(err)? as usize
+    } else {
+        8
+    };
+    Ok(bytes_value(n.to_le_bytes()[..width].to_vec()))
+}
 
-    // 重复字节：把字节序列重复指定次数（零填充 / 包头预留）。
-    reg("重复字节", 2, false, |d| {
-        let pat = arg_bytes(d, 1);
-        let count = d.inputs.int_checked(2, 0, 1_048_576).map_err(err)? as usize;
-        let total = pat.len().saturating_mul(count);
-        if total > 64 * 1024 * 1024 {
-            return Err(err("重复字节：结果超过 64MB 上限"));
-        }
-        let mut out = Vec::with_capacity(total);
-        for _ in 0..count {
-            out.extend_from_slice(&pat);
-        }
-        Ok(bytes_value(out))
-    });
+/// 内置函数「整数转字节大端」实现。
+pub(crate) fn 整数转字节大端(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let n = d.inputs.int_checked(1, i64::MIN, i64::MAX).map_err(err)? as u64;
+    let width = if d.inputs.get(2).is_some() {
+        d.inputs.int_checked(2, 1, 8).map_err(err)? as usize
+    } else {
+        4
+    };
+    Ok(bytes_value(n.to_be_bytes()[8 - width..].to_vec()))
+}
 
-    // 浮点转字节：默认 8 字节小端 IEEE754（与 `整数转字节` 对称），第二参传 true 用大端。
-    reg("浮点转字节", 2, false, |d| {
-        let f = match d.inputs.get(1) {
-            Some(Value::Number(n)) => crate::runtime::core::value::number::to_f64(n),
-            Some(Value::Str(s)) => s.trim().parse::<f64>().map_err(|_| err("浮点转字节：不是数值"))?,
-            _ => return Err(err("浮点转字节：需要数值")),
-        };
-        let big = d.inputs.get(2).is_some() && d.inputs.bool(2);
-        let bytes = if big { f.to_be_bytes() } else { f.to_le_bytes() };
-        Ok(bytes_value(bytes.to_vec()))
-    });
+/// 内置函数「字节长度」实现。
+pub(crate) fn 字节长度(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::number((arg_bytes(d, 1).len() as i64) as f64))
+}
 
-    // 字节转浮点 字节 [起始] [大端]：默认从头取 8 字节、按大端解析（与 `字节转整数` 一致）。
-    reg("字节转浮点", 3, false, |d| {
-        let b = arg_bytes(d, 1);
-        let start = if d.inputs.get(2).is_some() {
-            d.inputs.usize_checked(2).map_err(err)?
-        } else {
-            0
-        };
-        let big = d.inputs.len() < 3 || d.inputs.bool(3);
-        if start + 8 > b.len() {
-            return Err(err("字节转浮点：字节不足 8 个"));
+/// 内置函数「字节转整数」实现。
+pub(crate) fn 字节转整数(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let b = arg_bytes(d, 1);
+    let start = if d.inputs.get(2).is_some() {
+        d.inputs.usize_checked(2).map_err(err)?
+    } else {
+        0
+    };
+    if start >= b.len() {
+        return Ok(Value::number(0.0));
+    }
+    let len = if d.inputs.get(3).is_some() {
+        d.inputs.usize_checked(3).map_err(err)?
+    } else {
+        0
+    };
+    let end = if len == 0 {
+        b.len()
+    } else {
+        (start + len).min(b.len())
+    };
+    let big = d.inputs.len() < 4 || d.inputs.bool(4);
+    let slice = &b[start..end];
+    let mut v: u64 = 0;
+    if big {
+        for &x in slice {
+            v = (v << 8) | x as u64;
         }
-        let mut arr = [0u8; 8];
-        arr.copy_from_slice(&b[start..start + 8]);
-        let f = if big {
-            f64::from_be_bytes(arr)
-        } else {
-            f64::from_le_bytes(arr)
-        };
-        Ok(Value::number(f))
-    });
+    } else {
+        for (i, &x) in slice.iter().enumerate() {
+            v |= (x as u64) << (8 * i);
+        }
+    }
+    Ok(Value::number((v as i64) as f64))
+}
 
-    reg("MD转义", 1, false, |d| {
-        Ok(Value::Str(md_escape(&d.inputs.string(1))))
-    });
+/// 内置函数「字节拼接」实现。
+pub(crate) fn 字节拼接(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let mut out: Vec<u8> = Vec::new();
+    for i in 1..=d.inputs.len() {
+        out.extend_from_slice(&arg_bytes(d, i));
+    }
+    Ok(bytes_value(out))
+}
 
-    reg("MIME类型", 1, false, |d| {
-        Ok(Value::Str(mime_type(&d.inputs.string(1)).to_string()))
-    });
+/// 内置函数「重复字节」实现。
+pub(crate) fn 重复字节(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let pat = arg_bytes(d, 1);
+    let count = d.inputs.int_checked(2, 0, 1_048_576).map_err(err)? as usize;
+    let total = pat.len().saturating_mul(count);
+    if total > 64 * 1024 * 1024 {
+        return Err(err("重复字节：结果超过 64MB 上限"));
+    }
+    let mut out = Vec::with_capacity(total);
+    for _ in 0..count {
+        out.extend_from_slice(&pat);
+    }
+    Ok(bytes_value(out))
+}
 
-    reg("加密词库", 1, false, |d| {
-        let raw = d.inputs.string(1);
-        let base = dic_base_dir(d);
-        let Some(in_path) = resolve_under(&base, &raw) else {
-            return Ok(Value::Bool(false));
-        };
-        let is_n = in_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("n"))
-            .unwrap_or(false);
-        if !is_n {
-            return Ok(Value::Bool(false));
-        }
-        let Ok(filedata) = std::fs::read(&in_path) else {
-            return Ok(Value::Bool(false));
-        };
-        let out_rel = std::path::Path::new("encode").join(&raw);
-        let Some(out_path) = resolve_under(&base, &out_rel.to_string_lossy()) else {
-            return Ok(Value::Bool(false));
-        };
-        let key = crate::runtime::dict::imports::dic_key();
-        let Ok(cipher) = crate::runtime::dict::imports::encrypt_dic(&String::from_utf8_lossy(&filedata), &key)
-        else {
-            return Ok(Value::Bool(false));
-        };
-        let content = format!("// {}\n{}", crate::VERSION, cipher);
-        if let Some(parent) = out_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if std::fs::write(&out_path, content).is_err() {
-            return Ok(Value::Bool(false));
-        }
-        Ok(Value::Bool(true))
-    });
+/// 内置函数「浮点转字节」实现。
+pub(crate) fn 浮点转字节(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let f = match d.inputs.get(1) {
+        Some(Value::Number(n)) => crate::runtime::core::value::number::to_f64(n),
+        Some(Value::Str(s)) => s.trim().parse::<f64>().map_err(|_| err("浮点转字节：不是数值"))?,
+        _ => return Err(err("浮点转字节：需要数值")),
+    };
+    let big = d.inputs.get(2).is_some() && d.inputs.bool(2);
+    let bytes = if big { f.to_be_bytes() } else { f.to_le_bytes() };
+    Ok(bytes_value(bytes.to_vec()))
+}
+
+/// 内置函数「字节转浮点」实现。
+pub(crate) fn 字节转浮点(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let b = arg_bytes(d, 1);
+    let start = if d.inputs.get(2).is_some() {
+        d.inputs.usize_checked(2).map_err(err)?
+    } else {
+        0
+    };
+    let big = d.inputs.len() < 3 || d.inputs.bool(3);
+    if start + 8 > b.len() {
+        return Err(err("字节转浮点：字节不足 8 个"));
+    }
+    let mut arr = [0u8; 8];
+    arr.copy_from_slice(&b[start..start + 8]);
+    let f = if big {
+        f64::from_be_bytes(arr)
+    } else {
+        f64::from_le_bytes(arr)
+    };
+    Ok(Value::number(f))
+}
+
+/// 内置函数「MD转义」实现。
+pub(crate) fn MD转义(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(md_escape(&d.inputs.string(1))))
+}
+
+/// 内置函数「MIME类型」实现。
+pub(crate) fn MIME类型(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    Ok(Value::Str(mime_type(&d.inputs.string(1)).to_string()))
+}
+
+/// 内置函数「加密词库」实现。
+pub(crate) fn 加密词库(
+    d: &mut crate::runtime::core::inputs::DicInputs,
+) -> crate::base::error::Result<crate::runtime::core::value::Value> {
+    let raw = d.inputs.string(1);
+    let base = dic_base_dir(d);
+    let Some(in_path) = resolve_under(&base, &raw) else {
+        return Ok(Value::Bool(false));
+    };
+    let is_n = in_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("n"))
+        .unwrap_or(false);
+    if !is_n {
+        return Ok(Value::Bool(false));
+    }
+    let Ok(filedata) = std::fs::read(&in_path) else {
+        return Ok(Value::Bool(false));
+    };
+    let out_rel = std::path::Path::new("encode").join(&raw);
+    let Some(out_path) = resolve_under(&base, &out_rel.to_string_lossy()) else {
+        return Ok(Value::Bool(false));
+    };
+    let key = crate::runtime::dict::imports::dic_key();
+    let Ok(cipher) = crate::runtime::dict::imports::encrypt_dic(&String::from_utf8_lossy(&filedata), &key)
+    else {
+        return Ok(Value::Bool(false));
+    };
+    let content = format!("// {}\n{}", crate::VERSION, cipher);
+    if let Some(parent) = out_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::write(&out_path, content).is_err() {
+        return Ok(Value::Bool(false));
+    }
+    Ok(Value::Bool(true))
 }
 
 /// Markdown 转义：反斜杠本身最先转义，其余特殊字符逐字符加反斜杠。
