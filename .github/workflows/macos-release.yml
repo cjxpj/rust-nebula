@@ -1,15 +1,15 @@
 name: macOS Release
 
 # 在 macOS 上原生构建 macOS 产物并挂到已有 Release。
-# 手动触发：gh workflow run macos-release.yml -f tag=v0.12.7
+# 手动触发：gh workflow run macos-release.yml -f tag=v0.13.0
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '要上传到的 Release tag（如 v0.12.7）'
+        description: '要上传到的 Release tag（如 v0.13.0）'
         required: true
         type: string
-        default: 'v0.12.7'
+        default: 'v0.13.0'
 
 permissions:
   contents: write
