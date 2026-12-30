@@ -271,6 +271,7 @@ pub fn lex_func_list_decl(text: &str) -> Option<(String, bool)> {
     let (name, rhs) = body.split_once('=')?;
     let name = name.trim();
     if name.is_empty()
+        || name.len() > MAX_ASSIGN_KEY_BYTES
         || !name.chars().all(|c| c.is_alphanumeric() || c == '_')
         || !crate::runtime::core::value::is_static_var_name(name)
     {
@@ -416,14 +417,17 @@ pub(super) fn split_typed_decl(decl: Decl, body: &str) -> Option<Assign> {
         let names: Vec<&str> = key.split(',').collect();
         if names.len() != 2
             || names.iter().any(|n| {
-                n.is_empty() || n.trim() != *n || scan_key_prefix_dyn(n, true) != n.len()
+                n.is_empty()
+                    || n.trim() != *n
+                    || n.len() > MAX_ASSIGN_KEY_BYTES
+                    || scan_key_prefix_dyn(n, true) != n.len()
             })
         {
             return None;
         }
         true
     } else {
-        if scan_key_prefix_dyn(key, true) != key.len() {
+        if key.len() > MAX_ASSIGN_KEY_BYTES || scan_key_prefix_dyn(key, true) != key.len() {
             return None;
         }
         false

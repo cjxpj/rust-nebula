@@ -1,7 +1,7 @@
 use nebula::lang::parser::build_dic;
 use nebula::lang::syntax::{
-    block_open, first_head_like_line, is_entry_definition_line, is_head_line, lex_assign, lex_line,
-    AssignOp, BlockKind, LineForm,
+    block_open, first_head_like_line, is_entry_definition_line, is_head_line, lex_assign,
+    lex_dot_assign, lex_func_list_decl, lex_line, AssignOp, BlockKind, LineForm,
 };
 use nebula::runtime::dict::runner::dic_run_event;
 use nebula::{dic_run, NebulaDic};
@@ -307,8 +307,20 @@ fn assignment_operators_match_grammar() {
 fn assignment_key_is_limited_to_64_bytes() {
     let ok = "a".repeat(64);
     let too_long = "a".repeat(65);
+    // 普通赋值 / 带类型声明 / 逗号断言 / 库作用域声明都按单个变量名限制 64 字节。
     assert!(lex_assign(&format!("{}:v", ok)).is_some());
     assert!(lex_assign(&format!("{}:v", too_long)).is_none());
+    assert!(lex_assign(&format!("let {}=数值:1", ok)).is_some());
+    assert!(lex_assign(&format!("let {}=数值:1", too_long)).is_none());
+    assert!(lex_assign(&format!("{}=数值:1", too_long)).is_none());
+    assert!(lex_assign(&format!("{},ok=数值:1", ok)).is_some());
+    assert!(lex_assign(&format!("{},ok=数值:1", too_long)).is_none());
+    assert!(lex_dot_assign(&format!(".{}:v", ok)).is_some());
+    assert!(lex_dot_assign(&format!(".{}:v", too_long)).is_none());
+    assert!(lex_func_list_decl(&format!(".{}=JSON{{函数}}", ok)).is_some());
+    assert!(lex_func_list_decl(&format!(".{}=JSON{{函数}}", too_long)).is_none());
+    assert!(lex_func_list_decl(&format!("pub .{}=JSON{{函数}}", ok)).is_some());
+    assert!(lex_func_list_decl(&format!("pub .{}=JSON{{函数}}", too_long)).is_none());
 }
 
 #[test]
