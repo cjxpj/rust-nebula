@@ -322,6 +322,49 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
                         (None, true) => "::",
                         _ => ":",
                     };
+                    // 跨库变量写入：`库名.变量:值`（含 `+:值` / `::值`）。
+                    // 与 `%库名.变量%` 读取同一优先级：基名不是本地文本 / 映射 / 列表 / 类实例时，
+                    // 按引入库命名空间找到目标库模块，写公开的 `pub .变量`（私有拒绝）。
+                    let base_val = ctx.val.get(base);
+                    let base_jsonlike = matches!(
+                        base_val,
+                        Some(Value::Str(_))
+                            | Some(Value::Map(_))
+                            | Some(Value::List(_))
+                            | Some(Value::Tuple(_))
+                    );
+                    let base_class = matches!(base_val, Some(Value::Class(_)));
+                    if let Some(module) = ctx.val.scope.module_named_chain(base) {
+                        // 引入库同时会绑定同名命名空间类对象（供 `$库.函数$`）：
+                        // 成员是目标库的库作用域变量时，优先按库变量写入而不是类字段。
+                        let ns_var = module.get_raw(member).is_some()
+                            || module.is_public_var(member);
+                        if (!base_jsonlike && !base_class) || (base_class && ns_var) {
+                            let same_lib = ctx.owner.as_deref() == Some(base)
+                                || super::ctx_lib_name(ctx).as_deref() == Some(base);
+                            if !same_lib && !module.is_public_var(member) {
+                                handle_func_error(
+                                    ctx,
+                                    member,
+                                    &format!(
+                                        "库「{}」的变量「{}」是私有的，不能跨库修改（请在库内用 `pub .{}=值` 声明公开）",
+                                        base, member, member
+                                    ),
+                                    false,
+                                );
+                                return String::new();
+                            }
+                            if module.is_locked(member) {
+                                return String::new();
+                            }
+                            let seed = comb.map(|_| module.get(member).unwrap_or(Value::Null));
+                            let Some(v) = eval_member_assign(ctx, line, op, rhs, seed) else {
+                                return String::new();
+                            };
+                            module.set_raw(member, v);
+                            return String::new();
+                        }
+                    }
                     let self_inst = ctx.val.scope.self_class();
                     let is_field = base == "字段";
                     let named = match ctx.val.get(base) {
