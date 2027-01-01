@@ -10,7 +10,7 @@ use super::{
 };
 
 /// 内置函数「数组中位数」实现。
-pub(crate) fn 数组中位数(
+pub(crate) fn array_median(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -19,7 +19,7 @@ pub(crate) fn 数组中位数(
 }
 
 /// 内置函数「数组分位数」实现。
-pub(crate) fn 数组分位数(
+pub(crate) fn array_quantile(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -32,7 +32,7 @@ pub(crate) fn 数组分位数(
 }
 
 /// 内置函数「数组方差」实现。
-pub(crate) fn 数组方差(
+pub(crate) fn array_var(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -42,7 +42,7 @@ pub(crate) fn 数组方差(
 }
 
 /// 内置函数「数组标准差」实现。
-pub(crate) fn 数组标准差(
+pub(crate) fn array_std(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -53,7 +53,7 @@ pub(crate) fn 数组标准差(
 }
 
 /// 内置函数「数组协方差」实现。
-pub(crate) fn 数组协方差(
+pub(crate) fn array_cov(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -62,7 +62,7 @@ pub(crate) fn 数组协方差(
 }
 
 /// 内置函数「数组相关系数」实现。
-pub(crate) fn 数组相关系数(
+pub(crate) fn array_corrcoef(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -70,7 +70,7 @@ pub(crate) fn 数组相关系数(
 }
 
 /// 内置函数「数组直方图」实现。
-pub(crate) fn 数组直方图(
+pub(crate) fn array_histogram(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -79,7 +79,7 @@ pub(crate) fn 数组直方图(
 }
 
 /// 内置函数「数组随机」实现。
-pub(crate) fn 数组随机(
+pub(crate) fn array_random(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let shape = super::shape_args(d, 1)?;
@@ -87,7 +87,7 @@ pub(crate) fn 数组随机(
 }
 
 /// 内置函数「数组随机均匀」实现。
-pub(crate) fn 数组随机均匀(
+pub(crate) fn array_random_uniform(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let lo = arg_float(d, 1, "下界")?;
@@ -97,7 +97,7 @@ pub(crate) fn 数组随机均匀(
 }
 
 /// 内置函数「数组随机正态」实现。
-pub(crate) fn 数组随机正态(
+pub(crate) fn array_random_normal(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let mean = arg_float(d, 1, "均值")?;
@@ -110,7 +110,7 @@ pub(crate) fn 数组随机正态(
 }
 
 /// 内置函数「数组随机整数」实现。
-pub(crate) fn 数组随机整数(
+pub(crate) fn array_random_int(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let lo = arg_int(d, 1, "下界")?;
@@ -123,7 +123,7 @@ pub(crate) fn 数组随机整数(
 }
 
 /// 内置函数「数组随机选择」实现。
-pub(crate) fn 数组随机选择(
+pub(crate) fn array_random_choice(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -137,7 +137,7 @@ pub(crate) fn 数组随机选择(
 }
 
 /// 内置函数「数组打乱」实现。
-pub(crate) fn 数组打乱(
+pub(crate) fn array_shuffle(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;

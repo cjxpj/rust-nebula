@@ -310,7 +310,14 @@ pub(super) fn infer_value_type(
             };
             return Some(ty.to_string());
         }
-        return returns.get(head).cloned();
+        if let Some(ret) = returns.get(head) {
+            return Some(ret.clone());
+        }
+        // 内置函数 `=> 返回类型` 元数据：本文件未声明同名函数时按声明返回类型预测。
+        if let Some(ret) = crate::builtins::find_meta(head).and_then(|m| m.ret) {
+            return Some(normalize_display_type(ret));
+        }
+        return None;
     }
     if e == "true" || e == "false" {
         return Some("布尔".to_string());

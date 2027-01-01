@@ -1,4 +1,4 @@
-﻿use crate::base::error::Result;
+use crate::base::error::Result;
 use crate::runtime::core::value::Value;
 
 use super::super::err;
@@ -9,7 +9,7 @@ use super::{
 };
 
 /// 内置函数「数组」实现。
-pub(crate) fn 数组(
+pub(crate) fn array_new(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let v = d
@@ -20,7 +20,7 @@ pub(crate) fn 数组(
 }
 
 /// 内置函数「数组解析」实现。
-pub(crate) fn 数组解析(
+pub(crate) fn array_parse(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let v = d
@@ -31,7 +31,7 @@ pub(crate) fn 数组解析(
 }
 
 /// 内置函数「数组全零」实现。
-pub(crate) fn 数组全零(
+pub(crate) fn array_zeros(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let shape = shape_args(d, 1)?;
@@ -39,7 +39,7 @@ pub(crate) fn 数组全零(
 }
 
 /// 内置函数「数组全一」实现。
-pub(crate) fn 数组全一(
+pub(crate) fn array_ones(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let shape = shape_args(d, 1)?;
@@ -47,7 +47,7 @@ pub(crate) fn 数组全一(
 }
 
 /// 内置函数「数组填充」实现。
-pub(crate) fn 数组填充(
+pub(crate) fn array_fill(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let v = arg_float(d, 1, "填充值")?;
@@ -56,7 +56,7 @@ pub(crate) fn 数组填充(
 }
 
 /// 内置函数「数组等差」实现。
-pub(crate) fn 数组等差(
+pub(crate) fn array_arange(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let start = arg_float(d, 1, "起点")?;
@@ -80,7 +80,7 @@ pub(crate) fn 数组等差(
 }
 
 /// 内置函数「数组等分」实现。
-pub(crate) fn 数组等分(
+pub(crate) fn array_split_equal(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let start = arg_float(d, 1, "起点")?;
@@ -104,7 +104,7 @@ pub(crate) fn 数组等分(
 }
 
 /// 内置函数「数组单位阵」实现。
-pub(crate) fn 数组单位阵(
+pub(crate) fn array_identity(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let rows = arg_int(d, 1, "行数")?;
@@ -130,7 +130,7 @@ pub(crate) fn 数组单位阵(
 }
 
 /// 内置函数「数组对角」实现。
-pub(crate) fn 数组对角(
+pub(crate) fn array_diag(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -161,28 +161,28 @@ pub(crate) fn 数组对角(
 }
 
 /// 内置函数「数组形状」实现。
-pub(crate) fn 数组形状(
+pub(crate) fn array_shape(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(shape_text(&array_arg(d, 1)?.shape)))
 }
 
 /// 内置函数「数组维度」实现。
-pub(crate) fn 数组维度(
+pub(crate) fn array_ndim(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::number((array_arg(d, 1)?.ndim() as i64) as f64))
 }
 
 /// 内置函数「数组元素数」实现。
-pub(crate) fn 数组元素数(
+pub(crate) fn array_size(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::number((array_arg(d, 1)?.size() as i64) as f64))
 }
 
 /// 内置函数「数组变形」实现。
-pub(crate) fn 数组变形(
+pub(crate) fn array_reshape(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -195,7 +195,7 @@ pub(crate) fn 数组变形(
 }
 
 /// 内置函数「数组展平」实现。
-pub(crate) fn 数组展平(
+pub(crate) fn array_flatten(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -204,7 +204,7 @@ pub(crate) fn 数组展平(
 }
 
 /// 内置函数「数组转置」实现。
-pub(crate) fn 数组转置(
+pub(crate) fn array_transpose(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -238,7 +238,7 @@ pub(crate) fn 数组转置(
 }
 
 /// 内置函数「数组拼接」实现。
-pub(crate) fn 数组拼接(
+pub(crate) fn array_concat(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let mut arrs = Vec::new();
@@ -249,7 +249,7 @@ pub(crate) fn 数组拼接(
 }
 
 /// 内置函数「数组按轴拼接」实现。
-pub(crate) fn 数组按轴拼接(
+pub(crate) fn array_concat_axis(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let arrs_all: Vec<Nd> = (2..=d.inputs.len())
@@ -263,7 +263,7 @@ pub(crate) fn 数组按轴拼接(
 }
 
 /// 内置函数「数组堆叠」实现。
-pub(crate) fn 数组堆叠(
+pub(crate) fn array_stack(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let arrs: Vec<Nd> = (1..=d.inputs.len())
@@ -287,7 +287,7 @@ pub(crate) fn 数组堆叠(
 }
 
 /// 内置函数「数组拆分」实现。
-pub(crate) fn 数组拆分(
+pub(crate) fn array_split(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -322,7 +322,7 @@ pub(crate) fn 数组拆分(
 }
 
 /// 内置函数「数组重复」实现。
-pub(crate) fn 数组重复(
+pub(crate) fn array_repeat(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -369,7 +369,7 @@ pub(crate) fn 数组重复(
 }
 
 /// 内置函数「数组追加」实现。
-pub(crate) fn 数组追加(
+pub(crate) fn array_append(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -393,7 +393,7 @@ pub(crate) fn 数组追加(
 }
 
 /// 内置函数「数组删除」实现。
-pub(crate) fn 数组删除(
+pub(crate) fn array_delete(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -412,7 +412,7 @@ pub(crate) fn 数组删除(
 }
 
 /// 内置函数「数组取」实现。
-pub(crate) fn 数组取(
+pub(crate) fn array_get(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -446,7 +446,7 @@ pub(crate) fn 数组取(
 }
 
 /// 内置函数「数组切片」实现。
-pub(crate) fn 数组切片(
+pub(crate) fn array_slice(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -474,7 +474,7 @@ pub(crate) fn 数组切片(
 }
 
 /// 内置函数「数组反转」实现。
-pub(crate) fn 数组反转(
+pub(crate) fn array_reverse(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -489,7 +489,7 @@ pub(crate) fn 数组反转(
 }
 
 /// 内置函数「数组掩码」实现。
-pub(crate) fn 数组掩码(
+pub(crate) fn array_mask(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -507,7 +507,7 @@ pub(crate) fn 数组掩码(
 }
 
 /// 内置函数「数组条件选择」实现。
-pub(crate) fn 数组条件选择(
+pub(crate) fn array_where(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let c = array_arg(d, 1)?;
@@ -530,7 +530,7 @@ pub(crate) fn 数组条件选择(
 }
 
 /// 内置函数「数组非零」实现。
-pub(crate) fn 数组非零(
+pub(crate) fn array_nonzero(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -546,7 +546,7 @@ pub(crate) fn 数组非零(
 }
 
 /// 内置函数「数组查找」实现。
-pub(crate) fn 数组查找(
+pub(crate) fn array_find(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -556,7 +556,7 @@ pub(crate) fn 数组查找(
 }
 
 /// 内置函数「数组排序」实现。
-pub(crate) fn 数组排序(
+pub(crate) fn array_sort(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -565,7 +565,7 @@ pub(crate) fn 数组排序(
 }
 
 /// 内置函数「数组排序索引」实现。
-pub(crate) fn 数组排序索引(
+pub(crate) fn array_argsort(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -574,7 +574,7 @@ pub(crate) fn 数组排序索引(
 }
 
 /// 内置函数「数组唯一值」实现。
-pub(crate) fn 数组唯一值(
+pub(crate) fn array_unique_values(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -586,7 +586,7 @@ pub(crate) fn 数组唯一值(
 }
 
 /// 内置函数「数组去重」实现。
-pub(crate) fn 数组去重(
+pub(crate) fn array_unique(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -601,7 +601,7 @@ pub(crate) fn 数组去重(
 }
 
 /// 内置函数「数组文本」实现。
-pub(crate) fn 数组文本(
+pub(crate) fn array_to_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;

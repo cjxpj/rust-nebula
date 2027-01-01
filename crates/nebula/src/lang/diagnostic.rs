@@ -138,6 +138,8 @@ pub mod code {
     pub const EMPTY_QUOTES_ASSIGN: &str = "NEB0129";
     /// 参数默认值引用的变量没有库作用域赋值：运行期默认值只在库作用域插值，找不到原样输出。
     pub const PARAM_DEFAULT_VAR: &str = "NEB0130";
+    /// 函数值回调（`%函数@名%`）里写模块变量：回调帧按注册点快照重建，写入不跨回调保留。
+    pub const CALLBACK_MODULE_WRITE: &str = "NEB0131";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -233,6 +235,7 @@ pub mod code {
         REDUNDANT_QUOTES,
         EMPTY_QUOTES_ASSIGN,
         PARAM_DEFAULT_VAR,
+        CALLBACK_MODULE_WRITE,
     ];
 }
 
@@ -434,6 +437,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::REDUNDANT_QUOTES, severity: Severity::Warning, title: "多余的双引号", hint: "`$...$` 里的双引号只用于把含空格的整段包成一个实参（`$函数 \"含 空格\"$`），引号本身不进值；实参（含具名实参 `名:\"值\"`）里没有空格时去掉双引号写法完全等价。空引号 `\"\"`、含 `$` / `\\` / `\"` / `[` / `]` / 原始字面量等特殊字符的实参不提示。" },
     CodeInfo { code: code::EMPTY_QUOTES_ASSIGN, severity: Severity::Warning, title: "`\"\"` 不是空文本", hint: "Nebula 的裸赋值没有字符串语法：`变量:\"\"` 里的双引号只是普通字符，赋的是两个引号字符，不是空文本。要空值直接留空写 `变量:`；需要字符串字面量时写在 `[...]` 里（如 `变量:[\"\"]`）；确实要两个引号字符则写 `变量::\"\"` 原样文本。`[...]` 里、`@{}` 对象块正文、`[JSON]` 结构体字段默认值中的 `\"\"` 不提示。" },
     CodeInfo { code: code::PARAM_DEFAULT_VAR, severity: Severity::Warning, title: "参数默认值引用非库作用域变量", hint: "参数默认值只在库作用域里插值一次：可读 `.变量:值` / `pub .变量:值` / 顶层与 `[f]初始化` 赋值以及 `[变量]` 变量函数；调用方局部变量、同函数其它参数与全局变量都读不到，找不到的 `%变量%` 会原样输出成字面量。要按调用现场取值请显式传参，或把变量放到库作用域。" },
+    CodeInfo { code: code::CALLBACK_MODULE_WRITE, severity: Severity::Warning, title: "回调里写模块变量不会保留", hint: "以 `%函数@名%` 传出的函数值（WS 会话 / 事件监听 / UI 动作 / 高阶函数回调等）每次调用都按注册点作用域的快照重建回调帧，回调内对模块变量（顶层赋值、`[f]初始化` 里的赋值、`.变量` / `pub .变量` 库作用域变量）的写入随本次回调结束丢弃，下一次回调或别的线程都读不到；WS 会话与 `事件.监听` 的回调帧是全新快照，父链不回真实模块，连被调函数里的模块变量写入也会丢。跨回调 / 跨线程共享状态请改用进程级 `$临时写$` / `$临时读$`（可带过期秒数）或 `$全局变量$`；仅在本次回调内临时使用的变量请用 `let` 声明在回调内部。" },
 ];
 
 /// 按诊断码查静态元信息。

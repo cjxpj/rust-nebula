@@ -75,9 +75,10 @@ impl BuiltinCategory {
         if s.is_empty() {
             return None;
         }
-        BuiltinCategory::ALL.iter().copied().find(|c| {
-            c.as_str().eq_ignore_ascii_case(s) || c.label() == s
-        })
+        BuiltinCategory::ALL
+            .iter()
+            .copied()
+            .find(|c| c.as_str().eq_ignore_ascii_case(s) || c.label() == s)
     }
 }
 
@@ -209,6 +210,8 @@ pub struct BuiltinMeta {
     pub source: Option<&'static str>,
     /// 参数签名（`名=类型` 空格分隔，悬停标题用；不参与调用参数检查）。
     pub signature: Option<&'static str>,
+    /// 返回类型说明（签名 `=> 类型` 的投影；参与静态类型推断，不做运行期检查）。
+    pub ret: Option<&'static str>,
     /// 无能力需求的纯函数标记（审计用：非 Internal 且 caps 为空时由发布阶段判定）。
     pub pure: bool,
 }

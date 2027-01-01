@@ -103,6 +103,25 @@ fn strict_check_promotes_type_warnings() {
     );
 }
 
+/// 内置函数 `=> 返回类型` 参与静态推断：推断类型用于变量写入与参数传递校验。
+#[test]
+fn builtin_return_types_participate_in_inference() {
+    // `字符切片` 声明 `=> JSON`：传给文本形参应告警。
+    let json_param = warnings(
+        "\n[函数]收 值=文本\n%值%\n\n[函数]主\n列:$字符切片 你好$\n$收 %列%$\n",
+    );
+    assert!(
+        has(&json_param, "NEB0051", "参数「值」") && has(&json_param, "NEB0051", "变量「列」"),
+        "内置返回 JSON 传给文本参数应告警: {json_param:?}"
+    );
+    // `文本长度` 声明 `=> 数值`：推断为数值后再写文本字面量应告警。
+    let number_write = warnings("\n[函数]主\nn:$文本长度 你好$\nn:纯文本\n");
+    assert!(
+        has(&number_write, "NEB0051", "变量「n」"),
+        "数值推断后写入文本应告警: {number_write:?}"
+    );
+}
+
 /// 函数头 `<T>` 声明的类型变量可用于参数 / 返回值，不报未知类型。
 #[test]
 fn generic_type_params_are_accepted() {

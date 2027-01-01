@@ -1,4 +1,4 @@
-﻿//! 容器与算法：堆、优先队列、二分查找、有序插入、队列。
+//! 容器与算法：堆、优先队列、二分查找、有序插入、队列。
 //!
 //! 堆与队列是「句柄即值」的轻量对象：用 JSON 对象文本表示，字段存实际数据，
 //! 通过 `$JSON设置$` 风格回写，避免引入新的 Value 变体。
@@ -270,28 +270,28 @@ pub(crate) fn heap_pop(d: &mut DicInputs) -> Result<Value, E> {
 }
 
 /// 内置函数「最大N个」实现。
-pub(crate) fn 最大N个(
+pub(crate) fn max_n(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     largest_n(d)
 }
 
 /// 内置函数「最小N个」实现。
-pub(crate) fn 最小N个(
+pub(crate) fn min_n(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     smallest_n(d)
 }
 
 /// 内置函数「二分查找」实现。
-pub(crate) fn 二分查找(
+pub(crate) fn binary_search_value(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     binary_search(d)
 }
 
 /// 内置函数「有序插入」实现。
-pub(crate) fn 有序插入(
+pub(crate) fn sorted_insert(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     ordered_insert(d)

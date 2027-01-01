@@ -1,4 +1,4 @@
-﻿use rand::Rng;
+use rand::Rng;
 
 use crate::base::error::Result;
 use crate::runtime::core::inputs::DicInputs;
@@ -6,49 +6,49 @@ use crate::base::util::rand_num;
 use crate::runtime::core::value::Value;
 
 /// 内置函数「随机大小字母」实现。
-pub(crate) fn 随机大小字母(
+pub(crate) fn random_mixed_case(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     rand_letter(d, 0)
 }
 
 /// 内置函数「随机大写字母」实现。
-pub(crate) fn 随机大写字母(
+pub(crate) fn random_upper(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     rand_letter(d, 1)
 }
 
 /// 内置函数「随机小写字母」实现。
-pub(crate) fn 随机小写字母(
+pub(crate) fn random_lower(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     rand_letter(d, 2)
 }
 
 /// 内置函数「随机大小字母数字」实现。
-pub(crate) fn 随机大小字母数字(
+pub(crate) fn random_mixed_alnum(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     rand_letter(d, 3)
 }
 
 /// 内置函数「随机小写字母数字」实现。
-pub(crate) fn 随机小写字母数字(
+pub(crate) fn random_lower_alnum(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     rand_letter(d, 4)
 }
 
 /// 内置函数「随机大写字母数字」实现。
-pub(crate) fn 随机大写字母数字(
+pub(crate) fn random_upper_alnum(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     rand_letter(d, 5)
 }
 
 /// 内置函数「随机数字」实现。
-pub(crate) fn 随机数字(
+pub(crate) fn random_digit(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     rand_letter(d, 6)

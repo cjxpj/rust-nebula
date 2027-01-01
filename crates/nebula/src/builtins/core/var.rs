@@ -42,7 +42,7 @@ fn temp_get(key: &str) -> Option<Value> {
 }
 
 /// 内置函数「全局变量」实现。
-pub(crate) fn 全局变量(
+pub(crate) fn global_var(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let name = d.inputs.string(1);
@@ -58,7 +58,7 @@ pub(crate) fn 全局变量(
 }
 
 /// 内置函数「存在变量」实现。
-pub(crate) fn 存在变量(
+pub(crate) fn variable_exists(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len_ok(&["2"]) {
@@ -69,7 +69,7 @@ pub(crate) fn 存在变量(
 }
 
 /// 内置函数「变量文本」实现。
-pub(crate) fn 变量文本(
+pub(crate) fn variable_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(any_is_string(
@@ -78,7 +78,7 @@ pub(crate) fn 变量文本(
 }
 
 /// 内置函数「临时写」实现。
-pub(crate) fn 临时写(
+pub(crate) fn temp_write(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = d.inputs.string(1);
@@ -100,7 +100,7 @@ pub(crate) fn 临时写(
 }
 
 /// 内置函数「临时读」实现。
-pub(crate) fn 临时读(
+pub(crate) fn temp_read(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     match temp_get(&d.inputs.string(1)) {

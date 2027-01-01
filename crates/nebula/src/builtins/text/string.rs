@@ -461,21 +461,21 @@ fn num_to_string(s0: &str) -> String {
 }
 
 /// 内置函数「文本长度」实现。
-pub(crate) fn 文本长度(
+pub(crate) fn text_len(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::number(d.inputs.string(1).chars().count() as f64))
 }
 
 /// 内置函数「长度」实现。
-pub(crate) fn 长度(
+pub(crate) fn length(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::number(d.inputs.string(1).len() as f64))
 }
 
 /// 内置函数「去除左右」实现。
-pub(crate) fn 去除左右(
+pub(crate) fn trim_chars(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let s = d.inputs.string(1);
@@ -488,7 +488,7 @@ pub(crate) fn 去除左右(
 }
 
 /// 内置函数「去除左」实现。
-pub(crate) fn 去除左(
+pub(crate) fn trim_left_chars(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let s = d.inputs.string(1);
@@ -499,7 +499,7 @@ pub(crate) fn 去除左(
 }
 
 /// 内置函数「去除右」实现。
-pub(crate) fn 去除右(
+pub(crate) fn trim_right_chars(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let s = d.inputs.string(1);
@@ -510,7 +510,7 @@ pub(crate) fn 去除右(
 }
 
 /// 内置函数「字符拼接」实现。
-pub(crate) fn 字符拼接(
+pub(crate) fn join_chars(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let sep = d.inputs.string(1);
@@ -539,7 +539,7 @@ pub(crate) fn 字符拼接(
 }
 
 /// 内置函数「查找字」实现。
-pub(crate) fn 查找字(
+pub(crate) fn find_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let s = d.inputs.string(1);
@@ -549,7 +549,7 @@ pub(crate) fn 查找字(
 }
 
 /// 内置函数「取中间」实现。
-pub(crate) fn 取中间(
+pub(crate) fn substring_between(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let s = d.inputs.string(1);
@@ -571,7 +571,7 @@ pub(crate) fn 取中间(
 }
 
 /// 内置函数「首末之间」实现。
-pub(crate) fn 首末之间(
+pub(crate) fn between_marks(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let s = d.inputs.string(1);
@@ -586,7 +586,7 @@ pub(crate) fn 首末之间(
 }
 
 /// 内置函数「截取」实现。
-pub(crate) fn 截取(
+pub(crate) fn substring_range(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let s = d.inputs.string(1);
@@ -614,7 +614,7 @@ pub(crate) fn 截取(
 }
 
 /// 内置函数「取前字符」实现。
-pub(crate) fn 取前字符(
+pub(crate) fn take_prefix_chars(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let n = int_ok(d, 1).ok_or_else(|| super::err("参数1所需为整数"))?;
@@ -628,7 +628,7 @@ pub(crate) fn 取前字符(
 }
 
 /// 内置函数「取后字符」实现。
-pub(crate) fn 取后字符(
+pub(crate) fn take_suffix_chars(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let n = int_ok(d, 1).ok_or_else(|| super::err("参数1所需为整数"))?;
@@ -643,7 +643,7 @@ pub(crate) fn 取后字符(
 }
 
 /// 内置函数「截取前」实现。
-pub(crate) fn 截取前(
+pub(crate) fn take_prefix_bytes(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let s = d.inputs.string(1);
@@ -654,7 +654,7 @@ pub(crate) fn 截取前(
 }
 
 /// 内置函数「截取后」实现。
-pub(crate) fn 截取后(
+pub(crate) fn take_suffix_bytes(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let s = d.inputs.string(1);
@@ -669,7 +669,7 @@ pub(crate) fn 截取后(
 }
 
 /// 内置函数「替换」实现。
-pub(crate) fn 替换(
+pub(crate) fn replace_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let s = d.inputs.string(1);
@@ -691,7 +691,7 @@ pub(crate) fn 替换(
 }
 
 /// 内置函数「分割」实现。
-pub(crate) fn 分割(
+pub(crate) fn split_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let sep = d.inputs.string(1);
@@ -710,7 +710,7 @@ pub(crate) fn 分割(
 }
 
 /// 内置函数「分割匹配」实现。
-pub(crate) fn 分割匹配(
+pub(crate) fn split_contains(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let parts = go_split(&d.inputs.string(2), &d.inputs.string(1));
@@ -719,7 +719,7 @@ pub(crate) fn 分割匹配(
 }
 
 /// 内置函数「字符切片」实现。
-pub(crate) fn 字符切片(
+pub(crate) fn char_slice(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let arr: Vec<J> = d
@@ -735,21 +735,21 @@ pub(crate) fn 字符切片(
 }
 
 /// 内置函数「大写字母」实现。
-pub(crate) fn 大写字母(
+pub(crate) fn to_upper(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(d.inputs.string(1).to_uppercase()))
 }
 
 /// 内置函数「小写字母」实现。
-pub(crate) fn 小写字母(
+pub(crate) fn to_lower(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(d.inputs.string(1).to_lowercase()))
 }
 
 /// 内置函数「数字格式化」实现。
-pub(crate) fn 数字格式化(
+pub(crate) fn format_number(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let mut ftype = 'f';
@@ -774,14 +774,14 @@ pub(crate) fn 数字格式化(
 }
 
 /// 内置函数「数字转中文」实现。
-pub(crate) fn 数字转中文(
+pub(crate) fn number_to_chinese(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(num_to_string(&plain_number_arg(d))))
 }
 
 /// 内置函数「数字转中文单位」实现。
-pub(crate) fn 数字转中文单位(
+pub(crate) fn number_to_chinese_unit(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(number_to_unit(&plain_number_arg(d))))

@@ -4,7 +4,7 @@ use crate::runtime::core::value::Value;
 use serde_json::Value as J;
 
 /// 内置函数「正则」实现。
-pub(crate) fn 正则(
+pub(crate) fn regex_capture(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let pattern = d.inputs.string(1);
@@ -38,7 +38,7 @@ pub(crate) fn 正则(
 }
 
 /// 内置函数「正则全部」实现。
-pub(crate) fn 正则全部(
+pub(crate) fn regex_all(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let pattern = d.inputs.string(1);
@@ -72,7 +72,7 @@ pub(crate) fn 正则全部(
 }
 
 /// 内置函数「正则转义」实现。
-pub(crate) fn 正则转义(
+pub(crate) fn regex_escape(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let s = d.inputs.string(1);
@@ -90,7 +90,7 @@ pub(crate) fn 正则转义(
 }
 
 /// 内置函数「正则匹配」实现。
-pub(crate) fn 正则匹配(
+pub(crate) fn regex_is_match(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let pattern = format!("^{}$", d.inputs.string(1));
@@ -106,7 +106,7 @@ pub(crate) fn 正则匹配(
 }
 
 /// 内置函数「正则替换」实现。
-pub(crate) fn 正则替换(
+pub(crate) fn regex_replace(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if !d.inputs.len_ok(&["3", "4"]) {
@@ -142,7 +142,7 @@ pub(crate) fn 正则替换(
 }
 
 /// 内置函数「正则命名」实现。
-pub(crate) fn 正则命名(
+pub(crate) fn regex_named(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let pattern = d.inputs.string(1);

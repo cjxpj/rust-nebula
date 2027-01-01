@@ -1,4 +1,4 @@
-﻿//! 通用套接字原语：阻塞 TCP / TLS 客户端与服务端监听，给词库实现二进制协议用。
+//! 通用套接字原语：阻塞 TCP / TLS 客户端与服务端监听，给词库实现二进制协议用。
 //!
 //! 客户端：`$创建TCP连接 主机 端口$` / `$创建TLS连接 主机 端口 SNI CA [校验模式]$` 返回套接字对象，
 //! `$对象.升级TLS SNI CA [校验模式]$` 在已有 TCP 连接上原地握手（STARTTLS），
@@ -718,7 +718,7 @@ fn server_class(state: Arc<Mutex<SrvState>>, port: u16) -> Value {
 }
 
 /// 内置函数「创建TCP服务」实现。
-pub(crate) fn 创建TCP服务(
+pub(crate) fn create_tcp_server(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let addr = listen_addr(&d.inputs.string(1));
@@ -741,7 +741,7 @@ pub(crate) fn 创建TCP服务(
 }
 
 /// 内置函数「创建TCP连接」实现。
-pub(crate) fn 创建TCP连接(
+pub(crate) fn create_tcp_conn(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let host = d.inputs.string(1).trim().to_string();
@@ -767,7 +767,7 @@ pub(crate) fn 创建TCP连接(
 }
 
 /// 内置函数「创建TLS连接」实现。
-pub(crate) fn 创建TLS连接(
+pub(crate) fn create_tls_conn(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let host = d.inputs.string(1).trim().to_string();

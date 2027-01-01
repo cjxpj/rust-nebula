@@ -1,11 +1,11 @@
-﻿use crate::base::error::Result;
+use crate::base::error::Result;
 use crate::runtime::core::value::Value;
 
 use super::super::err;
 use super::{array_arg, binary, Nd};
 
 /// 内置函数「数组点积」实现。
-pub(crate) fn 数组点积(
+pub(crate) fn array_dot(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -14,7 +14,7 @@ pub(crate) fn 数组点积(
 }
 
 /// 内置函数「数组矩阵乘」实现。
-pub(crate) fn 数组矩阵乘(
+pub(crate) fn array_matmul(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -26,7 +26,7 @@ pub(crate) fn 数组矩阵乘(
 }
 
 /// 内置函数「数组外积」实现。
-pub(crate) fn 数组外积(
+pub(crate) fn array_outer(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -46,7 +46,7 @@ pub(crate) fn 数组外积(
 }
 
 /// 内置函数「数组行列式」实现。
-pub(crate) fn 数组行列式(
+pub(crate) fn array_det(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -57,7 +57,7 @@ pub(crate) fn 数组行列式(
 }
 
 /// 内置函数「数组逆矩阵」实现。
-pub(crate) fn 数组逆矩阵(
+pub(crate) fn array_inv(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -74,7 +74,7 @@ pub(crate) fn 数组逆矩阵(
 }
 
 /// 内置函数「数组解方程」实现。
-pub(crate) fn 数组解方程(
+pub(crate) fn array_solve(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -107,7 +107,7 @@ pub(crate) fn 数组解方程(
 }
 
 /// 内置函数「数组最小二乘」实现。
-pub(crate) fn 数组最小二乘(
+pub(crate) fn array_lstsq(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -160,7 +160,7 @@ pub(crate) fn 数组最小二乘(
 }
 
 /// 内置函数「数组迹」实现。
-pub(crate) fn 数组迹(
+pub(crate) fn array_trace(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -176,7 +176,7 @@ pub(crate) fn 数组迹(
 }
 
 /// 内置函数「数组特征值」实现。
-pub(crate) fn 数组特征值(
+pub(crate) fn array_eigvals(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -190,7 +190,7 @@ pub(crate) fn 数组特征值(
 }
 
 /// 内置函数「数组特征分解」实现。
-pub(crate) fn 数组特征分解(
+pub(crate) fn array_eig(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;
@@ -218,7 +218,7 @@ pub(crate) fn 数组特征分解(
 }
 
 /// 内置函数「数组秩」实现。
-pub(crate) fn 数组秩(
+pub(crate) fn array_rank(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let a = array_arg(d, 1)?;

@@ -22,7 +22,7 @@ fn d_str(d: &DicInputs, i: usize) -> String {
 }
 
 /// 内置函数「注册机器人」实现。
-pub(crate) fn 注册机器人(
+pub(crate) fn bot_register(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let platform = d_str(d, 1);
@@ -59,7 +59,7 @@ pub(crate) fn 注册机器人(
 }
 
 /// 内置函数「机器人状态」实现。
-pub(crate) fn 机器人状态(
+pub(crate) fn bot_status(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     runtime_bus::set_bot_status(
@@ -74,7 +74,7 @@ pub(crate) fn 机器人状态(
 }
 
 /// 内置函数「取机器人状态」实现。
-pub(crate) fn 取机器人状态(
+pub(crate) fn get_bot_status(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let json = runtime_bus::bot_status(&d_str(d, 1), &d_str(d, 2))
@@ -84,7 +84,7 @@ pub(crate) fn 取机器人状态(
 }
 
 /// 内置函数「重载机器人」实现。
-pub(crate) fn 重载机器人(
+pub(crate) fn bot_reload(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let raw = d_str(d, 2);
@@ -99,7 +99,7 @@ pub(crate) fn 重载机器人(
 }
 
 /// 内置函数「机器人移除」实现。
-pub(crate) fn 机器人移除(
+pub(crate) fn bot_remove(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let _ = runtime_bus::remove_bot(&d_str(d, 1), &d_str(d, 2));

@@ -784,6 +784,43 @@ fn ws_client_func_session_receives_events() {
     srv.close();
 }
 
+/// WS 函数值回调的词库变量是回调级快照：模块变量写入随回调结束丢弃（QQ 官方机器人库
+/// 曾因此心跳发不出去、被网关反复断连）；`$临时写` / `$临时读` 是进程级存储，跨回调、
+/// 跨读帧线程 / 心跳线程可靠。回调之间用临时值接力，后一次回调必须读到前一次的写入。
+#[test]
+fn ws_client_func_session_temp_store_persists_across_callbacks() {
+    nebula::init();
+    let dir = std::env::temp_dir().join(format!("nebula_ws_state_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mark = dir.join("state.txt");
+    let mark_s = mark.to_string_lossy().replace('\\', "/");
+
+    let (port, srv) = start_ws_server(
+        "/stexp",
+        "\n[内部]连接成功\n\n[函数]消息\nho\n",
+        "stexp",
+    );
+
+    // 每次回调先落一行「本次事件~上次事件」，再把本次事件写进临时值。
+    // 首次回调的「上次」为空；之后任何一次读到非空「上次」都证明临时值跨回调保留。
+    let src = format!(
+        "\n[f]main\nW:$WS连接 ws://127.0.0.1:{port}/stexp false 200$\n$W.监听 %函数@处理%$\n$W.启动$\n$延迟 1500$\n$W.断开连接$\n\n[函数]处理 参数1\n上:$临时读 状态2$\n$追加写文件 {mark_s} %事件%~%上%$|\n$临时写 状态2 %事件%$\n如果:%事件%==心跳\n    心\n    返回\n如果尾\n"
+    );
+    let d = NebulaDic::from_text("client_state.n", &src);
+    dic_run(&d, "main");
+    std::thread::sleep(Duration::from_millis(200));
+
+    let text = std::fs::read_to_string(&mark).unwrap_or_default();
+    assert!(text.contains("连接成功~"), "缺少连接成功回调：{text}");
+    assert!(
+        text.contains("~连接成功") || text.contains("~消息"),
+        "回调之间读不到上次写入的临时值（跨回调状态丢失）：{text}"
+    );
+
+    srv.close();
+}
+
 /// 客户端 `设置心跳` 后按时发 Ping；对端不回 Pong 时判定死链并执行 `[内部]断开连接`。
 #[test]
 fn ws_client_heartbeat_pings_and_closes_dead_link() {

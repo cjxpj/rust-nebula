@@ -586,6 +586,10 @@ impl Checker<'_> {
                 return Some(Type::List(Box::new(Type::Any)));
             }
         }
+        // 内置函数 `=> 返回类型` 元数据：未命中上面特例时按声明返回类型推断。
+        if let Some(ty) = crate::builtins::return_type(name) {
+            return Some(ty);
+        }
         None
     }
 

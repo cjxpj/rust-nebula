@@ -1,5 +1,0 @@
-.vscodeignore
-*.vsix
-test/**
-node_modules/**
-.gitignore

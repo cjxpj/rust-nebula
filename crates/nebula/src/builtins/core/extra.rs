@@ -168,7 +168,7 @@ fn derive_key(token: &str, salt: &[u8]) -> Option<[u8; HAJIMI_KEY_SIZE]> {
 }
 
 /// 哈基米加密。
-fn hajimi_encrypt(plain: &str, token: &str) -> String {
+fn hajimi_encrypt_core(plain: &str, token: &str) -> String {
     let triples = compress_lz77(plain);
     let compressed = triples_to_bytes(&triples);
 
@@ -203,7 +203,7 @@ fn hajimi_encrypt(plain: &str, token: &str) -> String {
 }
 
 /// 哈基米解密，可解既有密文。失败返回空串。
-fn hajimi_decrypt(data: &str, token: &str) -> String {
+fn hajimi_decrypt_core(data: &str, token: &str) -> String {
     let raw = match from_hajimi_string(data) {
         Some(r) => r,
         None => return String::new(),
@@ -241,26 +241,26 @@ fn hajimi_decrypt(data: &str, token: &str) -> String {
 
 #[cfg(all(feature = "pinyin", not(target_arch = "wasm32")))]
 /// 内置函数「中文转拼音」实现。
-pub(crate) fn 中文转拼音(
+pub(crate) fn chinese_to_pinyin(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(pin_yin(&d.inputs.string(1))))
 }
 
 /// 内置函数「哈基米加密」实现。
-pub(crate) fn 哈基米加密(
+pub(crate) fn hajimi_encrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let text = d.inputs.string(1);
     let token = d.inputs.string_default(2, "cjxpj");
-    Ok(Value::Str(hajimi_encrypt(&text, &token)))
+    Ok(Value::Str(hajimi_encrypt_core(&text, &token)))
 }
 
 /// 内置函数「哈基米解密」实现。
-pub(crate) fn 哈基米解密(
+pub(crate) fn hajimi_decrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let data = d.inputs.string(1);
     let token = d.inputs.string_default(2, "cjxpj");
-    Ok(Value::Str(hajimi_decrypt(&data, &token)))
+    Ok(Value::Str(hajimi_decrypt_core(&data, &token)))
 }

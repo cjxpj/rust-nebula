@@ -2,7 +2,11 @@ use super::*;
 
 impl Server {
     /// 从工作区索引里找定义；索引懒加载，磁盘缓存见 `lsp_index`。
-    pub(super) fn find_entry_in_index(&self, uri: &str, name: &str) -> Option<(String, usize, String)> {
+    pub(super) fn find_entry_in_index(
+        &self,
+        uri: &str,
+        name: &str,
+    ) -> Option<(String, usize, String)> {
         let from = PathBuf::from(uri_to_path(uri));
         let lib = crate::toolkit::lsp::index::lib_root_from(from.parent().unwrap_or(&from));
         // 索引里的文件路径经过 canonicalize（Windows 带 `\\?\` 前缀），库根取同源形式。
@@ -12,7 +16,11 @@ impl Server {
         let cache = self.indexes.borrow();
         let index = cache
             .values()
-            .find(|idx| idx.libs.iter().any(|l| crate::toolkit::lsp::index::same_path(l, &lib)))
+            .find(|idx| {
+                idx.libs
+                    .iter()
+                    .any(|l| crate::toolkit::lsp::index::same_path(l, &lib))
+            })
             .or_else(|| cache.values().next())?;
         let entry = index.lookup(name, &lib)?;
         let text = std::fs::read_to_string(&entry.file).ok()?;
@@ -251,7 +259,9 @@ impl Server {
             let Some(head) = crate::lang::syntax::parse_entry_head(line) else {
                 continue;
             };
-            if entry_display(&head) == name || crate::lang::syntax::entry_names(&head).contains(&name) {
+            if entry_display(&head) == name
+                || crate::lang::syntax::entry_names(&head).contains(&name)
+            {
                 let sig = if head.param.is_empty() {
                     format!("[{}]{}", head.category, head.name)
                 } else {
@@ -271,10 +281,13 @@ impl Server {
             .find(|(n, _)| n == name)
         {
             let meta = crate::builtins::find_meta(name);
-            let header = match meta.as_ref().and_then(|m| m.signature) {
+            let mut header = match meta.as_ref().and_then(|m| m.signature) {
                 Some(signature) if !signature.is_empty() => format!("[函数]{name} {signature}"),
                 _ => format!("[函数]{name}"),
             };
+            if let Some(ret) = meta.as_ref().and_then(|m| m.ret) {
+                header.push_str(&format!(" => {ret}"));
+            }
             let mut text = format!("**{header}**\n\n内置函数，参数规则：{rule}。");
             if let Some(meta) = &meta {
                 text.push_str("\n\n");
@@ -288,7 +301,6 @@ impl Server {
         }
         keyword_help(name).map(|help| format!("**{name}**\n\n{help}"))
     }
-
 }
 
 /// 补全条目详情：分组 · 参数规则 · 稳定性（废弃项附替代名，别名附主名称）。
@@ -319,10 +331,7 @@ pub(super) fn builtin_hover_meta(meta: &crate::builtins::BuiltinMeta, rule: &str
         meta.category.label(),
         meta.stability.label()
     )];
-    if let crate::builtins::Stability::Deprecated {
-        since, replacement,
-    } = &meta.stability
-    {
+    if let crate::builtins::Stability::Deprecated { since, replacement } = &meta.stability {
         let mut line = format!("已废弃（自 {since}）");
         if let Some(replacement) = replacement {
             line.push_str(&format!("，替代：{replacement}"));
@@ -347,7 +356,11 @@ pub(super) fn builtin_hover_meta(meta: &crate::builtins::BuiltinMeta, rule: &str
                         .collect::<Vec<_>>()
                         .join(",")
                 };
-                let suffix = if use_.net_resource { "（按网络地址）" } else { "" };
+                let suffix = if use_.net_resource {
+                    "（按网络地址）"
+                } else {
+                    ""
+                };
                 format!("{} 参数 {}{}", use_.cap, args, suffix)
             })
             .collect();

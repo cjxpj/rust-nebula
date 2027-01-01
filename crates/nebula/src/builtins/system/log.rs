@@ -67,7 +67,7 @@ fn json_escape(s: &str) -> String {
 }
 
 /// 内置函数「日志」实现。
-pub(crate) fn 日志(
+pub(crate) fn log_print(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let text = d.inputs.string(1).replace("\\n", "\n");
@@ -79,7 +79,7 @@ pub(crate) fn 日志(
 }
 
 /// 内置函数「打印」实现。
-pub(crate) fn 打印(
+pub(crate) fn print_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let parts: Vec<String> = d.inputs.list[1..]
@@ -94,7 +94,7 @@ pub(crate) fn 打印(
 }
 
 /// 内置函数「控制台日志」实现。
-pub(crate) fn 控制台日志(
+pub(crate) fn console_log(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let start = d
@@ -126,7 +126,7 @@ pub(crate) fn 控制台日志(
 }
 
 /// 内置函数「清空控制台日志」实现。
-pub(crate) fn 清空控制台日志(
+pub(crate) fn clear_console_log(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     crate::host::console::clear();
@@ -134,7 +134,7 @@ pub(crate) fn 清空控制台日志(
 }
 
 /// 内置函数「执行命令」实现。
-pub(crate) fn 执行命令(
+pub(crate) fn exec_command(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let parts: Vec<String> = d.inputs.list[1..]
@@ -179,7 +179,7 @@ pub(crate) fn 执行命令(
 }
 
 /// 内置函数「写日志」实现。
-pub(crate) fn 写日志(
+pub(crate) fn write_log(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len() < 2 {
@@ -196,14 +196,14 @@ pub(crate) fn 写日志(
 }
 
 /// 内置函数「日志级别」实现。
-pub(crate) fn 日志级别(
+pub(crate) fn log_level(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(logger::current_level().as_str().to_string()))
 }
 
 /// 内置函数「设置日志级别」实现。
-pub(crate) fn 设置日志级别(
+pub(crate) fn set_log_level(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let level = parse_level(&d.inputs.string(1))?;
@@ -212,7 +212,7 @@ pub(crate) fn 设置日志级别(
 }
 
 /// 内置函数「设置日志格式」实现。
-pub(crate) fn 设置日志格式(
+pub(crate) fn set_log_format(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let text = d.inputs.string(1);
@@ -223,7 +223,7 @@ pub(crate) fn 设置日志格式(
 }
 
 /// 内置函数「设置日志文件」实现。
-pub(crate) fn 设置日志文件(
+pub(crate) fn set_log_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = d.inputs.string(1);
@@ -250,7 +250,7 @@ pub(crate) fn 设置日志文件(
 }
 
 /// 内置函数「关闭日志文件」实现。
-pub(crate) fn 关闭日志文件(
+pub(crate) fn close_log_file(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     logger::close_file();
@@ -258,35 +258,35 @@ pub(crate) fn 关闭日志文件(
 }
 
 /// 内置函数「开始追踪」实现。
-pub(crate) fn 开始追踪(
+pub(crate) fn start_trace(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(logger::trace_begin(&d.inputs.string(1))))
 }
 
 /// 内置函数「结束追踪」实现。
-pub(crate) fn 结束追踪(
+pub(crate) fn end_trace(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(logger::trace_end().unwrap_or_default()))
 }
 
 /// 内置函数「追踪编号」实现。
-pub(crate) fn 追踪编号(
+pub(crate) fn trace_id(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(logger::trace_current().unwrap_or_default()))
 }
 
 /// 内置函数「开始Span」实现。
-pub(crate) fn 开始Span(
+pub(crate) fn start_span(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(logger::span_begin(&d.inputs.string(1))))
 }
 
 /// 内置函数「结束Span」实现。
-pub(crate) fn 结束Span(
+pub(crate) fn end_span(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(

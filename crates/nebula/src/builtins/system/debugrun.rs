@@ -1,4 +1,4 @@
-﻿//! 词库调试执行：`$调试执行`。
+//! 词库调试执行：`$调试执行`。
 //!
 //! 面板「调试运行」要的是「编译 → 按触发词执行 → 收集输出 / 分段 / 警告」一整套，
 //! 其中超时控制、输出分段、网页词库渲染都在引擎内部；词库侧只协议，所以把整套能力
@@ -69,7 +69,7 @@ const DOC_DENY_STEMS: &[&str] = &[
 const DOC_DENY_NAMES: &[&str] = &["读", "写", "重命名", "复制粘贴", "全局变量"];
 
 /// 内置函数「调试执行」实现。
-pub(crate) fn 调试执行(
+pub(crate) fn debug_execute(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = d.inputs.string(1).trim().to_string();
@@ -247,7 +247,7 @@ pub(crate) fn 调试执行(
 }
 
 /// 内置函数「测试词库」实现。
-pub(crate) fn 测试词库(
+pub(crate) fn test_lexicon(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = d.inputs.string(1).trim().to_string();
@@ -335,7 +335,7 @@ pub(crate) fn 测试词库(
 }
 
 /// 内置函数「词库规则检查」实现。
-pub(crate) fn 词库规则检查(
+pub(crate) fn check_lexicon_rules(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = d.inputs.string(1).trim().to_string();
@@ -385,7 +385,7 @@ pub(crate) fn 词库规则检查(
 }
 
 /// 内置函数「预编译检查」实现。
-pub(crate) fn 预编译检查(
+pub(crate) fn precompile_check(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = d.inputs.string(1).trim().to_string();

@@ -1,4 +1,4 @@
-﻿use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -94,7 +94,7 @@ fn map_all_json(map: &HashMap<String, String>) -> String {
 }
 
 /// 内置函数「设置头部」实现。
-pub(crate) fn 设置头部(
+pub(crate) fn set_header(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = match d.inputs.get(1) {
@@ -110,7 +110,7 @@ pub(crate) fn 设置头部(
 }
 
 /// 内置函数「响应状态」实现。
-pub(crate) fn 响应状态(
+pub(crate) fn response_status(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let code = d.inputs.int_checked(1, 100, 599).map_err(super::err)? as u16;
@@ -165,7 +165,7 @@ pub(crate) fn post(
 }
 
 /// 内置函数「输出片段」实现。
-pub(crate) fn 输出片段(
+pub(crate) fn output_chunk(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     // 流式输出一段正文：HTTP/1.1 立即以 chunked 下发，HTTP/2 走 DATA 帧；
@@ -179,7 +179,7 @@ pub(crate) fn 输出片段(
 }
 
 /// 内置函数「输出文件」实现。
-pub(crate) fn 输出文件(
+pub(crate) fn output_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = d.inputs.string(1);
@@ -199,7 +199,7 @@ pub(crate) fn 输出文件(
 }
 
 /// 内置函数「输出静态」实现。
-pub(crate) fn 输出静态(
+pub(crate) fn output_static(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     // 静态直出：按 Accept-Encoding 选择同目录 .br/.gz，处理 ETag/304 与 Range。
@@ -235,7 +235,7 @@ pub(crate) fn 输出静态(
 }
 
 /// 内置函数「执行词库函数」实现。
-pub(crate) fn 执行词库函数(
+pub(crate) fn exec_dic_function(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     crate::runtime::dict::compiled::ensure_external_dic_allowed("执行词库函数")?;
@@ -261,7 +261,7 @@ pub(crate) fn 执行词库函数(
 }
 
 /// 内置函数「执行网页词库文件」实现。
-pub(crate) fn 执行网页词库文件(
+pub(crate) fn exec_web_dic_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     crate::runtime::dict::compiled::ensure_external_dic_allowed("执行网页词库文件")?;
@@ -276,7 +276,7 @@ pub(crate) fn 执行网页词库文件(
 }
 
 /// 内置函数「执行网页词库」实现。
-pub(crate) fn 执行网页词库(
+pub(crate) fn exec_web_dic(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     crate::runtime::dict::compiled::ensure_external_dic_allowed("执行网页词库")?;
@@ -291,14 +291,14 @@ pub(crate) fn 执行网页词库(
 }
 
 /// 内置函数「执行PHP网页词库」实现。
-pub(crate) fn 执行PHP网页词库(
+pub(crate) fn exec_php_web_dic(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Err(err("执行PHP网页词库：暂未实现（引擎未内置 PHP 运行时）"))
 }
 
 /// 内置函数「执行PHP网页词库文件」实现。
-pub(crate) fn 执行PHP网页词库文件(
+pub(crate) fn exec_php_web_dic_file(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Err(err(
@@ -307,7 +307,7 @@ pub(crate) fn 执行PHP网页词库文件(
 }
 
 /// 内置函数「编译词库」实现。
-pub(crate) fn 编译词库(
+pub(crate) fn compile_dic_entry(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     crate::runtime::dict::compiled::ensure_external_dic_allowed("编译词库")?;
@@ -315,7 +315,7 @@ pub(crate) fn 编译词库(
 }
 
 /// 内置函数「创建执行」实现。
-pub(crate) fn 创建执行(
+pub(crate) fn create_http_runner(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(create_runner(d))

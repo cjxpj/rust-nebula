@@ -14,12 +14,10 @@ pub mod catalog;
 pub mod query;
 pub mod type_methods;
 
-pub use catalog::{
-    Availability, BuiltinCategory, BuiltinMeta, CapUse, Scope, Stability,
-};
+pub use catalog::{Availability, BuiltinCategory, BuiltinMeta, CapUse, Scope, Stability};
 pub use query::{
-    call_func, catalog, catalog_owned, duplicates, entries, find_meta, get_func, get_func_owned,
-    has_func, has_func_owned, is_void, list_funcs, list_funcs_owned, FuncInfo,
+    FuncInfo, call_func, catalog, catalog_owned, duplicates, entries, find_meta, get_func,
+    get_func_owned, has_func, has_func_owned, is_void, list_funcs, list_funcs_owned,
 };
 
 /// 一个已注册函数的定义。
@@ -45,6 +43,7 @@ struct Registry {
     pending_aliases: HashMap<String, &'static str>,
     pending_stability: HashMap<String, Stability>,
     pending_signatures: HashMap<String, &'static str>,
+    pending_rets: HashMap<String, &'static str>,
 }
 
 fn registry() -> &'static Mutex<Registry> {
@@ -94,13 +93,7 @@ fn current_scope() -> Option<Scope> {
 }
 
 /// 由作用域构造函数元数据（无作用域时回落 Runtime 并告警）。
-fn meta_from_scope(
-    name: &str,
-    l: u32,
-    unlimited: bool,
-    void: bool,
-    owned: bool,
-) -> BuiltinMeta {
+fn meta_from_scope(name: &str, l: u32, unlimited: bool, void: bool, owned: bool) -> BuiltinMeta {
     let scope = current_scope();
     let (category, availability) = match scope {
         Some(scope) => (scope.category, scope.availability_slice()),
@@ -126,6 +119,7 @@ fn meta_from_scope(
         doc_anchor: None,
         source: None,
         signature: None,
+        ret: None,
         pure: false,
     }
 }
@@ -152,6 +146,9 @@ fn apply_pending(reg: &Registry, name: &str, meta: &mut BuiltinMeta) {
     }
     if let Some(signature) = reg.pending_signatures.get(name) {
         meta.signature = Some(*signature);
+    }
+    if let Some(ret) = reg.pending_rets.get(name) {
+        meta.ret = Some(*ret);
     }
 }
 
@@ -289,8 +286,7 @@ pub fn reg_cap(name: &str, cap: &'static str, arg_indexes: &'static [u8], net_re
 /// 把某个名字标记为另一个函数的别名（仅改元数据，不改变调用行为）。
 pub fn reg_alias(alias: &str, canonical: &'static str) {
     let mut reg = lock_registry();
-    reg.pending_aliases
-        .insert(alias.to_string(), canonical);
+    reg.pending_aliases.insert(alias.to_string(), canonical);
     if let Some(meta) = reg.meta.get_mut(alias) {
         meta.alias_of = Some(canonical);
     }
@@ -299,10 +295,18 @@ pub fn reg_alias(alias: &str, canonical: &'static str) {
 /// 为内置函数登记参数签名（`名=类型` 空格分隔，仅用于悬停标题展示）。
 pub fn reg_signature(name: &str, signature: &'static str) {
     let mut reg = lock_registry();
-    reg.pending_signatures
-        .insert(name.to_string(), signature);
+    reg.pending_signatures.insert(name.to_string(), signature);
     if let Some(meta) = reg.meta.get_mut(name) {
         meta.signature = Some(signature);
+    }
+}
+
+/// 为内置函数登记返回类型说明（签名 `=> 类型`，用于悬停标题展示与静态类型推断）。
+pub fn reg_ret(name: &str, ret: &'static str) {
+    let mut reg = lock_registry();
+    reg.pending_rets.insert(name.to_string(), ret);
+    if let Some(meta) = reg.meta.get_mut(name) {
+        meta.ret = Some(ret);
     }
 }
 
@@ -394,6 +398,7 @@ pub fn declare_meta(
         doc_anchor: None,
         source: None,
         signature: None,
+        ret: None,
         pure: false,
     };
     apply_pending(&reg, name, &mut meta);
@@ -429,9 +434,9 @@ fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::registry::{get_func, list_funcs};
     use crate::runtime::core::inputs::DicInputs;
     use crate::runtime::core::value::Value;
+    use crate::runtime::registry::{get_func, list_funcs};
 
     /// 注册后 FuncDef.l / unlimited 与 list_funcs 重建的规则字符串互相一致。
     #[test]
@@ -509,7 +514,10 @@ mod tests {
                 Ok(Value::Str("b".to_string()))
             });
         });
-        assert!(result.is_err() || !cfg!(debug_assertions), "调试构建应触发 debug_assert");
+        assert!(
+            result.is_err() || !cfg!(debug_assertions),
+            "调试构建应触发 debug_assert"
+        );
         assert!(duplicates().iter().any(|n| n == name), "应记录重复注册");
         unregister(name);
         assert!(!duplicates().iter().any(|n| n == name), "注销后不再报重复");
@@ -522,7 +530,9 @@ mod tests {
             panic!("故意失败");
         });
         let def = get_func("__测试_panic").expect("已注册");
-        let dic = crate::runtime::dict::runner::NebulaDic::from_text("", "").data.clone();
+        let dic = crate::runtime::dict::runner::NebulaDic::from_text("", "")
+            .data
+            .clone();
         let mut di = DicInputs::new(
             dic,
             crate::runtime::core::value::DicVal::new(),
@@ -530,7 +540,11 @@ mod tests {
             crate::runtime::core::model::SingleValue::arc(),
         );
         let err = invoke(&def, "__测试_panic", &mut di).expect_err("panic 应转成错误");
-        assert!(err.message.contains("内置函数 __测试_panic 执行异常"), "{}", err.message);
+        assert!(
+            err.message.contains("内置函数 __测试_panic 执行异常"),
+            "{}",
+            err.message
+        );
         assert!(err.message.contains("故意失败"), "{}", err.message);
         // 进程存活、注册表仍可用。
         register("__测试_之后", 0, false, |_d: &mut DicInputs| {

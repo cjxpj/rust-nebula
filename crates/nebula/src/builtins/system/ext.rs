@@ -18,7 +18,7 @@ use crate::runtime::core::value::Value;
 
 #[cfg(feature = "html")]
 /// 内置函数「HTML解析」实现。
-pub(crate) fn HTML解析(
+pub(crate) fn html_parse_value(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     html_parse(d, false)
@@ -26,21 +26,21 @@ pub(crate) fn HTML解析(
 
 #[cfg(feature = "html")]
 /// 内置函数「HTML文本」实现。
-pub(crate) fn HTML文本(
+pub(crate) fn html_inner_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     html_parse(d, true)
 }
 
 /// 内置函数「HTML编码」实现。
-pub(crate) fn HTML编码(
+pub(crate) fn html_encode(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(html_escape(&d.inputs.string(1))))
 }
 
 /// 内置函数「HTML解码」实现。
-pub(crate) fn HTML解码(
+pub(crate) fn html_decode(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(html_unescape(&d.inputs.string(1))))

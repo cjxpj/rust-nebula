@@ -2,8 +2,7 @@
 target*
 # 源码里的 target_tests.rs 不是构建目录，不能被 target* 规则误忽略
 !**/target_tests.rs
-# VSCode 插件打包产物（源码目录不入库；分发包在 VSCode插件 云库 vscode/ 单独提交）
-/vscode-nebula/*.vsix
+
 # LSP 工作区符号索引缓存（nebula-cli lsp 生成）
 /.nebula/
 # /wasm/target*

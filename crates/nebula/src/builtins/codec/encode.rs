@@ -350,7 +350,7 @@ fn path_unescape(s: &str) -> Option<String> {
 }
 
 /// 内置函数「编码」实现。
-pub(crate) fn 编码(
+pub(crate) fn encode_bytes(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len() != 2 {
@@ -386,7 +386,7 @@ pub(crate) fn 编码(
 }
 
 /// 内置函数「解码」实现。
-pub(crate) fn 解码(
+pub(crate) fn decode_bytes(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len() != 2 {
@@ -444,7 +444,7 @@ pub(crate) fn 解码(
 }
 
 /// 内置函数「MD5编码」实现。
-pub(crate) fn MD5编码(
+pub(crate) fn md5_encode(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     use md5::{Digest, Md5};
@@ -453,7 +453,7 @@ pub(crate) fn MD5编码(
 }
 
 /// 内置函数「B64编码」实现。
-pub(crate) fn B64编码(
+pub(crate) fn b64_encode(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(crate::base::util::base64_encode(&arg_bytes(
@@ -462,7 +462,7 @@ pub(crate) fn B64编码(
 }
 
 /// 内置函数「B64解码」实现。
-pub(crate) fn B64解码(
+pub(crate) fn b64_decode(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     match crate::base::util::base64_decode(&d.inputs.string(1)) {
@@ -475,14 +475,14 @@ pub(crate) fn B64解码(
 }
 
 /// 内置函数「URL编码」实现。
-pub(crate) fn URL编码(
+pub(crate) fn url_encode(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(query_escape(&d.inputs.string(1))))
 }
 
 /// 内置函数「URL解码」实现。
-pub(crate) fn URL解码(
+pub(crate) fn url_decode(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     match query_unescape(&d.inputs.string(1)) {
@@ -492,21 +492,21 @@ pub(crate) fn URL解码(
 }
 
 /// 内置函数「URL链接编码」实现。
-pub(crate) fn URL链接编码(
+pub(crate) fn url_path_encode(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(path_escape(&d.inputs.string(1))))
 }
 
 /// 内置函数「URL规范编码」实现。
-pub(crate) fn URL规范编码(
+pub(crate) fn url_rfc3986_encode(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(rfc3986_encode(&arg_bytes(d, 1))))
 }
 
 /// 内置函数「URL链接解码」实现。
-pub(crate) fn URL链接解码(
+pub(crate) fn url_path_decode(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     match path_unescape(&d.inputs.string(1)) {
@@ -543,7 +543,7 @@ pub(crate) fn SHA512(
 }
 
 /// 内置函数「字节转文本」实现。
-pub(crate) fn 字节转文本(
+pub(crate) fn bytes_to_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(
@@ -552,14 +552,14 @@ pub(crate) fn 字节转文本(
 }
 
 /// 内置函数「文本转字节」实现。
-pub(crate) fn 文本转字节(
+pub(crate) fn text_to_bytes(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(bytes_value(arg_bytes(d, 1)))
 }
 
 /// 内置函数「是文本字节」实现。
-pub(crate) fn 是文本字节(
+pub(crate) fn is_text_bytes(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let b = arg_bytes(d, 1);
@@ -568,7 +568,7 @@ pub(crate) fn 是文本字节(
 }
 
 /// 内置函数「字节截取」实现。
-pub(crate) fn 字节截取(
+pub(crate) fn bytes_slice(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let b = arg_bytes(d, 1);
@@ -683,7 +683,7 @@ pub(crate) fn PBKDF2(
 }
 
 /// 内置函数「整数转字节」实现。
-pub(crate) fn 整数转字节(
+pub(crate) fn int_to_bytes(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let n = d.inputs.int_checked(1, i64::MIN, i64::MAX).map_err(err)? as u64;
@@ -696,7 +696,7 @@ pub(crate) fn 整数转字节(
 }
 
 /// 内置函数「整数转字节大端」实现。
-pub(crate) fn 整数转字节大端(
+pub(crate) fn int_to_bytes_be(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let n = d.inputs.int_checked(1, i64::MIN, i64::MAX).map_err(err)? as u64;
@@ -709,14 +709,14 @@ pub(crate) fn 整数转字节大端(
 }
 
 /// 内置函数「字节长度」实现。
-pub(crate) fn 字节长度(
+pub(crate) fn bytes_len(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::number((arg_bytes(d, 1).len() as i64) as f64))
 }
 
 /// 内置函数「字节转整数」实现。
-pub(crate) fn 字节转整数(
+pub(crate) fn bytes_to_int(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let b = arg_bytes(d, 1);
@@ -754,7 +754,7 @@ pub(crate) fn 字节转整数(
 }
 
 /// 内置函数「字节拼接」实现。
-pub(crate) fn 字节拼接(
+pub(crate) fn bytes_concat(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let mut out: Vec<u8> = Vec::new();
@@ -765,7 +765,7 @@ pub(crate) fn 字节拼接(
 }
 
 /// 内置函数「重复字节」实现。
-pub(crate) fn 重复字节(
+pub(crate) fn repeat_bytes(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let pat = arg_bytes(d, 1);
@@ -782,7 +782,7 @@ pub(crate) fn 重复字节(
 }
 
 /// 内置函数「浮点转字节」实现。
-pub(crate) fn 浮点转字节(
+pub(crate) fn float_to_bytes(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let f = match d.inputs.get(1) {
@@ -803,7 +803,7 @@ pub(crate) fn 浮点转字节(
 }
 
 /// 内置函数「字节转浮点」实现。
-pub(crate) fn 字节转浮点(
+pub(crate) fn bytes_to_float(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let b = arg_bytes(d, 1);
@@ -827,21 +827,21 @@ pub(crate) fn 字节转浮点(
 }
 
 /// 内置函数「MD转义」实现。
-pub(crate) fn MD转义(
+pub(crate) fn markdown_escape(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(md_escape(&d.inputs.string(1))))
 }
 
 /// 内置函数「MIME类型」实现。
-pub(crate) fn MIME类型(
+pub(crate) fn mime_type_of(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(mime_type(&d.inputs.string(1)).to_string()))
 }
 
 /// 内置函数「加密词库」实现。
-pub(crate) fn 加密词库(
+pub(crate) fn dic_encrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let raw = d.inputs.string(1);

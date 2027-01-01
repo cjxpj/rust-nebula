@@ -98,6 +98,7 @@ fn custom_type_method_uses_receiver_value() {
 /// 自定义方法不能覆盖同名内置方法：构建期给 NEB0086 告警，运行期仍走内置实现。
 #[test]
 fn custom_method_cannot_shadow_builtin() {
+    nebula::init();
     let src = "\n[类型函数:文本]长度\n覆盖%本值%\n\n[f]main\na:abc\n$a.长度$\n";
     let d = NebulaDic::from_text("t.n", src);
     let codes: Vec<&str> = d.data.warnings.iter().map(|w| w.code.as_str()).collect();

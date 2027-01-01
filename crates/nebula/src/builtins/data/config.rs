@@ -21,7 +21,7 @@ fn load_doc(file_name: &str) -> Result<ConfigDoc, crate::base::error::EngineErro
 }
 
 /// 内置函数「读配置」实现。
-pub(crate) fn 读配置(
+pub(crate) fn config_read(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.is_empty() {
@@ -37,7 +37,7 @@ pub(crate) fn 读配置(
 }
 
 /// 内置函数「读配置文本」实现。
-pub(crate) fn 读配置文本(
+pub(crate) fn config_read_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len() < 2 {
@@ -55,7 +55,7 @@ pub(crate) fn 读配置文本(
 }
 
 /// 内置函数「配置值」实现。
-pub(crate) fn 配置值(
+pub(crate) fn config_value(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len() < 2 {
@@ -68,7 +68,7 @@ pub(crate) fn 配置值(
 }
 
 /// 内置函数「配置节」实现。
-pub(crate) fn 配置节(
+pub(crate) fn config_section(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len() < 2 {
@@ -86,7 +86,7 @@ pub(crate) fn 配置节(
 }
 
 /// 内置函数「删配置节」实现。
-pub(crate) fn 删配置节(
+pub(crate) fn config_section_delete(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len() < 2 {
@@ -114,7 +114,7 @@ pub(crate) fn 删配置节(
 }
 
 /// 内置函数「写配置」实现。
-pub(crate) fn 写配置(
+pub(crate) fn config_write(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len() < 2 {
@@ -132,7 +132,7 @@ pub(crate) fn 写配置(
 }
 
 /// 内置函数「校验配置」实现。
-pub(crate) fn 校验配置(
+pub(crate) fn config_validate(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len() < 2 {
@@ -154,7 +154,7 @@ pub(crate) fn 校验配置(
 }
 
 /// 内置函数「配置密钥」实现。
-pub(crate) fn 配置密钥(
+pub(crate) fn config_secret(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len() < 2 {

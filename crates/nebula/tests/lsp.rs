@@ -221,7 +221,7 @@ fn hover_builtin_title_uses_function_header_and_signature() {
     let res = request(&mut server, "textDocument/hover", position(3, 2));
     let value = res["result"]["contents"]["value"].as_str().unwrap_or("");
     assert!(
-        value.starts_with("**[函数]JSON追加 容器=任意 键=文本 值=任意**"),
+        value.starts_with("**[函数]JSON追加 容器=任意 键=文本 值=任意 => JSON**"),
         "内置悬停标题：{value}"
     );
     assert!(value.contains("参数规则：3"), "内置悬停参数规则：{value}");
@@ -245,6 +245,23 @@ fn hover_predicts_variable_types() {
     ];
     for (line, ch, want) in cases {
         let res = request(&mut server, "textDocument/hover", position(line, ch));
+        let value = res["result"]["contents"]["value"].as_str().unwrap_or("");
+        assert!(
+            value.contains(&format!("类型：{want}")),
+            "第 {line} 行应预测 {want}，实际：{value}"
+        );
+    }
+}
+
+#[test]
+fn hover_predicts_builtin_return_types() {
+    let mut server = nebula::toolkit::lsp::Server::new();
+    let text = "\n[f]main\n数:$文本长度 你好$\n配:$字符切片 你好$\n锁:$创建锁$\n读:$读配置 cfg.yaml$\n";
+    open(&mut server, text);
+
+    let cases = [(2, "数值"), (3, "JSON"), (4, "对象"), (5, "文本|JSON")];
+    for (line, want) in cases {
+        let res = request(&mut server, "textDocument/hover", position(line, 0));
         let value = res["result"]["contents"]["value"].as_str().unwrap_or("");
         assert!(
             value.contains(&format!("类型：{want}")),

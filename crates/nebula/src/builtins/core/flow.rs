@@ -33,7 +33,7 @@ fn is_num_like(v: Option<&Value>) -> bool {
 }
 
 /// 内置函数「判断」实现。
-pub(crate) fn 判断(
+pub(crate) fn eval_cond(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let raw_after = match &d.raw {
@@ -51,28 +51,28 @@ pub(crate) fn 判断(
 }
 
 /// 内置函数「判断空值」实现。
-pub(crate) fn 判断空值(
+pub(crate) fn is_null_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Bool(is_null_like(&d.inputs.string(1))))
 }
 
 /// 内置函数「判断值」实现。
-pub(crate) fn 判断值(
+pub(crate) fn has_text_value(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Bool(!is_null_like(&d.inputs.string(1))))
 }
 
 /// 内置函数「是空」实现。
-pub(crate) fn 是空(
+pub(crate) fn is_empty_value(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Bool(matches!(d.inputs.get(1), Some(Value::Null))))
 }
 
 /// 内置函数「是空文本」实现。
-pub(crate) fn 是空文本(
+pub(crate) fn is_empty_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Bool(match d.inputs.get(1) {
@@ -83,14 +83,14 @@ pub(crate) fn 是空文本(
 }
 
 /// 内置函数「匹配整数」实现。
-pub(crate) fn 匹配整数(
+pub(crate) fn match_int(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Bool(is_int_like(d.inputs.get(1))))
 }
 
 /// 内置函数「匹配数字」实现。
-pub(crate) fn 匹配数字(
+pub(crate) fn match_number(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Bool(is_num_like(d.inputs.get(1))))
@@ -104,7 +104,7 @@ pub(crate) fn STOP(
 }
 
 /// 内置函数「报错」实现。
-pub(crate) fn 报错(
+pub(crate) fn report_error(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     // 消息按空格拼回整段：`$报错 全局数据库未连接：请先设置全局变量$` 这类多词消息不能被切成多参。
@@ -118,7 +118,7 @@ pub(crate) fn 报错(
 }
 
 /// 内置函数「抛出」实现。
-pub(crate) fn 抛出(
+pub(crate) fn throw_error(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if let Some(Value::Error(e)) = d.inputs.get(1) {
@@ -159,7 +159,7 @@ pub(crate) fn 抛出(
 }
 
 /// 内置函数「错误链」实现。
-pub(crate) fn 错误链(
+pub(crate) fn error_chain(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     match d.inputs.get(1) {
@@ -170,7 +170,7 @@ pub(crate) fn 错误链(
 }
 
 /// 内置函数「成功」实现。
-pub(crate) fn 成功(
+pub(crate) fn make_success(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let value = match d.inputs.get(2) {
@@ -184,7 +184,7 @@ pub(crate) fn 成功(
 }
 
 /// 内置函数「失败」实现。
-pub(crate) fn 失败(
+pub(crate) fn make_failure(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if let Some(Value::Error(e)) = d.inputs.get(1) {
@@ -227,14 +227,14 @@ pub(crate) fn 失败(
 }
 
 /// 内置函数「跳行」实现。
-pub(crate) fn 跳行(
+pub(crate) fn skip_line(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(String::new()))
 }
 
 /// 内置函数「回调」实现。
-pub(crate) fn 回调(
+pub(crate) fn invoke_callback(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let trigger = d.inputs.string_after(1);
@@ -269,7 +269,7 @@ pub(crate) fn 回调(
 }
 
 /// 内置函数「重定向触发词」实现。
-pub(crate) fn 重定向触发词(
+pub(crate) fn redirect_trigger(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if !d.dic.in_header.load(Ordering::Relaxed) {
@@ -285,7 +285,7 @@ pub(crate) fn 重定向触发词(
 }
 
 /// 内置函数「继续执行」实现。
-pub(crate) fn 继续执行(
+pub(crate) fn continue_exec(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if !d.in_trigger {

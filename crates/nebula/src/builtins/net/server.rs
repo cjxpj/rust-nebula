@@ -1,4 +1,4 @@
-﻿use std::collections::HashMap;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -41,7 +41,7 @@ pub fn register_object_method(
 }
 
 /// 内置函数「创建服务器」实现。
-pub(crate) fn 创建服务器(
+pub(crate) fn server_create(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let routes = httpd::routes();
@@ -49,7 +49,7 @@ pub(crate) fn 创建服务器(
 }
 
 /// 内置函数「创建WS」实现。
-pub(crate) fn 创建WS(
+pub(crate) fn ws_create(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let routes = httpd::routes();
@@ -57,7 +57,7 @@ pub(crate) fn 创建WS(
 }
 
 /// 内置函数「终止服务器」实现。
-pub(crate) fn 终止服务器(
+pub(crate) fn stop_server(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let raw = d.inputs.string(1);
@@ -84,7 +84,7 @@ pub(crate) fn 终止服务器(
 }
 
 /// 内置函数「WS广播」实现。
-pub(crate) fn WS广播(
+pub(crate) fn ws_broadcast(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let prefix = d.inputs.string(1);
@@ -97,14 +97,14 @@ pub(crate) fn WS广播(
 }
 
 /// 内置函数「注册路由」实现。
-pub(crate) fn 注册路由(
+pub(crate) fn register_route(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     register_route_value(&httpd::routes(), d, 1)
 }
 
 /// 内置函数「取消路由」实现。
-pub(crate) fn 取消路由(
+pub(crate) fn unregister_route(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     unregister_route_value(&httpd::routes(), d, 1)

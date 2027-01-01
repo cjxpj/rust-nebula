@@ -22,7 +22,7 @@ pub(crate) fn mark_start() {
 }
 
 /// 内置函数「库已加载」实现。
-pub(crate) fn 库已加载(
+pub(crate) fn library_loaded(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let name = d.inputs.string(1);
@@ -33,7 +33,7 @@ pub(crate) fn 库已加载(
 }
 
 /// 内置函数「库已启用」实现。
-pub(crate) fn 库已启用(
+pub(crate) fn library_enabled(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let name = d.inputs.string(1);
@@ -43,7 +43,7 @@ pub(crate) fn 库已启用(
 }
 
 /// 内置函数「回收库」实现。
-pub(crate) fn 回收库(
+pub(crate) fn reclaim_library(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let name = d.inputs.string(1);
@@ -68,7 +68,7 @@ pub(crate) fn SHA256(
 }
 
 /// 内置函数「程序参数」实现。
-pub(crate) fn 程序参数(
+pub(crate) fn program_args(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -76,7 +76,7 @@ pub(crate) fn 程序参数(
 }
 
 /// 内置函数「读参数」实现。
-pub(crate) fn 读参数(
+pub(crate) fn read_params(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let raw = d.inputs.string(1);
@@ -106,7 +106,7 @@ pub(crate) fn 读参数(
 }
 
 /// 内置函数「词库信息」实现。
-pub(crate) fn 词库信息(
+pub(crate) fn dic_info(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let rel = crate::builtins::expand_at_path(&d.inputs.string(1));
@@ -121,7 +121,7 @@ pub(crate) fn 词库信息(
 }
 
 /// 内置函数「函数签名」实现。
-pub(crate) fn 函数签名(
+pub(crate) fn function_signatures(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let mut seen = std::collections::HashSet::new();
@@ -152,14 +152,14 @@ pub(crate) fn 函数签名(
 }
 
 /// 内置函数「格式化词库」实现。
-pub(crate) fn 格式化词库(
+pub(crate) fn format_dic(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(crate::toolkit::format::format_dic(&d.inputs.string(1))))
 }
 
 /// 内置函数「格式化网页词库」实现。
-pub(crate) fn 格式化网页词库(
+pub(crate) fn format_web_dic(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(crate::toolkit::format::format_web_dic(
@@ -169,7 +169,7 @@ pub(crate) fn 格式化网页词库(
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「系统状态」实现。
-pub(crate) fn 系统状态(
+pub(crate) fn system_status(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(collect_sys_status().to_string()))
@@ -177,7 +177,7 @@ pub(crate) fn 系统状态(
 
 #[cfg(target_arch = "wasm32")]
 /// 内置函数「系统状态」实现。
-pub(crate) fn 系统状态_wasm(
+pub(crate) fn system_status_wasm(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str("{}".to_string()))

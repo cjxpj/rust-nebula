@@ -31,7 +31,7 @@ pub(crate) mod model;
 pub(crate) mod style;
 
 /// 内置函数「等待垂直同步」实现。
-pub(crate) fn 等待垂直同步(
+pub(crate) fn wait_vsync(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     super::ui_native::wait_vsync();
@@ -39,7 +39,7 @@ pub(crate) fn 等待垂直同步(
 }
 
 /// 内置函数「屏幕尺寸」实现。
-pub(crate) fn 屏幕尺寸(
+pub(crate) fn screen_size(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let (w, h) = super::ui_native::screen_size().unwrap_or((1920, 1080));
@@ -49,7 +49,7 @@ pub(crate) fn 屏幕尺寸(
 }
 
 /// 内置函数「屏幕列表」实现。
-pub(crate) fn 屏幕列表(
+pub(crate) fn screen_list(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let list = super::ui_native::screens();

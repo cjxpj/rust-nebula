@@ -501,7 +501,7 @@ fn bytes_value(b: Vec<u8>) -> Value {
 }
 
 /// 内置函数「AES_CBC加密」实现。
-pub(crate) fn AES_CBC加密(
+pub(crate) fn aes_cbc_encrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -513,7 +513,7 @@ pub(crate) fn AES_CBC加密(
 }
 
 /// 内置函数「AES_CBC解密」实现。
-pub(crate) fn AES_CBC解密(
+pub(crate) fn aes_cbc_decrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -523,7 +523,7 @@ pub(crate) fn AES_CBC解密(
 }
 
 /// 内置函数「AES_CBC解密原始」实现。
-pub(crate) fn AES_CBC解密原始(
+pub(crate) fn aes_cbc_decrypt_raw(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -536,7 +536,7 @@ pub(crate) fn AES_CBC解密原始(
 }
 
 /// 内置函数「AES_CBC加密原始」实现。
-pub(crate) fn AES_CBC加密原始(
+pub(crate) fn aes_cbc_encrypt_raw(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -548,7 +548,7 @@ pub(crate) fn AES_CBC加密原始(
 }
 
 /// 内置函数「AES_ECB加密原始」实现。
-pub(crate) fn AES_ECB加密原始(
+pub(crate) fn aes_ecb_encrypt_raw(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -557,7 +557,7 @@ pub(crate) fn AES_ECB加密原始(
 }
 
 /// 内置函数「AES_ECB解密原始」实现。
-pub(crate) fn AES_ECB解密原始(
+pub(crate) fn aes_ecb_decrypt_raw(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -566,7 +566,7 @@ pub(crate) fn AES_ECB解密原始(
 }
 
 /// 内置函数「AES_GCM加密」实现。
-pub(crate) fn AES_GCM加密(
+pub(crate) fn aes_gcm_encrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -577,7 +577,7 @@ pub(crate) fn AES_GCM加密(
 }
 
 /// 内置函数「AES_GCM解密」实现。
-pub(crate) fn AES_GCM解密(
+pub(crate) fn aes_gcm_decrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -586,7 +586,7 @@ pub(crate) fn AES_GCM解密(
 }
 
 /// 内置函数「ChaCha20_Poly1305加密」实现。
-pub(crate) fn ChaCha20_Poly1305加密(
+pub(crate) fn chacha20_poly1305_encrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -597,7 +597,7 @@ pub(crate) fn ChaCha20_Poly1305加密(
 }
 
 /// 内置函数「ChaCha20_Poly1305解密」实现。
-pub(crate) fn ChaCha20_Poly1305解密(
+pub(crate) fn chacha20_poly1305_decrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -606,7 +606,7 @@ pub(crate) fn ChaCha20_Poly1305解密(
 }
 
 /// 内置函数「AES_CTR加密」实现。
-pub(crate) fn AES_CTR加密(
+pub(crate) fn aes_ctr_encrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -619,7 +619,7 @@ pub(crate) fn AES_CTR加密(
 }
 
 /// 内置函数「AES_CTR解密」实现。
-pub(crate) fn AES_CTR解密(
+pub(crate) fn aes_ctr_decrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -635,7 +635,7 @@ pub(crate) fn AES_CTR解密(
 }
 
 /// 内置函数「RSA生成密钥」实现。
-pub(crate) fn RSA生成密钥(
+pub(crate) fn rsa_keygen(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let bits = match d.inputs.get(1) {
@@ -673,7 +673,7 @@ pub(crate) fn RSA生成密钥(
 }
 
 /// 内置函数「RSA加密」实现。
-pub(crate) fn RSA加密(
+pub(crate) fn rsa_encrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let pub_key = parse_rsa_public_key(&d.inputs.string(1)).map_err(err)?;
@@ -684,7 +684,7 @@ pub(crate) fn RSA加密(
 }
 
 /// 内置函数「RSA解密」实现。
-pub(crate) fn RSA解密(
+pub(crate) fn rsa_decrypt(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let priv_key = parse_rsa_private_key(&d.inputs.string(1)).map_err(err)?;
@@ -697,14 +697,14 @@ pub(crate) fn RSA解密(
 }
 
 /// 内置函数「Ed25519种子大小」实现。
-pub(crate) fn Ed25519种子大小(
+pub(crate) fn ed25519_seed_len(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::number(32.0))
 }
 
 /// 内置函数「Ed25519生成密钥」实现。
-pub(crate) fn Ed25519生成密钥(
+pub(crate) fn ed25519_keygen(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let mut seed = [0u8; 32];
@@ -723,7 +723,7 @@ pub(crate) fn Ed25519生成密钥(
 }
 
 /// 内置函数「Ed25519从种子生成密钥」实现。
-pub(crate) fn Ed25519从种子生成密钥(
+pub(crate) fn ed25519_key_from_seed(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let seed = arg_bytes(d, 1);
@@ -746,7 +746,7 @@ pub(crate) fn Ed25519从种子生成密钥(
 }
 
 /// 内置函数「Ed25519签名」实现。
-pub(crate) fn Ed25519签名(
+pub(crate) fn ed25519_sign(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let key = arg_bytes(d, 1);
@@ -769,7 +769,7 @@ pub(crate) fn Ed25519签名(
 }
 
 /// 内置函数「Ed25519验证签名」实现。
-pub(crate) fn Ed25519验证签名(
+pub(crate) fn ed25519_verify(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let pk = arg_bytes(d, 1);
@@ -795,7 +795,7 @@ pub(crate) fn Ed25519验证签名(
 }
 
 /// 内置函数「Ed25519公钥转换为Curve25519」实现。
-pub(crate) fn Ed25519公钥转换为Curve25519(
+pub(crate) fn ed25519_pubkey_to_curve25519(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let pk = arg_bytes(d, 1);
@@ -808,7 +808,7 @@ pub(crate) fn Ed25519公钥转换为Curve25519(
 }
 
 /// 内置函数「Ed25519私钥转换为Curve25519」实现。
-pub(crate) fn Ed25519私钥转换为Curve25519(
+pub(crate) fn ed25519_privkey_to_curve25519(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let pk = arg_bytes(d, 1);
@@ -821,7 +821,7 @@ pub(crate) fn Ed25519私钥转换为Curve25519(
 }
 
 /// 内置函数「Ed25519从Curve25519生成密钥」实现。
-pub(crate) fn Ed25519从Curve25519生成密钥(
+pub(crate) fn ed25519_key_from_curve25519(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len() != 2 {

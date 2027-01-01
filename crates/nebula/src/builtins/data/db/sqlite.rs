@@ -1,4 +1,4 @@
-﻿//! SQLite 后端：会话、连接池、内置方法对象与迁移。
+//! SQLite 后端：会话、连接池、内置方法对象与迁移。
 #![allow(unused_imports)]
 
 use super::*;
@@ -741,7 +741,7 @@ fn migrate_sqlite(d: &DicInputs, id: i64, raw: &str) -> Result<Value> {
 
 #[cfg(feature = "sqlite")]
 /// 内置函数「打开sqlite」实现。
-pub(crate) fn 打开sqlite(
+pub(crate) fn sqlite_open(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let raw = d.inputs.string(1);
@@ -751,7 +751,7 @@ pub(crate) fn 打开sqlite(
 
 #[cfg(feature = "sqlite")]
 /// 内置函数「读sqlite」实现。
-pub(crate) fn 读sqlite(
+pub(crate) fn sqlite_read(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let raw = d.inputs.string(1);
@@ -773,7 +773,7 @@ pub(crate) fn 读sqlite(
 
 #[cfg(feature = "sqlite")]
 /// 内置函数「写sqlite」实现。
-pub(crate) fn 写sqlite(
+pub(crate) fn sqlite_write(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let raw = d.inputs.string(1);

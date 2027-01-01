@@ -839,49 +839,49 @@ pub(crate) fn json_schema_of_type(d: &mut DicInputs) -> crate::base::error::Resu
 }
 
 /// 内置函数「JSON设置」实现。
-pub(crate) fn JSON设置(
+pub(crate) fn json_set(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     json_set_impl(d, false)
 }
 
 /// 内置函数「JSON设置文本」实现。
-pub(crate) fn JSON设置文本(
+pub(crate) fn json_set_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     json_set_impl(d, true)
 }
 
 /// 内置函数「JSON追加」实现。
-pub(crate) fn JSON追加(
+pub(crate) fn json_add(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     json_add_impl(d, false)
 }
 
 /// 内置函数「JSON追加文本」实现。
-pub(crate) fn JSON追加文本(
+pub(crate) fn json_add_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     json_add_impl(d, true)
 }
 
 /// 内置函数「JSON查找文本」实现。
-pub(crate) fn JSON查找文本(
+pub(crate) fn json_find_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     json_find(d, FindMode::Exact)
 }
 
 /// 内置函数「JSON模糊查找文本」实现。
-pub(crate) fn JSON模糊查找文本(
+pub(crate) fn json_fuzzy_find_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     json_find(d, FindMode::Fuzzy)
 }
 
 /// 内置函数「JSON正则查找文本」实现。
-pub(crate) fn JSON正则查找文本(
+pub(crate) fn json_regex_find_text(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     json_find(d, FindMode::Regex)

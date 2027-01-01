@@ -862,7 +862,7 @@ fn process_json(pid: sysinfo::Pid, p: &sysinfo::Process) -> serde_json::Value {
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「启动进程」实现。
-pub(crate) fn 启动进程(
+pub(crate) fn spawn_process(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.inputs.len() > 3 {
@@ -908,7 +908,7 @@ pub(crate) fn 启动进程(
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「进程列表」实现。
-pub(crate) fn 进程列表(
+pub(crate) fn process_list(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
@@ -945,7 +945,7 @@ pub(crate) fn 进程列表(
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「进程信息」实现。
-pub(crate) fn 进程信息(
+pub(crate) fn process_info(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
@@ -965,7 +965,7 @@ pub(crate) fn 进程信息(
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「结束进程」实现。
-pub(crate) fn 结束进程(
+pub(crate) fn kill_process(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     use sysinfo::{ProcessesToUpdate, Signal, System};
@@ -989,7 +989,7 @@ pub(crate) fn 结束进程(
 }
 
 /// 内置函数「创建终端」实现。
-pub(crate) fn 创建终端(
+pub(crate) fn create_terminal(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let program = d.inputs.string(1);
@@ -1030,7 +1030,7 @@ pub(crate) fn 创建终端(
 }
 
 /// 内置函数「创建Shell终端」实现。
-pub(crate) fn 创建Shell终端(
+pub(crate) fn create_shell_terminal(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let text = d.inputs.string_after(1);
@@ -1049,14 +1049,14 @@ pub(crate) fn 创建Shell终端(
 }
 
 /// 内置函数「MC终端颜色」实现。
-pub(crate) fn MC终端颜色(
+pub(crate) fn mc_terminal_color(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(mc_inline_to_ansi(&d.inputs.string(1))))
 }
 
 /// 内置函数「输入」实现。
-pub(crate) fn 输入(
+pub(crate) fn terminal_input(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     loop {

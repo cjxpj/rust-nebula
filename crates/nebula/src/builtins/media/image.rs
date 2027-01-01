@@ -2714,7 +2714,7 @@ fn fill_polygon_with(
 }
 
 /// 内置函数「创建画布」实现。
-pub(crate) fn 创建画布(
+pub(crate) fn create_canvas(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let p1 = v_int(d.inputs.get(1));
@@ -2747,7 +2747,7 @@ pub(crate) fn 创建画布(
 }
 
 /// 内置函数「获取画笔颜色」实现。
-pub(crate) fn 获取画笔颜色(
+pub(crate) fn get_brush_color(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if let Some(Value::Str(s)) = d.inputs.get(1) {
@@ -2771,7 +2771,7 @@ pub(crate) fn 获取画笔颜色(
 }
 
 /// 内置函数「写图片」实现。
-pub(crate) fn 写图片(
+pub(crate) fn write_image(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = s_at(d, 1);
@@ -2785,7 +2785,7 @@ pub(crate) fn 写图片(
 }
 
 /// 内置函数「读图片」实现。
-pub(crate) fn 读图片(
+pub(crate) fn read_image(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = s_at(d, 1);
@@ -2806,7 +2806,7 @@ pub(crate) fn 读图片(
 }
 
 /// 内置函数「GIF拆帧」实现。
-pub(crate) fn GIF拆帧(
+pub(crate) fn gif_split_frames(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
@@ -2816,7 +2816,7 @@ pub(crate) fn GIF拆帧(
 }
 
 /// 内置函数「图片相似度」实现。
-pub(crate) fn 图片相似度(
+pub(crate) fn image_similarity(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if d.len() != 2 {
@@ -2834,7 +2834,7 @@ pub(crate) fn 图片相似度(
 }
 
 /// 内置函数「图片最多颜色」实现。
-pub(crate) fn 图片最多颜色(
+pub(crate) fn image_dominant_color(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let v = d.inputs.get(1).cloned().unwrap_or(Value::Null);
@@ -2854,7 +2854,7 @@ pub(crate) fn 图片最多颜色(
 }
 
 /// 内置函数「图片平均颜色」实现。
-pub(crate) fn 图片平均颜色(
+pub(crate) fn image_average_color(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let v = d.inputs.get(1).cloned().unwrap_or(Value::Null);

@@ -818,7 +818,7 @@ pub(crate) fn setup() {
 }
 
 /// 内置函数「打开数据库」实现。
-pub(crate) fn 打开数据库(
+pub(crate) fn open_database(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let kind = d.inputs.string(1).trim().to_ascii_lowercase();

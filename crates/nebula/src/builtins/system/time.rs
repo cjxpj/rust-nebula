@@ -1,4 +1,4 @@
-﻿use chrono::{
+use chrono::{
     format::{Item, StrftimeItems},
     DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike,
     Weekday,
@@ -9,14 +9,14 @@ use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
 /// 内置函数「当前时间戳」实现。
-pub(crate) fn 当前时间戳(
+pub(crate) fn current_timestamp(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::number(Local::now().timestamp() as f64))
 }
 
 /// 内置函数「高精度时间」实现。
-pub(crate) fn 高精度时间(
+pub(crate) fn high_precision_time(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -25,14 +25,14 @@ pub(crate) fn 高精度时间(
 }
 
 /// 内置函数「当前日期」实现。
-pub(crate) fn 当前日期(
+pub(crate) fn current_date(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(Local::now().format("%Y-%m-%d").to_string()))
 }
 
 /// 内置函数「当前时间」实现。
-pub(crate) fn 当前时间(
+pub(crate) fn current_time(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(

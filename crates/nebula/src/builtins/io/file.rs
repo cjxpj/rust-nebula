@@ -1,4 +1,4 @@
-﻿#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
 use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
@@ -828,7 +828,7 @@ pub(crate) fn setup() {
 }
 
 /// 内置函数「读」实现。
-pub(crate) fn 读(
+pub(crate) fn read_file_key(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = input_path(d, &d.inputs.string(1));
@@ -856,7 +856,7 @@ pub(crate) fn 读(
 }
 
 /// 内置函数「写」实现。
-pub(crate) fn 写(
+pub(crate) fn write_file_key(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = input_path(d, &d.inputs.string(1));
@@ -874,7 +874,7 @@ pub(crate) fn 写(
 }
 
 /// 内置函数「读写」实现。
-pub(crate) fn 读写(
+pub(crate) fn read_write_key(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = input_path(d, &d.inputs.string(1));
@@ -899,7 +899,7 @@ pub(crate) fn 读写(
 }
 
 /// 内置函数「写文件」实现。
-pub(crate) fn 写文件(
+pub(crate) fn write_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = input_path(d, &d.inputs.string(1));
@@ -912,7 +912,7 @@ pub(crate) fn 写文件(
 }
 
 /// 内置函数「追加写文件」实现。
-pub(crate) fn 追加写文件(
+pub(crate) fn append_text_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = input_path(d, &d.inputs.string(1));
@@ -925,7 +925,7 @@ pub(crate) fn 追加写文件(
 }
 
 /// 内置函数「读文件」实现。
-pub(crate) fn 读文件(
+pub(crate) fn read_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     match read_bytes(&input_path(d, &d.inputs.string(1))) {
@@ -941,7 +941,7 @@ pub(crate) fn 读文件(
 }
 
 /// 内置函数「读字节」实现。
-pub(crate) fn 读字节(
+pub(crate) fn read_file_bytes(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     match read_bytes(&input_path(d, &d.inputs.string(1))) {
@@ -954,7 +954,7 @@ pub(crate) fn 读字节(
 }
 
 /// 内置函数「读文件范围」实现。
-pub(crate) fn 读文件范围(
+pub(crate) fn read_file_range(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = input_path(d, &d.inputs.string(1));
@@ -967,7 +967,7 @@ pub(crate) fn 读文件范围(
 }
 
 /// 内置函数「读文件_随机一行」实现。
-pub(crate) fn 读文件_随机一行(
+pub(crate) fn file_random_line(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = input_path(d, &d.inputs.string(1));
@@ -983,7 +983,7 @@ pub(crate) fn 读文件_随机一行(
 }
 
 /// 内置函数「读文件_行数」实现。
-pub(crate) fn 读文件_行数(
+pub(crate) fn file_line_count(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     match read_bytes(&input_path(d, &d.inputs.string(1))) {
@@ -993,7 +993,7 @@ pub(crate) fn 读文件_行数(
 }
 
 /// 内置函数「读文件行」实现。
-pub(crate) fn 读文件行(
+pub(crate) fn read_file_lines(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let one = d.inputs.int_checked(2, 1, i64::MAX).map_err(err)? as usize;
@@ -1016,7 +1016,7 @@ pub(crate) fn 读文件行(
 }
 
 /// 内置函数「读文件MD5」实现。
-pub(crate) fn 读文件MD5(
+pub(crate) fn file_md5(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let data =
@@ -1028,7 +1028,7 @@ pub(crate) fn 读文件MD5(
 }
 
 /// 内置函数「读文件SHA256」实现。
-pub(crate) fn 读文件SHA256(
+pub(crate) fn file_sha256(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let data =
@@ -1041,7 +1041,7 @@ pub(crate) fn 读文件SHA256(
 }
 
 /// 内置函数「读文件SHA512」实现。
-pub(crate) fn 读文件SHA512(
+pub(crate) fn file_sha512(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let data =
@@ -1054,14 +1054,14 @@ pub(crate) fn 读文件SHA512(
 }
 
 /// 内置函数「文件后缀」实现。
-pub(crate) fn 文件后缀(
+pub(crate) fn file_suffix(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(file_ext(&d.inputs.string(1))))
 }
 
 /// 内置函数「存在文件」实现。
-pub(crate) fn 存在文件(
+pub(crate) fn file_exists(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Bool(
@@ -1072,7 +1072,7 @@ pub(crate) fn 存在文件(
 }
 
 /// 内置函数「存在文件夹」实现。
-pub(crate) fn 存在文件夹(
+pub(crate) fn dir_exists(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Bool(
@@ -1083,14 +1083,14 @@ pub(crate) fn 存在文件夹(
 }
 
 /// 内置函数「存在文件或文件夹」实现。
-pub(crate) fn 存在文件或文件夹(
+pub(crate) fn path_exists(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Bool(fs::metadata(arg_path(d, 1)).is_ok()))
 }
 
 /// 内置函数「设置工作目录」实现。
-pub(crate) fn 设置工作目录(
+pub(crate) fn set_work_dir(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let dir = crate::base::util::expand_env_path(&d.inputs.string(1));
@@ -1113,7 +1113,7 @@ pub(crate) fn 设置工作目录(
 }
 
 /// 内置函数「创建文件夹」实现。
-pub(crate) fn 创建文件夹(
+pub(crate) fn create_dir(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let p = arg_path(d, 1);
@@ -1122,7 +1122,7 @@ pub(crate) fn 创建文件夹(
 }
 
 /// 内置函数「删除文件」实现。
-pub(crate) fn 删除文件(
+pub(crate) fn delete_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let _ = fs::remove_file(arg_path(d, 1));
@@ -1130,7 +1130,7 @@ pub(crate) fn 删除文件(
 }
 
 /// 内置函数「删除文件夹」实现。
-pub(crate) fn 删除文件夹(
+pub(crate) fn delete_dir(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let _ = fs::remove_dir_all(arg_path(d, 1));
@@ -1138,7 +1138,7 @@ pub(crate) fn 删除文件夹(
 }
 
 /// 内置函数「文件夹列表」实现。
-pub(crate) fn 文件夹列表(
+pub(crate) fn list_dirs(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let p = arg_path(d, 1);
@@ -1159,7 +1159,7 @@ pub(crate) fn 文件夹列表(
 }
 
 /// 内置函数「目录条目」实现。
-pub(crate) fn 目录条目(
+pub(crate) fn dir_entries(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let p = arg_path(d, 1);
@@ -1204,7 +1204,7 @@ pub(crate) fn 目录条目(
 }
 
 /// 内置函数「B64写文件」实现。
-pub(crate) fn B64写文件(
+pub(crate) fn b64_write_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = input_path(d, &d.inputs.string(1));
@@ -1225,7 +1225,7 @@ pub(crate) fn B64写文件(
 }
 
 /// 内置函数「追加文件」实现。
-pub(crate) fn 追加文件(
+pub(crate) fn append_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let dst = arg_path(d, 1);
@@ -1248,7 +1248,7 @@ pub(crate) fn 追加文件(
 }
 
 /// 内置函数「文件名」实现。
-pub(crate) fn 文件名(
+pub(crate) fn file_name(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let raw = d.inputs.string(1);
@@ -1262,7 +1262,7 @@ pub(crate) fn 文件名(
 }
 
 /// 内置函数「搜索文件」实现。
-pub(crate) fn 搜索文件(
+pub(crate) fn search_files(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let root = arg_path(d, 1);
@@ -1309,7 +1309,7 @@ pub(crate) fn 搜索文件(
 }
 
 /// 内置函数「文件列表」实现。
-pub(crate) fn 文件列表(
+pub(crate) fn list_files(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let p = arg_path(d, 1);
@@ -1330,7 +1330,7 @@ pub(crate) fn 文件列表(
 }
 
 /// 内置函数「随机文件名」实现。
-pub(crate) fn 随机文件名(
+pub(crate) fn random_file_name(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let p = arg_path(d, 1);
@@ -1350,7 +1350,7 @@ pub(crate) fn 随机文件名(
 }
 
 /// 内置函数「随机文件夹名」实现。
-pub(crate) fn 随机文件夹名(
+pub(crate) fn random_dir_name(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let p = arg_path(d, 1);
@@ -1370,7 +1370,7 @@ pub(crate) fn 随机文件夹名(
 }
 
 /// 内置函数「文件夹大小」实现。
-pub(crate) fn 文件夹大小(
+pub(crate) fn folder_size(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let p = PathBuf::from(input_path(d, &d.inputs.string(1)));
@@ -1379,7 +1379,7 @@ pub(crate) fn 文件夹大小(
 }
 
 /// 内置函数「文件大小」实现。
-pub(crate) fn 文件大小(
+pub(crate) fn file_size(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     // 与 读文件 / 写文件 / 存在文件 一致：相对路径按数据目录解析，
@@ -1392,7 +1392,7 @@ pub(crate) fn 文件大小(
 }
 
 /// 内置函数「重命名」实现。
-pub(crate) fn 重命名(
+pub(crate) fn rename_path(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     // 相对路径按数据目录解析，与 读文件 / 写文件 / 目录条目 保持一致。
@@ -1411,7 +1411,7 @@ pub(crate) fn 重命名(
 }
 
 /// 内置函数「复制粘贴」实现。
-pub(crate) fn 复制粘贴(
+pub(crate) fn copy_file_or_dir(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let src = arg_path(d, 1).to_string_lossy().into_owned();
@@ -1428,7 +1428,7 @@ pub(crate) fn 复制粘贴(
 
 #[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
 /// 内置函数「下载文件」实现。
-pub(crate) fn 下载文件(
+pub(crate) fn download_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     if !d.inputs.len_ok(&["2", "3", "4"]) {
@@ -1441,7 +1441,7 @@ pub(crate) fn 下载文件(
 }
 
 /// 内置函数「文件属性」实现。
-pub(crate) fn 文件属性(
+pub(crate) fn file_attr(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(file_attr_get(&input_path(
@@ -1451,7 +1451,7 @@ pub(crate) fn 文件属性(
 }
 
 /// 内置函数「设置文件属性」实现。
-pub(crate) fn 设置文件属性(
+pub(crate) fn set_file_attr(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Bool(file_attr_set(
@@ -1461,7 +1461,7 @@ pub(crate) fn 设置文件属性(
 }
 
 /// 内置函数「追加字节」实现。
-pub(crate) fn 追加字节(
+pub(crate) fn append_bytes(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = input_path(d, &d.inputs.string(1));
@@ -1476,7 +1476,7 @@ pub(crate) fn 追加字节(
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「创建临时目录」实现。
-pub(crate) fn 创建临时目录(
+pub(crate) fn create_temp_dir(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let prefix = d.inputs.string(1);
@@ -1488,7 +1488,7 @@ pub(crate) fn 创建临时目录(
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「临时写文件」实现。
-pub(crate) fn 临时写文件(
+pub(crate) fn write_temp_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let content = d.inputs.string(1);
@@ -1504,7 +1504,7 @@ pub(crate) fn 临时写文件(
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「清理临时目录」实现。
-pub(crate) fn 清理临时目录(
+pub(crate) fn cleanup_temp_dir(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = input_path(d, &d.inputs.string(1));
@@ -1519,7 +1519,7 @@ pub(crate) fn 清理临时目录(
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「加文件锁」实现。
-pub(crate) fn 加文件锁(
+pub(crate) fn lock_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let path = input_path(d, &d.inputs.string(1));
@@ -1555,7 +1555,7 @@ pub(crate) fn 加文件锁(
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「释放文件锁」实现。
-pub(crate) fn 释放文件锁(
+pub(crate) fn unlock_file(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let raw = d.inputs.string(1);

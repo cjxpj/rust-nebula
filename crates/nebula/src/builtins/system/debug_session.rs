@@ -584,7 +584,7 @@ pub fn handle(raw: &str) -> Json {
 }
 
 /// 内置函数「调试会话」实现。
-pub(crate) fn 调试会话(
+pub(crate) fn debug_session(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let raw = d.inputs.string(1);

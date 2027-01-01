@@ -10,7 +10,7 @@ pub(crate) fn setup() {
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「外部词库」实现。
-pub(crate) fn 外部词库(
+pub(crate) fn external_dic(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let root = d.inputs.string(1);
@@ -24,21 +24,21 @@ pub(crate) fn 外部词库(
 }
 
 /// 内置函数「工作目录」实现。
-pub(crate) fn 工作目录(
+pub(crate) fn work_dir(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(crate::base::paths::app_dir()))
 }
 
 /// 内置函数「程序目录」实现。
-pub(crate) fn 程序目录(
+pub(crate) fn program_dir(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(crate::base::paths::program_dir()))
 }
 
 /// 内置函数「程序文件」实现。
-pub(crate) fn 程序文件(
+pub(crate) fn program_file(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     Ok(Value::Str(crate::base::paths::program_file()))
@@ -46,7 +46,7 @@ pub(crate) fn 程序文件(
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「添加定时任务」实现。
-pub(crate) fn 添加定时任务(
+pub(crate) fn add_scheduled_task(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let interval = d.inputs.string(1);
@@ -81,7 +81,7 @@ pub(crate) fn 添加定时任务(
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「删除定时任务」实现。
-pub(crate) fn 删除定时任务(
+pub(crate) fn delete_scheduled_task(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let id = d.inputs.string(1);
@@ -96,7 +96,7 @@ pub(crate) fn 删除定时任务(
 
 #[cfg(not(target_arch = "wasm32"))]
 /// 内置函数「定时任务列表」实现。
-pub(crate) fn 定时任务列表(
+pub(crate) fn scheduled_task_list(
     _d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let list = crate::runtime::state::runtime_bus::list_tasks();

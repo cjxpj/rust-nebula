@@ -32,7 +32,7 @@ fn version_newer(local: &[u64], remote: &[u64]) -> bool {
 }
 
 /// 内置函数「比较最新版本号」实现。
-pub(crate) fn 比较最新版本号(
+pub(crate) fn compare_latest_version(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let local = parse_version(&d.inputs.string(1));
@@ -45,7 +45,7 @@ pub(crate) fn 比较最新版本号(
 }
 
 /// 内置函数「环境变量」实现。
-pub(crate) fn 环境变量(
+pub(crate) fn env_var(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let name = d.inputs.string(1);
@@ -59,7 +59,7 @@ pub(crate) fn 环境变量(
 }
 
 /// 内置函数「主机」实现。
-pub(crate) fn 主机(
+pub(crate) fn host_query(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let item = d.inputs.string(1);
