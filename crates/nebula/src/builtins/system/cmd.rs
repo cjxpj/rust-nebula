@@ -350,15 +350,22 @@ fn build_cmd_class(state: Arc<Mutex<CmdState>>) -> Value {
                     Value::Null => None,
                     Value::Str(text) if text.trim().is_empty() => None,
                     Value::Func(func) => {
-                        // 函数值按调用时的变量快照执行，并补上终端操作函数。
+                        // 函数值按注册点的局部变量快照执行，并补上终端操作函数；
+                        // 库作用域 / 实例级变量通过锚点父帧实时读写，不再压平进快照。
                         let mut bv = d.dic.detached();
                         inject_terminal_funcs(&mut bv, &s);
+                        let (locals, anchor) = d.v.scope.snapshot_locals_and_anchor();
+                        let seed = crate::runtime::core::value::Val::arc();
+                        let copied: std::collections::HashMap<String, Value> = locals
+                            .into_iter()
+                            .map(|(k, v)| (k, crate::runtime::core::value::deep_copy(&v)))
+                            .collect();
+                        seed.reset(copied);
+                        seed.set_parent(Some(anchor));
                         Some(ListenTarget::Func {
                             func: func.clone(),
                             dic: Arc::new(bv),
-                            scope: DicVal {
-                                scope: d.v.scope.clone_deep(),
-                            },
+                            scope: DicVal { scope: seed },
                         })
                     }
                     _ => Some(parse_dic_target(raw)?),

@@ -1532,8 +1532,10 @@ fn call_ws_func(h: &WsFuncHandler, args: Vec<Value>, var: &str, value: &str) -> 
             return String::new();
         }
     };
+    let (locals, anchor) = h.scope.scope.snapshot_locals_and_anchor();
     let scope = Val::arc();
-    scope.reset(h.scope.scope.get_all_chain());
+    scope.reset(locals);
+    scope.set_parent(Some(anchor));
     scope.set(var, Value::Str(value.to_string()));
     if var != "事件" {
         scope.set("事件", Value::Str("消息".to_string()));
@@ -2797,8 +2799,10 @@ fn call_ws_func_event(
             return String::new();
         }
     };
+    let (locals, anchor) = h.scope.scope.snapshot_locals_and_anchor();
     let scope = Val::arc();
-    scope.reset(h.scope.scope.get_all_chain());
+    scope.reset(locals);
+    scope.set_parent(Some(anchor));
     for (k, v) in vars {
         scope.set(k, v.clone());
     }

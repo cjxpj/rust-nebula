@@ -42,6 +42,32 @@ impl Val {
         res
     }
 
+    /// 回调作用域快照：只收集锚点之下的局部帧变量，并返回锚点本身。
+    ///
+    /// 锚点 = 最近的库模块作用域（库词库）或实例根帧（普通词库）。锚点上的库作用域 /
+    /// 实例级变量**不压平进快照**：宿主构造回调种子帧时应把锚点挂成父帧，回调里对
+    /// 这些变量的读写实时落到真实模块 / 实例根，跨回调、跨线程共享；否则压平副本会
+    /// 遮蔽真实模块（读旧值、写副本在回调结束后丢弃）。
+    pub fn snapshot_locals_and_anchor(self: &Arc<Self>) -> (HashMap<String, Value>, Arc<Val>) {
+        let anchor = self
+            .nearest_module()
+            .unwrap_or_else(|| self.scope_base());
+        let mut frames: Vec<Arc<Val>> = Vec::new();
+        let mut cur = Some(self.clone());
+        while let Some(v) = cur {
+            if Arc::ptr_eq(&v, &anchor) || frames.len() > 128 {
+                break;
+            }
+            frames.push(v.clone());
+            cur = v.parent();
+        }
+        let mut res = HashMap::new();
+        for v in frames.into_iter().rev() {
+            res.extend(v.get_all());
+        }
+        (res, anchor)
+    }
+
     /// 作用域基座：沿 parent 链向上，库内止于模块作用域，普通词库止于根帧。
     pub fn scope_base(self: &Arc<Self>) -> Arc<Val> {
         let mut cur = self.clone();

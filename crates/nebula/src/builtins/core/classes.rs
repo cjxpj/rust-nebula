@@ -157,7 +157,7 @@ fn register_event() {
             if let Value::Func(func) = d.inputs.get_cloned(2) {
                 let name = event.clone();
                 let dic = Arc::new(d.dic.detached());
-                let chain = d.v.scope.get_all_chain();
+                let (locals, anchor) = d.v.scope.snapshot_locals_and_anchor();
                 let listener: runtime_bus::EventListener = Arc::new(move |data| {
                     let _depth = match crate::runtime::exec::interp::enter_call_depth() {
                         Ok(guard) => guard,
@@ -169,7 +169,8 @@ fn register_event() {
                         }
                     };
                     let scope = crate::runtime::core::value::Val::arc();
-                    scope.reset(chain.clone());
+                    scope.reset(locals.clone());
+                    scope.set_parent(Some(anchor.clone()));
                     let raw = data.to_string();
                     scope.set("事件名", Value::Str(name.clone()));
                     scope.set("事件数据", Value::Str(raw.clone()));

@@ -72,6 +72,10 @@ pub(super) fn run_func_box(
             .or_else(|| ctx_lib_name(ctx));
         if let Some(owner) = module_name.as_deref() {
             funcv.set_parent(Some(crate::runtime::dict::runner::lib_module(owner)));
+        } else if let Some(parent) = ctx.val.scope.parent() {
+            // 宿主构造的回调种子帧把真实库模块 / 实例根挂在父帧上：沿用这条链，
+            // 让普通词库的模块变量也能在回调里实时读写（跨回调保留）。
+            funcv.set_parent(Some(parent));
         }
     }
     // 调用元变量与普通函数一致：函数名取调用点，`触发词` / `括号0` 为完整调用文本。

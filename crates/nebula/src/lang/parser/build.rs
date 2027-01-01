@@ -17,7 +17,7 @@ use super::shared::{
 };
 use crate::toolkit::precompile::checks::{
     check_bare_bracket_assign, check_block_before_return, check_bracket_spaces,
-    check_calc_bracket_shortcut, check_callback_module_writes, check_compound_shortcut,
+    check_calc_bracket_shortcut, check_compound_shortcut,
     check_cond_bracket_group,
     check_const_reassign, check_default_if_ternary, check_empty_quotes_assign,
     check_empty_var_reads, check_finally_usage, check_func_box_header_space,
@@ -1751,8 +1751,6 @@ pub(crate) fn build_dic_opts(
     );
     // 参数默认值只按库作用域插值：引用本文件没有库作用域赋值的 `%变量%` 会原样输出。
     check_param_default_vars(lines, &module_names, dic_path, &mut warnings);
-    // `%函数@名%` 传出的回调按注册点作用域快照执行：回调（沿调用链）写模块变量不会跨回调保留。
-    check_callback_module_writes(lines, dic_path, &mut warnings);
     if !var_scope.allow_unknown {
         check_unused_vars(lines, dic_path, &mut warnings);
     }

@@ -61,12 +61,15 @@ pub fn serve_with_route_func(
 ) -> HttpResponse {
     crate::init();
     let ctx = Arc::new(WebCtx::build(req, &public_root()));
-    // 把注册时词库的全局变量并入本次请求上下文；请求自带的同名变量优先。
-    for (k, v) in handler.scope.scope.get_all_chain() {
+    // 把注册时的局部变量并入本次请求上下文（请求自带同名变量优先）；
+    // 库作用域 / 实例级变量不压平，挂到父帧后实时读写。
+    let (locals, anchor) = handler.scope.scope.snapshot_locals_and_anchor();
+    for (k, v) in locals {
         if ctx.g.get_raw(&k).is_none() {
             ctx.g.set_raw(&k, v);
         }
     }
+    ctx.g.set_parent(Some(anchor));
     crate::builtins::server::inject_request_vars(&ctx.g, req);
     let mut dic = (*handler.dic).detached();
     dic.my_func = ctx.funcs.clone();

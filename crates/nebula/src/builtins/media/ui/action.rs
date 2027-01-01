@@ -167,14 +167,13 @@ pub(crate) fn ui_action_dispatch(text: &str) -> serde_json::Value {
     let Some(func) = target.actions.get(&(action as usize)).cloned() else {
         return fail("动作不存在，请刷新页面");
     };
+    let (locals, anchor) = target.scope.scope.snapshot_locals_and_anchor();
     let frame = DicVal::new();
-    for (k, v) in target.scope.scope.get_all_chain() {
-        frame.scope.set_raw(&k, v);
-    }
+    frame.scope.reset(locals);
     frame.scope.set("事件", Value::Str(event));
     frame.scope.set("控件", Value::Str(control));
     frame.scope.set("值", Value::Str(values));
-    frame.scope.set_parent(Some(target.scope.scope.clone()));
+    frame.scope.set_parent(Some(anchor));
     let _depth = match crate::runtime::exec::interp::enter_call_depth() {
         Ok(guard) => guard,
         Err(_) => return fail("函数调用层级已达上限"),
@@ -199,10 +198,9 @@ pub(crate) fn window_action_handler(dic: Arc<BuildValue>, scope: DicVal) -> UiAc
         let _ = std::thread::Builder::new()
             .name("nebula-window-action".to_string())
             .spawn(move || {
+                let (locals, anchor) = scope.scope.snapshot_locals_and_anchor();
                 let frame = DicVal::new();
-                for (k, v) in scope.scope.get_all_chain() {
-                    frame.scope.set_raw(&k, v);
-                }
+                frame.scope.reset(locals);
                 frame.scope.set("事件", Value::Str(ev.event));
                 frame.scope.set("控件", Value::Str(ev.control));
                 frame.scope.set("值", Value::Str(ev.values));
@@ -212,7 +210,7 @@ pub(crate) fn window_action_handler(dic: Arc<BuildValue>, scope: DicVal) -> UiAc
                 frame
                     .scope
                     .set("纵坐标", Value::number(ev.y as f64));
-                frame.scope.set_parent(Some(scope.scope.clone()));
+                frame.scope.set_parent(Some(anchor));
                 let _depth = match crate::runtime::exec::interp::enter_call_depth() {
                     Ok(guard) => guard,
                     Err(_) => {
