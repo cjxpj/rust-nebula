@@ -20,12 +20,12 @@ pub(super) fn take_out_bytes(sys: &SysState, res: &str) -> Option<Arc<Vec<u8>>> 
     }
 }
 
-/// 是否按结构化值跨函数传递：对象（函数列表除外）、数组、类实例。
-/// 函数返回值默认是文本；这三类直接输出会退化成 JSON 文本，导致对象方法 / 类方法不可用。
+/// 是否按结构化值跨函数传递：对象（函数列表除外）、数组、类实例、结果、指针。
+/// 函数返回值默认是文本；这些值直接输出会退化成 JSON 文本 / `[指针]`，导致方法不可用或指针失效。
 pub(super) fn is_structured_out(v: &Value) -> bool {
     match v {
         Value::Map(_) => !crate::runtime::core::value::is_func_list(v),
-        Value::List(_) | Value::Class(_) | Value::Result(_) => true,
+        Value::List(_) | Value::Class(_) | Value::Result(_) | Value::Ptr(_) => true,
         _ => false,
     }
 }
@@ -54,10 +54,7 @@ pub(super) fn force_text_return(ret: Option<&crate::lang::types::Type>) -> bool 
 }
 
 /// 返回值声明为结构体 / 结构体数组时，给返回的结构化值挂上结构类型。
-pub(super) fn bind_return_value(
-    value: Value,
-    ret: Option<&crate::lang::types::Type>,
-) -> Value {
+pub(super) fn bind_return_value(value: Value, ret: Option<&crate::lang::types::Type>) -> Value {
     let Some(ty) = ret else {
         return value;
     };
@@ -79,11 +76,10 @@ pub(super) fn bind_return_value(
         }
         // 函数输出是 JSON 文本：声明返回结构体时解析成真实结构，调用方拿到的就是结构体值。
         Value::Str(s) => match crate::runtime::core::value::convert::is_json_result(s) {
-            Some(parsed) => crate::runtime::core::value::struct_schema::bind_typed_value(
-                parsed.clone(),
-                ty,
-            )
-            .unwrap_or(value),
+            Some(parsed) => {
+                crate::runtime::core::value::struct_schema::bind_typed_value(parsed.clone(), ty)
+                    .unwrap_or(value)
+            }
             None => value,
         },
         _ => value,
@@ -259,10 +255,11 @@ pub(super) fn runs_val_typed(
 
 /// 当前执行源码文件：优先导入模块/函数体压栈的路径，退回主词库路径。
 pub(super) fn current_dic_path(ctx: &ExecCtx) -> String {
-    crate::toolkit::debug::current_source().unwrap_or_else(|| match ctx.val.root().get_raw("_词库路径_")
-    {
-        Some(Value::Str(s)) => s,
-        _ => String::new(),
+    crate::toolkit::debug::current_source().unwrap_or_else(|| {
+        match ctx.val.root().get_raw("_词库路径_") {
+            Some(Value::Str(s)) => s,
+            _ => String::new(),
+        }
     })
 }
 
@@ -343,9 +340,9 @@ pub(super) fn result_return_type_error(
         return None;
     }
     match ret {
-        None | Some(crate::lang::types::Type::Result(_)) | Some(crate::lang::types::Type::Var(_)) => {
-            None
-        }
+        None
+        | Some(crate::lang::types::Type::Result(_))
+        | Some(crate::lang::types::Type::Var(_)) => None,
         Some(ty) => Some(crate::lang::types::encode_error(&format!(
             "函数「{}」声明返回 {}，不能用 ? 返回失败结果",
             fname,
@@ -385,7 +382,12 @@ pub(super) fn handle_func_error(ctx: &ExecCtx, name: &str, err: &str, capture_er
     handle_error_value(ctx, name, ev, capture_err)
 }
 
-pub(super) fn handle_error_value(ctx: &ExecCtx, name: &str, ev: Arc<ErrorValue>, capture_err: bool) -> String {
+pub(super) fn handle_error_value(
+    ctx: &ExecCtx,
+    name: &str,
+    ev: Arc<ErrorValue>,
+    capture_err: bool,
+) -> String {
     // $STOP$ 是静默终止信号，不是需要展示给用户的错误。
     if ev.kind == "运行时" && ev.message == "STOP" {
         ctx.val.scope.set("报错", Value::Str(String::new()));

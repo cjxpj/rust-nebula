@@ -6160,58 +6160,6 @@
       "alias_of": null
     },
     {
-      "name": "断言",
-      "category": "core",
-      "l": 4,
-      "unlimited": false,
-      "void": false,
-      "stability": "internal",
-      "availability": [
-        "all"
-      ],
-      "caps": [],
-      "alias_of": null
-    },
-    {
-      "name": "断言抛错",
-      "category": "core",
-      "l": 2,
-      "unlimited": false,
-      "void": false,
-      "stability": "stable",
-      "availability": [
-        "all"
-      ],
-      "caps": [],
-      "alias_of": null
-    },
-    {
-      "name": "断言报告",
-      "category": "core",
-      "l": 3,
-      "unlimited": false,
-      "void": false,
-      "stability": "stable",
-      "availability": [
-        "all"
-      ],
-      "caps": [],
-      "alias_of": null
-    },
-    {
-      "name": "断言覆盖率",
-      "category": "core",
-      "l": 0,
-      "unlimited": false,
-      "void": false,
-      "stability": "stable",
-      "availability": [
-        "all"
-      ],
-      "caps": [],
-      "alias_of": null
-    },
-    {
       "name": "方差",
       "category": "math",
       "l": 1,
@@ -7419,19 +7367,6 @@
       "name": "立方根",
       "category": "math",
       "l": 1,
-      "unlimited": false,
-      "void": false,
-      "stability": "stable",
-      "availability": [
-        "all"
-      ],
-      "caps": [],
-      "alias_of": null
-    },
-    {
-      "name": "类型断言",
-      "category": "core",
-      "l": 2,
       "unlimited": false,
       "void": false,
       "stability": "stable",

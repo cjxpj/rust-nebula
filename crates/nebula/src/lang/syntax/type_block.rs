@@ -20,7 +20,7 @@ pub(crate) fn typed_struct_block_head(line: &str) -> Option<TypeBlockHead> {
     let head = t.strip_suffix('{')?.trim_end();
     let before_at = head.strip_suffix('@')?;
     let before_eq = before_at.strip_suffix('=')?;
-    let (before_eq, optional) = match before_eq.strip_suffix('?') {
+    let (before_eq, optional) = match crate::lang::types::strip_optional_mark(before_eq) {
         Some(rest) => (rest, true),
         None => (before_eq, false),
     };
@@ -118,8 +118,8 @@ fn parse_fields(
             return (fields.join(", "), i, t[1..].trim().to_string());
         }
         let Some((name, rhs)) = crate::runtime::core::inputs::split_once_top_level(t, '=') else {
-            // `键?`：可缺省、任意类型（`键?=类型` 省略空类型的简写）。
-            if let Some(n) = t.strip_suffix('?') {
+            // `键?` / `键？`：可缺省、任意类型（`键?=类型` 省略空类型的简写）。
+            if let Some(n) = crate::lang::types::strip_optional_mark(t) {
                 let n = n.trim();
                 if !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_') {
                     fields.push(format!("{}:任意?", n));
@@ -134,8 +134,8 @@ fn parse_fields(
             i += 1;
             continue;
         };
-        // `键?=类型`：`?` 紧跟键名表示可缺省（原 `键=?` 写法已移除）。
-        let (optional, name) = match name.trim_end().strip_suffix('?') {
+        // `键?=类型` / `键？=类型`：可选标记紧跟键名表示可缺省（原 `键=?` 写法已移除）。
+        let (optional, name) = match crate::lang::types::strip_optional_mark(name.trim_end()) {
             Some(n) => (true, n.trim()),
             None => (false, name.trim()),
         };
@@ -145,10 +145,13 @@ fn parse_fields(
             continue;
         }
         let rhs = rhs.trim();
-        if rhs.starts_with('?') {
+        if crate::lang::types::starts_with_optional_prefix(rhs) {
             errors.push((
                 i,
-                format!("可缺省字段写 `{}?=类型`（`?` 紧跟键名，不再写 `{}=?类型`）", name, name),
+                format!(
+                    "可缺省字段写 `{}?=类型`（`?` / `？` 紧跟键名，不再写 `{}=?类型`）",
+                    name, name
+                ),
             ));
             i += 1;
             continue;

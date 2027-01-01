@@ -18,7 +18,10 @@ fn entry_head_on_first_line_is_header_diagnostic() {
     assert!(
         bv.warnings.iter().any(|w| w.code == "NEB0001"),
         "首行词条头应报 NEB0001：{:?}",
-        bv.warnings.iter().map(|w| (&w.code, &w.text)).collect::<Vec<_>>()
+        bv.warnings
+            .iter()
+            .map(|w| (&w.code, &w.text))
+            .collect::<Vec<_>>()
     );
 
     nebula::init();
@@ -73,7 +76,6 @@ fn any_entry_head_on_first_line_is_warned() {
     );
 }
 
-
 #[test]
 fn if_headers_reject_trailing_colon() {
     let cases = [
@@ -120,7 +122,15 @@ fn if_condition_spaces_are_warned() {
         .expect("条件里的空格应告警");
     assert_eq!((d.line, d.column), (2, 7), "warnings={:?}", w);
 
-    let w = warnings(&["[f]main", "如果:%a%==1", "    甲", "否则如果:%a% > 2", "    乙", "如果尾", ""]);
+    let w = warnings(&[
+        "[f]main",
+        "如果:%a%==1",
+        "    甲",
+        "否则如果:%a% > 2",
+        "    乙",
+        "如果尾",
+        "",
+    ]);
     assert_eq!(
         w.iter()
             .filter(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE)
@@ -138,16 +148,8 @@ fn if_condition_spaces_are_warned() {
     assert_eq!((d.line, d.column), (2, 9), "warnings={:?}", w);
 
     // 匹配 / 循环 / 遍历 的块头同样不能写空格：空格会进入待匹配值、循环变量名或键值变量名。
-    let match_block = |head: &str| {
-        warnings(&[
-            "[f]main",
-            head,
-            "    如果是:5",
-            "        甲",
-            "结尾",
-            "",
-        ])
-    };
+    let match_block =
+        |head: &str| warnings(&["[f]main", head, "    如果是:5", "        甲", "结尾", ""]);
     let w = match_block("匹配: 5");
     assert!(
         w.iter()
@@ -171,10 +173,7 @@ fn if_condition_spaces_are_warned() {
             w
         );
     }
-    for line in [
-        "循环:i=$计算 1 + 2$",
-        "遍历:项=$分割 , %文%$",
-    ] {
+    for line in ["循环:i=$计算 1 + 2$", "遍历:项=$分割 , %文%$"] {
         let w = warnings(&["[f]main", line, "    甲", "结尾", ""]);
         assert!(
             !w.iter()
@@ -187,7 +186,11 @@ fn if_condition_spaces_are_warned() {
 
 #[test]
 fn if_condition_spaces_inside_dollar_are_ignored() {
-    for line in ["如果:$判断 %a% == 1$", "如果:%a%==1", "如果:$存在文件 %路径%$==true"] {
+    for line in [
+        "如果:$判断 %a% == 1$",
+        "如果:%a%==1",
+        "如果:$存在文件 %路径%$==true",
+    ] {
         let w = warnings(&["[f]main", line, "    命中", "如果尾", ""]);
         assert!(
             !w.iter()
@@ -204,12 +207,14 @@ fn in_operator_spaces_are_not_warned() {
     for line in ["如果:%键% in %体%", "如果:[%键% in %体%]"] {
         let w = warnings(&["[f]main", line, "    命中", "如果尾", ""]);
         assert!(
-            !w.iter().any(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE),
+            !w.iter()
+                .any(|w| w.code == nebula::lang::diagnostic::code::IF_CONDITION_SPACE),
             "`{line}` 的 in 空格不应告警：{:?}",
             w
         );
         assert!(
-            !w.iter().any(|w| w.code == nebula::lang::diagnostic::code::BRACKET_SPACE),
+            !w.iter()
+                .any(|w| w.code == nebula::lang::diagnostic::code::BRACKET_SPACE),
             "`{line}` 的 in 空格不应报方括号空格：{:?}",
             w
         );
@@ -321,6 +326,9 @@ fn assignment_key_is_limited_to_64_bytes() {
     assert!(lex_func_list_decl(&format!(".{}=JSON{{函数}}", too_long)).is_none());
     assert!(lex_func_list_decl(&format!("pub .{}=JSON{{函数}}", ok)).is_some());
     assert!(lex_func_list_decl(&format!("pub .{}=JSON{{函数}}", too_long)).is_none());
+    // `JSON{函数}` 的 `f` / `F` 缩写与 `[f]` / `[F]` 一致。
+    assert!(lex_func_list_decl(&format!(".{}=JSON{{f}}", ok)).is_some());
+    assert!(lex_func_list_decl(&format!("pub .{}=JSON{{F}}", ok)).is_some());
 }
 
 #[test]

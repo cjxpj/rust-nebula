@@ -15,6 +15,12 @@ pub(super) fn apply_named_params_spec(
     if !spec.is_named() {
         return;
     }
+    // 参数默认值只在库作用域里插值（`funcv.parent()`：库内是库模块，普通词库是实例根），
+    // 不读调用方执行帧的局部变量，也不读同函数其它参数（要传值请显式传参）；
+    // `vv` 传 None：不额外回退全局变量，找不到的 `%名%` 原样保留成字面量。
+    let lib_scope = funcv.parent();
+    let fallback_root = ctx.val.root();
+    let default_scope: &Val = lib_scope.as_deref().unwrap_or(fallback_root.as_ref());
     for (i, p) in spec.names.iter().enumerate() {
         let pos = format!("参数{}", i + 1);
         let provided = match funcv.get_raw(&pos) {
@@ -25,11 +31,7 @@ pub(super) fn apply_named_params_spec(
         let value = match provided {
             Some(v) => v,
             None => match &p.default {
-                Some(d) => val_text(
-                    &ctx.val.scope,
-                    Some(&ctx.val.root()),
-                    &Value::Str(d.clone()),
-                ),
+                Some(d) => val_text(default_scope, None, &Value::Str(d.clone())),
                 None => Value::Str(String::new()),
             },
         };
@@ -196,7 +198,11 @@ pub(super) fn apply_positional_args(ctx: &ExecCtx, raw_args: &[String], funcv: &
 }
 
 /// Value 版本：结构化实参（List / Map / Func 等）不再被 `string_after_list` 抹成空串。
-pub(super) fn apply_positional_args_values(ctx: &ExecCtx, values: &[Value], funcv: &Val) -> Vec<Value> {
+pub(super) fn apply_positional_args_values(
+    ctx: &ExecCtx,
+    values: &[Value],
+    funcv: &Val,
+) -> Vec<Value> {
     let mut out = Vec::with_capacity(values.len());
     for (i, v) in values.iter().enumerate() {
         let resolved = match v {

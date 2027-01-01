@@ -114,12 +114,7 @@ pub(super) fn run_func_box(
     }
     // 词条函数值（%函数@名%）属于定义它的库：执行帧沿用函数自身的 owner，
     // 否则库内私有函数调用会因 caller_owner 不匹配而解析失败（WS 回调里整段变字面文本）。
-    let child = PooledFrame::new(
-        ctx.dic.clone(),
-        ctx.val.root(),
-        funcv,
-        f.owner.clone(),
-    );
+    let child = PooledFrame::new(ctx.dic.clone(), ctx.val.root(), funcv, f.owner.clone());
     let _dbg_src = crate::toolkit::debug::enter_source(&f.source_path);
     let _source = crate::runtime::dict::runner::enter_source_path(&f.source_path);
     // 词条函数值（%函数@名%）的 default 为空，帧名回退到词条真实名称。
@@ -303,13 +298,42 @@ pub(super) fn func_box_ret_type(
     if raw.is_empty() {
         return None;
     }
-    let groups = crate::runtime::core::inputs::split_top_level(raw, ',');
+    let groups = crate::lang::types::split_type_top_level(raw, ',');
     if groups.len() > 1 {
         let mut ts = Vec::with_capacity(groups.len());
         for group in groups {
             ts.push(func_box_ret_type(ctx, group, vars)?);
         }
         return Some(crate::lang::types::Type::Tuple(ts));
+    }
+    // 返回类型后缀 `?` / `？`：可空（结构体名与指针类型同样适用）；先于 `*` 处理。
+    if let Some(inner) = crate::lang::types::strip_optional_mark(raw) {
+        let inner = inner.trim();
+        if inner.is_empty() {
+            return None;
+        }
+        return func_box_ret_type(ctx, inner, vars)
+            .map(|t| crate::lang::types::Type::Optional(Box::new(t)));
+    }
+    // 顶层 `|` 联合：先于 `*` 拆分，联合成员各自声明指针（`=> *文本|数值`）。
+    let parts = crate::lang::types::split_type_top_level(raw, '|');
+    if parts.len() > 1 {
+        let mut ts = Vec::with_capacity(parts.len());
+        for p in parts {
+            ts.push(func_box_ret_type(ctx, p, vars)?);
+        }
+        return crate::lang::types::make_union_type(ts).ok();
+    }
+    // `*T` 指针返回类型（单独 `*` 为任意指针）；`T` 可为结构体名。
+    if let Some(rest) = raw.strip_prefix('*') {
+        let rest = rest.trim();
+        if rest.is_empty() {
+            return Some(crate::lang::types::Type::Ptr(Box::new(
+                crate::lang::types::Type::Any,
+            )));
+        }
+        return func_box_ret_type(ctx, rest, vars)
+            .and_then(|t| crate::lang::types::make_ptr_type(t).ok());
     }
     if let Ok(t) = crate::lang::types::parse_type_in(raw, vars) {
         return Some(t);

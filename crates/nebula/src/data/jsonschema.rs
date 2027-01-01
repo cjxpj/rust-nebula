@@ -111,7 +111,7 @@ impl Kind {
             Kind::Boolean => "布尔",
             Kind::Object => "对象",
             Kind::Array => "数组",
-            Kind::Null => "空",
+            Kind::Null => "null",
         }
     }
 
@@ -123,7 +123,7 @@ impl Kind {
             "boolean" | "bool" | "布尔" => Some(Kind::Boolean),
             "object" | "map" | "对象" | "映射" => Some(Kind::Object),
             "array" | "list" | "数组" | "列表" => Some(Kind::Array),
-            "null" | "nil" | "空" | "空值" => Some(Kind::Null),
+            "null" | "nil" => Some(Kind::Null),
             _ => None,
         }
     }
@@ -287,6 +287,8 @@ pub fn from_type(ty: &Type) -> Result<J, String> {
             Ok(J::Object(map))
         }
         Type::Json => Ok(J::Object(serde_json::Map::new())),
+        // 指针不是 JSON 值，无法生成 JSON Schema。
+        Type::Ptr(_) => Err("指针类型不能生成 JSON Schema".to_string()),
         Type::FuncList => Ok(J::Object(serde_json::Map::new())),
         Type::Error => Ok(serde_json::json!({
             "type": "object",
@@ -609,7 +611,7 @@ fn truncate_chars(text: &str, max: usize) -> String {
 
 fn preview(value: &J) -> String {
     let text = match value {
-        J::Null => "空".to_string(),
+        J::Null => "null".to_string(),
         J::Bool(b) => format!("布尔 {}", if *b { "true" } else { "false" }),
         J::Number(n) => format!("数字 {}", n),
         J::String(s) => format!("字符串 \"{}\"", truncate_chars(s, 40)),
@@ -1052,12 +1054,16 @@ mod tests {
             ("布尔", "false"),
             ("对象", "{}"),
             ("数组", "[]"),
-            ("空", "null"),
+            ("null", "null"),
         ];
         for (kind, value) in cases {
             let schema = format!("{{\"type\":\"{kind}\"}}");
             assert!(report(&schema, value, 0).valid, "别名 {kind} 应可用");
         }
+        // 旧中文别名「空 / 空值」已移除，统一写 null 或 nil。
+        assert!(compile(&json!({"type": "空"})).is_err());
+        assert!(compile(&json!({"type": "空值"})).is_err());
+        assert!(report("{\"type\":\"nil\"}", "null", 0).valid);
         // 类型数组等价于联合。
         assert!(report("{\"type\":[\"string\",\"null\"]}", "null", 0).valid);
         assert!(report("{\"type\":[\"string\",\"null\"]}", "\"a\"", 0).valid);
@@ -1384,6 +1390,11 @@ mod tests {
 
         let ty = parse_type("任意").unwrap();
         assert_eq!(from_type(&ty).unwrap(), json!({}));
+        // 空值类型名已从类型表达式移除，内部 Type::Null 仍可生成 null schema。
+        assert_eq!(
+            from_type(&crate::lang::types::Type::Null).unwrap(),
+            json!({"type": "null"})
+        );
     }
 
     #[test]
@@ -1396,7 +1407,6 @@ mod tests {
             "布尔",
             "字节",
             "时间",
-            "空",
             "@[数值]",
             "{名:文本}",
             "文本?",

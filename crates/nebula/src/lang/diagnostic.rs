@@ -136,6 +136,8 @@ pub mod code {
     pub const REDUNDANT_QUOTES: &str = "NEB0128";
     /// 赋值右侧只写了 `""`：裸赋值里双引号只是普通字符，不是空文本，空值留空写 `变量:`。
     pub const EMPTY_QUOTES_ASSIGN: &str = "NEB0129";
+    /// 参数默认值引用的变量没有库作用域赋值：运行期默认值只在库作用域插值，找不到原样输出。
+    pub const PARAM_DEFAULT_VAR: &str = "NEB0130";
 
     /// 全部诊断码常量。新增常量必须同步登记到 `CODES`，单测会校验。
     pub const ALL: &[&str] = &[
@@ -230,6 +232,7 @@ pub mod code {
         LET_SHOULD_BE_CONST,
         REDUNDANT_QUOTES,
         EMPTY_QUOTES_ASSIGN,
+        PARAM_DEFAULT_VAR,
     ];
 }
 
@@ -374,11 +377,11 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::BRACKET_SPACE, severity: Severity::Warning, title: "方括号表达式包含空格", hint: "`[...]` 作为表达式时不要写空格：写成 `[1000*%秒%]`，不要写 `[1000 * %秒%]`；字符串与原始字面量内的空格不受影响。" },
     CodeInfo { code: code::LOOP_COUNT_ZERO, severity: Severity::Warning, title: "循环次数为 0", hint: "次数默认就是 0，循环体不会执行；请填写实际次数，需要无限循环请改用 `条件循环:`。" },
     CodeInfo { code: code::TYPE_MISMATCH, severity: Severity::Warning, title: "类型不匹配", hint: "实参无法转换成参数声明的类型；检查调用处的值，或用 任意 放宽标注。列表 / 映射 / `@结构体` 等结构化值不能传给 `文本` 参数，需要文本时先转成文本，或把参数标成 `JSON{文本:任意}` / `@[文本]` / `任意`。" },
-    CodeInfo { code: code::UNKNOWN_TYPE, severity: Severity::Error, title: "未知类型", hint: "可用类型：任意/文本/数值/布尔/字节/时间/空，以及 @[T]、{K:V}、JSON[T]、JSON{K:V}、@{字段:T}、T?、A|B；函数头 <T> 声明的类型变量也可用。" },
+    CodeInfo { code: code::UNKNOWN_TYPE, severity: Severity::Error, title: "未知类型", hint: "可用类型：任意/文本/数值/布尔/字节/时间，以及 *T（指针，单独 * 为任意指针）、@[T]、{K:V}、JSON[T]、JSON{K:V}、@{字段:T}、T?（可空，如 `文本?`）、A|B；函数头 <T> 声明的类型变量也可用。" },
     CodeInfo { code: code::MISSING_FIELD, severity: Severity::Warning, title: "缺少字段", hint: "结构类型要求字段存在；在映射或 JSON 中补上该字段，或把字段标成可选 T?。" },
     CodeInfo { code: code::EXTRA_FIELD, severity: Severity::Warning, title: "多余字段", hint: "结构类型默认只校验声明字段；多余字段可用映射类型 {文本:任意} 或 任意 接收。" },
     CodeInfo { code: code::CALL_DEPTH_EXCEEDED, severity: Severity::Error, title: "调用层级过深", hint: "检查递归是否有终止条件；可用全局变量 MAX_CALL_DEPTH 调整上限，或用执行器 设置调用深度 收紧。" },
-    CodeInfo { code: code::MISSING_RETURN_TYPE, severity: Severity::Error, title: "函数缺少返回类型", hint: "开启严格返回类型标注后，函数头必须写 `=> 类型`；不需要返回值时写 `=> 空`。" },
+    CodeInfo { code: code::MISSING_RETURN_TYPE, severity: Severity::Error, title: "函数缺少返回类型", hint: "开启严格返回类型标注后，函数头必须写 `=> 类型`；不需要返回值时写 `=> 任意`。" },
     CodeInfo { code: code::INTERFACE_METHOD_MISSING, severity: Severity::Error, title: "接口方法缺失", hint: "实现接口的类必须提供接口声明的每个方法，或在父类链上继承该方法。" },
     CodeInfo { code: code::INTERFACE_SIGNATURE_MISMATCH, severity: Severity::Error, title: "接口签名不匹配", hint: "实现方法的参数个数与返回类型必须与接口成员签名一致；不需要约束时省略括号或 => 类型。" },
     CodeInfo { code: code::INTERFACE_UNKNOWN, severity: Severity::Error, title: "未知接口", hint: "[实现:类]接口 只能引用 [接口:名] 声明过的接口；检查接口名拼写。" },
@@ -430,6 +433,7 @@ pub const CODES: &[CodeInfo] = &[
     CodeInfo { code: code::LET_SHOULD_BE_CONST, severity: Severity::Warning, title: "`let` 可改用 `const`", hint: "`let 变量:值` 赋值后在本词条内从未被再次赋值、复合赋值、写字段或 JSON 改写，说明绑定不需要可变：推荐改为 `const 变量:值`，初始化后即锁定，避免之后被误改。变量只声明为空（`let 变量:`）、位于顶层 / `[f]初始化`（库作用域可能被其它词条或库内其它文件改写）、文件含 `$执行词库$` 时不提示。" },
     CodeInfo { code: code::REDUNDANT_QUOTES, severity: Severity::Warning, title: "多余的双引号", hint: "`$...$` 里的双引号只用于把含空格的整段包成一个实参（`$函数 \"含 空格\"$`），引号本身不进值；实参（含具名实参 `名:\"值\"`）里没有空格时去掉双引号写法完全等价。空引号 `\"\"`、含 `$` / `\\` / `\"` / `[` / `]` / 原始字面量等特殊字符的实参不提示。" },
     CodeInfo { code: code::EMPTY_QUOTES_ASSIGN, severity: Severity::Warning, title: "`\"\"` 不是空文本", hint: "Nebula 的裸赋值没有字符串语法：`变量:\"\"` 里的双引号只是普通字符，赋的是两个引号字符，不是空文本。要空值直接留空写 `变量:`；需要字符串字面量时写在 `[...]` 里（如 `变量:[\"\"]`）；确实要两个引号字符则写 `变量::\"\"` 原样文本。`[...]` 里、`@{}` 对象块正文、`[JSON]` 结构体字段默认值中的 `\"\"` 不提示。" },
+    CodeInfo { code: code::PARAM_DEFAULT_VAR, severity: Severity::Warning, title: "参数默认值引用非库作用域变量", hint: "参数默认值只在库作用域里插值一次：可读 `.变量:值` / `pub .变量:值` / 顶层与 `[f]初始化` 赋值以及 `[变量]` 变量函数；调用方局部变量、同函数其它参数与全局变量都读不到，找不到的 `%变量%` 会原样输出成字面量。要按调用现场取值请显式传参，或把变量放到库作用域。" },
 ];
 
 /// 按诊断码查静态元信息。

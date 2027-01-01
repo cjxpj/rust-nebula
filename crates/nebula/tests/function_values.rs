@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use nebula::net::http::http_types::HttpRequest;
-use nebula::{dic_run, NebulaDic};
 use nebula::net::webdic;
+use nebula::{dic_run, NebulaDic};
 
 static APP_LOCK: Mutex<()> = Mutex::new(());
 
@@ -268,6 +268,38 @@ fn alias_dir(tag: &str) -> PathBuf {
     dir
 }
 
+/// 参数默认值只按库作用域插值：调用方局部变量、同函数其它参数、全局变量都读不到，
+/// 顶层 / `.变量` / `[f]初始化` / `[变量]` 这类库作用域来源可读；需要现场值请显式传参。
+#[test]
+fn param_default_reads_only_library_scope_vars() {
+    let caller_local = "\n[函数]调用者\n甲:调用方局部\n$测试 一$\n\n[函数]测试 甲 乙:%甲%\n[%甲%]|[%乙%]\n\n[f]main\n$调用者$\n";
+    assert_eq!(run_src(caller_local), "[一]|[%甲%]");
+
+    let sibling = "\n[f]main\n$测试 值甲$\n\n[函数]测试 甲 乙:%甲%\n[%甲%]|[%乙%]\n";
+    assert_eq!(run_src(sibling), "[值甲]|[%甲%]");
+
+    let top_var = "a:顶层值\n\n[函数]测试 甲 乙:%a%\n[%甲%]|[%乙%]\n\n[f]main\n$测试 一$\n";
+    assert_eq!(run_src(top_var), "[一]|[顶层值]");
+
+    let dot_var = "\n[f]main\n.a:点值\n$测试 一$\n\n[函数]测试 甲 乙:%a%\n[%甲%]|[%乙%]\n";
+    assert_eq!(run_src(dot_var), "[一]|[点值]");
+
+    // 带类型标注的默认值按插值后的实际值校验，不按 `%a%` 原文报类型错误。
+    let typed = "\n[f]main\na:9\n$测试 1$\n\n[函数]测试 甲=数值 乙=数值:%a%\n[%甲%]|[%乙%]\n";
+    assert_eq!(run_src(typed), "[1]|[9]");
+
+    // 全局变量不属于库作用域：默认值里读不到，原样保留。
+    let global =
+        "\n[函数]测试 甲 乙:%g%\n[%甲%]|[%乙%]\n\n[f]main\n$全局变量 g 全局值$\n$测试 一$\n";
+    assert_eq!(run_src(global), "[一]|[%g%]");
+
+    // 函数框 / 类方法走同一套规则：库作用域可读。
+    let func_box = "\n[f]main\n.a:框值\n回:[函数]甲 乙:%a%\n[%甲%]|[%乙%]\n结尾\n$回 一$\n";
+    assert_eq!(run_src(func_box), "[一]|[框值]");
+    let class_method = "\n[f]main\n.a:类值\n对:new $对象$\n$对.取 一$\n\n[函数:对象]new\n对象.字段:1\n\n[函数:对象]取 甲 乙:%a%\n[%甲%]|[%乙%]\n";
+    assert_eq!(run_src(class_method), "[一]|[类值]");
+}
+
 /// 模块别名仍可直接按方法调用：`$工具.加法 2 3$`。
 #[test]
 fn module_alias_method_is_callable() {
@@ -280,11 +312,7 @@ fn module_alias_method_is_callable() {
     )
     .unwrap();
     let main = dir.join("private").join("main.n");
-    std::fs::write(
-        &main,
-        "工具:$引入 lib$\n\n[f]main\n$工具.加法 2 3$\n",
-    )
-    .unwrap();
+    std::fs::write(&main, "工具:$引入 lib$\n\n[f]main\n$工具.加法 2 3$\n").unwrap();
     nebula::base::paths::set_app_dir_force(&dir.to_string_lossy());
     nebula::base::paths::set_program_dir(&dir.to_string_lossy());
     let d = NebulaDic::from_file(main.to_str().unwrap()).unwrap();

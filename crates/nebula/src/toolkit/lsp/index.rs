@@ -59,9 +59,7 @@ impl LspIndex {
             fallback
         };
         pick(&|e| e.name == name || e.display == name)
-            .or_else(|| {
-                pick(&|e| !e.class.is_empty() && e.class == name && e.category != "注册")
-            })
+            .or_else(|| pick(&|e| !e.class.is_empty() && e.class == name && e.category != "注册"))
             .or_else(|| pick(&|e| !e.class.is_empty() && e.class == name))
     }
 }
@@ -191,12 +189,11 @@ fn collect_file_entries(path: &Path, text: &str, entries: &mut Vec<IndexEntry>) 
             let mut parts = spec.split_whitespace();
             let target = parts.next().unwrap_or("").to_string();
             let alias = match (parts.next(), parts.next(), parts.next()) {
-                (Some(kw), Some(n), None) if kw == "别名" => Some(n.to_string()),
+                (Some("别名"), Some(n), None) => Some(n.to_string()),
                 _ => None,
             };
-            let index = alias.unwrap_or_else(|| {
-                target.rsplit('.').next().unwrap_or(&target).to_string()
-            });
+            let index =
+                alias.unwrap_or_else(|| target.rsplit('.').next().unwrap_or(&target).to_string());
             pending_reg = Some((index, target));
             continue;
         }
@@ -238,7 +235,11 @@ fn collect_file_entries(path: &Path, text: &str, entries: &mut Vec<IndexEntry>) 
 
 fn sort_entries(entries: &mut [IndexEntry]) {
     entries.sort_by(|a, b| {
-        (a.file.as_path(), a.line, a.name.as_str()).cmp(&(b.file.as_path(), b.line, b.name.as_str()))
+        (a.file.as_path(), a.line, a.name.as_str()).cmp(&(
+            b.file.as_path(),
+            b.line,
+            b.name.as_str(),
+        ))
     });
 }
 
@@ -417,7 +418,10 @@ pub(crate) fn collect_dic_files(dir: &Path, out: &mut BTreeSet<PathBuf>, depth: 
         let path = entry.path();
         if path.is_dir() {
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if matches!(name, "target" | ".git" | "node_modules" | ".vscode" | ".nebula") {
+                if matches!(
+                    name,
+                    "target" | ".git" | "node_modules" | ".vscode" | ".nebula"
+                ) {
                     continue;
                 }
             }

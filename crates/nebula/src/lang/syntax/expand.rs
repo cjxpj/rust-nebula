@@ -194,10 +194,7 @@ impl ExpandedLines {
     }
 }
 
-pub fn expand_end_blocks_full(
-    lines: &[String],
-    line_nums: &[i64],
-) -> EndBlockExpansion {
+pub fn expand_end_blocks_full(lines: &[String], line_nums: &[i64]) -> EndBlockExpansion {
     let mut out = ExpandedLines {
         lines: Vec::with_capacity(lines.len()),
         line_nums: Vec::with_capacity(lines.len()),
@@ -290,11 +287,11 @@ pub fn expand_end_blocks_full(
         }
         // 多行匿名结构类型块：`a=@{ … }` / `a?=@{ … }`，折叠成单行 `a=@{键:类型, ...}`。
         if frames.is_empty() && arrays.is_empty() && json_buf.is_none() {
-            // 旧写法 `a=?@{`：可空标记已移到变量名后（`a?=@{`）。
-            if t.trim_end().ends_with("=?@{") {
+            // 旧写法 `a=?@{` / `a=？@{`：可空标记已移到变量名后（`a?=@{`）。
+            if t.trim_end().ends_with("=?@{") || t.trim_end().ends_with("=？@{") {
                 issues.push((
                     line_no(i),
-                    "可空写法改为 `?=@{`（`?` 紧跟变量名，如 `a?=@{`）".to_string(),
+                    "可空写法改为 `?=@{`（`?` / `？` 紧跟变量名，如 `a?=@{`）".to_string(),
                 ));
                 let parsed = crate::lang::syntax::parse_typed_struct_block(lines, i + 1);
                 skip_to = parsed.close_idx.saturating_add(1).min(lines.len());
@@ -303,7 +300,11 @@ pub fn expand_end_blocks_full(
             if let Some(prefix) = crate::lang::syntax::return_type_block_head(t) {
                 let parsed = crate::lang::syntax::parse_typed_struct_block(lines, i + 1);
                 for (idx, msg) in parsed.errors {
-                    let no = if idx < lines.len() { line_no(idx) } else { line_no(i) };
+                    let no = if idx < lines.len() {
+                        line_no(idx)
+                    } else {
+                        line_no(i)
+                    };
                     issues.push((no, msg));
                 }
                 if !parsed.suffix.is_empty() {
@@ -321,7 +322,11 @@ pub fn expand_end_blocks_full(
             if let Some(head) = crate::lang::syntax::typed_struct_block_head(t) {
                 let parsed = crate::lang::syntax::parse_typed_struct_block(lines, i + 1);
                 for (idx, msg) in parsed.errors {
-                    let no = if idx < lines.len() { line_no(idx) } else { line_no(i) };
+                    let no = if idx < lines.len() {
+                        line_no(idx)
+                    } else {
+                        line_no(i)
+                    };
                     issues.push((no, msg));
                 }
                 let mut line = format!(
@@ -361,7 +366,12 @@ pub fn expand_end_blocks_full(
         if json_buf.is_some() {
             let (lvl, path, mut buf, ret) = json_buf.take().unwrap();
             if t == "}" {
-                out.push(format!("{}{}:{{{}}}", "    ".repeat(lvl), path, buf.join("")));
+                out.push(format!(
+                    "{}{}:{{{}}}",
+                    "    ".repeat(lvl),
+                    path,
+                    buf.join("")
+                ));
                 if ret {
                     out.push(format!("{}返回 %{}%", "    ".repeat(lvl), path));
                 }
@@ -431,14 +441,12 @@ pub fn expand_end_blocks_full(
             let parent = frames.last().map(|(_, p, _, _, _, _)| p.clone());
             // 数组元素的直接子结构块：闭合后追加到数组，不单独输出。
             // `变量+:@…{` 显式指定了追加目标，优先于外层数组块。
-            let append = inc_target
-                .map(str::to_string)
-                .or_else(|| {
-                    arrays
-                        .last()
-                        .filter(|(_, flen, _)| *flen == frames.len())
-                        .map(|(v, _, _)| v.clone())
-                });
+            let append = inc_target.map(str::to_string).or_else(|| {
+                arrays
+                    .last()
+                    .filter(|(_, flen, _)| *flen == frames.len())
+                    .map(|(v, _, _)| v.clone())
+            });
             let close = match append.as_deref() {
                 Some(arr) => StructClose::Append(arr.to_string()),
                 None => StructClose::None,
@@ -536,7 +544,11 @@ pub fn expand_end_blocks_full(
             array_seq += 1;
             let var = format!("_数组{array_seq}");
             out.push(format!("{}{}:[]", "    ".repeat(level), var));
-            arrays.push((var, frames.len(), Some(ArrayClose::Append(target.to_string()))));
+            arrays.push((
+                var,
+                frames.len(),
+                Some(ArrayClose::Append(target.to_string())),
+            ));
             continue;
         }
         // `变量+:@[`：建临时数组收集，闭合时 `变量+:%临时%` 追加进外层数组。

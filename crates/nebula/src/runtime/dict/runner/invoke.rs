@@ -176,29 +176,37 @@ pub fn dic_run_test(d: &NebulaDic, name: &str) -> Option<TestOutcome> {
         .find(|e| test_entry_name(&e.trigger) == name)?
         .clone();
 
-    // 测试失败标记独立于用户可能使用的 `%报错%`，避免误判。
     let p = Val::arc();
-    p.set("测试失败原因", Value::Str(String::new()));
     // 用统一的单调秒：wasm 目标没有 Instant，直接调会 panic。
     let started = crate::base::util::monotonic_secs();
     let mut ctx = prepare_ctx(d, name, name, p.clone(), SysState::new()).ctx;
     // 测试正文与普通执行一致：`%函数@名%` 取当前词库的函数值。
-    let _func_index =
-        crate::runtime::render::template::enter_func_index(d.data.get_func_index(), d.data.clone(), ctx.val.root());
+    let _func_index = crate::runtime::render::template::enter_func_index(
+        d.data.get_func_index(),
+        d.data.clone(),
+        ctx.val.root(),
+    );
     ctx.cur_line
         .store(entry.trigger_line, std::sync::atomic::Ordering::Relaxed);
     let mut output = run_init_once(&mut ctx, d);
     for err in crate::runtime::dict::runner::apply_injections(&d.data) {
-        output.push_str(&crate::runtime::exec::interp::report_runner_error(&ctx, "注入", &err));
+        output.push_str(&crate::runtime::exec::interp::report_runner_error(
+            &ctx, "注入", &err,
+        ));
     }
     d.data.apply_deco_vars(&ctx.val.root());
     output.push_str(&run_middleware(&mut ctx));
     output.push_str(&dic_run_entry(&ctx, &entry));
-    let error = p
-        .get("测试失败原因")
-        .map(|v| crate::runtime::core::value::convert::any_to_string(&v))
-        .unwrap_or_default();
-    let passed = error.is_empty() && !ctx.stop();
+    let passed = !ctx.stop();
+    let error = if passed {
+        String::new()
+    } else {
+        match p.get("报错") {
+            Some(Value::Error(e)) => e.message.clone(),
+            Some(Value::Str(s)) => s,
+            _ => String::new(),
+        }
+    };
     Some(TestOutcome {
         name: name.to_string(),
         passed,
@@ -235,7 +243,11 @@ pub fn ptr_run(p: &crate::runtime::core::value::PtrRef, arg: &str) -> String {
 }
 
 /// 以事件上下文调用指针：额外注入 %事件名% / %事件数据%（arg 仍作为实参）。
-pub fn ptr_run_event(p: &crate::runtime::core::value::PtrRef, event: &str, data: &serde_json::Value) -> String {
+pub fn ptr_run_event(
+    p: &crate::runtime::core::value::PtrRef,
+    event: &str,
+    data: &serde_json::Value,
+) -> String {
     ptr_run_event_vars(p, event, data, &[]).unwrap_or_default()
 }
 
@@ -474,15 +486,22 @@ pub(super) fn call_entry_with_values_p(
     );
     data.apply_resources(&ctx.val.scope);
     // 广播函数 / 函数值入口也要切换函数表：否则函数体里的 `%函数@名%` 取不到同库函数。
-    let _func_index =
-        crate::runtime::render::template::enter_func_index(data.get_func_index(), data.clone(), ctx.val.root());
+    let _func_index = crate::runtime::render::template::enter_func_index(
+        data.get_func_index(),
+        data.clone(),
+        ctx.val.root(),
+    );
     let _dbg_src = crate::toolkit::debug::enter_source(&entry.source_path);
     let _source = enter_source_path(&entry.source_path);
     dic_run_instrs_meta_boundary(&ctx, &instrs.instrs, instrs.skip_line)
 }
 
 /// 按函数名与实参个数查找词条（[call_func] 专用）。
-pub(super) fn lookup_func(data: &BuildValue, func: &str, argc: usize) -> Option<Arc<crate::runtime::core::model::BuildDic>> {
+pub(super) fn lookup_func(
+    data: &BuildValue,
+    func: &str,
+    argc: usize,
+) -> Option<Arc<crate::runtime::core::model::BuildDic>> {
     let idx = data.get_func_index();
     let items = idx.get(func)?;
     let first = items.first().cloned();
@@ -575,7 +594,10 @@ pub fn check_dic(path: &str, text: &str) -> Result<Vec<crate::runtime::core::mod
 /// 提升的码：未定义变量 / 未知函数 / 正则字符类误写 / 字符串内嵌调用 /
 /// finally 位置错误，以及编译期可证明的类型不匹配 / 缺字段 / 多余字段。
 /// 拼写类（NEB0019）仍保持警告，避免把风格问题当成阻断。
-pub fn check_dic_strict(path: &str, text: &str) -> Result<Vec<crate::runtime::core::model::BuildWarning>> {
+pub fn check_dic_strict(
+    path: &str,
+    text: &str,
+) -> Result<Vec<crate::runtime::core::model::BuildWarning>> {
     use crate::lang::diagnostic::code;
     const STRICT: &[&str] = &[
         code::UNDEFINED_VAR,

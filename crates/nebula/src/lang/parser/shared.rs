@@ -1,7 +1,7 @@
 //! 解析与预编译检测共用的行扫描 / JSON 结构类型工具。
 
-use crate::lang::syntax::valid_import_alias;
 use crate::lang::syntax::val_text_test;
+use crate::lang::syntax::valid_import_alias;
 use std::collections::HashMap;
 
 /// 判断块头解析结果：关键字、初始化语句（可选）与条件文本。
@@ -75,11 +75,15 @@ pub(crate) fn find_marker_outside_text_boxes(
         return None;
     }
     let mut pos = from;
-    let mut line_start = from_line_start || from == 0 || code.as_bytes().get(from - 1) == Some(&b'\n');
+    let mut line_start =
+        from_line_start || from == 0 || code.as_bytes().get(from - 1) == Some(&b'\n');
     let mut text_delim: Option<&'static str> = None;
     let mut in_comment = false;
     loop {
-        let line_end = code[pos..].find('\n').map(|r| pos + r).unwrap_or(code.len());
+        let line_end = code[pos..]
+            .find('\n')
+            .map(|r| pos + r)
+            .unwrap_or(code.len());
         let line = &code[pos..line_end];
         if let Some(delim) = text_delim {
             if line.trim() == delim {
@@ -456,7 +460,7 @@ pub(crate) fn parse_return_type(
 ) -> Result<crate::lang::types::Type, String> {
     let s = raw.trim();
     // 顶层逗号声明多值返回：`=> 文本, 整数`；每项各自支持内置类型 / 结构体名。
-    let groups = crate::runtime::core::inputs::split_top_level(s, ',');
+    let groups = crate::lang::types::split_type_top_level(s, ',');
     if groups.len() > 1 {
         let mut ts = Vec::with_capacity(groups.len());
         for group in groups {
@@ -467,13 +471,45 @@ pub(crate) fn parse_return_type(
     if s.is_empty() {
         return Err("类型为空".to_string());
     }
-    if let Ok(t) = crate::lang::types::parse_type_in(s, vars) {
-        return Ok(t);
+    // 返回类型后缀 `?` / `？`：可空（结构体名与指针类型同样适用）；先于 `*` 处理，
+    // 与 `parse_type_in` 一致：`*文本?` 是可空指针。
+    if let Some(inner) = crate::lang::types::strip_optional_mark(s) {
+        let inner = inner.trim();
+        if inner.is_empty() {
+            return Err("类型为空".to_string());
+        }
+        return Ok(crate::lang::types::Type::Optional(Box::new(
+            parse_return_type(inner, structs, at, vars)?,
+        )));
     }
+    // 顶层 `|` 联合：先于 `*` 拆分，联合成员各自声明指针（`=> *文本|数值` 是指针与数值的联合）。
+    let parts = crate::lang::types::split_type_top_level(s, '|');
+    if parts.len() > 1 {
+        let mut ts = Vec::with_capacity(parts.len());
+        for p in parts {
+            ts.push(parse_return_type(p, structs, at, vars)?);
+        }
+        return crate::lang::types::make_union_type(ts);
+    }
+    // `*T` 指针返回类型：递归解析 `T`，同时允许 `T` 是已声明结构体名（`=> *用户`）。
+    if let Some(rest) = s.strip_prefix('*') {
+        let rest = rest.trim();
+        if rest.is_empty() {
+            return Ok(crate::lang::types::Type::Ptr(Box::new(
+                crate::lang::types::Type::Any,
+            )));
+        }
+        let inner = parse_return_type(rest, structs, at, vars)?;
+        return crate::lang::types::make_ptr_type(inner);
+    }
+    let parse_err = match crate::lang::types::parse_type_in(s, vars) {
+        Ok(t) => return Ok(t),
+        Err(e) => e,
+    };
     match structs.get(s) {
         Some((pos, ty)) if *pos < at => Ok(ty.clone()),
         Some(_) => Err(format!("结构体「{}」必须先声明（放在使用它的函数之前）", s)),
-        None => Err(format!("未知类型：{}", s)),
+        None => Err(parse_err),
     }
 }
 
@@ -522,19 +558,42 @@ fn parse_json_type_expr(
     if s.is_empty() {
         return Ok(Type::Any);
     }
-    if let Some(rest) = s.strip_prefix('?') {
-        return Ok(Type::Optional(Box::new(parse_json_type_expr(rest, structs)?)));
+    // 逗号只用于分割多值返回：字段类型里不接受顶层逗号（`{}` / `@{}` / `[]` / `()` 内的字段或嵌套类型不受影响）。
+    if crate::lang::types::split_type_top_level(s, ',').len() > 1 {
+        return Err("逗号只用于分割多值返回，不能写在类型声明中".to_string());
     }
-    let parts = crate::runtime::core::inputs::split_top_level(s, '|');
+    // 类型后缀 `?` / `？`：可空、可缺省（与 `parse_type_in` 一致，支持 `@结构体?` 等组合类型）。
+    if let Some(inner) = crate::lang::types::strip_optional_mark(s) {
+        if !inner.trim().is_empty() {
+            return Ok(Type::Optional(Box::new(parse_json_type_expr(
+                inner, structs,
+            )?)));
+        }
+    }
+    if let Some(rest) = s.strip_prefix('?').or_else(|| s.strip_prefix('？')) {
+        return Ok(Type::Optional(Box::new(parse_json_type_expr(
+            rest, structs,
+        )?)));
+    }
+    let parts = crate::lang::types::split_type_top_level(s, '|');
     if parts.len() > 1 {
         let mut ts = Vec::with_capacity(parts.len());
         for p in parts {
             ts.push(parse_json_type_expr(p, structs)?);
         }
-        return Ok(Type::Union(ts));
+        return crate::lang::types::make_union_type(ts);
     }
     if s.starts_with('(') && s.ends_with(')') && s.len() >= 2 {
         return parse_json_type_expr(&s[1..s.len() - 1], structs);
+    }
+    // `*T` 指针类型（单独 `*` 为任意指针）；`T` 可为已声明结构体名。
+    if let Some(rest) = s.strip_prefix('*') {
+        let rest = rest.trim();
+        if rest.is_empty() {
+            return Ok(Type::Ptr(Box::new(Type::Any)));
+        }
+        let inner = parse_json_type_expr(rest, structs)?;
+        return crate::lang::types::make_ptr_type(inner);
     }
     // `@{名:类型, ...}`：匿名结构类型，固定按字段解析（不做映射判定）。
     if s.starts_with("@{") && s.ends_with('}') && s.len() >= 3 {
@@ -621,10 +680,11 @@ fn parse_json_record_expr(
     force_record: bool,
 ) -> Result<crate::lang::types::Type, String> {
     use crate::lang::types::Type;
-    let parts = crate::runtime::core::inputs::split_top_level(inner, ',');
+    let parts = crate::lang::types::split_type_top_level(inner, ',');
     let non_empty: Vec<&str> = parts.into_iter().filter(|p| !p.trim().is_empty()).collect();
     if !force_record && non_empty.len() == 1 {
-        if let Some((k, v)) = crate::runtime::core::inputs::split_once_top_level(non_empty[0], ':') {
+        if let Some((k, v)) = crate::runtime::core::inputs::split_once_top_level(non_empty[0], ':')
+        {
             if crate::lang::types::parse_type(k.trim()).is_ok() {
                 return Ok(Type::Map(
                     Box::new(parse_json_type_expr(k, structs)?),
@@ -635,6 +695,18 @@ fn parse_json_record_expr(
     }
     let mut fields = Vec::new();
     for part in non_empty {
+        // `名?` / `名？`：可缺省、任意类型（与 `parse_type_in` 的字段简写一致）。
+        let part_trim = part.trim();
+        if let Some(name) = crate::lang::types::strip_optional_mark(part_trim) {
+            if crate::runtime::core::inputs::split_once_top_level(part, ':').is_none() {
+                let name = name.trim();
+                if name.is_empty() {
+                    return Err("字段名不能为空".to_string());
+                }
+                fields.push((name.to_string(), Type::Optional(Box::new(Type::Any))));
+                continue;
+            }
+        }
         let (name, ty) = crate::runtime::core::inputs::split_once_top_level(part, ':')
             .ok_or_else(|| format!("字段定义缺少冒号：{}", part.trim()))?;
         let name = name.trim();
@@ -844,8 +916,8 @@ fn parse_json_struct_body(
         }
         // `键=类型[:默认值]`：`=` 前必须是键名（可带 `.` 路径，前面不能再出现顶层冒号）。
         if let Some((lhs, rhs)) = crate::runtime::core::inputs::split_once_top_level(t, '=') {
-            // `键?=类型`：`?` 紧跟键名表示可缺省（原 `键=?` 写法已移除）。
-            let (optional, key) = match lhs.trim_end().strip_suffix('?') {
+            // `键?=类型` / `键？=类型`：可选标记紧跟键名表示可缺省（原 `键=?` 写法已移除）。
+            let (optional, key) = match crate::lang::types::strip_optional_mark(lhs.trim_end()) {
                 Some(k) => (true, k.trim()),
                 None => (false, lhs.trim()),
             };
@@ -853,11 +925,11 @@ fn parse_json_struct_body(
                 && crate::runtime::core::inputs::split_once_top_level(key, ':').is_none();
             if typed {
                 let spec = rhs.trim();
-                if spec.starts_with('?') {
+                if crate::lang::types::starts_with_optional_prefix(spec) {
                     out.errors.push((
                         local,
                         format!(
-                            "可缺省字段写 `{}?=类型`（`?` 紧跟键名，不再写 `{}=?类型`）",
+                            "可缺省字段写 `{}?=类型`（`?` / `？` 紧跟键名，不再写 `{}=?类型`）",
                             key, key
                         ),
                     ));
@@ -877,10 +949,11 @@ fn parse_json_struct_body(
                     i = next;
                     continue;
                 }
-                let (type_raw, default) = match crate::runtime::core::inputs::split_once_top_level(spec, ':') {
-                    Some((ty, d)) => (ty.trim(), Some(d)),
-                    None => (spec, None),
-                };
+                let (type_raw, default) =
+                    match crate::runtime::core::inputs::split_once_top_level(spec, ':') {
+                        Some((ty, d)) => (ty.trim(), Some(d)),
+                        None => (spec, None),
+                    };
                 let parsed = if type_raw.is_empty() && optional {
                     Type::Any
                 } else {
@@ -932,8 +1005,8 @@ fn parse_json_struct_body(
                 continue;
             }
         }
-        // `键?`：可缺省、任意类型的字段声明（`键?=类型` 省略空类型的简写）。
-        if let Some(name) = t.strip_suffix('?') {
+        // `键?` / `键？`：可缺省、任意类型的字段声明（`键?=类型` 省略空类型的简写）。
+        if let Some(name) = crate::lang::types::strip_optional_mark(t) {
             let key = name.trim();
             if json_key_ok(key)
                 && crate::runtime::core::inputs::split_once_top_level(key, ':').is_none()
@@ -956,7 +1029,11 @@ fn parse_json_struct_body(
         };
         let key = key.trim();
         let value_trim = value.trim();
-        if value.starts_with(':') || value.starts_with('=') || value_trim.starts_with("?@") {
+        if value.starts_with(':')
+            || value.starts_with('=')
+            || value_trim.starts_with("?@")
+            || value_trim.starts_with("？@")
+        {
             out.errors.push((local, format!("无法解析的字段行：{}", t)));
             i += 1;
             continue;
@@ -1165,7 +1242,6 @@ pub(crate) fn is_websocket_session_path(path: &str) -> bool {
         .split('/')
         .any(|seg| seg == "websocket")
 }
-
 
 /// 未写值的 `$引入 目标$` 的自动模块名：取目标末段并去掉 `.n`。
 pub(crate) fn auto_import_alias(target: &str) -> Option<String> {

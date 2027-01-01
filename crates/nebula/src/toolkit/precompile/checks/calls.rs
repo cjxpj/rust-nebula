@@ -1,12 +1,12 @@
 //! 预编译检测：calls 类规则。
 
-use crate::runtime::core::model::{BuildDic, BuildWarning, DicClass, InterfaceDecl, InterfaceImpl};
 use crate::lang::syntax::parse_trigger_prefix;
+use crate::runtime::core::model::{BuildDic, BuildWarning, DicClass, InterfaceDecl, InterfaceImpl};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::lang::parser::shared::{for_each_code_line, parse_return_type, text_box_open};
 use super::vars::static_check_lines;
+use crate::lang::parser::shared::{for_each_code_line, parse_return_type, text_box_open};
 /// 报错：函数框头 `变量:[函数]` 后加了空格（参数必须紧跟 `[函数]`）。
 pub(crate) fn check_func_box_header_space(
     lines: &[String],
@@ -111,7 +111,9 @@ pub(crate) fn check_func_header_params(
                         let Some(ty) = p.ty.as_deref() else {
                             continue;
                         };
-                        if let Err(e) = crate::lang::types::parse_type_in(ty, &header.type_params) {
+                        if let Err(e) =
+                            crate::lang::types::parse_single_type_in(ty, &header.type_params)
+                        {
                             warnings.push(BuildWarning::new(
                                 crate::lang::diagnostic::code::UNKNOWN_TYPE,
                                 "error",
@@ -181,7 +183,7 @@ pub(crate) fn check_func_header_params(
                         let Some(ty) = p.ty.as_deref() else {
                             continue;
                         };
-                        if let Err(e) = crate::lang::types::parse_type_in(ty, &type_params) {
+                        if let Err(e) = crate::lang::types::parse_single_type_in(ty, &type_params) {
                             warnings.push(BuildWarning::new(
                                 crate::lang::diagnostic::code::UNKNOWN_TYPE,
                                 "error",
@@ -542,7 +544,10 @@ pub(crate) fn check_too_many_args(
 
 /// 接口返回类型一致性（可证明的兼容判断）：实现类型可收窄为接口期望类型的子类型，
 /// `任意` 与 `JSON` 双向放行，`整数 → 数值` 是唯一隐式提升；其余要求完全一致。
-fn interface_ret_compatible(expected: &crate::lang::types::Type, actual: &crate::lang::types::Type) -> bool {
+fn interface_ret_compatible(
+    expected: &crate::lang::types::Type,
+    actual: &crate::lang::types::Type,
+) -> bool {
     use crate::lang::types::Type;
     if expected == actual {
         return true;
@@ -551,6 +556,8 @@ fn interface_ret_compatible(expected: &crate::lang::types::Type, actual: &crate:
         (Type::Any, _) | (_, Type::Any) | (Type::Json, _) | (_, Type::Json) => true,
         (Type::Optional(inner), other) => interface_ret_compatible(inner, other),
         (Type::Union(ts), other) => ts.iter().any(|t| interface_ret_compatible(t, other)),
+        // 指针按指向类型协变比较。
+        (Type::Ptr(a), Type::Ptr(b)) => interface_ret_compatible(a, b),
         // 接口要数值时实现可返回更精确的整数（唯一隐式提升）。
         (Type::Number, Type::Integer) => true,
         _ => false,
@@ -590,7 +597,8 @@ pub(crate) fn check_interface_impls(
                 continue;
             };
             for method in &iface.methods {
-                let Some(entry) = crate::runtime::core::model::class_find_method(class, &imp.class, &method.name)
+                let Some(entry) =
+                    crate::runtime::core::model::class_find_method(class, &imp.class, &method.name)
                 else {
                     warnings.push(BuildWarning::new(
                         crate::lang::diagnostic::code::INTERFACE_METHOD_MISSING,
@@ -605,7 +613,8 @@ pub(crate) fn check_interface_impls(
                     ));
                     continue;
                 };
-                let actual = crate::runtime::core::inputs::parse_param_spec(entry.param_rule.as_str()).max;
+                let actual =
+                    crate::runtime::core::inputs::parse_param_spec(entry.param_rule.as_str()).max;
                 if let Some(expected) = method.params {
                     let actual_num = actual.unwrap_or(usize::MAX);
                     if actual_num != expected {
@@ -702,7 +711,11 @@ mod tests {
         let src = "\n[f]main\n文件:$获取上传文件 file$\n字节:$获取上传字节 file$\n$断开连接$\n";
         let lines: Vec<String> = src.lines().map(|s| s.to_string()).collect();
         let w = crate::lang::parser::build_dic("private/路由/接口.n", &lines).warnings;
-        assert!(!has_code(&w, crate::lang::diagnostic::code::UNDEFINED_FUNC), "{:?}", w);
+        assert!(
+            !has_code(&w, crate::lang::diagnostic::code::UNDEFINED_FUNC),
+            "{:?}",
+            w
+        );
     }
 
     /// 未定义函数：本词库函数 / 内置函数 / 方法调用 / 函数框变量都不报。
@@ -728,6 +741,75 @@ mod tests {
             .collect();
         assert_eq!(hits.len(), 1, "只应报告 不存在：{:?}", hits);
         assert!(hits[0].text.contains("不存在"), "{}", hits[0].text);
-        assert!(!has_code(&w, crate::lang::diagnostic::code::UNCLOSED_DOLLAR));
+        assert!(!has_code(
+            &w,
+            crate::lang::diagnostic::code::UNCLOSED_DOLLAR
+        ));
+    }
+
+    fn collect_n_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_n_files(&path, out);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("n") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// 仓库内所有词库（内置库、云库源码、示例）不得残留已移除的类型写法或未知类型标注。
+    ///
+    /// 覆盖函数头参数 / 返回类型与 `[JSON]` 结构体字段，防止 `[T]` 这类旧数组类型写法
+    /// 再次随库发布，直到首次调用函数才在运行期报「参数类型标注无效」。
+    #[test]
+    fn shipped_libraries_have_no_invalid_type_annotations() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut roots = vec![
+            repo.join("crates/nebula-launcher/assets/pkg"),
+            repo.join("crates/nebula/assets/lib"),
+            repo.join("examples"),
+            repo.join("模糊测试"),
+        ];
+        if let Ok(dir) = std::env::var("NEBULA_CLOUD_LIBS_DIR") {
+            roots.push(std::path::PathBuf::from(dir));
+        } else {
+            roots.push(repo.join("cloud-pkg"));
+        }
+        let mut files = Vec::new();
+        for root in roots {
+            collect_n_files(&root, &mut files);
+        }
+        let mut issues = Vec::new();
+        for path in files {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(&repo)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let lines: Vec<String> = text.lines().map(|s| s.to_string()).collect();
+            let json = crate::lang::parser::shared::collect_json_structs(&lines);
+            for (name, body) in &json.bodies {
+                for (_local, msg) in &body.errors {
+                    issues.push(format!("{rel}: JSON 结构体「{name}」：{msg}"));
+                }
+            }
+            let mut warnings: Vec<BuildWarning> = Vec::new();
+            super::check_func_header_params(&lines, &json.types, &rel, &mut warnings);
+            for w in warnings.iter().filter(|w| w.level == "error") {
+                issues.push(format!("{rel}:{}: [{}] {}", w.line, w.code, w.text));
+            }
+        }
+        assert!(
+            issues.is_empty(),
+            "词库存在非法或已移除的类型标注：\n{}",
+            issues.join("\n")
+        );
     }
 }

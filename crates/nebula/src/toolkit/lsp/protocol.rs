@@ -123,7 +123,8 @@ pub(super) fn keyword_help(name: &str) -> Option<&'static str> {
 pub(super) fn builtin_doc_hint(name: &str) -> Option<String> {
     use std::sync::OnceLock;
 
-    static INDEX: OnceLock<BTreeMap<String, Vec<crate::toolkit::precompile::doccheck::DocRef>>> = OnceLock::new();
+    static INDEX: OnceLock<BTreeMap<String, Vec<crate::toolkit::precompile::doccheck::DocRef>>> =
+        OnceLock::new();
     let index = INDEX.get_or_init(|| {
         let dir = crate::base::paths::app_dir_path()
             .join("pkg")
@@ -188,12 +189,11 @@ pub(super) fn registration_entry_line(lines: &[&str], name: &str) -> Option<usiz
             let mut parts = spec.split_whitespace();
             let target = parts.next().unwrap_or("");
             let alias = match (parts.next(), parts.next(), parts.next()) {
-                (Some(kw), Some(n), None) if kw == "别名" => Some(n.to_string()),
+                (Some("别名"), Some(n), None) => Some(n.to_string()),
                 _ => None,
             };
-            let index = alias.unwrap_or_else(|| {
-                target.rsplit('.').next().unwrap_or(target).to_string()
-            });
+            let index =
+                alias.unwrap_or_else(|| target.rsplit('.').next().unwrap_or(target).to_string());
             if index == name && fallback.is_none() {
                 fallback = Some(i);
             }

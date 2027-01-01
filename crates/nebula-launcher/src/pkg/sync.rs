@@ -232,11 +232,10 @@ pub fn cleanup_duplicate_libs(pkg_root: &Path) -> Vec<String> {
                 removed.push(libs[j].folder.clone());
             }
         }
-        if best != i
-            && remove_tree_force(&libs[i].path).is_ok() {
-                keep[i] = false;
-                removed.push(libs[i].folder.clone());
-            }
+        if best != i && remove_tree_force(&libs[i].path).is_ok() {
+            keep[i] = false;
+            removed.push(libs[i].folder.clone());
+        }
     }
     removed
 }
@@ -426,7 +425,7 @@ mod tests {
         std::fs::create_dir_all(&tests).unwrap();
         std::fs::write(dir.join("nebula.ini"), "名称 = 演示库\n版本 = 1.0.0\n").unwrap();
         std::fs::write(dir.join("main.n"), "\n[公开函数]问候\n你好\n").unwrap();
-        std::fs::write(tests.join("模块.n"), "\n[测试]甲\n$断言 相等 1 1$\n").unwrap();
+        std::fs::write(tests.join("模块.n"), "\n[测试]甲\n结果:1\n").unwrap();
 
         assert_eq!(sync_packages(&src, &dst), vec!["演示库"]);
         assert!(dst.join("演示库").join("main.n").is_file());

@@ -49,7 +49,7 @@ pub enum Node {
 impl Node {
     pub fn type_name(&self) -> &'static str {
         match self {
-            Node::Null => "空",
+            Node::Null => "null",
             Node::Str(_) => "字符串",
             Node::Bool(_) => "布尔",
             Node::Int(_) | Node::Float(_) => "数值",
@@ -63,7 +63,9 @@ impl Node {
             Node::Null => String::new(),
             Node::Str(s) => s.clone(),
             Node::Bool(b) => if *b { "true" } else { "false" }.to_string(),
-            Node::Int(n) => crate::runtime::core::value::number::fmt(&bigdecimal::BigDecimal::from(*n)),
+            Node::Int(n) => {
+                crate::runtime::core::value::number::fmt(&bigdecimal::BigDecimal::from(*n))
+            }
             Node::Float(f) => crate::runtime::core::value::number::fmt(
                 &crate::runtime::core::value::number::from_f64_lossy(*f),
             ),
@@ -274,7 +276,8 @@ pub fn resolve_secret(raw: &str, config_path: &Path) -> Result<String, String> {
                 normalize_relative(base, &rel)
                     .ok_or_else(|| format!("secret 文件路径不能包含 ..：{}", rel.display()))?
             };
-            crate::security::sandbox::guard_path_arg(&path.to_string_lossy()).map_err(|e| e.to_string())?;
+            crate::security::sandbox::guard_path_arg(&path.to_string_lossy())
+                .map_err(|e| e.to_string())?;
             let meta = fs::metadata(&path)
                 .map_err(|_| format!("secret 文件不存在：{}", path.display()))?;
             if meta.len() > MAX_SECRET_BYTES {
@@ -300,9 +303,7 @@ pub fn resolve_secret(raw: &str, config_path: &Path) -> Result<String, String> {
             }
             let text = String::from_utf8(bytes)
                 .map_err(|_| format!("secret 文件不是合法 UTF-8：{}", path.display()))?;
-            let text = text
-                .trim_end_matches(['\r', '\n'])
-                .to_string();
+            let text = text.trim_end_matches(['\r', '\n']).to_string();
             if text.is_empty() {
                 return Err(format!("secret 文件为空：{}", path.display()));
             }
@@ -408,7 +409,7 @@ pub fn validate(doc: &ConfigDoc, rules: &serde_json::Value) -> Vec<SchemaIssue> 
                     path: path.clone(),
                     rule: kind,
                     expected: "必填且不能为空".into(),
-                    actual: "空".into(),
+                    actual: "null".into(),
                 });
             }
             continue;
@@ -433,7 +434,7 @@ pub fn validate(doc: &ConfigDoc, rules: &serde_json::Value) -> Vec<SchemaIssue> 
                 path: path.clone(),
                 rule: "非空".into(),
                 expected: "不能为空".into(),
-                actual: "空".into(),
+                actual: "null".into(),
             });
         }
         check_range(&mut issues, path, node, rule_obj, "最小", "min", true);
@@ -618,9 +619,8 @@ fn config_files(config_dir: &Path) -> Result<Vec<PathBuf>, String> {
     };
     let mut files = Vec::new();
     for entry in rd {
-        let entry = entry.map_err(|e| {
-            format!("读取配置目录失败：{}（{}）", config_dir.display(), e)
-        })?;
+        let entry =
+            entry.map_err(|e| format!("读取配置目录失败：{}（{}）", config_dir.display(), e))?;
         let path = entry.path();
         let meta = fs::metadata(&path)
             .map_err(|e| format!("读取配置文件失败：{}（{}）", path.display(), e))?;
@@ -638,7 +638,11 @@ fn config_files(config_dir: &Path) -> Result<Vec<PathBuf>, String> {
 /// 生产入口：schema 路径与严格模式来自 `settings.rs`（全局变量同名键优先）。
 pub fn validate_startup(dir: &Path) -> Result<StartupCheck, String> {
     let schema = crate::host::settings::config_schema().map(PathBuf::from);
-    validate_startup_with(dir, schema.as_deref(), crate::host::settings::config_strict())
+    validate_startup_with(
+        dir,
+        schema.as_deref(),
+        crate::host::settings::config_strict(),
+    )
 }
 
 /// 解析 schema 路径：未配置时用 `dir/config.schema.json`，相对路径按 `dir` 解析。
@@ -697,10 +701,8 @@ fn check_schema_rules(rules: &serde_json::Value) -> Result<(), String> {
 
 fn check_schema_type(kind: &str) -> Result<(), String> {
     match kind.trim().to_ascii_lowercase().as_str() {
-        "任意" | "any" | "字符串" | "string" | "str" | "数值" | "数字" | "number"
-        | "布尔" | "bool" | "boolean" | "列表" | "list" | "array" | "映射" | "map" | "object" => {
-            Ok(())
-        }
+        "任意" | "any" | "字符串" | "string" | "str" | "数值" | "数字" | "number" | "布尔"
+        | "bool" | "boolean" | "列表" | "list" | "array" | "映射" | "map" | "object" => Ok(()),
         _ => Err(format!("未知类型：{kind}")),
     }
 }
@@ -847,46 +849,46 @@ fn redacted_actual(path: &str, node: &Node) -> String {
     }
 }
 
-mod ini;
-mod yaml;
 mod env;
+mod ini;
 mod write;
-use ini::split_ini_node;
-pub(crate) use ini::IniMap;
+mod yaml;
+pub use env::effective_runtime_env;
+pub use env::env_var;
+pub use env::env_var_opt;
+pub use env::ext_pathex;
+pub use env::host_name;
+pub use env::process_env_items;
+pub use env::runtime_env;
+use env::runtime_env_default;
+use env::runtime_key;
+pub use env::DEFAULT_HOST_NAME;
+pub use env::DEFAULT_PATH;
+pub use env::DEFAULT_PATHEXT;
+pub use env::DEFAULT_SYSTEM_ROOT;
+use ini::dump_ini;
 pub(crate) use ini::parse_ini;
 use ini::root_from_ini;
-use ini::dump_ini;
-use yaml::YLine;
-pub use yaml::parse_yaml;
-use yaml::yaml_lines;
-use yaml::strip_yaml_comment;
+use ini::split_ini_node;
+pub(crate) use ini::IniMap;
+use write::read_for_update;
+pub use write::write_setting;
 use yaml::is_seq_line;
+use yaml::parse_flow_or_scalar;
+use yaml::parse_scalar;
+pub use yaml::parse_yaml;
 use yaml::parse_yaml_block;
 use yaml::parse_yaml_map;
 use yaml::parse_yaml_seq;
-use yaml::split_yaml_key;
-use yaml::parse_flow_or_scalar;
-use yaml::split_flow_items;
-use yaml::parse_scalar;
-use yaml::unquote_yaml;
-use yaml::unescape_double;
-pub use yaml::yaml_dump;
-use yaml::yaml_scalar_literal;
 use yaml::set_yaml_path;
-pub use env::DEFAULT_PATH;
-pub use env::DEFAULT_SYSTEM_ROOT;
-pub use env::DEFAULT_PATHEXT;
-pub use env::DEFAULT_HOST_NAME;
-pub use env::env_var;
-pub use env::env_var_opt;
-use env::runtime_key;
-use env::runtime_env_default;
-pub use env::runtime_env;
-pub use env::effective_runtime_env;
-pub use env::process_env_items;
-pub use env::ext_pathex;
-pub use env::host_name;
-pub use write::write_setting;
-use write::read_for_update;
+use yaml::split_flow_items;
+use yaml::split_yaml_key;
+use yaml::strip_yaml_comment;
+use yaml::unescape_double;
+use yaml::unquote_yaml;
+pub use yaml::yaml_dump;
+use yaml::yaml_lines;
+use yaml::yaml_scalar_literal;
+use yaml::YLine;
 #[cfg(test)]
 mod tests;

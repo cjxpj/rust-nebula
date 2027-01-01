@@ -20,8 +20,7 @@ fn typed_assign_and_const() {
 
 #[test]
 fn typed_mismatch_is_catchable_and_not_written() {
-    let src =
-        "\n[f]main\ntry=错:\n    let a=数值:abc\n结尾\n信息=%错.信息%\n存在=$存在变量 a$\n";
+    let src = "\n[f]main\ntry=错:\n    let a=数值:abc\n结尾\n信息=%错.信息%\n存在=$存在变量 a$\n";
     let out = run_src(src);
     assert!(
         out.contains("信息=变量「a」期望 数值，实际 文本"),
@@ -131,11 +130,17 @@ fn typed_multiline_anon_struct_block_checks_writes() {
 fn optional_key_question_eq_decl() {
     let src = "\n[JSON]用户\n名?=文本\n年龄?=\n\n[f]main\nu:@用户\nu.名:甲\n%u%\ntry=错:\n    v:@用户\n    v.名:{\"x\":1}\n结尾\n%错.信息%\n";
     let out = run_src(src);
-    assert!(out.contains("{\"名\":\"甲\"}") || out.contains("{\"名\": \"甲\"}"), "缺可选字段应通过: {out:?}");
+    assert!(
+        out.contains("{\"名\":\"甲\"}") || out.contains("{\"名\": \"甲\"}"),
+        "缺可选字段应通过: {out:?}"
+    );
     assert!(out.contains("字段「名」"), "类型不符应报错: {out:?}");
     let src2 = "\n[f]main\nlet a=@{\n名?=文本\n}\ntry=错:\n    a:{\"名\":1}\n结尾\n%错.信息%\n";
     let out = run_src(src2);
-    assert!(out.contains("字段「名」"), "多行块 `键?=类型` 应校验: {out:?}");
+    assert!(
+        out.contains("字段「名」"),
+        "多行块 `键?=类型` 应校验: {out:?}"
+    );
 }
 
 /// `键?` 简写：多行匿名结构块与单行 `@{}` 类型里的可缺省任意类型字段。
@@ -242,4 +247,42 @@ fn typed_decl_struct_array_rejects_bad_item() {
     let out = run_src(src);
     assert!(out.contains("变量「列」"), "output was {out:?}");
     assert!(out.contains("存在=false"), "output was {out:?}");
+}
+
+/// 中文全角 `？` 与半角 `?` 等价：变量标注、`[JSON]` 字段、函数参数 / 返回类型都按可空或可缺省处理。
+#[test]
+fn fullwidth_question_mark_marks_optional_types() {
+    let src = "\n[JSON]地址\n城市=文本\n\n[JSON]用户\n名？=文本\n年龄=数值？\n地址=@地址？\n备注？\n\n[JSON]配置\n地址？=@{\n    城市？=文本\n}\n\n[函数]问候 名字=文本？ => 文本？\n你好，%名字%\n\n[f]main\nlet 可选=数值？:3\n%可选%\nu:$创建JSON 用户 {\"年龄\":18,\"备注\":\"有\"}$\n%u%\n$问候 张三$\nev:$创建JSON 配置 {}$\n%ev%\ntry=错:\n    let 坏=数值？:abc\n结尾\n%错.信息%\ntry=错2:\n    v:$创建JSON 用户 {\"地址\":{\"城市\":1}}$\n结尾\n%错2.信息%\n";
+    let out = run_src(src);
+    assert!(out.contains("3"), "变量全角可选类型应通过: {out:?}");
+    assert!(
+        out.contains("\"年龄\":18"),
+        "可缺省字段赋值后应保留: {out:?}"
+    );
+    assert!(
+        out.contains("你好，张三"),
+        "函数参数 / 返回类型应接受全角可选: {out:?}"
+    );
+    assert!(out.contains("{}"), "可选嵌套结构缺省应通过: {out:?}");
+    assert!(
+        out.contains("变量「坏」"),
+        "变量全角可选类型仍应校验: {out:?}"
+    );
+    assert!(
+        out.contains("字段「地址」字段「城市」"),
+        "可选结构体字段类型仍应校验: {out:?}"
+    );
+}
+
+/// 全角 `？` 在多行匿名结构类型块头、字段可缺省与字段类型后缀中同样生效。
+#[test]
+fn fullwidth_question_mark_in_multiline_type_blocks() {
+    let src = "\n[f]main\na？=@{\n    名？=文本\n    年龄=数值？\n    标签？\n}:{}\n存在=$存在变量 a$\n%存在%\na:null\n通过\ntry=错:\n    b？=@{\n        名？=文本\n    }\n    b:{\"名\":1}\n结尾\n%错.信息%\n";
+    let out = run_src(src);
+    assert!(out.contains("存在=true"), "全角可空块头应识别: {out:?}");
+    assert!(out.contains("通过"), "可空字段缺省与 null 应通过: {out:?}");
+    assert!(
+        out.contains("字段「名」"),
+        "字段后缀全角可选仍应校验: {out:?}"
+    );
 }

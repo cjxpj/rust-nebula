@@ -13,57 +13,49 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{
-    GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
-    WPARAM,
-};
 use windows_sys::core::BOOL;
-use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
-    CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, EnumDisplayMonitors, GetDC,
-    GetMonitorInfoW, InvalidateRect, MonitorFromWindow, ReleaseDC, ScreenToClient, SelectObject,
-    SetBkColor, SetTextColor, StretchDIBits, UpdateWindow, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
-    MONITOR_DEFAULTTONEAREST,
-    DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FF_DONTCARE, FW_NORMAL, HBRUSH, HDC, HFONT,
-    HGDIOBJ, HMONITOR, MONITORINFO, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY,
+use windows_sys::Win32::Foundation::{
+    GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
+use windows_sys::Win32::Graphics::Gdi::{
+    BeginPaint, CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush,
+    DeleteDC, DeleteObject, EndPaint, EnumDisplayMonitors, GetDC, GetMonitorInfoW, InvalidateRect,
+    MonitorFromWindow, ReleaseDC, ScreenToClient, SelectObject, SetBkColor, SetTextColor,
+    StretchDIBits, UpdateWindow, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
+    DIB_RGB_COLORS, FF_DONTCARE, FW_NORMAL, HBRUSH, HDC, HFONT, HGDIOBJ, HMONITOR, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows_sys::Win32::UI::Controls::EM_SETCUEBANNER;
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus, VK_BACK, VK_CONTROL, VK_DELETE,
-    VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN,
-    VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT,
+    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, GetForegroundWindow, GetParent,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindow, IsZoomed, KillTimer, LoadCursorW, MsgWaitForMultipleObjectsEx,
-    PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetCursor,
-    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, ShowWindow, SwitchToThisWindow,
-    SystemParametersInfoW, TranslateMessage, UpdateLayeredWindow, CREATESTRUCTW,
-    CS_HREDRAW, CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, ES_PASSWORD, GWLP_USERDATA, HTCLIENT,
-    HTCAPTION, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
-    HTTOPRIGHT, ICONINFO, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, MINMAXINFO,
-    MONITORINFOF_PRIMARY, MSG,
-    NCCALCSIZE_PARAMS,
-    MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SIZE_MAXIMIZED, SIZE_MINIMIZED,
-    SPI_GETWORKAREA,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, SW_MAXIMIZE, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOWNOACTIVATE, ULW_ALPHA,
-    WM_APP,
-    WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
-    WM_QUIT, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SETFONT, WM_TIMER,
-    WM_SETICON, WM_SIZE, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    GetWindowThreadProcessId, IsWindow, IsZoomed, KillTimer, LoadCursorW,
+    MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    SendMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, ShowWindow, SwitchToThisWindow, SystemParametersInfoW, TranslateMessage,
+    UpdateLayeredWindow, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL,
+    ES_PASSWORD, GWLP_USERDATA, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT,
+    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICONINFO, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND,
+    MINMAXINFO, MONITORINFOF_PRIMARY, MSG, MWMO_INPUTAVAILABLE, NCCALCSIZE_PARAMS, PM_REMOVE,
+    QS_ALLINPUT, SIZE_MAXIMIZED, SIZE_MINIMIZED, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
+    ULW_ALPHA, WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY,
+    WM_NCHITTEST, WM_PAINT, WM_QUIT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFONT, WM_SETICON, WM_SIZE,
+    WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_EX_LAYERED,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
     WS_SYSMENU, WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
 };
@@ -160,7 +152,17 @@ pub(crate) fn show(
     std::thread::Builder::new()
         .name(format!("nebula-window-{id}"))
         .spawn(move || {
-            let code = run_window(id, title, doc, width, height, action, rx, alive_thread, ready_tx);
+            let code = run_window(
+                id,
+                title,
+                doc,
+                width,
+                height,
+                action,
+                rx,
+                alive_thread,
+                ready_tx,
+            );
             if code != 0 {
                 // 窗口线程异常（错误已在 ready 通道或日志中呈现）。
             }
@@ -168,21 +170,15 @@ pub(crate) fn show(
         .map_err(|e| err(format!("创建窗口线程失败: {e}")))?;
     match ready_rx.recv_timeout(Duration::from_secs(10)) {
         Ok(Ok(hwnd)) => {
-            registry().lock().unwrap().insert(
-                id,
-                Entry {
-                    tx,
-                    alive,
-                    hwnd,
-                },
-            );
+            registry()
+                .lock()
+                .unwrap()
+                .insert(id, Entry { tx, alive, hwnd });
             Ok(())
         }
         Ok(Err(e)) => Err(err(e)),
         Err(mpsc::RecvTimeoutError::Timeout) => Err(err("创建原生窗口超时")),
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            Err(err("创建原生窗口失败：窗口线程已退出"))
-        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(err("创建原生窗口失败：窗口线程已退出")),
     }
 }
 
@@ -236,12 +232,7 @@ pub(crate) fn move_window(id: u64, x: i32, y: i32) -> Result<()> {
 pub(crate) fn screen_size() -> Option<(i32, i32)> {
     unsafe {
         let mut work = RECT::default();
-        if SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            &mut work as *mut RECT as *mut c_void,
-            0,
-        ) == 0
+        if SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut RECT as *mut c_void, 0) == 0
         {
             return None;
         }
@@ -662,7 +653,11 @@ fn run_window(
 }
 
 /// 计算相对锚点窗口贴靠后的窗口左上角（屏幕物理坐标）；锚点不存在 / 已关闭返回 None。
-fn placement_rect(placement: Option<WindowPlacement>, win_w: i32, win_h: i32) -> Option<(i32, i32)> {
+fn placement_rect(
+    placement: Option<WindowPlacement>,
+    win_w: i32,
+    win_h: i32,
+) -> Option<(i32, i32)> {
     let p = placement?;
     let anchor_hwnd = {
         let reg = registry().lock().unwrap();
@@ -868,7 +863,7 @@ unsafe extern "system" fn wnd_proc(
                 }
             }
             // 顶部标题栏区域交给系统处理拖动、双击最大化与贴靠；内置按钮保留给引擎。
-            if ctx.draggable && ly >= 0 && ly < 36 {
+            if ctx.draggable && (0..36).contains(&ly) {
                 return HTCAPTION as LRESULT;
             }
             HTCLIENT as LRESULT
@@ -1361,10 +1356,7 @@ unsafe fn paint_layered(hwnd: HWND, ctx: &mut WinCtx) -> bool {
         x: wr.left,
         y: wr.top,
     };
-    let size = windows_sys::Win32::Foundation::SIZE {
-        cx: pw,
-        cy: ph,
-    };
+    let size = windows_sys::Win32::Foundation::SIZE { cx: pw, cy: ph };
     let src = POINT { x: 0, y: 0 };
     let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
@@ -1374,21 +1366,9 @@ unsafe fn paint_layered(hwnd: HWND, ctx: &mut WinCtx) -> bool {
     };
     let ok = match &ctx.layer_dib {
         Some(dib) => {
-            std::ptr::copy_nonoverlapping(
-                ctx.layer_premul.as_ptr(),
-                dib.bits as *mut u8,
-                need,
-            );
+            std::ptr::copy_nonoverlapping(ctx.layer_premul.as_ptr(), dib.bits as *mut u8, need);
             UpdateLayeredWindow(
-                hwnd,
-                screen_dc,
-                &dst,
-                &size,
-                dib.mem_dc,
-                &src,
-                0,
-                &blend,
-                ULW_ALPHA,
+                hwnd, screen_dc, &dst, &size, dib.mem_dc, &src, 0, &blend, ULW_ALPHA,
             )
         }
         None => 0,
@@ -1515,11 +1495,7 @@ unsafe fn create_hicon(data: &ImageData) -> Option<usize> {
     if color.is_null() || bits.is_null() {
         return None;
     }
-    std::ptr::copy_nonoverlapping(
-        data.bgra.as_ptr(),
-        bits as *mut u8,
-        need,
-    );
+    std::ptr::copy_nonoverlapping(data.bgra.as_ptr(), bits as *mut u8, need);
     let mask_stride = (((w + 15) / 16) * 2) as usize;
     let mask_bits = vec![0u8; mask_stride * h as usize];
     let mask = CreateBitmap(w, h, 1, 1, mask_bits.as_ptr() as *const c_void);
@@ -1570,7 +1546,15 @@ fn sync_edit(hwnd: HWND, ctx: &mut WinCtx) {
     let w = (f.rect.w as f32 * scale).round().max(10.0) as i32;
     let h = (f.rect.h as f32 * scale).round().max(10.0) as i32;
     unsafe {
-        SetWindowPos(edit_hwnd, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(
+            edit_hwnd,
+            std::ptr::null_mut(),
+            x,
+            y,
+            w,
+            h,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
         let current = edit_text(edit_hwnd);
         if current != f.value {
             ctx.updating_edit = true;
@@ -1621,7 +1605,11 @@ fn create_overlay_edit(hwnd: HWND, ctx: &mut WinCtx, f: &FocusedInput) -> Option
             return None;
         }
         let px = ((f.size.max(1) as f32) * scale).round().max(8.0) as i32;
-        let face = wide(if f.multiline { "Consolas" } else { "Microsoft YaHei UI" });
+        let face = wide(if f.multiline {
+            "Consolas"
+        } else {
+            "Microsoft YaHei UI"
+        });
         let font = CreateFontW(
             -px,
             0,

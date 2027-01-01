@@ -68,25 +68,6 @@ $判断 %甲% == %乙%$
     assert_eq!(run_src(src).trim(), "true");
 }
 
-/// `$断言 相等` 按 JSON 深度相等比较。
-#[test]
-fn json_struct_assert_deep_equal() {
-    let src = "
-[JSON]甲
-名=文本:张三
-年龄:18
-
-[JSON]乙
-年龄:18
-名=文本:张三
-
-[f]main
-$断言 相等 %甲% %乙%$
-通过
-";
-    assert_eq!(run_src(src).trim(), "通过");
-}
-
 /// `键:=@结构体` 只声明字段类型，不产生值：常量里不出现该键。
 #[test]
 fn json_struct_nested_reference_declares_type_only() {
@@ -213,7 +194,10 @@ fn json_struct_at_prefix_reads_whole_struct() {
 ---
 %甲%
 ";
-    assert_eq!(run_src(src).trim(), "{\"名\":\"张三\",\"年龄\":18}---{\"名\":\"张三\",\"年龄\":18}");
+    assert_eq!(
+        run_src(src).trim(),
+        "{\"名\":\"张三\",\"年龄\":18}---{\"名\":\"张三\",\"年龄\":18}"
+    );
 }
 
 /// `%@a%` 对 JSON 文本变量按结构取值，不输出字面量。
@@ -230,7 +214,6 @@ d:%@c%
 "#;
     assert_eq!(run_src(src).trim(), "{\"x\":\"1\"}---1");
 }
-
 
 /// `@结构体` 在函数里也能取到本库常量。
 #[test]
@@ -381,9 +364,13 @@ c:@配置 123 2
 #[test]
 fn struct_file_has_json_fields() {
     nebula::init();
-    let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../nebula-launcher/assets");
-    let path = assets.join("pkg").join("管理面板").join("数据结构").join("入口.n");
+    let assets =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../nebula-launcher/assets");
+    let path = assets
+        .join("pkg")
+        .join("管理面板")
+        .join("数据结构")
+        .join("入口.n");
     let d = NebulaDic::from_file(&path.to_string_lossy()).expect("加载 数据结构 失败");
     assert!(d.data.json_fields.contains_key("导航菜单数据"));
 }
@@ -392,8 +379,8 @@ fn struct_file_has_json_fields() {
 #[test]
 fn imported_subpackage_struct_with_args() {
     nebula::init();
-    let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../nebula-launcher/assets");
+    let assets =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../nebula-launcher/assets");
     nebula::base::paths::set_program_dir(&assets.to_string_lossy());
     let src = "*:$引入 管理面板/数据结构$\n\n[f]main\nu:@导航菜单数据 1 2\n%u%\n";
     assert_eq!(run_src(src).trim(), "{\"groups\":1,\"items\":2}");

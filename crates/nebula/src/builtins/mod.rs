@@ -21,60 +21,38 @@ mod g_system;
 #[path = "text/mod.rs"]
 mod g_text;
 
+pub use g_codec::auth;
+pub use g_codec::crypto;
+pub use g_codec::encode;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_core::classes;
+pub use g_core::collections;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_core::enums;
-pub use g_core::types;
-pub use g_core::type_methods;
-pub use g_core::collections;
+pub use g_core::extra;
 pub use g_core::flow;
-pub use g_core::var;
+pub use g_core::misc;
 pub use g_core::stream;
 pub use g_core::sync;
-pub use g_core::testing;
-pub use g_core::misc;
-pub use g_core::extra;
-pub use g_text::string;
-pub use g_text::regexp;
-pub use g_text::tztext;
-pub use g_codec::encode;
-pub use g_codec::crypto;
-pub use g_codec::auth;
-pub use g_math::math;
-pub use g_math::rand;
-pub use g_math::array;
-pub use g_io::file;
-pub use g_io::path;
-pub use g_io::zip;
-#[cfg(not(target_arch = "wasm32"))]
-pub use g_io::archive;
-#[cfg(all(feature = "notify", not(target_arch = "wasm32")))]
-pub use g_io::watch;
-#[cfg(not(target_arch = "wasm32"))]
-pub use g_net::http;
-#[cfg(not(target_arch = "wasm32"))]
-pub use g_net::socket;
-#[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
-pub use g_net::net;
-#[cfg(all(feature = "dns", not(target_arch = "wasm32")))]
-pub use g_net::dns;
-#[cfg(not(target_arch = "wasm32"))]
-pub use g_net::mail;
-#[cfg(not(target_arch = "wasm32"))]
-pub use g_net::server;
-#[cfg(not(target_arch = "wasm32"))]
-pub use g_net::session;
-#[cfg(not(target_arch = "wasm32"))]
-pub use g_net::channel;
-#[cfg(not(target_arch = "wasm32"))]
-pub use g_net::bot;
+pub use g_core::type_methods;
+pub use g_core::types;
+pub use g_core::var;
+pub use g_data::config;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_data::db;
-pub use g_data::config;
 pub use g_data::json;
-pub use g_data::xml;
 pub use g_data::toml_doc;
+pub use g_data::xml;
+#[cfg(not(target_arch = "wasm32"))]
+pub use g_io::archive;
+pub use g_io::file;
+pub use g_io::path;
+#[cfg(all(feature = "notify", not(target_arch = "wasm32")))]
+pub use g_io::watch;
+pub use g_io::zip;
+pub use g_math::array;
+pub use g_math::math;
+pub use g_math::rand;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_media::audio;
 #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
@@ -85,25 +63,46 @@ pub(crate) use g_media::ui;
 #[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
 pub(crate) use g_media::ui_native;
 #[cfg(not(target_arch = "wasm32"))]
-pub use g_system::sys;
+pub use g_net::bot;
+#[cfg(not(target_arch = "wasm32"))]
+pub use g_net::channel;
+#[cfg(all(feature = "dns", not(target_arch = "wasm32")))]
+pub use g_net::dns;
+#[cfg(not(target_arch = "wasm32"))]
+pub use g_net::http;
+#[cfg(not(target_arch = "wasm32"))]
+pub use g_net::mail;
+#[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
+pub use g_net::net;
+#[cfg(not(target_arch = "wasm32"))]
+pub use g_net::server;
+#[cfg(not(target_arch = "wasm32"))]
+pub use g_net::session;
+#[cfg(not(target_arch = "wasm32"))]
+pub use g_net::socket;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_system::autostart;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_system::background;
-#[cfg(not(target_arch = "wasm32"))]
-pub use g_system::program_info;
 pub use g_system::cmd;
-pub use g_system::info;
-pub use g_system::memory;
-pub use g_system::log;
-pub use g_system::monitor;
 #[cfg(not(target_arch = "wasm32"))]
-pub use g_system::ext;
+pub use g_system::debug_session;
 #[cfg(not(target_arch = "wasm32"))]
 pub use g_system::debugrun;
 #[cfg(not(target_arch = "wasm32"))]
-pub use g_system::debug_session;
+pub use g_system::ext;
+pub use g_system::info;
+pub use g_system::log;
+pub use g_system::memory;
+pub use g_system::monitor;
+#[cfg(not(target_arch = "wasm32"))]
+pub use g_system::program_info;
+#[cfg(not(target_arch = "wasm32"))]
+pub use g_system::sys;
 pub use g_system::time;
+pub use g_text::regexp;
+pub use g_text::string;
+pub use g_text::tztext;
 
 pub use crate::runtime::registry::{
     call_func, catalog, catalog_owned, duplicates, entries, find_meta, generation, get_func,
@@ -217,7 +216,6 @@ const CATALOG_INTERNAL: &[&str] = &[
     "执行网页词库文件",
     "抛出",
     "报错",
-    "断言",
     "机器人状态",
     "机器人移除",
     "注册机器人",
@@ -435,7 +433,6 @@ pub fn catalog_json() -> serde_json::Value {
     })
 }
 
-
 /// 便捷：构造错误。
 pub(crate) fn err(msg: impl Into<String>) -> EngineError {
     EngineError::new(msg)
@@ -476,13 +473,5 @@ pub(crate) fn truthy(v: &Value) -> bool {
         }
     }
 }
-
-
-
-
-
-
-
-
 
 pub(crate) use crate::runtime::dict::dic_paths::{at_path, expand_at_path};

@@ -7,17 +7,24 @@ use crate::runtime::core::value::PtrRef;
 
 /// 解析声明处的类型标注；`@结构体` 引用按当前词库 `[JSON]` 字段表展开。
 pub(super) fn parse_decl_type(ctx: &ExecCtx, raw: &str) -> std::result::Result<Type, String> {
-    if raw.contains('@') {
+    if types::split_type_top_level(raw.trim(), ',').len() > 1 {
+        return Err("逗号只用于分割多值返回，不能写在变量类型声明中".to_string());
+    }
+    let ty = if raw.contains('@') {
         let structs: HashMap<String, Type> = ctx
             .dic
             .json_fields
             .iter()
             .map(|(name, fields)| (name.clone(), Type::Record(fields.clone())))
             .collect();
-        types::parse_type_with_structs(raw, &structs)
+        types::parse_type_with_structs(raw, &structs)?
     } else {
-        types::parse_type(raw)
+        types::parse_type(raw)?
+    };
+    if matches!(ty, Type::Tuple(_)) {
+        return Err("逗号只用于分割多值返回，不能写在变量类型声明中".to_string());
     }
+    Ok(ty)
 }
 
 /// 按指定类型校验写入值；`None` 或 `任意` 直接放行，不符时报 `类型` 错误并返回 false。
@@ -127,9 +134,7 @@ pub(crate) fn put_var_slot(ctx: &ExecCtx, id: u32, val: Value) {
         {
             // 函数只能更新包级变量（库模块；普通词库为实例根），不写调用方局部帧；
             // `[JSON]` 模板常量不可被裸名覆盖，落本帧。
-            let pkg = p
-                .nearest_module()
-                .unwrap_or_else(|| ctx.val.root());
+            let pkg = p.nearest_module().unwrap_or_else(|| ctx.val.root());
             if pkg.try_assign_id_within_frame(id, &val) {
                 return;
             }
@@ -197,9 +202,7 @@ pub(crate) fn put_var_slot_str(ctx: &ExecCtx, key: &str, val: Value) {
         } else if !ctx.dic.json_names.contains(key) {
             // 函数只能更新包级变量（库模块；普通词库为实例根），不写调用方局部帧；
             // `[JSON]` 模板常量不可被裸名覆盖，落本帧。
-            let pkg = p
-                .nearest_module()
-                .unwrap_or_else(|| ctx.val.root());
+            let pkg = p.nearest_module().unwrap_or_else(|| ctx.val.root());
             if pkg.try_assign_within_frame(key, &val) {
                 return;
             }
@@ -298,7 +301,13 @@ fn put_ptr_var_checked(ctx: &ExecCtx, decl: Decl, key: &str, val: Value) {
 
 /// 带类型标注的写入：先校验再写；不符时报可捕获的类型错误，变量保持原值。
 /// 写入成功后在该绑定槽位记录声明类型（T-G2），后续写入继续按此校验。
-pub(super) fn put_var_typed(ctx: &ExecCtx, decl: Decl, key: &str, val: Value, ty: Option<&str>) -> bool {
+pub(super) fn put_var_typed(
+    ctx: &ExecCtx,
+    decl: Decl,
+    key: &str,
+    val: Value,
+    ty: Option<&str>,
+) -> bool {
     let Some(raw) = ty else {
         put_var(ctx, decl, key, val);
         // 新的无标注 `let` / `const` 声明是全新绑定：清掉同名旧绑定的类型约束（阴影）。
@@ -379,8 +388,11 @@ fn bind_decl_struct(
         // 匿名结构类型 `@{...}`：直接按字段 schema 绑定，后续字段写入按声明校验。
         let t = raw.trim();
         if t.starts_with("@{") || t.starts_with("?@{") {
-            return crate::runtime::core::value::struct_schema::bind_typed_value(val.clone(), parsed)
-                .unwrap_or(val);
+            return crate::runtime::core::value::struct_schema::bind_typed_value(
+                val.clone(),
+                parsed,
+            )
+            .unwrap_or(val);
         }
         return val;
     };
@@ -445,7 +457,11 @@ pub(super) fn set_instance_field(
             }
             t.clone()
         }
-        None => match existing.as_ref().and_then(|s| s.field_type(member)).cloned() {
+        None => match existing
+            .as_ref()
+            .and_then(|s| s.field_type(member))
+            .cloned()
+        {
             Some(t) => t,
             None => {
                 if let Some(schema) = existing.as_ref() {
@@ -475,7 +491,10 @@ pub(super) fn set_instance_field(
             return false;
         }
     };
-    let changed = existing.as_ref().map(|s| s.fields != schema_fields).unwrap_or(true);
+    let changed = existing
+        .as_ref()
+        .map(|s| s.fields != schema_fields)
+        .unwrap_or(true);
     if changed {
         inst.local_value
             .set_field_schema(Some(StructSchema::new(String::new(), schema_fields)));

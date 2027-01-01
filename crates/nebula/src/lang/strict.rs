@@ -2,7 +2,7 @@
 //!
 //! 两个互相独立的开关：
 //! - [enabled]：既有 `NEBULA_STRICT` 行为开关（赋值落点 / 块作用域语义收紧）；
-//! - [types_strict]：类型转换策略严格档（T2：`数值` / `布尔` / `空` / 容器不接受隐式文本转换）。
+//! - [types_strict]：类型转换策略严格档（T2：`数值` / `布尔` / `null` / 容器不接受隐式文本转换）。
 
 use std::cell::Cell;
 use std::path::Path;

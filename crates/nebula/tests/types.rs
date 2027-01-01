@@ -64,14 +64,6 @@ b:$类型检查 文本 数值$
 }
 
 #[test]
-fn type_assert_builtin_reports_structured_error() {
-    let src = "[f]main\ntry=错:\n    $类型断言 [1+2] 空$\n结尾\n类型=%错.类型%\n信息=%错.信息%\n";
-    let out = run_src(src);
-    assert!(out.contains("类型=类型"), "output was {out:?}");
-    assert!(out.contains("类型断言失败"), "output was {out:?}");
-}
-
-#[test]
 fn unknown_parameter_type_reports_neb0052() {
     let src = "
 [f]main

@@ -5,13 +5,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::lang::cond;
-use crate::runtime::num::count;
-use crate::toolkit::debug::{EvalOutcome, PauseHost, ScopeSnapshot, VarSnapshot};
-use crate::runtime::core::model::{ClassInstance, ExecCtx};
 use crate::host::settings;
-use crate::runtime::render::template;
+use crate::lang::cond;
+use crate::runtime::core::model::{ClassInstance, ExecCtx};
 use crate::runtime::core::value::{Val, Value};
+use crate::runtime::num::count;
+use crate::runtime::render::template;
+use crate::toolkit::debug::{EvalOutcome, PauseHost, ScopeSnapshot, VarSnapshot};
 
 /// 暂停帧宿主：把解释器现场接到调试器的 [PauseHost] 回调上。
 pub struct CtxHost<'a>(pub &'a ExecCtx);
@@ -150,7 +150,12 @@ pub fn scopes_from_maps(
     } else {
         func_name.trim().to_string()
     };
-    let mut out = vec![build_scope(&name, "func", visible_vars(locals.clone()), None)];
+    let mut out = vec![build_scope(
+        &name,
+        "func",
+        visible_vars(locals.clone()),
+        None,
+    )];
     let file: Vec<(String, Value)> = visible_vars(file_vars.clone());
     if !file.is_empty() {
         out.push(build_scope("文件作用域变量", "file", file, None));
@@ -184,7 +189,7 @@ pub fn set_variable(
     }
     let text = value_text.trim();
     if text.is_empty() {
-        return Err("值不能为空：清空请显式写成 空 或 null".to_string());
+        return Err("值不能为空：清空请显式写成 null".to_string());
     }
     let max_chars = settings::dap_eval_max_chars();
     if text.chars().count() > max_chars {
@@ -198,11 +203,7 @@ pub fn set_variable(
         "func" => frame.clone(),
         "file" => file_scope_of(frame).unwrap_or_else(|| ctx.val.root()),
         "lib" => frame.nearest_module().unwrap_or_else(|| ctx.val.root()),
-        other => {
-            return Err(format!(
-                "未知作用域「{other}」：只支持 func / file / lib"
-            ))
-        }
+        other => return Err(format!("未知作用域「{other}」：只支持 func / file / lib")),
     };
     target.assign(name, value.clone());
     let this = frame.self_class();
@@ -277,7 +278,8 @@ fn build_scope_limited(
         note: None,
     };
     for (var_name, value) in vars.into_iter().take(max_per) {
-        snap.vars.push(snapshot_limited(&var_name, &value, 1, this, limits));
+        snap.vars
+            .push(snapshot_limited(&var_name, &value, 1, this, limits));
     }
     if total > max_per {
         snap.note = Some(format!(
@@ -400,7 +402,8 @@ fn snapshot_limited(
                 Some(class_name) => format!("类 {}", class_name),
                 None => "类实例".to_string(),
             };
-            let mut members: Vec<(String, Value)> = class.local_value.get_all().into_iter().collect();
+            let mut members: Vec<(String, Value)> =
+                class.local_value.get_all().into_iter().collect();
             members.sort_by(|a, b| a.0.cmp(&b.0));
             if members.is_empty() {
                 return snap;
@@ -433,7 +436,7 @@ fn snapshot_limited(
 
 fn scalar_text(value: &Value) -> String {
     let text = match value {
-        Value::Null => "空".to_string(),
+        Value::Null => "null".to_string(),
         Value::Str(s) => s.clone(),
         Value::Bytes(bytes) => format!("<二进制 {} 字节>", bytes.len()),
         Value::Func(_) => "<函数>".to_string(),
@@ -710,7 +713,10 @@ mod tests {
         let snap = snapshot_limited("数据", &outer, 1, None, &mut limits);
         let inner_snap = &snap.children[0];
         assert_eq!(inner_snap.name, "账号");
-        assert!(inner_snap.children.iter().any(|v| v.name == "甲" && v.shown == "一"));
+        assert!(inner_snap
+            .children
+            .iter()
+            .any(|v| v.name == "甲" && v.shown == "一"));
         assert!(inner_snap
             .children
             .iter()

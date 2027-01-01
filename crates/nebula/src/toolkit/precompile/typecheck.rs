@@ -6,12 +6,12 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 
 use crate::lang::diagnostic::{self, code};
+use crate::lang::types::{
+    bind_value, check_value, parse_single_type, parse_single_type_in, parse_type_in,
+    parse_type_with_structs, substitute, Type, TypeBindings,
+};
 use crate::runtime::core::inputs::{parse_param_spec, split_once_top_level, ParamSpec};
 use crate::runtime::core::model::{BuildDic, BuildWarning, DicClass};
-use crate::lang::types::{
-    bind_value, check_value, parse_type, parse_type_in, parse_type_with_structs, substitute, Type,
-    TypeBindings,
-};
 
 use crate::runtime::core::value::struct_schema::{coerce_text_leaf, record_fields};
 use crate::runtime::core::value::Value;
@@ -124,6 +124,17 @@ struct Checker<'a> {
     out: Vec<BuildWarning>,
 }
 
+/// 编译期类型检查上下文：聚合全部只读输入，`warnings` 作为输出单独传递。
+pub(crate) struct TypeCheckCtx<'a> {
+    pub funcs: &'a HashMap<String, Vec<Arc<BuildDic>>>,
+    pub entries: &'a [Arc<BuildDic>],
+    pub classes: &'a HashMap<String, Arc<DicClass>>,
+    pub structs: &'a HashMap<String, Vec<(String, Type)>>,
+    pub dic_path: &'a str,
+    pub lines: &'a [String],
+    pub extra_class_sigs: &'a ExtraClassSigs,
+}
+
 /// 编译期类型检查入口；`funcs` 是 `chajian_text`，`entries` 是普通触发词词条。
 pub fn check_build(
     funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
@@ -134,29 +145,45 @@ pub fn check_build(
     lines: &[String],
     warnings: &mut Vec<BuildWarning>,
 ) {
+    let extra = ExtraClassSigs::new();
     check_build_with_class_sigs(
-        funcs,
-        entries,
-        classes,
-        structs,
-        dic_path,
-        lines,
-        &ExtraClassSigs::new(),
+        &TypeCheckCtx {
+            funcs,
+            entries,
+            classes,
+            structs,
+            dic_path,
+            lines,
+            extra_class_sigs: &extra,
+        },
         warnings,
     );
 }
 
 /// 带同包类方法签名表的编译期类型检查（库内多文件分别编译时补齐兄弟文件的方法签名）。
 pub(crate) fn check_build_with_class_sigs(
-    funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
-    entries: &[Arc<BuildDic>],
-    classes: &HashMap<String, Arc<DicClass>>,
-    structs: &HashMap<String, Vec<(String, Type)>>,
-    dic_path: &str,
-    lines: &[String],
-    extra_class_sigs: &ExtraClassSigs,
+    ctx: &TypeCheckCtx<'_>,
     warnings: &mut Vec<BuildWarning>,
 ) {
+    let TypeCheckCtx {
+        funcs,
+        entries,
+        classes,
+        structs,
+        dic_path,
+        lines,
+        extra_class_sigs,
+    } = ctx;
+    // 解构自 `&TypeCheckCtx`，字段是双重引用，这里剥掉一层。
+    let (funcs, entries, classes, structs, dic_path, lines, extra_class_sigs) = (
+        *funcs,
+        *entries,
+        *classes,
+        *structs,
+        *dic_path,
+        *lines,
+        *extra_class_sigs,
+    );
     let sigs = build_sigs(funcs);
     let struct_types = structs
         .iter()
@@ -262,7 +289,8 @@ impl Checker<'_> {
         if !checked.insert(key) {
             return;
         }
-        let in_text_box = crate::lang::parser::shared::text_box_body_mask(e.text.iter().map(String::as_str));
+        let in_text_box =
+            crate::lang::parser::shared::text_box_body_mask(e.text.iter().map(String::as_str));
         for (i, raw) in e.text.iter().enumerate() {
             if in_text_box.get(i).copied().unwrap_or(false) {
                 continue;
@@ -308,14 +336,15 @@ impl Checker<'_> {
             let Some(raw) = p.ty.as_deref() else {
                 continue;
             };
-            if let Ok(ty) = parse_type_in(raw, &e.type_params) {
+            if let Ok(ty) = parse_single_type_in(raw, &e.type_params) {
                 if !has_type_var(&ty) {
                     types.insert(p.name.clone(), ty);
                 }
             }
         }
         let ret_ty = e.ret_type.clone();
-        let in_text_box = crate::lang::parser::shared::text_box_body_mask(e.text.iter().map(String::as_str));
+        let in_text_box =
+            crate::lang::parser::shared::text_box_body_mask(e.text.iter().map(String::as_str));
         for (i, raw) in e.text.iter().enumerate() {
             if in_text_box.get(i).copied().unwrap_or(false) {
                 continue;
@@ -339,7 +368,7 @@ impl Checker<'_> {
                     {
                         // 声明式写入：带类型标注记录声明类型；无标注 / `任意` 建立无约束新绑定。
                         let declared = a.ty.as_deref().and_then(|raw_ty| {
-                            parse_type(raw_ty)
+                            parse_single_type(raw_ty)
                                 .ok()
                                 .filter(|ty| !matches!(ty, Type::Any) && !has_type_var(ty))
                         });
@@ -455,7 +484,7 @@ impl Checker<'_> {
                     let Some(raw_ty) = p.ty.as_deref() else {
                         continue;
                     };
-                    let Ok(param_ty) = parse_type_in(raw_ty, &sig.type_params) else {
+                    let Ok(param_ty) = parse_single_type_in(raw_ty, &sig.type_params) else {
                         continue;
                     };
                     let Some(arg) = assigned.get(idx).and_then(|a| a.as_deref()) else {
@@ -513,9 +542,12 @@ impl Checker<'_> {
         if name.is_empty() {
             return None;
         }
-        Some(self.struct_types.get(name).cloned().unwrap_or_else(|| {
-            Type::Map(Box::new(Type::Text), Box::new(Type::Any))
-        }))
+        Some(
+            self.struct_types
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| Type::Map(Box::new(Type::Text), Box::new(Type::Any))),
+        )
     }
 
     /// 从整段函数调用右值推断结果类型：`$读配置 文件$`（不带节点）返回 JSON 对象；
@@ -534,7 +566,10 @@ impl Checker<'_> {
         if matches!(name, "JSON解析" | "json解析") {
             return Some(self.infer_json_parse_type(&args[1..], types));
         }
-        if matches!(name, "JSON设置" | "JSON设置文本" | "JSON追加" | "JSON追加文本" | "JSON删") {
+        if matches!(
+            name,
+            "JSON设置" | "JSON设置文本" | "JSON追加" | "JSON追加文本" | "JSON删"
+        ) {
             let first = args.get(1)?.trim();
             if let Some(var) = exact_var_ref(first) {
                 return match types.get(var) {
@@ -598,7 +633,7 @@ impl Checker<'_> {
         let Some(raw_ty) = a.ty.as_deref() else {
             return;
         };
-        let Ok(ty) = parse_type(raw_ty) else {
+        let Ok(ty) = parse_single_type(raw_ty) else {
             return;
         };
         if let Some(text) = static_text(&a.value) {
@@ -645,7 +680,7 @@ impl Checker<'_> {
             let Some(raw_ty) = p.ty.as_deref() else {
                 continue;
             };
-            let Ok(ty) = parse_type_in(raw_ty, &sig.type_params) else {
+            let Ok(ty) = parse_single_type_in(raw_ty, &sig.type_params) else {
                 continue;
             };
             let text = assigned[i]
@@ -685,7 +720,9 @@ impl Checker<'_> {
             }
             if a.op == crate::lang::syntax::AssignOp::New {
                 ctor_open = crate::lang::syntax::new_ctor_open(t);
-                if let Some(mut args) = crate::runtime::exec::interp::whole_call_args(a.value.trim()) {
+                if let Some(mut args) =
+                    crate::runtime::exec::interp::whole_call_args(a.value.trim())
+                {
                     args.insert(0, "new".to_string());
                     self.check_constructor(&args, line);
                 }
@@ -727,7 +764,8 @@ impl Checker<'_> {
         if !self.classes.contains_key(class_name) {
             return;
         }
-        let Some(method) = crate::runtime::core::model::class_find_method(self.classes, class_name, "new")
+        let Some(method) =
+            crate::runtime::core::model::class_find_method(self.classes, class_name, "new")
         else {
             return;
         };
@@ -754,7 +792,7 @@ impl Checker<'_> {
             let Some(raw_ty) = p.ty.as_deref() else {
                 continue;
             };
-            let Ok(ty) = parse_type_in(raw_ty, &sig.type_params) else {
+            let Ok(ty) = parse_single_type_in(raw_ty, &sig.type_params) else {
                 continue;
             };
             if let Some(raw) = &assigned[i] {
@@ -804,7 +842,8 @@ impl Checker<'_> {
         let Some(ty) = &e.ret_type else {
             return;
         };
-        let in_text_box = crate::lang::parser::shared::text_box_body_mask(e.text.iter().map(String::as_str));
+        let in_text_box =
+            crate::lang::parser::shared::text_box_body_mask(e.text.iter().map(String::as_str));
         if e.text
             .iter()
             .enumerate()
@@ -887,7 +926,8 @@ impl Checker<'_> {
                 cand.entry(p.name.clone()).or_default().add(sr);
             }
         }
-        let in_text_box = crate::lang::parser::shared::text_box_body_mask(e.text.iter().map(String::as_str));
+        let in_text_box =
+            crate::lang::parser::shared::text_box_body_mask(e.text.iter().map(String::as_str));
         for (i, raw) in e.text.iter().enumerate() {
             if in_text_box.get(i).copied().unwrap_or(false) {
                 continue;
@@ -1086,23 +1126,15 @@ impl Checker<'_> {
     }
 
     /// 单行上的结构体字段写入 / 追加 / 删除检查。
-    fn check_struct_line(
-        &mut self,
-        t: &str,
-        vars: &HashMap<String, StructRef>,
-        line: i64,
-    ) {
-        if let Some((base, path, value_at, str_)) =
-            crate::lang::syntax::json_member_write_path(t)
-        {
+    fn check_struct_line(&mut self, t: &str, vars: &HashMap<String, StructRef>, line: i64) {
+        if let Some((base, path, value_at, str_)) = crate::lang::syntax::json_member_write_path(t) {
             if let Some(root) = vars.get(base.trim()) {
                 let leaf = static_written_value(&t[value_at..], str_);
                 self.check_struct_path(root, &path, leaf, WriteMode::Set, line);
             }
             return;
         }
-        if let Some((base, path, value_at, str_)) =
-            crate::lang::syntax::json_member_append_path(t)
+        if let Some((base, path, value_at, str_)) = crate::lang::syntax::json_member_append_path(t)
         {
             if let Some(root) = vars.get(base.trim()) {
                 let leaf = static_written_value(&t[value_at..], str_);
@@ -1117,8 +1149,7 @@ impl Checker<'_> {
             if start >= end || end > t.len() {
                 continue;
             }
-            let args =
-                crate::runtime::exec::interp::split_with_escape(&t[start..end]);
+            let args = crate::runtime::exec::interp::split_with_escape(&t[start..end]);
             let Some(fname) = args.first().map(|s| s.trim()) else {
                 continue;
             };
@@ -1141,13 +1172,7 @@ impl Checker<'_> {
                     if !plain_ident(key) {
                         continue;
                     }
-                    self.check_struct_path(
-                        &root,
-                        &[key],
-                        None,
-                        WriteMode::Delete,
-                        line,
-                    );
+                    self.check_struct_path(&root, &[key], None, WriteMode::Delete, line);
                 }
                 "JSON追加" => {
                     if args.len() != 4 {
@@ -1158,13 +1183,7 @@ impl Checker<'_> {
                         continue;
                     }
                     let leaf = static_written_value(&args[3], false);
-                    self.check_struct_path(
-                        &root,
-                        &[key],
-                        leaf,
-                        WriteMode::Append,
-                        line,
-                    );
+                    self.check_struct_path(&root, &[key], leaf, WriteMode::Append, line);
                 }
                 _ => {
                     if args.len() != 4 {
@@ -1213,11 +1232,7 @@ impl Checker<'_> {
                     if let Some(leaf) = leaf {
                         if let Err(e) = validate_written_leaf(leaf, &field_ty) {
                             let c = code_for_error(&e);
-                            self.warn(
-                                c,
-                                line,
-                                format!("{cur_label}字段「{key}」类型不符：{e}"),
-                            );
+                            self.warn(c, line, format!("{cur_label}字段「{key}」类型不符：{e}"));
                         }
                     }
                 }
@@ -1293,7 +1308,7 @@ fn dotted_plain(name: &str) -> bool {
 fn has_type_var(ty: &Type) -> bool {
     match ty {
         Type::Var(_) => true,
-        Type::List(t) | Type::Optional(t) | Type::Result(t) => has_type_var(t),
+        Type::List(t) | Type::Optional(t) | Type::Result(t) | Type::Ptr(t) => has_type_var(t),
         Type::Map(k, v) => has_type_var(k) || has_type_var(v),
         Type::Record(fields) => fields.iter().any(|(_, t)| has_type_var(t)),
         Type::Tuple(ts) | Type::Union(ts) => ts.iter().any(has_type_var),
@@ -1307,8 +1322,8 @@ fn member_sig(classes: &HashMap<String, Arc<DicClass>>, name: &str) -> Option<Si
     if owner.is_empty() || method.is_empty() {
         return None;
     }
-    let entry = crate::runtime::core::model::class_find_method(classes, owner, method)
-        .or_else(|| {
+    let entry =
+        crate::runtime::core::model::class_find_method(classes, owner, method).or_else(|| {
             crate::runtime::core::model::class_find_static_method(classes, owner, method, None)
         })?;
     Some(Sig {
@@ -1349,10 +1364,12 @@ fn static_written_value(raw: &str, str_: bool) -> Option<Value> {
             .unwrap_or(t);
         return Some(Value::Str(unquoted.to_string()));
     }
-    Some(match serde_json::from_str::<serde_json::Value>(text.trim()) {
-        Ok(j) => crate::runtime::core::value::convert::json_to_value(&j),
-        Err(_) => Value::Str(text),
-    })
+    Some(
+        match serde_json::from_str::<serde_json::Value>(text.trim()) {
+            Ok(j) => crate::runtime::core::value::convert::json_to_value(&j),
+            Err(_) => Value::Str(text),
+        },
+    )
 }
 
 /// 按字段类型校验静态叶子值（文本字段接受数字 / 布尔，与运行期一致）。
@@ -1588,19 +1605,23 @@ fn provably_incompatible(declared: &Type, ret: &Type) -> Option<String> {
         return None;
     }
     if matches!(ret, Type::Json) {
-        return matches!(declared, Type::Text).then(|| {
-            format!(
+        return matches!(declared, Type::Text)
+            .then(|| format!("{} 与 {} 不兼容", ret.display(), declared.display()));
+    }
+    if matches!(ret, Type::Any | Type::Optional(_) | Type::Union(_)) {
+        return None;
+    }
+    // 指针只在两侧都是指针时比较指向类型；指针与非指针互不兼容。
+    match (declared, ret) {
+        (Type::Ptr(a), Type::Ptr(b)) => return provably_incompatible(a, b),
+        (Type::Ptr(_), _) | (_, Type::Ptr(_)) => {
+            return Some(format!(
                 "{} 与 {} 不兼容",
                 ret.display(),
                 declared.display()
-            )
-        });
-    }
-    if matches!(
-        ret,
-        Type::Any | Type::Optional(_) | Type::Union(_)
-    ) {
-        return None;
+            ));
+        }
+        _ => {}
     }
     let d = kind(declared);
     let r = kind(ret);

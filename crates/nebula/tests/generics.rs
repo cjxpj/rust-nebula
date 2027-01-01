@@ -13,14 +13,12 @@ fn run(src: &str) -> String {
 #[test]
 fn generic_function_runs() {
     assert_eq!(
-        run(
-            r#"[函数]取首<T> 值=T => T
+        run(r#"[函数]取首<T> 值=T => T
 %值%
 
 [f]main
 $取首 你好$
-"#
-        ),
+"#),
         "你好"
     );
 }
@@ -29,14 +27,27 @@ $取首 你好$
 #[test]
 fn generic_function_with_two_vars_runs() {
     assert_eq!(
-        run(
-            r#"[函数]对<T, U> 甲=T 乙=U => T
+        run(r#"[函数]对<T, U> 甲=T 乙=U => T
 %甲%
 
 [f]main
 $对 文本 你好$
-"#
-        ),
+"#),
         "文本"
+    );
+}
+
+/// 泛型参数与函数列表缩写同名（`f` / `F`）时，`JSON{f}` 仍按值类型映射解析。
+#[test]
+fn generic_param_named_like_abbreviation_runs() {
+    assert_eq!(
+        run(r#"[函数]取值<f> 表=JSON{f} => f
+%表.a%
+
+[f]main
+表:{"a":1}
+$取值 %表%$
+"#),
+        "1"
     );
 }

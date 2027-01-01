@@ -1,8 +1,8 @@
-﻿use std::sync::Arc;
+use std::sync::Arc;
 
 use encoding_rs::{GB18030, GBK};
 
-use crate::builtins::{err};
+use crate::builtins::err;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
@@ -422,7 +422,7 @@ pub(crate) fn 解码(
         "二进制" => {
             let s = d.inputs.string(2);
             let bytes = s.as_bytes();
-            if bytes.len() % 8 != 0 {
+            if !bytes.len().is_multiple_of(8) {
                 return Err(err("error1"));
             }
             let mut out = Vec::with_capacity(bytes.len() / 8);
@@ -456,7 +456,9 @@ pub(crate) fn MD5编码(
 pub(crate) fn B64编码(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
-    Ok(Value::Str(crate::base::util::base64_encode(&arg_bytes(d, 1))))
+    Ok(Value::Str(crate::base::util::base64_encode(&arg_bytes(
+        d, 1,
+    ))))
 }
 
 /// 内置函数「B64解码」实现。
@@ -464,12 +466,12 @@ pub(crate) fn B64解码(
     d: &mut crate::runtime::core::inputs::DicInputs,
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     match crate::base::util::base64_decode(&d.inputs.string(1)) {
-            Some(b) => Ok(match String::from_utf8(b) {
-                Ok(s) => Value::Str(s),
-                Err(e) => bytes_value(e.into_bytes()),
-            }),
-            None => Ok(Value::Str(String::new())),
-        }
+        Some(b) => Ok(match String::from_utf8(b) {
+            Ok(s) => Value::Str(s),
+            Err(e) => bytes_value(e.into_bytes()),
+        }),
+        None => Ok(Value::Str(String::new())),
+    }
 }
 
 /// 内置函数「URL编码」实现。
@@ -602,8 +604,7 @@ pub(crate) fn HMAC_SHA1(
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     use hmac::{Hmac, Mac};
     use sha1::Sha1;
-    let mut mac =
-        Hmac::<Sha1>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
+    let mut mac = Hmac::<Sha1>::new_from_slice(&arg_bytes(d, 1)).map_err(|e| err(e.to_string()))?;
     mac.update(&arg_bytes(d, 2));
     Ok(bytes_value(mac.finalize().into_bytes().to_vec()))
 }
@@ -786,11 +787,18 @@ pub(crate) fn 浮点转字节(
 ) -> crate::base::error::Result<crate::runtime::core::value::Value> {
     let f = match d.inputs.get(1) {
         Some(Value::Number(n)) => crate::runtime::core::value::number::to_f64(n),
-        Some(Value::Str(s)) => s.trim().parse::<f64>().map_err(|_| err("浮点转字节：不是数值"))?,
+        Some(Value::Str(s)) => s
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| err("浮点转字节：不是数值"))?,
         _ => return Err(err("浮点转字节：需要数值")),
     };
     let big = d.inputs.get(2).is_some() && d.inputs.bool(2);
-    let bytes = if big { f.to_be_bytes() } else { f.to_le_bytes() };
+    let bytes = if big {
+        f.to_be_bytes()
+    } else {
+        f.to_le_bytes()
+    };
     Ok(bytes_value(bytes.to_vec()))
 }
 
@@ -857,7 +865,8 @@ pub(crate) fn 加密词库(
         return Ok(Value::Bool(false));
     };
     let key = crate::runtime::dict::imports::dic_key();
-    let Ok(cipher) = crate::runtime::dict::imports::encrypt_dic(&String::from_utf8_lossy(&filedata), &key)
+    let Ok(cipher) =
+        crate::runtime::dict::imports::encrypt_dic(&String::from_utf8_lossy(&filedata), &key)
     else {
         return Ok(Value::Bool(false));
     };

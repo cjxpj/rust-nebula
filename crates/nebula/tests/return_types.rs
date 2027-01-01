@@ -58,14 +58,20 @@ $取用户 1$
         "内联结构返回不应再报未知类型: {warns:?}"
     );
     let out = run_src(src);
-    assert!(out.contains("\"名\":\"张三\""), "内联结构返回应通过校验: {out:?}");
+    assert!(
+        out.contains("\"名\":\"张三\""),
+        "内联结构返回应通过校验: {out:?}"
+    );
 }
 
 #[test]
 fn function_value_call_is_checked() {
     let src = "\n[f]main\nf:%函数@坏值%\ntry=错:\n    $f$\n结尾\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]坏值 => 数值\n坏\n";
     let out = run_src(src);
-    assert!(out.contains("类型=类型"), "函数值调用应校验返回类型: {out:?}");
+    assert!(
+        out.contains("类型=类型"),
+        "函数值调用应校验返回类型: {out:?}"
+    );
     assert!(out.contains("函数「f」"), "错误应含被调值名: {out:?}");
 }
 
@@ -74,7 +80,10 @@ fn class_method_return_is_checked() {
     let src = "\n[f]main\nu:new $用户 张三$\n好=$u.读$\ntry=错:\n    $u.坏方法$\n结尾\n类型=%错.类型%\n信息=%错.信息%\n\n[函数:用户]new 参数1\n用户.名:%参数1%\n\n[函数:用户]读 => 文本\n%用户.名%\n\n[函数:用户]坏方法 => 数值\n坏\n";
     let out = run_src(src);
     assert!(out.contains("好=张三"), "合法方法返回应通过: {out:?}");
-    assert!(out.contains("类型=类型"), "方法返回不符应为类型错误: {out:?}");
+    assert!(
+        out.contains("类型=类型"),
+        "方法返回不符应为类型错误: {out:?}"
+    );
     assert!(out.contains("函数「坏方法」"), "错误应含方法名: {out:?}");
 }
 
@@ -125,8 +134,14 @@ x,y:$a$
 fn multi_return_type_annotation_is_checked() {
     let src = "\n[f]main\n首,数值:$拆分 abc$\n首=%首% 数值=%数值%\ntry=错:\n    $拆分坏 abc$\n结尾\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]拆分 文本=文本 => 文本, 数值\n[\"首\",2]\n\n[函数]拆分坏 文本=文本 => 文本, 数值\n[\"首\",\"坏\"]\n";
     let out = run_src(src);
-    assert!(out.contains("首=首 数值=2"), "多值返回应通过类型校验: {out:?}");
-    assert!(out.contains("类型=类型"), "第 2 项类型不符应报类型错误: {out:?}");
+    assert!(
+        out.contains("首=首 数值=2"),
+        "多值返回应通过类型校验: {out:?}"
+    );
+    assert!(
+        out.contains("类型=类型"),
+        "第 2 项类型不符应报类型错误: {out:?}"
+    );
     assert!(out.contains("[1]"), "错误应带出错项下标: {out:?}");
 }
 
@@ -156,7 +171,10 @@ fn multi_value_return_requires_json_array() {
     let src = "\n[f]main\ntry=错:\n    a,b:$单值$\n结尾\n类型=%错.类型%\n信息=%错.信息%\n\n[函数]单值\n你好\n";
     let out = run_src(src);
     assert!(out.contains("类型=类型"), "非数组返回应为类型错误: {out:?}");
-    assert!(out.contains("JSON 数组"), "错误应提示需要 JSON 数组: {out:?}");
+    assert!(
+        out.contains("JSON 数组"),
+        "错误应提示需要 JSON 数组: {out:?}"
+    );
 }
 
 /// 返回值少于变量个数时，缺项写空文本。
@@ -195,7 +213,10 @@ fn short_public_function_annotation_is_checked() {
 fn anonymous_struct_return_type_is_checked() {
     let src = "\n[f]main\n$取$\ntry=错:\n    $取坏$\n结尾\n信息=%错.信息%\n\n[函数]取 => @{名:文本, 年龄:数值, 详情:@{城市:文本}}\n@{\n名:甲\n年龄:18\n详情:@{\n城市:北京\n}\n}\n\n[函数]取坏 => @{名:文本, 年龄:数值}\n@{\n名:甲\n年龄:文本值\n}\n";
     let out = run_src(src);
-    assert!(out.contains("\"年龄\":18"), "合法匿名结构返回值应通过: {out:?}");
+    assert!(
+        out.contains("\"年龄\":18"),
+        "合法匿名结构返回值应通过: {out:?}"
+    );
     assert!(out.contains("字段「年龄」"), "字段类型不符应报错: {out:?}");
     assert!(out.contains("期望 数值"), "错误应带字段路径: {out:?}");
 }
@@ -205,7 +226,10 @@ fn anonymous_struct_return_type_is_checked() {
 fn multiline_return_type_block_is_checked() {
     let src = "\n[f]main\n$取$\n\n[函数]取 => @{\n    名=文本\n    标签=@[文本]\n}\n{\"名\":\"甲\",\"标签\":[\"x\"]}\n";
     let out = run_src(src);
-    assert!(out.contains("{\"名\":\"甲\""), "多行返回类型块应可用: {out:?}");
+    assert!(
+        out.contains("{\"名\":\"甲\""),
+        "多行返回类型块应可用: {out:?}"
+    );
     let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
     assert!(
         !warns.iter().any(|w| w.code == "NEB0052"),
@@ -312,7 +336,6 @@ x
     );
 }
 
-
 /// 结构体正文写成原样 JSON 框（`{` … `}`）无法解析，报 NEB0000。
 #[test]
 fn json_struct_raw_object_body_is_rejected() {
@@ -397,9 +420,18 @@ a=%a.a% c=%a.c%
 fn json_return_type_requires_valid_json() {
     let src = "\n[f]main\na:$对象$\nb:$列表$\n对象=%a%\n列表=%b%\ntry=错:\n    $文本$\n结尾\n类型=%错.类型%\n\n[函数]对象 => JSON\n{\"a\":1}\n\n[函数]列表 => JSON\n[1,2,3]\n\n[函数]文本 => JSON\n你好\n";
     let out = run_src(src);
-    assert!(out.contains("对象={\"a\":1}"), "对象应通过 JSON 返回类型: {out:?}");
-    assert!(out.contains("列表=[1,2,3]"), "数组应通过 JSON 返回类型: {out:?}");
-    assert!(out.contains("类型=类型"), "非 JSON 文本应报类型错误: {out:?}");
+    assert!(
+        out.contains("对象={\"a\":1}"),
+        "对象应通过 JSON 返回类型: {out:?}"
+    );
+    assert!(
+        out.contains("列表=[1,2,3]"),
+        "数组应通过 JSON 返回类型: {out:?}"
+    );
+    assert!(
+        out.contains("类型=类型"),
+        "非 JSON 文本应报类型错误: {out:?}"
+    );
 }
 
 /// `=> 结构体名`：按 `[JSON]名称` 的字段默认值推断类型并校验返回。
@@ -459,5 +491,194 @@ fn struct_return_type_requires_prior_declaration() {
             .iter()
             .any(|w| w.code == "NEB0052" && w.text.contains("必须先声明")),
         "后声明的结构体应报错: {warns:?}"
+    );
+}
+
+/// `=> *文本`：函数末尾指针按原值返回，调用方可继续读写目标；`*` 接受任意指针。
+#[test]
+fn pointer_return_type_keeps_pointer_and_checks_target() {
+    let src = "
+[f]main
+p:$取指针$
+初始=%p%
+*p:改后
+改后=%p%
+q:$取指针返回$
+返回指针=%q%
+是文本:$类型检查 %&p% *文本$
+是文本结果=%是文本%
+解引用后:$类型检查 %p% *文本$
+解引用结果=%解引用后%
+任意指针:$类型检查 %&p% *$
+任意结果=%任意指针%
+try=错:
+    $取坏指针$
+结尾
+类型=%错.类型%
+信息=%错.信息%
+try=错2:
+    $取文本$
+结尾
+类型2=%错2.类型%
+信息2=%错2.信息%
+
+[函数]取指针 => *文本
+*局部:初值
+%&局部%
+
+[函数]取指针返回 => *文本
+*局部:返回初值
+返回 %&局部%
+
+[函数]取坏指针 => *文本
+*局部:null
+%&局部%
+
+[函数]取文本 => *文本
+你好
+";
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
+    assert!(
+        !warns.iter().any(|w| w.code == "NEB0052"),
+        "`=> *文本` 不应报未知类型: {warns:?}"
+    );
+    let out = run_src(src);
+    assert!(out.contains("初始=初值"), "返回的指针应指向原目标: {out:?}");
+    assert!(out.contains("改后=改后"), "返回的指针应可写回目标: {out:?}");
+    assert!(
+        out.contains("返回指针=返回初值"),
+        "`返回 %&变量%` 也应返回指针原值: {out:?}"
+    );
+    assert!(
+        out.contains("是文本结果=true"),
+        "指针类型检查应通过: {out:?}"
+    );
+    assert!(
+        out.contains("解引用结果=false"),
+        "普通文本不应通过指针类型检查: {out:?}"
+    );
+    assert!(out.contains("任意结果=true"), "`*` 应接受任意指针: {out:?}");
+    assert!(
+        out.contains("类型=类型"),
+        "指向值类型不符应报类型错误: {out:?}"
+    );
+    assert!(
+        out.contains("信息=") && out.contains("指向的值期望 文本"),
+        "错误应说明指向值类型不符: {out:?}"
+    );
+    assert!(
+        out.contains("类型2=类型"),
+        "返回非指针应报类型错误: {out:?}"
+    );
+    assert!(
+        out.contains("期望 *文本"),
+        "错误应说明期望指针类型: {out:?}"
+    );
+}
+
+/// `=> *结构体名` 与函数框 `=> *文本` 同样按指针返回并校验指向值。
+#[test]
+fn pointer_return_supports_named_struct_and_func_box() {
+    let src = "
+[JSON]用户
+名=文本:张三
+年龄:18
+
+[f]main
+u:$取用户指针$
+名=%u.名%
+f:[函数] => *文本
+    *局部:框内容
+    %&局部%
+结尾
+p:$f$
+框值=%p%
+框检查:$类型检查 %&p% *文本$
+框检查结果=%框检查%
+
+[函数]取用户指针 => *用户
+*局部:@用户
+%&局部%
+";
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
+    assert!(
+        !warns.iter().any(|w| w.code == "NEB0052"),
+        "`=> *用户` 不应报未知类型: {warns:?}"
+    );
+    let out = run_src(src);
+    assert!(
+        out.contains("名=张三"),
+        "指向结构体的指针应可读取字段: {out:?}"
+    );
+    assert!(out.contains("框值=框内容"), "函数框应能返回指针: {out:?}");
+    assert!(
+        out.contains("框检查结果=true"),
+        "函数框返回的指针应通过类型检查: {out:?}"
+    );
+}
+
+/// `=> 类型?` / `=> 类型？` 声明可空返回：空返回通过，非空值仍按内部类型校验；
+/// 结构体名与指针类型同样支持，`*文本?` 表示可空指针。
+#[test]
+fn optional_return_type_supports_half_and_fullwidth_question_marks() {
+    let src = "
+[JSON]用户
+名=文本:张三
+
+[f]main
+a:$空文本$
+b:$空文本全角$
+c:$空用户$
+d:$空用户全角$
+e:$空指针$
+f:$空结构指针$
+状态=%a%|%b%|%c%|%d%|%e%|%f%
+try=错:
+    $空数值必$
+结尾
+必填信息=%错.信息%
+try=错2:
+    $坏数值空$
+结尾
+可选校验=%错2.信息%
+
+[函数]空文本 => 文本?
+// 空返回
+
+[函数]空文本全角 => 文本？
+// 空返回
+
+[函数]空用户 => 用户?
+// 空返回
+
+[函数]空用户全角 => 用户？
+// 空返回
+
+[函数]空指针 => *文本?
+// 空返回
+
+[函数]空结构指针 => *用户？
+// 空返回
+
+[函数]空数值必 => 数值
+// 空返回
+
+[函数]坏数值空 => 数值?
+abc
+";
+    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("应能编译");
+    assert!(
+        !warns.iter().any(|w| w.code == "NEB0052"),
+        "可空返回类型（含结构体名 / 指针）不应报未知类型: {warns:?}"
+    );
+    let out = run_src(src);
+    assert!(out.contains("状态=|||||"), "可空返回应接受空结果: {out:?}");
+    assert!(
+        out.contains("函数「空数值必」返回值不符"),
+        "必填返回类型不应放行空结果: {out:?}"
+    );
+    assert!(
+        out.contains("函数「坏数值空」返回值不符") && out.contains("期望 数值"),
+        "可空返回的非空值仍应按内部类型校验: {out:?}"
     );
 }

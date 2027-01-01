@@ -199,8 +199,7 @@ fn check_undefined_in_expr(lines: &[Line<'_>], out: &mut Vec<Finding>) {
         let code = line.code.trim();
         for (start, end) in bracket_spans(code) {
             for (offset, name) in percent_names(&code[start..end]) {
-                if defined.contains(name)
-                    || crate::toolkit::precompile::checks::is_global_var(name)
+                if defined.contains(name) || crate::toolkit::precompile::checks::is_global_var(name)
                 {
                     continue;
                 }
@@ -560,8 +559,14 @@ mod tests {
         // JSON 字面量里的逗号是数据。
         assert_eq!(hits("$JSON解析 [1,2]$\n", "T3-015"), 0);
         // 引号内的逗号 / 分号是值的一部分。
-        assert_eq!(hits("$断言 相等 %图% \"data:image/png;base64,\"\n", "T3-015"), 0);
-        assert_eq!(hits("$设置头部 Content-Type \"application/json;charset=UTF-8\"$\n", "T3-015"), 0);
+        assert_eq!(hits("$拼接 前缀 \"data:image/png;base64,\"\n", "T3-015"), 0);
+        assert_eq!(
+            hits(
+                "$设置头部 Content-Type \"application/json;charset=UTF-8\"$\n",
+                "T3-015"
+            ),
+            0
+        );
     }
 
     #[test]
@@ -577,7 +582,13 @@ mod tests {
         assert_eq!(hits(".开关:1\n如果:[%开关%==1]\n", "T3-018"), 0);
         assert_eq!(hits("如果:[%群号%==1]\n", "T3-018"), 0);
         // 多名称函数形参同样计入。
-        assert_eq!(hits("[公开函数]前进|forward 距离=数值\n如果:[%距离%==1]\n", "T3-018"), 0);
+        assert_eq!(
+            hits(
+                "[公开函数]前进|forward 距离=数值\n如果:[%距离%==1]\n",
+                "T3-018"
+            ),
+            0
+        );
     }
 
     #[test]

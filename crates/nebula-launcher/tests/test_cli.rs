@@ -33,7 +33,7 @@ fn passes_and_reports_coverage_json() {
     let path = dir.join("ok.n");
     write(
         &path,
-        "\n[测试]甲\n$断言 相等 1 1$\n\n[测试]乙\n$断言 相等 2 2$\n",
+        "\n[测试]甲\n结果:$计算 1 + 1$\n\n[测试]乙\n结果:$计算 2 + 2$\n",
     );
 
     let out = run(&["--json", "--coverage", path.to_str().unwrap()]);
@@ -60,7 +60,7 @@ fn filters_and_retries_failures() {
     let path = dir.join("mixed.n");
     write(
         &path,
-        "\n[测试]通过\n$断言 相等 1 1$\n\n[测试]失败\n$断言 相等 1 2$\n",
+        "\n[测试]通过\n结果:$计算 1 + 1$\n\n[测试]失败\n$报错 期望「2」，实际「1」$\n",
     );
 
     let filtered = run(&["--filter", "通过", path.to_str().unwrap()]);
@@ -101,7 +101,7 @@ fn timeout_kills_the_test_process() {
 fn writes_lcov_and_enforces_min_coverage() {
     let dir = temp_dir("lcov");
     let path = dir.join("cover.n");
-    write(&path, "\n[测试]甲\n$断言 相等 1 1$\n$断言 相等 2 2$\n");
+    write(&path, "\n[测试]甲\n结果:$计算 1 + 1$\n结果:$计算 2 + 2$\n");
     let lcov = dir.join("coverage.info");
 
     let out = run(&[

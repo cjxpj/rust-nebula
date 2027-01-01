@@ -111,7 +111,7 @@ fn repo_json_separates_categories_and_has_no_drift() {
     assert_eq!(abs["kind"], "alias");
     assert_eq!(abs["alias_of"], "绝对值");
 
-    // `断言` 已经有正式文档（文档/函数/引擎/测试断言.md），这里换一个仍未文档化的内部函数。
+    // `抛出` 是没有正式文档的内部函数，应计入 internal。
     let assertion = find(&value["internal"], "抛出").expect("抛出 应作为内部函数报告");
     assert_eq!(assertion["kind"], "internal");
 
@@ -193,10 +193,7 @@ fn index_json_maps_names_to_doc_locations() {
     let upper = find(&value["index"], "大写字母").expect("大写字母 应在索引中");
     let docs = upper["docs"].as_array().unwrap();
     assert!(!docs.is_empty());
-    assert!(docs[0]["file"]
-        .as_str()
-        .unwrap()
-        .ends_with("字符串操作.md"));
+    assert!(docs[0]["file"].as_str().unwrap().ends_with("字符串操作.md"));
     assert!(docs[0]["line"].as_u64().unwrap() > 0);
     assert!(!docs[0]["title"].as_str().unwrap().is_empty());
 }

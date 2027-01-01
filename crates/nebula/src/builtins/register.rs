@@ -5,7 +5,6 @@ use crate::runtime::registry::{with_scope, BuiltinCategory, Scope};
 
 /// 注册全部内置函数。引擎启动时调用一次。
 pub fn register_all() {
-
     // ========================================================================
     // 核心（Core）
     // ========================================================================
@@ -36,17 +35,11 @@ pub fn register_all() {
         reg("继续执行", 0, false, super::flow::继续执行);
         // ---- 类型 ----
         reg("类型检查", 2, false, super::types::类型检查);
-        reg("类型断言", 2, false, super::types::类型断言);
         // ---- 流式 ----
         reg("流式映射", 3, false, super::stream::stream_map);
         reg("流式过滤", 3, false, super::stream::stream_filter);
         reg("流式取前N", 3, false, super::stream::stream_take);
         reg("流式归约", 4, false, super::stream::stream_reduce);
-        // ---- 测试 ----
-        reg("断言", 4, false, super::testing::断言);
-        reg("断言抛错", 2, false, super::testing::断言抛错);
-        reg("断言报告", 3, false, super::testing::assert_report);
-        reg("断言覆盖率", 0, false, super::testing::assert_coverage);
         // ---- 集合 ----
         reg("最大N个", 2, false, super::collections::最大N个);
         reg("最小N个", 2, false, super::collections::最小N个);
@@ -310,15 +303,35 @@ pub fn register_all() {
         reg("数组逻辑或", 2, false, super::array::ops::数组逻辑或);
         reg("数组逻辑异或", 2, false, super::array::ops::数组逻辑异或);
         reg("数组逻辑非", 1, false, super::array::ops::数组逻辑非);
-        reg("数组逐元素最大", 2, false, super::array::ops::数组逐元素最大);
-        reg("数组逐元素最小", 2, false, super::array::ops::数组逐元素最小);
+        reg(
+            "数组逐元素最大",
+            2,
+            false,
+            super::array::ops::数组逐元素最大,
+        );
+        reg(
+            "数组逐元素最小",
+            2,
+            false,
+            super::array::ops::数组逐元素最小,
+        );
         reg("数组求和", 2, false, super::array::ops::数组求和);
         reg("数组乘积", 2, false, super::array::ops::数组乘积);
         reg("数组平均值", 2, false, super::array::ops::数组平均值);
         reg("数组最大值", 2, false, super::array::ops::数组最大值);
         reg("数组最小值", 2, false, super::array::ops::数组最小值);
-        reg("数组最大值下标", 2, false, super::array::ops::数组最大值下标);
-        reg("数组最小值下标", 2, false, super::array::ops::数组最小值下标);
+        reg(
+            "数组最大值下标",
+            2,
+            false,
+            super::array::ops::数组最大值下标,
+        );
+        reg(
+            "数组最小值下标",
+            2,
+            false,
+            super::array::ops::数组最小值下标,
+        );
         reg("数组极差", 2, false, super::array::ops::数组极差);
         reg("数组全部", 2, false, super::array::ops::数组全部);
         reg("数组任意", 2, false, super::array::ops::数组任意);
@@ -427,8 +440,18 @@ pub fn register_all() {
         reg("AES_ECB解密原始", 2, false, super::crypto::AES_ECB解密原始);
         reg("AES_GCM加密", 2, false, super::crypto::AES_GCM加密);
         reg("AES_GCM解密", 2, false, super::crypto::AES_GCM解密);
-        reg("ChaCha20_Poly1305加密", 2, false, super::crypto::ChaCha20_Poly1305加密);
-        reg("ChaCha20_Poly1305解密", 2, false, super::crypto::ChaCha20_Poly1305解密);
+        reg(
+            "ChaCha20_Poly1305加密",
+            2,
+            false,
+            super::crypto::ChaCha20_Poly1305加密,
+        );
+        reg(
+            "ChaCha20_Poly1305解密",
+            2,
+            false,
+            super::crypto::ChaCha20_Poly1305解密,
+        );
         reg("AES_CTR加密", 3, false, super::crypto::AES_CTR加密);
         reg("AES_CTR解密", 3, false, super::crypto::AES_CTR解密);
         reg("RSA生成密钥", 1, false, super::crypto::RSA生成密钥);
@@ -436,12 +459,32 @@ pub fn register_all() {
         reg("RSA解密", 2, false, super::crypto::RSA解密);
         reg("Ed25519种子大小", 0, false, super::crypto::Ed25519种子大小);
         reg("Ed25519生成密钥", 0, false, super::crypto::Ed25519生成密钥);
-        reg("Ed25519从种子生成密钥", 1, false, super::crypto::Ed25519从种子生成密钥);
+        reg(
+            "Ed25519从种子生成密钥",
+            1,
+            false,
+            super::crypto::Ed25519从种子生成密钥,
+        );
         reg("Ed25519签名", 2, false, super::crypto::Ed25519签名);
         reg("Ed25519验证签名", 3, false, super::crypto::Ed25519验证签名);
-        reg("Ed25519公钥转换为Curve25519", 1, false, super::crypto::Ed25519公钥转换为Curve25519);
-        reg("Ed25519私钥转换为Curve25519", 1, false, super::crypto::Ed25519私钥转换为Curve25519);
-        reg("Ed25519从Curve25519生成密钥", 2, false, super::crypto::Ed25519从Curve25519生成密钥);
+        reg(
+            "Ed25519公钥转换为Curve25519",
+            1,
+            false,
+            super::crypto::Ed25519公钥转换为Curve25519,
+        );
+        reg(
+            "Ed25519私钥转换为Curve25519",
+            1,
+            false,
+            super::crypto::Ed25519私钥转换为Curve25519,
+        );
+        reg(
+            "Ed25519从Curve25519生成密钥",
+            2,
+            false,
+            super::crypto::Ed25519从Curve25519生成密钥,
+        );
         // ---- 鉴权 ----
         reg("令牌签发", 4, false, super::auth::token_sign);
         reg("令牌校验", 3, false, super::auth::token_verify);
@@ -534,10 +577,13 @@ pub fn register_all() {
         reg("打开压缩文件", 1, true, super::zip::open_zip_file);
     });
     #[cfg(all(feature = "notify", not(target_arch = "wasm32")))]
-    with_scope(Scope::new(BuiltinCategory::Io).desktop().feature("notify"), || {
-        // ---- 目录监视 ----
-        reg("监视目录", 5, false, super::watch::start_watch);
-    });
+    with_scope(
+        Scope::new(BuiltinCategory::Io).desktop().feature("notify"),
+        || {
+            // ---- 目录监视 ----
+            reg("监视目录", 5, false, super::watch::start_watch);
+        },
+    );
 
     // ========================================================================
     // 网络（Net）
@@ -557,7 +603,12 @@ pub fn register_all() {
         reg("执行网页词库文件", 1, false, super::http::执行网页词库文件);
         reg("执行网页词库", 1, false, super::http::执行网页词库);
         reg("执行PHP网页词库", 1, false, super::http::执行PHP网页词库);
-        reg("执行PHP网页词库文件", 1, false, super::http::执行PHP网页词库文件);
+        reg(
+            "执行PHP网页词库文件",
+            1,
+            false,
+            super::http::执行PHP网页词库文件,
+        );
         reg("编译词库", 1, false, super::http::编译词库);
         reg("创建执行", 2, false, super::http::创建执行);
         // ---- 套接字 ----
@@ -597,23 +648,31 @@ pub fn register_all() {
         reg("机器人移除", 2, false, super::bot::机器人移除);
     });
     #[cfg(all(feature = "http-client", not(target_arch = "wasm32")))]
-    with_scope(Scope::new(BuiltinCategory::Net).desktop().feature("http-client"), || {
-        // ---- HTTP 客户端 ----
-        reg("访问", 2, false, super::net::access_get);
-        reg("访问POST", 3, false, super::net::access_post);
-        reg("访问上传", 6, false, super::net::access_upload);
-        reg("访问方法", 4, false, super::net::access_method);
-        reg("访问转发", 1, false, super::net::request_forward);
-        reg("创建访问", 1, false, super::net::new_request);
-        reg("腾讯接口", 7, false, super::net::tencent_get_api);
-    });
+    with_scope(
+        Scope::new(BuiltinCategory::Net)
+            .desktop()
+            .feature("http-client"),
+        || {
+            // ---- HTTP 客户端 ----
+            reg("访问", 2, false, super::net::access_get);
+            reg("访问POST", 3, false, super::net::access_post);
+            reg("访问上传", 6, false, super::net::access_upload);
+            reg("访问方法", 4, false, super::net::access_method);
+            reg("访问转发", 1, false, super::net::request_forward);
+            reg("创建访问", 1, false, super::net::new_request);
+            reg("腾讯接口", 7, false, super::net::tencent_get_api);
+        },
+    );
     #[cfg(all(feature = "dns", not(target_arch = "wasm32")))]
-    with_scope(Scope::new(BuiltinCategory::Net).desktop().feature("dns"), || {
-        // ---- DNS ----
-        reg("解析域名", 2, false, super::dns::dns_resolve);
-        reg("域名解析", 2, false, super::dns::dns_resolve);
-        reg("DNS解析", 2, false, super::dns::dns_resolve);
-    });
+    with_scope(
+        Scope::new(BuiltinCategory::Net).desktop().feature("dns"),
+        || {
+            // ---- DNS ----
+            reg("解析域名", 2, false, super::dns::dns_resolve);
+            reg("域名解析", 2, false, super::dns::dns_resolve);
+            reg("DNS解析", 2, false, super::dns::dns_resolve);
+        },
+    );
 
     // ========================================================================
     // 数据（Data）
@@ -686,25 +745,33 @@ pub fn register_all() {
         reg("停止声音", 0, false, super::audio::stop);
     });
     #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
-    with_scope(Scope::new(BuiltinCategory::Media).desktop().feature("image"), || {
-        // ---- 图片 ----
-        reg("创建画布", 4, false, super::image::创建画布);
-        reg("获取画笔颜色", 4, false, super::image::获取画笔颜色);
-        reg("写图片", 2, false, super::image::写图片);
-        reg("读图片", 2, false, super::image::读图片);
-        reg("GIF拆帧", 1, false, super::image::GIF拆帧);
-        reg("图片相似度", 2, false, super::image::图片相似度);
-        reg("图片最多颜色", 1, false, super::image::图片最多颜色);
-        reg("图片平均颜色", 1, false, super::image::图片平均颜色);
-    });
+    with_scope(
+        Scope::new(BuiltinCategory::Media)
+            .desktop()
+            .feature("image"),
+        || {
+            // ---- 图片 ----
+            reg("创建画布", 4, false, super::image::创建画布);
+            reg("获取画笔颜色", 4, false, super::image::获取画笔颜色);
+            reg("写图片", 2, false, super::image::写图片);
+            reg("读图片", 2, false, super::image::读图片);
+            reg("GIF拆帧", 1, false, super::image::GIF拆帧);
+            reg("图片相似度", 2, false, super::image::图片相似度);
+            reg("图片最多颜色", 1, false, super::image::图片最多颜色);
+            reg("图片平均颜色", 1, false, super::image::图片平均颜色);
+        },
+    );
     #[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
-    with_scope(Scope::new(BuiltinCategory::Media).desktop().feature("ui"), || {
-        // ---- 窗口组件 ----
-        reg("创建窗口", 1, false, super::ui::builder::window_new);
-        reg("等待垂直同步", 0, false, super::ui::等待垂直同步);
-        reg("屏幕尺寸", 0, false, super::ui::屏幕尺寸);
-        reg("屏幕列表", 0, false, super::ui::屏幕列表);
-    });
+    with_scope(
+        Scope::new(BuiltinCategory::Media).desktop().feature("ui"),
+        || {
+            // ---- 窗口组件 ----
+            reg("创建窗口", 1, false, super::ui::builder::window_new);
+            reg("等待垂直同步", 0, false, super::ui::等待垂直同步);
+            reg("屏幕尺寸", 0, false, super::ui::屏幕尺寸);
+            reg("屏幕列表", 0, false, super::ui::屏幕列表);
+        },
+    );
 
     // ========================================================================
     // 系统（System）
@@ -777,7 +844,12 @@ pub fn register_all() {
     with_scope(Scope::new(BuiltinCategory::System), || {
         // ---- 租户（security::tenant） ----
         reg("设置租户", 1, false, crate::security::tenant::builtin_set);
-        reg("当前租户", 0, false, crate::security::tenant::builtin_current);
+        reg(
+            "当前租户",
+            0,
+            false,
+            crate::security::tenant::builtin_current,
+        );
         reg("租户目录", 0, false, crate::security::tenant::builtin_dir);
         reg("清除租户", 0, false, crate::security::tenant::builtin_clear);
         reg("租户密钥", 1, false, crate::security::tenant::builtin_key);

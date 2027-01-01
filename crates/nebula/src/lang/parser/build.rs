@@ -1,13 +1,13 @@
 //! 词库构建入口：把行文本解析为 `BuildValue`。
 
-use crate::runtime::dict::imports::ImportStack;
+use crate::lang::syntax::is_any_entry_head_line;
+use crate::lang::syntax::{first_head_like_line, parse_import_line, parse_trigger_prefix};
 use crate::runtime::core::model::{
     BuildDic, BuildValue, BuildWarning, DicClass, EnumDecl, EnumVariant, InterfaceDecl,
     InterfaceImpl, InterfaceMethod, HEADER_TRIGGER,
 };
-use crate::lang::syntax::is_any_entry_head_line;
-use crate::lang::syntax::{first_head_like_line, parse_import_line, parse_trigger_prefix};
 use crate::runtime::core::value::Val;
+use crate::runtime::dict::imports::ImportStack;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -18,21 +18,21 @@ use super::shared::{
 use crate::toolkit::precompile::checks::{
     check_bare_bracket_assign, check_block_before_return, check_bracket_spaces,
     check_calc_bracket_shortcut, check_compound_shortcut, check_cond_bracket_group,
-    check_default_if_ternary,
-    check_empty_quotes_assign, check_empty_var_reads, check_finally_usage, check_func_box_header_space,
+    check_const_reassign, check_default_if_ternary, check_empty_quotes_assign,
+    check_empty_var_reads, check_finally_usage, check_func_box_header_space,
     check_func_header_params, check_if_condition_spaces, check_import_outside_header,
     check_interface_impls, check_json_exists_in, check_json_member_shortcut,
-    check_json_read_shortcut,
-    check_const_reassign, check_let_should_be_const, check_lib_var_decls, check_loop_count_required, check_match_blocks,
-    check_member_after_struct_block, check_nested_if_merge,
-    check_output_before_return, check_private_lib_var_reads, check_redundant_alias_assign,
-    check_redundant_append_assign, check_redundant_assign_output, check_redundant_cond_assign,
-    check_redundant_empty_decl, check_redundant_quotes, check_regex_char_class,
-    check_same_value_assigns, check_struct_block_field_merge,
-    check_struct_copy_append, check_tail_block_close, check_tail_return, check_too_many_args,
-    check_trigger_anchor, check_true_compare, check_unclosed_dollar, check_undefined_funcs,
-    check_undefined_vars, check_unknown_struct_ref, check_unused_vars, collect_known_funcs,
-    collect_local_arity, collect_var_scope, warn_text_box_json,
+    check_json_read_shortcut, check_let_should_be_const, check_lib_var_decls,
+    check_loop_count_required, check_match_blocks, check_member_after_struct_block,
+    check_nested_if_merge, check_output_before_return, check_param_default_vars,
+    check_private_lib_var_reads, check_redundant_alias_assign, check_redundant_append_assign,
+    check_redundant_assign_output, check_redundant_cond_assign, check_redundant_empty_decl,
+    check_redundant_quotes, check_regex_char_class, check_same_value_assigns,
+    check_struct_block_field_merge, check_struct_copy_append, check_tail_block_close,
+    check_tail_return, check_too_many_args, check_trigger_anchor, check_true_compare,
+    check_unclosed_dollar, check_undefined_funcs, check_undefined_vars, check_unknown_struct_ref,
+    check_unused_vars, collect_known_funcs, collect_local_arity, collect_var_scope,
+    warn_text_box_json,
 };
 /// Nebula2归一化，并把块结构诊断并入编译告警。
 pub(crate) fn normalize_indent_body(
@@ -362,7 +362,8 @@ pub(crate) fn build_dic_opts(
     let line_nos: &[i64] = &expanded_nums;
     let mut import_aliases: HashSet<String> = HashSet::new();
     let mut module_names: HashSet<String> = HashSet::new();
-    let source_lib: Option<Arc<str>> = crate::runtime::dict::runner::lib_name_of_path(dic_path).map(Arc::from);
+    let source_lib: Option<Arc<str>> =
+        crate::runtime::dict::runner::lib_name_of_path(dic_path).map(Arc::from);
     let mut resources: HashMap<String, crate::runtime::core::value::Value> = HashMap::new();
     let once_resources: HashSet<String> = HashSet::new();
     // 装饰器收集的函数指针列表：(所属库, 变量名, 函数名)，含本文件与引入文件的合并结果。
@@ -840,7 +841,9 @@ pub(crate) fn build_dic_opts(
                 // 去掉版本约束后的目标名，用于模块名 / 别名推断（约束本身交给加载器校验）。
                 let base_target = crate::runtime::dict::imports::strip_version_constraint(&target);
                 let loaded = match &select {
-                    Some(syms) => stack.load_import_selected(dic_path, &target, &f_header_name, syms),
+                    Some(syms) => {
+                        stack.load_import_selected(dic_path, &target, &f_header_name, syms)
+                    }
                     None => stack.load_import(dic_path, &target, &f_header_name),
                 };
                 match loaded {
@@ -858,7 +861,9 @@ pub(crate) fn build_dic_opts(
                         }
                         // 单段库名（目录库）按 `%库名.变量%` 显式读取模块变量。
                         if !li.is_file {
-                            if let Some(n) = crate::runtime::dict::imports::lib_target_name(&base_target) {
+                            if let Some(n) =
+                                crate::runtime::dict::imports::lib_target_name(&base_target)
+                            {
                                 imported_lib_targets.insert(n.clone(), n.clone());
                                 if !var_name.is_empty()
                                     && var_name != "*"
@@ -881,7 +886,10 @@ pub(crate) fn build_dic_opts(
                             enums.entry(k.clone()).or_insert_with(|| v.clone());
                         }
                         // 装饰器收集的函数指针列表随引入合并。
-                        crate::runtime::dict::imports::merge_deco_vars(&mut deco_vars, &li.value.deco_vars);
+                        crate::runtime::dict::imports::merge_deco_vars(
+                            &mut deco_vars,
+                            &li.value.deco_vars,
+                        );
                         // `*:$引入 目标$`：平铺全部公开函数（等同 from 目标 import *），不绑定模块名。
                         let star = var_name == "*" || select.is_some();
                         // 库内文件引入本库根下的子包：库内互调依赖裸名，保持全平铺。
@@ -928,7 +936,9 @@ pub(crate) fn build_dic_opts(
                             for (k, v) in li.value.dic_funcs.iter() {
                                 for e in v {
                                     if k == "广播函数"
-                                        || e.trigger.starts_with(crate::runtime::core::model::LIB_INIT_PREFIX)
+                                        || e.trigger.starts_with(
+                                            crate::runtime::core::model::LIB_INIT_PREFIX,
+                                        )
                                     {
                                         chajian_text.entry(k.clone()).or_default().push(e.clone());
                                     }
@@ -1011,7 +1021,9 @@ pub(crate) fn build_dic_opts(
                             // 私有目录里的本地库没有 owner，这里补上模块名，内部调用才认得自己的库。
                             let owner_name = bind_name
                                 .clone()
-                                .or_else(|| crate::runtime::dict::imports::lib_target_name(&base_target))
+                                .or_else(|| {
+                                    crate::runtime::dict::imports::lib_target_name(&base_target)
+                                })
                                 .unwrap_or_default();
                             let module_owner: Arc<str> = Arc::from(owner_name.as_str());
                             for (k, v) in li.value.dic_funcs.iter() {
@@ -1072,7 +1084,9 @@ pub(crate) fn build_dic_opts(
                 continue;
             }
             if line.is_empty() {
-                if head_tracker.is_open_at_blank(crate::lang::syntax::next_code_line(lines, dic_i + 1)) {
+                if head_tracker
+                    .is_open_at_blank(crate::lang::syntax::next_code_line(lines, dic_i + 1))
+                {
                     runheadtext.push(String::new());
                     runhead_line_nums.push(cur_line);
                     continue;
@@ -1080,7 +1094,10 @@ pub(crate) fn build_dic_opts(
                 runhead = false;
                 continue;
             }
-            head_tracker.feed_with_next(&line, crate::lang::syntax::next_nonblank_line(lines, dic_i + 1));
+            head_tracker.feed_with_next(
+                &line,
+                crate::lang::syntax::next_nonblank_line(lines, dic_i + 1),
+            );
             runheadtext.push(line.clone());
             runhead_line_nums.push(cur_line);
             continue;
@@ -1117,8 +1134,10 @@ pub(crate) fn build_dic_opts(
                 dic_texts.push(line.clone());
                 dic_text_line_nums.push(cur_line);
                 if !line.is_empty() {
-                    body_tracker
-                        .feed_with_next(&line, crate::lang::syntax::next_nonblank_line(lines, dic_i + 1));
+                    body_tracker.feed_with_next(
+                        &line,
+                        crate::lang::syntax::next_nonblank_line(lines, dic_i + 1),
+                    );
                 }
             } else {
                 dic_trigger = tline.to_string();
@@ -1147,7 +1166,8 @@ pub(crate) fn build_dic_opts(
                         } else {
                             rest
                         };
-                        let (name, type_params) = crate::lang::syntax::split_type_params(&full_name);
+                        let (name, type_params) =
+                            crate::lang::syntax::split_type_params(&full_name);
                         f_type_params = type_params;
                         let (_, ret_raw) = crate::lang::syntax::split_return_annotation(tline);
                         f_ret_type = ret_raw.as_deref().filter(|s| !s.is_empty()).and_then(|s| {
@@ -1180,7 +1200,9 @@ pub(crate) fn build_dic_opts(
                                         "error",
                                         dic_path,
                                         dic_trigger_line,
-                                        crate::lang::diagnostic::indent_column(source_line(cur_line)),
+                                        crate::lang::diagnostic::indent_column(source_line(
+                                            cur_line,
+                                        )),
                                         format!("函数多名称写法无效：{}", msg),
                                     ));
                                     dic_trigger =
@@ -1229,7 +1251,8 @@ pub(crate) fn build_dic_opts(
                         let (name, type_params) = crate::lang::syntax::split_type_params(&rest);
                         f_type_params = type_params;
                         dic_trigger = name;
-                        if crate::builtins::type_methods::get(&kind, dic_trigger.as_str()).is_some() {
+                        if crate::builtins::type_methods::get(&kind, dic_trigger.as_str()).is_some()
+                        {
                             warnings.push(BuildWarning::new(
                                 crate::lang::diagnostic::code::TYPE_METHOD_SHADOWED,
                                 "warning",
@@ -1392,14 +1415,12 @@ pub(crate) fn build_dic_opts(
                         // [公开JSON] 正文随库公开，引入完整库时并入引入方头部。
                         if json_public {
                             if let Some(p) = parsed {
-                                public_json
-                                    .entry(struct_name.clone())
-                                    .or_insert_with(|| {
-                                        p.lines
-                                            .iter()
-                                            .map(|(_, prefix, line)| (*prefix, line.clone()))
-                                            .collect()
-                                    });
+                                public_json.entry(struct_name.clone()).or_insert_with(|| {
+                                    p.lines
+                                        .iter()
+                                        .map(|(_, prefix, line)| (*prefix, line.clone()))
+                                        .collect()
+                                });
                             }
                         }
                         // 正文只剩类型 / 可缺省声明时，常量就是空对象。
@@ -1412,10 +1433,8 @@ pub(crate) fn build_dic_opts(
                                     .copied()
                                     .unwrap_or(dic_trigger_line);
                                 if *prefix {
-                                    const_lines.push((
-                                        format!("{}.{}", dic_trigger, line),
-                                        line_no,
-                                    ));
+                                    const_lines
+                                        .push((format!("{}.{}", dic_trigger, line), line_no));
                                 } else {
                                     const_lines.push((line.clone(), line_no));
                                 }
@@ -1464,7 +1483,9 @@ pub(crate) fn build_dic_opts(
                         compiled: Arc::new(crate::runtime::core::model::CompiledBody::none()),
                         compiled_lines: Arc::new(crate::runtime::core::model::CompiledBody::none()),
                         compiled_debug: Arc::new(crate::runtime::core::model::CompiledBody::none()),
-                        compiled_lines_debug: Arc::new(crate::runtime::core::model::CompiledBody::none()),
+                        compiled_lines_debug: Arc::new(
+                            crate::runtime::core::model::CompiledBody::none(),
+                        ),
                         var_needs: std::sync::OnceLock::new(),
                         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                         jit: Arc::new(Default::default()),
@@ -1664,10 +1685,9 @@ pub(crate) fn build_dic_opts(
         });
     }
 
-    warnings.extend(crate::runtime::dict::imports::lib_private_conflict_warnings(
-        &chajian_text,
-        dic_path,
-    ));
+    warnings.extend(
+        crate::runtime::dict::imports::lib_private_conflict_warnings(&chajian_text, dic_path),
+    );
 
     // 构建期装饰器：在未定义函数 / 类型检查之前求值，有返回值的词条不再参与后续检查。
     // 装饰器正文显式追加进共享变量的函数指针列表由运行期还原成函数值。
@@ -1728,6 +1748,8 @@ pub(crate) fn build_dic_opts(
         dic_path,
         &mut warnings,
     );
+    // 参数默认值只按库作用域插值：引用本文件没有库作用域赋值的 `%变量%` 会原样输出。
+    check_param_default_vars(lines, &module_names, dic_path, &mut warnings);
     if !var_scope.allow_unknown {
         check_unused_vars(lines, dic_path, &mut warnings);
     }
@@ -1746,18 +1768,19 @@ pub(crate) fn build_dic_opts(
         let t = l.trim();
         t.starts_with("//@扩展") || t.contains("$加载扩展")
     });
-    let has_lib_import = lines
-        .iter()
-        .any(|l| match crate::lang::syntax::parse_import_line(l.trim()) {
-            Some((_, target)) => {
-                !target.contains(".n")
-                    && !target.starts_with('@')
-                    && !target.starts_with('.')
-                    && !target.starts_with('/')
-                    && !target.contains('*')
-            }
-            None => false,
-        });
+    let has_lib_import =
+        lines
+            .iter()
+            .any(|l| match crate::lang::syntax::parse_import_line(l.trim()) {
+                Some((_, target)) => {
+                    !target.contains(".n")
+                        && !target.starts_with('@')
+                        && !target.starts_with('.')
+                        && !target.starts_with('/')
+                        && !target.contains('*')
+                }
+                None => false,
+            });
     if !in_library && !has_ext && !has_lib_import {
         let known_funcs = collect_known_funcs(&chajian_text, lines);
         let owner = crate::runtime::dict::imports::lib_owner_from_path(dic_path);
@@ -1890,13 +1913,15 @@ pub(crate) fn build_dic_opts(
     };
     crate::lang::strict::with_types_strict(strict_types, || {
         crate::toolkit::precompile::typecheck::check_build_with_class_sigs(
-            &chajian_text,
-            &dic_text,
-            &class,
-            &json_fields,
-            dic_path,
-            lines,
-            class_sigs,
+            &crate::toolkit::precompile::typecheck::TypeCheckCtx {
+                funcs: &chajian_text,
+                entries: &dic_text,
+                classes: &class,
+                structs: &json_fields,
+                dic_path,
+                lines,
+                extra_class_sigs: class_sigs,
+            },
             &mut warnings,
         )
     });
@@ -2060,7 +2085,9 @@ fn parse_injection_spec(spec: &str) -> Result<(String, Option<String>), String> 
     }
     let alias = match (parts.next(), parts.next(), parts.next()) {
         (None, None, None) => None,
-        (Some(kw), Some(name), None) if kw == "别名" && !name.is_empty() => Some(name.to_string()),
+        (Some(kw), Some(name), None) if kw == "别名" && !name.is_empty() => {
+            Some(name.to_string())
+        }
         _ => {
             return Err(format!(
                 "注册写法无效：请写 `//@注册 目标` 或 `//@注册 目标 别名 名`：{}",
@@ -2099,7 +2126,10 @@ fn library_public_vars(lib: &str) -> Option<HashSet<String>> {
                 continue;
             }
             let name = e.file_name().to_string_lossy().into_owned();
-            if !name.to_ascii_lowercase().ends_with(".n") || name.starts_with('.') || name.starts_with('_') {
+            if !name.to_ascii_lowercase().ends_with(".n")
+                || name.starts_with('.')
+                || name.starts_with('_')
+            {
                 continue;
             }
             let Ok(bytes) = std::fs::read(&p) else {
@@ -2157,7 +2187,10 @@ fn library_func_list_decl(lib: &str, var: &str) -> FuncListDecl {
             continue;
         }
         let name = e.file_name().to_string_lossy().into_owned();
-        if !name.to_ascii_lowercase().ends_with(".n") || name.starts_with('.') || name.starts_with('_') {
+        if !name.to_ascii_lowercase().ends_with(".n")
+            || name.starts_with('.')
+            || name.starts_with('_')
+        {
             continue;
         }
         let Ok(bytes) = std::fs::read(&p) else {
@@ -2201,7 +2234,10 @@ fn apply_injection_directives(
         let Some(src) = ["函数", "公开函数"].iter().find_map(|cat| {
             chajian_text
                 .get(*cat)
-                .and_then(|list| list.iter().find(|e| e.trigger == original && e.owner.is_none()))
+                .and_then(|list| {
+                    list.iter()
+                        .find(|e| e.trigger == original && e.owner.is_none())
+                })
                 .cloned()
         }) else {
             continue;
@@ -2245,7 +2281,11 @@ fn apply_injection_directives(
             if library_func_list_decl(lib, var) == FuncListDecl::Absent {
                 warn(format!(
                     "注入目标变量「{}.{}」必须是库作用域函数列表：目标库 {} 没有声明 `pub .{}={}`",
-                    lib_raw, var, lib, var, crate::lang::types::FUNC_LIST_TYPE
+                    lib_raw,
+                    var,
+                    lib,
+                    var,
+                    crate::lang::types::FUNC_LIST_TYPE
                 ));
                 continue;
             }
@@ -2306,7 +2346,9 @@ fn apply_injection_directives(
         };
         let mut entry = (*src).clone();
         if entry.owner.is_none() {
-            entry.owner = source_lib.map(Arc::<str>::from).or_else(|| entry.source_lib.clone());
+            entry.owner = source_lib
+                .map(Arc::<str>::from)
+                .or_else(|| entry.source_lib.clone());
         }
         entry.decorators.clear();
         out.push(crate::runtime::core::model::FuncInjection {

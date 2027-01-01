@@ -55,8 +55,11 @@ pub(super) fn run_block(
         caller_p: None,
     };
     let (body, line_nums, _) = crate::lang::syntax::normalize_indent_if(lines, &[], 1);
-    let _func_index =
-        crate::runtime::render::template::enter_func_index(dic.get_func_index(), dic.clone(), ctx.val.root());
+    let _func_index = crate::runtime::render::template::enter_func_index(
+        dic.get_func_index(),
+        dic.clone(),
+        ctx.val.root(),
+    );
     let out = dic_run_line_boundary(&ctx, &body, &line_nums);
     (out, ctx.val.scope.get_all())
 }
@@ -97,9 +100,7 @@ pub(super) fn replace_inline_blocks(src: &str, process: &dyn Fn(&str) -> String)
 fn collect_inline_blocks(src: &str, blocks: &mut Vec<InlineBlock>) -> Option<usize> {
     let mut pos = 0usize;
     while pos < src.len() {
-        let Some(rel) = src[pos..].find('<') else {
-            return None;
-        };
+        let rel = src[pos..].find('<')?;
         let lt = pos + rel;
         let rest = &src[lt..];
         if is_nebula_script_open(rest) {

@@ -1,7 +1,7 @@
 //! 预编译检测：vars 类规则。
 
-use crate::runtime::core::model::BuildWarning;
 use crate::lang::syntax::parse_trigger_prefix;
+use crate::runtime::core::model::BuildWarning;
 use std::collections::{HashMap, HashSet};
 
 use super::calls::assigns_value;
@@ -547,7 +547,9 @@ pub(crate) fn check_lib_var_decls(
     };
     let mut public: HashMap<String, usize> = HashMap::new();
     let mut private: HashMap<String, usize> = HashMap::new();
-    let first_head = (0..lines.len()).find(|&k| is_head(k)).unwrap_or(lines.len());
+    let first_head = (0..lines.len())
+        .find(|&k| is_head(k))
+        .unwrap_or(lines.len());
     let init_bounds = (0..lines.len()).find_map(|k| {
         if !is_head(k) {
             return None;
@@ -561,12 +563,8 @@ pub(crate) fn check_lib_var_decls(
                 (k + 1, end)
             })
     });
-    let in_module_decl_scope = |k: usize| {
-        k < first_head
-            || init_bounds
-                .map(|(s, e)| k >= s && k < e)
-                .unwrap_or(false)
-    };
+    let in_module_decl_scope =
+        |k: usize| k < first_head || init_bounds.map(|(s, e)| k >= s && k < e).unwrap_or(false);
     for (idx, raw) in lines.iter().enumerate() {
         if in_text_box.get(idx).copied().unwrap_or(false) {
             continue;
@@ -608,7 +606,8 @@ pub(crate) fn check_lib_var_decls(
         if let Some(rest) = t.strip_prefix("pub ") {
             let rest = rest.trim_start();
             let valid = rest.starts_with('.')
-                || (rest.starts_with("const ") && rest["const ".len()..].trim_start().starts_with('.'));
+                || (rest.starts_with("const ")
+                    && rest["const ".len()..].trim_start().starts_with('.'));
             if !valid {
                 warn(
                     warnings,
@@ -790,9 +789,7 @@ pub(crate) fn check_unused_vars(
         }
     };
     for_each_code_line(lines, |_, raw| count_mentions(raw));
-    crate::lang::parser::shared::for_each_interpolated_text_line(lines, |raw| {
-        count_mentions(raw)
-    });
+    crate::lang::parser::shared::for_each_interpolated_text_line(lines, |raw| count_mentions(raw));
 
     let mut items: Vec<(&String, &usize)> = first.iter().collect();
     items.sort_by_key(|(_, idx)| **idx);
@@ -924,7 +921,10 @@ pub(crate) fn check_redundant_empty_decl(
         let Some(b) = crate::lang::syntax::lex_assign(next.trim()) else {
             return;
         };
-        if b.decl != crate::lang::syntax::Decl::None || b.key.trim() != key || b.value.trim().is_empty() {
+        if b.decl != crate::lang::syntax::Decl::None
+            || b.key.trim() != key
+            || b.value.trim().is_empty()
+        {
             return;
         }
         // 复合赋值会读旧值；普通赋值 / 原样文本 / 实例化都会直接覆盖。
@@ -941,7 +941,9 @@ pub(crate) fn check_redundant_empty_decl(
             return;
         }
         // 缩进不同：下一行可能在块里（不一定执行），空重置可能是有意为之。
-        if crate::lang::diagnostic::indent_column(next) != crate::lang::diagnostic::indent_column(raw) {
+        if crate::lang::diagnostic::indent_column(next)
+            != crate::lang::diagnostic::indent_column(raw)
+        {
             return;
         }
         warnings.push(BuildWarning::new(
@@ -1280,7 +1282,8 @@ pub(crate) fn module_scope_keys(lines: &[String]) -> HashSet<String> {
     }
     let init_head = (0..lines.len()).find(|&k| {
         is_head(k)
-            && crate::lang::syntax::parse_entry_head(lines[k].trim()).is_some_and(|h| h.name == "初始化")
+            && crate::lang::syntax::parse_entry_head(lines[k].trim())
+                .is_some_and(|h| h.name == "初始化")
     });
     if let Some(head) = init_head {
         let end = (head + 1..lines.len())
@@ -1304,6 +1307,108 @@ pub(crate) fn module_scope_keys(lines: &[String]) -> HashSet<String> {
     keys
 }
 
+/// 参数默认值里的变量引用只按库作用域插值（`.变量:值` / `pub .变量:值` / 顶层与
+/// `[f]初始化` 赋值 / `[变量]` 变量函数）；本文件找不到对应来源时警告运行期会原样输出 `%变量%`。
+pub(crate) fn check_param_default_vars(
+    lines: &[String],
+    modules: &HashSet<String>,
+    dic_path: &str,
+    warnings: &mut Vec<BuildWarning>,
+) {
+    let mut lib_keys = module_scope_keys(lines);
+    for_each_code_line(lines, |_, raw| {
+        let t = raw.trim();
+        for key in dot_assign_keys(t) {
+            lib_keys.insert(key);
+        }
+        // `[变量]名` / `[公开变量]名` 读取时执行正文，默认值插值同样能取到。
+        if t.starts_with('[') {
+            let (category, class, _, name) = parse_trigger_prefix(t);
+            if class.is_empty() && matches!(category.as_str(), "变量" | "公开变量") {
+                let name = name.trim();
+                if !name.is_empty() {
+                    lib_keys.insert(name.to_string());
+                }
+            }
+        }
+    });
+    let in_text_box =
+        crate::lang::parser::shared::text_box_body_mask(lines.iter().map(String::as_str));
+    let mut reported: HashSet<String> = HashSet::new();
+    for (idx, raw) in lines.iter().enumerate() {
+        if in_text_box.get(idx).copied().unwrap_or(false) {
+            continue;
+        }
+        let t = raw.trim();
+        if t.is_empty() || t.starts_with("//") || t.starts_with("/*") {
+            continue;
+        }
+        let mut rules: Vec<String> = Vec::new();
+        if t.starts_with('[') {
+            if let Some(head) = crate::lang::syntax::parse_entry_head(t) {
+                if !head.param.is_empty()
+                    && matches!(
+                        head.category.as_str(),
+                        "函数" | "公开函数" | "广播函数" | "装饰器" | "类型函数" | "公开类型函数"
+                    )
+                {
+                    rules.push(head.param.clone());
+                }
+            }
+        } else if let Some(a) = crate::lang::syntax::lex_assign(t) {
+            if a.op == crate::lang::syntax::AssignOp::Value {
+                if let Some(rest) = a
+                    .value
+                    .trim()
+                    .strip_prefix(crate::lang::syntax::FUNC_OPEN)
+                    .or_else(|| a.value.trim().strip_prefix("[函数]"))
+                {
+                    let header = crate::lang::syntax::parse_func_box_header(rest);
+                    if !header.params.trim().is_empty() {
+                        rules.push(header.params);
+                    }
+                }
+            }
+        }
+        for rule in rules {
+            let spec = crate::runtime::core::inputs::parse_param_spec(&rule);
+            for p in &spec.names {
+                let Some(d) = &p.default else {
+                    continue;
+                };
+                for (_, seg) in var_refs(d) {
+                    let Some(name) = var_base_name(&seg) else {
+                        continue;
+                    };
+                    if is_global_var(name) {
+                        continue;
+                    }
+                    if seg.contains('.') && modules.contains(name) {
+                        continue;
+                    }
+                    if lib_keys.contains(name) || !reported.insert(name.to_string()) {
+                        continue;
+                    }
+                    let needle = format!("%{}%", seg);
+                    let pos = raw
+                        .find(&needle)
+                        .unwrap_or_else(|| raw.find('%').unwrap_or(0));
+                    warnings.push(BuildWarning::new(
+                        crate::lang::diagnostic::code::PARAM_DEFAULT_VAR,
+                        "warning",
+                        dic_path,
+                        (idx + 1) as i64,
+                        crate::lang::diagnostic::column_at(raw, pos),
+                        format!(
+                            "参数「{}」的默认值引用了 `{}`，但本文件没有对应的库作用域赋值（`.{}:值` / `pub .{}:值` / 顶层或 `[f]初始化` 赋值）：默认值只按库作用域插值，运行期会原样输出 `{}`；需要其它值请显式传参",
+                            p.name, needle, name, name, needle
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+}
 /// 词条范围 `[start, end)`：由缩进 0 的 `[类别]名称` 词条头划分，找不到时取整段。
 pub(crate) fn entry_bounds(lines: &[String], idx: usize) -> (usize, usize) {
     let in_text_box =
@@ -1392,11 +1497,7 @@ pub(crate) fn line_writes_var(t: &str, name: &str) -> bool {
             _ => {}
         }
     }
-    crate::lang::syntax::lex_assign(t).is_some_and(|a| {
-        a.key
-            .split(',')
-            .any(|k| k.trim() == name)
-    })
+    crate::lang::syntax::lex_assign(t).is_some_and(|a| a.key.split(',').any(|k| k.trim() == name))
 }
 
 #[cfg(test)]
@@ -1473,8 +1574,16 @@ mod tests {
 {\"名字\":\"%名字%\",\"ip\":\"%访问数据.ip%\",\"查询\":\"%get.名字%\",\"表\":\"%post.名字%\",\"方法\":\"%请求方法%\"}\n";
         let lines: Vec<String> = src.lines().map(|s| s.to_string()).collect();
         let w = crate::lang::parser::build_dic("private/路由/接口.n", &lines).warnings;
-        assert!(!has_code(&w, crate::lang::diagnostic::code::UNDEFINED_VAR), "{:?}", w);
-        assert!(!has_code(&w, crate::lang::diagnostic::code::UNUSED_VAR), "{:?}", w);
+        assert!(
+            !has_code(&w, crate::lang::diagnostic::code::UNDEFINED_VAR),
+            "{:?}",
+            w
+        );
+        assert!(
+            !has_code(&w, crate::lang::diagnostic::code::UNUSED_VAR),
+            "{:?}",
+            w
+        );
     }
 
     /// 死代码：只赋不读的变量报一次 UNUSED_VAR；参数 / 已引用变量不报。
@@ -1583,7 +1692,8 @@ robot?=
             .map(|s| s.to_string())
             .collect();
         crate::init();
-        let w = crate::lang::parser::build_dic("E:/repo/cloud-pkg/测试库/子文件/main.n", &lines).warnings;
+        let w = crate::lang::parser::build_dic("E:/repo/cloud-pkg/测试库/子文件/main.n", &lines)
+            .warnings;
         assert!(
             !has_code(&w, crate::lang::diagnostic::code::UNDEFINED_VAR),
             "{:?}",
@@ -1617,7 +1727,8 @@ robot?=
                 continue;
             };
             crate::init();
-            let warnings = crate::runtime::dict::runner::check_dic(&path.to_string_lossy(), &text).unwrap();
+            let warnings =
+                crate::runtime::dict::runner::check_dic(&path.to_string_lossy(), &text).unwrap();
             let false_positives: Vec<&BuildWarning> = warnings
                 .iter()
                 .filter(|w| {
@@ -1663,8 +1774,9 @@ robot?=
         let src = "[f]main\n问候:你好\na:\"\"\"\n%问候%\n\"\"\"\n%a%\n";
         let w = build(src);
         assert!(
-            !w.iter().any(|x| x.code == crate::lang::diagnostic::code::UNUSED_VAR
-                && x.text.contains("问候")),
+            !w.iter()
+                .any(|x| x.code == crate::lang::diagnostic::code::UNUSED_VAR
+                    && x.text.contains("问候")),
             "{:?}",
             w
         );
@@ -1694,5 +1806,39 @@ robot?=
 
         let skip = "[f]main\n空:[\"\"]\n空白:\" \"\n文本:\"abc\"\n原样::\"\"\n[函数]取\n@{\n    键:\"\"\n}\n[JSON]结构\n键:\"\"\n";
         assert!(hits(skip).is_empty(), "{:?}", hits(skip));
+    }
+
+    /// 参数默认值引用变量只在有库作用域赋值（或变量函数）时不警告；否则警告会原样输出。
+    #[test]
+    fn param_default_var_requires_lib_scope_assign() {
+        let hits = |src: &str| -> Vec<BuildWarning> {
+            build(src)
+                .into_iter()
+                .filter(|w| w.code == crate::lang::diagnostic::code::PARAM_DEFAULT_VAR)
+                .collect()
+        };
+        let missing = "[函数]测试 甲 乙:%a%\n[%甲%]|[%乙%]\n\n[f]main\n$测试 一$\n";
+        let w = hits(missing);
+        assert_eq!(w.len(), 1, "{:?}", w);
+        assert!(w[0].text.contains("%a%"), "{}", w[0].text);
+        assert_eq!(w[0].line, 1);
+
+        // 函数框头同样检查
+        let boxed = "[f]main\n回:[函数]甲 乙:%a%\n%甲%|%乙%\n结尾\n$回 一$\n";
+        assert_eq!(hits(boxed).len(), 1, "{:?}", hits(boxed));
+
+        // 顶层 / `.变量` / `[f]初始化` / 变量函数 / 全部都是来源
+        let ok = "a:1\n\n[函数]甲 乙:%a%\n%乙%\n\n[f]main\n.b:2\n$取数 一$\n\n[函数]取数 甲 乙:%b% 丙:%c%\n%乙%%丙%\n\n[f]初始化\n.c:3\n\n[变量]v\n值\n\n[函数]取号 甲 乙:%v%\n%乙%\n";
+        assert!(
+            hits(ok).is_empty(),
+            "未触发的警告：{:?}",
+            hits(ok).iter().map(|w| &w.text).collect::<Vec<_>>()
+        );
+        // `$全局变量` / 魔术变量不警告；同函数参数无库作用域赋值仍警告
+        let globals =
+            "[函数]甲 乙:%时间% 丙:%全局某%\n%乙%%丙%\n\n[f]main\n$全局变量 全局某 1$\n$甲 一$\n";
+        let g = hits(globals);
+        assert_eq!(g.len(), 1, "{:?}", g);
+        assert!(g[0].text.contains("%全局某%"), "{}", g[0].text);
     }
 }

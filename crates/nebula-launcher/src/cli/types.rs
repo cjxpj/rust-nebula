@@ -92,10 +92,7 @@ fn cmd_types_lib(dir: &str, json: bool, check: bool) -> Result<i32, String> {
                 w.code.as_str(),
                 "NEB0051" | "NEB0052" | "NEB0053" | "NEB0054"
             ) {
-                issues.push(format!(
-                    "{}:{} [{}] {}",
-                    w.file, w.line, w.code, w.text
-                ));
+                issues.push(format!("{}:{} [{}] {}", w.file, w.line, w.code, w.text));
             }
         }
         sigs.push(sig);
@@ -104,8 +101,10 @@ fn cmd_types_lib(dir: &str, json: bool, check: bool) -> Result<i32, String> {
         let arr: Vec<serde_json::Value> = sigs.iter().map(|s| s.to_json()).collect();
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::json!({ "library": dir, "files": arr, "issues": issues }))
-                .unwrap_or_else(|_| "{}".to_string())
+            serde_json::to_string_pretty(
+                &serde_json::json!({ "library": dir, "files": arr, "issues": issues })
+            )
+            .unwrap_or_else(|_| "{}".to_string())
         );
     } else {
         for sig in &sigs {
@@ -123,11 +122,8 @@ fn cmd_types_lib(dir: &str, json: bool, check: bool) -> Result<i32, String> {
                 }
             }
             for s in &sig.structs {
-                let fields: Vec<String> = s
-                    .fields
-                    .iter()
-                    .map(|(n, t)| format!("{n}: {t}"))
-                    .collect();
+                let fields: Vec<String> =
+                    s.fields.iter().map(|(n, t)| format!("{n}: {t}")).collect();
                 println!("  [结构体]{} {{{}}}", s.name, fields.join(", "));
             }
             for iface in &sig.interfaces {
@@ -209,6 +205,8 @@ fn ts_type(ty: &nebula::lang::types::Type) -> String {
             ),
         },
         Type::Error => "{ 类型: string; 信息: string }".to_string(),
+        // 指针是运行期句柄，TypeScript 侧没有对应类型，按 any 导出。
+        Type::Ptr(_) => "any".to_string(),
         // 泛型变量在 CLI 的单类型表达式里没有绑定上下文，按 any 导出。
         Type::Var(_) => "any".to_string(),
     }

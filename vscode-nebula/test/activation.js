@@ -324,11 +324,15 @@ async function run(report) {
       '',
       '[测试]加法',
       '结果:$加 2 3$',
-      '$断言 相等 %结果% 5$',
+      '如果:%结果%!=5',
+      '    $报错 期望「5」，实际「%结果%」$',
+      '如果尾',
       '',
       '[测试]减法',
       '结果:$加 2 3$',
-      '$断言 相等 %结果% 999$',
+      '如果:%结果%!=999',
+      '    $报错 期望「999」，实际「%结果%」$',
+      '如果尾',
     ];
     fs.writeFileSync(tmpTestFile, testLines.join('\n'), 'utf8');
     const testDoc = {
@@ -354,7 +358,7 @@ async function run(report) {
         && lenses[0].range.start.line === 4 && lenses[0].command.title === '运行测试'
         && lenses[0].command.command === 'nebula.runTest'
         && lenses[0].command.arguments[1] === '加法'
-        && lenses[1].range.start.line === 8 && lenses[1].command.arguments[1] === '减法',
+        && lenses[1].range.start.line === 10 && lenses[1].command.arguments[1] === '减法',
         JSON.stringify(lenses && lenses.map((lens) => [lens.range.start.line, lens.command])));
 
       await state.commands['nebula.runTest'](testDoc.uri.toString(), '加法');

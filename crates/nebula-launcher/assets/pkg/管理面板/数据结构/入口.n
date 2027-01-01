@@ -345,7 +345,7 @@ error=文本:词库文件不存在
 [JSON]存词库结果
 status=文本:ok
 content?
-warnings=[]
+warnings:[]
 
 [JSON]格式化结果
 content?
@@ -353,7 +353,7 @@ changed?
 
 [JSON]检查结果
 path?
-warnings=[]
+warnings:[]
 count:0
 errors:0
 error=文本:
