@@ -207,6 +207,8 @@ pub struct BuiltinMeta {
     pub owned: bool,
     pub doc_anchor: Option<String>,
     pub source: Option<&'static str>,
+    /// 参数签名（`名=类型` 空格分隔，悬停标题用；不参与调用参数检查）。
+    pub signature: Option<&'static str>,
     /// 无能力需求的纯函数标记（审计用：非 Internal 且 caps 为空时由发布阶段判定）。
     pub pure: bool,
 }

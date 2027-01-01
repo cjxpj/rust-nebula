@@ -44,6 +44,7 @@ struct Registry {
     pending_caps: HashMap<String, Vec<CapUse>>,
     pending_aliases: HashMap<String, &'static str>,
     pending_stability: HashMap<String, Stability>,
+    pending_signatures: HashMap<String, &'static str>,
 }
 
 fn registry() -> &'static Mutex<Registry> {
@@ -124,6 +125,7 @@ fn meta_from_scope(
         owned,
         doc_anchor: None,
         source: None,
+        signature: None,
         pure: false,
     }
 }
@@ -147,6 +149,9 @@ fn apply_pending(reg: &Registry, name: &str, meta: &mut BuiltinMeta) {
             meta.caps = catalog::intern_caps(&merged);
             meta.pure = false;
         }
+    }
+    if let Some(signature) = reg.pending_signatures.get(name) {
+        meta.signature = Some(*signature);
     }
 }
 
@@ -291,6 +296,16 @@ pub fn reg_alias(alias: &str, canonical: &'static str) {
     }
 }
 
+/// 为内置函数登记参数签名（`名=类型` 空格分隔，仅用于悬停标题展示）。
+pub fn reg_signature(name: &str, signature: &'static str) {
+    let mut reg = lock_registry();
+    reg.pending_signatures
+        .insert(name.to_string(), signature);
+    if let Some(meta) = reg.meta.get_mut(name) {
+        meta.signature = Some(signature);
+    }
+}
+
 /// 把某个函数标记为内部函数（不进补全与公开清单）。
 pub fn reg_internal(name: &str) {
     let mut reg = lock_registry();
@@ -378,6 +393,7 @@ pub fn declare_meta(
         owned: false,
         doc_anchor: None,
         source: None,
+        signature: None,
         pure: false,
     };
     apply_pending(&reg, name, &mut meta);

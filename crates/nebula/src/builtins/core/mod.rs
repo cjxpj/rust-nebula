@@ -14,5 +14,4 @@ pub mod misc;
 pub mod stream;
 pub mod sync;
 pub mod type_methods;
-pub mod types;
 pub mod var;

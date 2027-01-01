@@ -722,12 +722,12 @@ fn function_return_preserves_structured_value() {
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(
         dic_run(&d, "main"),
-        "map[string]interface {}|2|map[string]interface {}|3"
+        "映射|2|映射|3"
     );
 
     let src_list = "\n[函数]取列\n列:[]\n列+::甲\n%列%\n\n[f]main\nx:$取列$\n值:$x.取 0$\n%TYPE@x%|%值%\n";
     let d_list = NebulaDic::from_text("t.n", src_list);
-    assert_eq!(dic_run(&d_list, "main"), "[]interface {}|甲");
+    assert_eq!(dic_run(&d_list, "main"), "列表|甲");
 
     let src_cls = "\n[函数:盒]new\n盒.值:0\n\n[函数:盒]设置 数\n盒.值:%数%\n\n[函数:盒]取值\n%盒.值%\n\n[函数]取盒\n盒:new $盒$\n$盒.设置 7$\n%盒%\n\n[f]main\nx:$取盒$\n忽:$x.设置 9$\nv:$x.取值$\n%v%\n";
     let d_cls = NebulaDic::from_text("t.n", src_cls);
@@ -742,6 +742,6 @@ fn function_return_degrades_to_text_when_mixed() {
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(
         dic_run(&d, "main"),
-        "string|前{\"a\":1}后|string|首{\"a\":1}|string|{\"a\":1}"
+        "文本|前{\"a\":1}后|文本|首{\"a\":1}|文本|{\"a\":1}"
     );
 }

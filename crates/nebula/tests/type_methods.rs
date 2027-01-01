@@ -11,7 +11,7 @@ fn run(src: &str) -> String {
 fn text_length_counts_chars_and_keeps_int() {
     let out = run("\n[f]main\na:abc中文\n$a.长度$\nn:$a.长度$\n%TYPE@n%:%n%\n");
     assert!(out.contains('5'), "中文字符串应按字符数得 5: {out}");
-    assert!(out.contains("number:5"), "长度应保留数值类型: {out}");
+    assert!(out.contains("数值:5"), "长度应保留数值类型: {out}");
 }
 
 /// `$对象.解析 键 [默认值]$`：JSON 文本 / 对象按 `.` 路径取值，缺键回落到默认值。

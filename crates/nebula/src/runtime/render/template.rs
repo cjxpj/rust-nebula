@@ -518,7 +518,7 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
 
     if let Some(name) = val.strip_prefix("TYPE@") {
         if let Some(value) = resolve(v, vv, name) {
-            return Value::Str(go_type_name(&value));
+            return Value::Str(crate::lang::types::value_type_name(&value).to_string());
         }
         return Value::Str(String::new());
     }
@@ -884,25 +884,6 @@ fn nav_json(v: &Value, key: &str) -> Option<Value> {
         Value::Error(e) => e.field(key),
         Value::Result(r) => r.field(key),
         _ => None,
-    }
-}
-
-fn go_type_name(v: &Value) -> String {
-    match v {
-        Value::Null => "<nil>".to_string(),
-        Value::Bool(_) => "bool".to_string(),
-        Value::Number(_) => "number".to_string(),
-        Value::Str(_) => "string".to_string(),
-        Value::Bytes(_) => "[]uint8".to_string(),
-        Value::List(_) | Value::Tuple(_) => "[]interface {}".to_string(),
-        Value::Map(_) => "map[string]interface {}".to_string(),
-        Value::Class(_) => "*dto.DicClass".to_string(),
-        Value::Func(_) => "*dto.FuncBox".to_string(),
-        Value::Ptr(_) => "*dto.PtrRef".to_string(),
-        Value::Time(_) => "time.Time".to_string(),
-        Value::Error(_) => "error".to_string(),
-        Value::Result(_) => "result".to_string(),
-        Value::Task(_) => "task.Handle".to_string(),
     }
 }
 

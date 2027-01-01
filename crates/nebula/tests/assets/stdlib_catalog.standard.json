@@ -7577,19 +7577,6 @@
       "alias_of": null
     },
     {
-      "name": "类型检查",
-      "category": "core",
-      "l": 2,
-      "unlimited": false,
-      "void": false,
-      "stability": "stable",
-      "availability": [
-        "all"
-      ],
-      "caps": [],
-      "alias_of": null
-    },
-    {
       "name": "系统状态",
       "category": "system",
       "l": 0,

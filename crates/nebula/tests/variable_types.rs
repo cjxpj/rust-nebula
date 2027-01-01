@@ -50,7 +50,7 @@ fn single_line_json_literal_is_real_structure() {
     let src = "\n[f]main\na:[]\nb:{}\nc:[1,2]\nd:{\"x\":1}\ne:[\"x\"]\nf:[1]\ng:{\n}\nh:{\n\"x\":1\n}\n%TYPE@a%|%TYPE@b%|%TYPE@c%|%TYPE@d%|%e%|%f%|%TYPE@g%|%TYPE@h%\n";
     assert_eq!(
         run_src(src),
-        "[]interface {}|map[string]interface {}|[]interface {}|map[string]interface {}|x|1|map[string]interface {}|map[string]interface {}"
+        "列表|映射|列表|映射|x|1|映射|映射"
     );
 }
 

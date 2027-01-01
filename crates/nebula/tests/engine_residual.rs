@@ -484,7 +484,7 @@ fn json_box_stores_real_structure_with_both_placeholder_styles() {
     let d = NebulaDic::from_text("t.n", src);
     assert_eq!(
         dic_run(&d, "main"),
-        "裸=2引号=2文字=2姓=张三嵌套=2类型=number/string/string/[]interface {}/string",
+        "裸=2引号=2文字=2姓=张三嵌套=2类型=数值/文本/文本/列表/文本",
         "不带引号按类型注入，带引号只注入字符串"
     );
 }

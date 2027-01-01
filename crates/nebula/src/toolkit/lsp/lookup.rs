@@ -266,13 +266,16 @@ impl Server {
                 return Some(text);
             }
         }
-        if let Some((rule, _)) = crate::builtins::list_funcs()
+        if let Some((_, rule)) = crate::builtins::list_funcs()
             .into_iter()
             .find(|(n, _)| n == name)
         {
             let meta = crate::builtins::find_meta(name);
-            let display = format!("{}{}{}", "$", name, "$");
-            let mut text = format!("**{display}**\n\n内置函数，参数规则：{rule}。");
+            let header = match meta.as_ref().and_then(|m| m.signature) {
+                Some(signature) if !signature.is_empty() => format!("[函数]{name} {signature}"),
+                _ => format!("[函数]{name}"),
+            };
+            let mut text = format!("**{header}**\n\n内置函数，参数规则：{rule}。");
             if let Some(meta) = &meta {
                 text.push_str("\n\n");
                 text.push_str(&builtin_hover_meta(meta, &rule));

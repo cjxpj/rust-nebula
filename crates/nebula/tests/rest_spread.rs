@@ -57,7 +57,7 @@ fn spread_feeds_rest_param() {
 #[test]
 fn spread_keeps_structured_values() {
     let out = run(
-        "\n[f]main\n集:[{\"a\":1},{\"b\":2}]\nx:$取 ...%集%$\nx=%x%\n\n[函数]取 甲 乙\n一:$类型检查 %甲% JSON{}$\n二:$类型检查 %乙% JSON{}$\n%一%-%二%|\n",
+        "\n[f]main\n集:[{\"a\":1},{\"b\":2}]\nx:$取 ...%集%$\nx=%x%\n\n[函数]取 甲 乙\n甲值,一=JSON{}:%甲%\n乙值,二=JSON{}:%乙%\n%一%-%二%|\n",
     );
     assert_eq!(out, "x=true-true|", "got {out:?}");
     let nums = run(

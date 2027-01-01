@@ -213,6 +213,22 @@ fn hover_has_builtin_and_local_docs() {
 }
 
 #[test]
+fn hover_builtin_title_uses_function_header_and_signature() {
+    let mut server = nebula::toolkit::lsp::Server::new();
+    let text = "\n[f]main\n列:[]\n$JSON追加 %列% 1$\n";
+    open(&mut server, text);
+
+    let res = request(&mut server, "textDocument/hover", position(3, 2));
+    let value = res["result"]["contents"]["value"].as_str().unwrap_or("");
+    assert!(
+        value.starts_with("**[函数]JSON追加 容器=任意 键=文本 值=任意**"),
+        "内置悬停标题：{value}"
+    );
+    assert!(value.contains("参数规则：3"), "内置悬停参数规则：{value}");
+    assert!(!value.contains("参数规则：JSON追加"), "内置悬停规则：{value}");
+}
+
+#[test]
 fn hover_predicts_variable_types() {
     let mut server = nebula::toolkit::lsp::Server::new();
     let text = "\n[f]main\na:abc\nb:%a%\nlet 声明=数值:1\nc:$a.长度$\nd:%未知%\n循环:i=3\ne:%i%\n[函数]辅助 甲=文本\nf:%甲%\n";

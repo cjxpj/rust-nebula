@@ -35,7 +35,6 @@ pub use g_core::misc;
 pub use g_core::stream;
 pub use g_core::sync;
 pub use g_core::type_methods;
-pub use g_core::types;
 pub use g_core::var;
 pub use g_data::config;
 #[cfg(not(target_arch = "wasm32"))]
@@ -107,8 +106,9 @@ pub use g_text::tztext;
 pub use crate::runtime::registry::{
     call_func, catalog, catalog_owned, duplicates, entries, find_meta, generation, get_func,
     get_func_owned, has_func, has_func_owned, invoke, is_void, list_funcs, list_funcs_owned,
-    mark_pure, reg_alias, reg_cap, reg_deprecated, reg_experimental, reg_internal, register,
-    register_owned, register_void, unregister, unregister_owner, with_scope, Availability,
+    mark_pure, reg_alias, reg_cap, reg_deprecated, reg_experimental, reg_internal, reg_signature,
+    register, register_owned, register_void, unregister, unregister_owner, with_scope,
+    Availability,
     BuiltinCategory, BuiltinMeta, CapUse, FuncDef, FuncInfo, Scope, Stability,
 };
 
@@ -131,23 +131,53 @@ use crate::base::error::{EngineError, Result};
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::value::Value;
 
-/// 注册一个内置函数（薄封装）。l 为最多参数个数，unlimited 为无上限开关。
+/// 解析词库风格的内置函数签名：`[函数]名 参数1 参数2=类型 ...其余`。
+///
+/// 参数语法与词库 `[函数]` 头一致（空格分隔）：`名`、`名=类型`、`名:默认值`、
+/// `名=类型:默认值`、指针参数 `*名`；末尾 `...名称` 表示变长参数。
+/// `[f]` 是 `[函数]` 的缩写。返回（函数名，参数规则串，参数上限 l，是否变长）。
+fn split_reg_signature(sig: &'static str) -> (&'static str, &'static str, u32, bool) {
+    let body = sig.trim();
+    let rest = body
+        .strip_prefix("[函数]")
+        .or_else(|| body.strip_prefix("[f]"))
+        .unwrap_or_else(|| {
+            panic!("内置函数签名缺少 [函数] 前缀：{sig:?}（应为 \"[函数]名 参数1 参数2 ...其余\"）")
+        });
+    let mut tokens = rest.split_whitespace();
+    let name = tokens.next().unwrap_or_else(|| {
+        panic!("内置函数签名缺少函数名：{sig:?}")
+    });
+    let params: Vec<&str> = tokens.collect();
+    let unlimited = params
+        .last()
+        .is_some_and(|last| last.starts_with("..."));
+    if unlimited && params.iter().take(params.len() - 1).any(|p| p.starts_with("...")) {
+        panic!("内置函数签名只允许末尾一个变长参数：{sig:?}");
+    }
+    let l = (params.len() - usize::from(unlimited)) as u32;
+    (name, rest.trim(), l, unlimited)
+}
+
+/// 注册一个内置函数。签名用词库 `[函数]` 头语法（三合一）：
+/// `reg("[函数]全局变量 变量名 值=任意", f)`，参数名同时写入 LSP hover 用的签名元数据。
 pub(crate) fn reg(
-    name: &str,
-    l: u32,
-    unlimited: bool,
+    sig: &'static str,
     f: impl Fn(&mut DicInputs) -> Result<Value> + Send + Sync + 'static,
 ) {
+    let (name, params, l, unlimited) = split_reg_signature(sig);
+    reg_signature(name, params);
     register(name, l, unlimited, f);
 }
 
 /// 注册「成功时没有返回值」的内置函数；lint 会提示调用处多余的 `_:`。
+/// 签名语法见 [`reg`]。
 pub(crate) fn reg_void(
-    name: &str,
-    l: u32,
-    unlimited: bool,
+    sig: &'static str,
     f: impl Fn(&mut DicInputs) -> Result<Value> + Send + Sync + 'static,
 ) {
+    let (name, params, l, unlimited) = split_reg_signature(sig);
+    reg_signature(name, params);
     register_void(name, l, unlimited, f);
 }
 
@@ -376,7 +406,6 @@ const PURE_OTHER: &[&str] = &[
     "程序目录",
     "程序文件",
     "工作目录",
-    "类型检查",
     // 网络会话 / 通道 / 机器人辅助。
     "cookie",
     "CSRF令牌",
@@ -475,3 +504,55 @@ pub(crate) fn truthy(v: &Value) -> bool {
 }
 
 pub(crate) use crate::runtime::dict::dic_paths::{at_path, expand_at_path};
+
+#[cfg(test)]
+mod signature_tests {
+    use super::split_reg_signature;
+
+    #[test]
+    fn 解析固定参数签名() {
+        assert_eq!(
+            split_reg_signature("[函数]全局变量 变量名 值=任意"),
+            ("全局变量", "变量名 值=任意", 2, false)
+        );
+        assert_eq!(split_reg_signature("[函数]STOP"), ("STOP", "", 0, false));
+        assert_eq!(split_reg_signature("[函数]是空 值"), ("是空", "值", 1, false));
+    }
+
+    #[test]
+    fn 解析变长与缩写前缀() {
+        assert_eq!(
+            split_reg_signature("[函数]判断 条件 ...其余"),
+            ("判断", "条件 ...其余", 1, true)
+        );
+        assert_eq!(split_reg_signature("[f]报错 信息 ...附加"), ("报错", "信息 ...附加", 1, true));
+        assert_eq!(
+            split_reg_signature("[函数]JSON追加 容器=任意 键=文本 值=任意"),
+            ("JSON追加", "容器=任意 键=文本 值=任意", 3, false)
+        );
+    }
+
+    #[test]
+    fn 带默认值与指针参数() {
+        assert_eq!(
+            split_reg_signature("[函数]写文件 路径=文本 内容=文本 编码=文本:UTF-8"),
+            ("写文件", "路径=文本 内容=文本 编码=文本:UTF-8", 3, false)
+        );
+        assert_eq!(
+            split_reg_signature("[函数]交换 *甲 *乙"),
+            ("交换", "*甲 *乙", 2, false)
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "[函数]")]
+    fn 缺前缀签名报错() {
+        split_reg_signature("全局变量 变量名 值");
+    }
+
+    #[test]
+    #[should_panic(expected = "变长参数")]
+    fn 中间变长参数报错() {
+        split_reg_signature("[函数]坏例子 甲 ...其余 乙");
+    }
+}

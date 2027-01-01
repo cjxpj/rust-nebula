@@ -53,17 +53,6 @@ $加 2$
 }
 
 #[test]
-fn type_check_builtin_reports_true_and_false() {
-    let src = "[f]main
-a:$类型检查 5 数值$
-b:$类型检查 文本 数值$
-%a%/%b%
-";
-    let out = run_src(src);
-    assert!(out.contains("true/false"), "output was {out:?}");
-}
-
-#[test]
 fn unknown_parameter_type_reports_neb0052() {
     let src = "
 [f]main
