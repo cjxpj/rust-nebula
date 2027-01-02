@@ -39,9 +39,9 @@ pub(super) fn normalize_indent_if_core(
     let mut nums: Vec<i64> = Vec::with_capacity(lines.len());
     let mut issues: Vec<IndentIssue> = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
-    // 旧版非缩进 `如果:` 块：记录（块头缩进, 行号），由 `如果尾` 显式闭合。
+    // 非缩进 `如果:` 块：记录（块头缩进, 行号），由 `如果尾` 显式闭合。
     let mut explicit: Vec<(usize, i64)> = Vec::new();
-    // 旧版非缩进循环块：记录（块头缩进, 行号, 闭合行 `LOOP_CLOSE` / `EACH_CLOSE`）。
+    // 非缩进循环块：记录（块头缩进, 行号, 闭合行 `LOOP_CLOSE` / `EACH_CLOSE`）。
     let mut explicit_loops: Vec<(usize, i64, &'static str)> = Vec::new();
     let mut frames: Vec<(usize, &'static str)> = Vec::new();
     let mut levels: Vec<usize> = Vec::new();
@@ -383,7 +383,7 @@ pub(super) fn normalize_indent_if_core(
             frames.push((indent, TRY_CLOSE));
         } else if let Some((_, closer)) = loop_header {
             if body_is_explicit(lines, i, indent) {
-                // 旧版写法：正文不缩进，靠 `LOOP_CLOSE` / `EACH_CLOSE` 闭合。
+                // 非缩进写法：正文不缩进，靠 `LOOP_CLOSE` / `EACH_CLOSE` 闭合。
                 explicit_loops.push((indent, line_no, closer));
             } else {
                 frames.push((indent, closer));
@@ -394,7 +394,7 @@ pub(super) fn normalize_indent_if_core(
             frames.push((indent, TX_CLOSE));
         } else if is_if {
             if body_is_explicit(lines, i, indent) {
-                // 旧版写法：正文不缩进，靠 `如果尾` 闭合。
+                // 非缩进写法：正文不缩进，靠 `如果尾` 闭合。
                 explicit.push((indent, line_no));
             } else {
                 stack.push(indent);
@@ -463,7 +463,7 @@ pub fn next_nonblank_line(lines: &[String], start: usize) -> Option<&str> {
         .find(|s| !s.trim().is_empty())
 }
 
-/// 判断 `如果:` / 循环框是否按旧版非缩进块处理：块头之后第一条非空行不再缩进时，用闭合行结束。
+/// 判断 `如果:` / 循环框是否按非缩进块处理：块头之后第一条非空行不再缩进时，用闭合行结束。
 pub(super) fn body_is_explicit(lines: &[String], i: usize, indent: usize) -> bool {
     match next_nonblank_line(lines, i + 1) {
         Some(next) => indent_width(next) <= indent,

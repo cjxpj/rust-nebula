@@ -145,17 +145,6 @@ fn parse_fields(
             continue;
         }
         let rhs = rhs.trim();
-        if crate::lang::types::starts_with_optional_prefix(rhs) {
-            errors.push((
-                i,
-                format!(
-                    "可缺省字段写 `{}?=类型`（`?` / `？` 紧跟键名，不再写 `{}=?类型`）",
-                    name, name
-                ),
-            ));
-            i += 1;
-            continue;
-        }
         if rhs == "@{" {
             let (nested_fields, close_idx, nested_suffix) =
                 parse_fields(lines, i + 1, true, errors);

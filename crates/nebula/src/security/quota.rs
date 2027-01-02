@@ -572,9 +572,7 @@ pub fn sleep_ms(ms: u64) -> std::result::Result<(), String> {
     }
     let mut left = total;
     loop {
-        if crate::base::cancel::is_cancelled() {
-            return Err("执行已取消".to_string());
-        }
+        crate::base::cancel::check()?;
         if let Some(q) = current() {
             // 已因 fuel/output 超限时不要用墙钟文本覆盖真实原因。
             if let Some(kind) = q.exceeded() {

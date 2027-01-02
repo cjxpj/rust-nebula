@@ -67,9 +67,21 @@ pub(super) fn transform_lib_entry(pkg: &mut BuildValue, lib_name: &str) {
 
 /// 给「库带来的全部词条」打上 owner = Some(库名)：遍历 dic_funcs 的所有类别 （函数 / 公开函数 / 内部 / 函数:类 / …）以及 class 下每个类的 dic_funcs（类方法）。
 pub fn mark_owner(v: &mut BuildValue, lib_name: &str) {
+    retag_owner(v, lib_name, true);
+}
+
+/// 只给尚无 owner 的词条补上库名，保留已引入依赖库词条自己的 owner。
+pub fn mark_owner_unset(v: &mut BuildValue, lib_name: &str) {
+    retag_owner(v, lib_name, false);
+}
+
+fn retag_owner(v: &mut BuildValue, lib_name: &str, overwrite: bool) {
     let owner: Arc<str> = Arc::from(lib_name);
     let retag = |list: &mut Vec<Arc<BuildDic>>| {
         for e in list.iter_mut() {
+            if !overwrite && e.owner.is_some() {
+                continue;
+            }
             let mut nd = (**e).clone();
             nd.owner = Some(owner.clone());
             *e = Arc::new(nd);
@@ -91,7 +103,7 @@ pub fn mark_owner(v: &mut BuildValue, lib_name: &str) {
     }
 }
 
-/// 撞名编译告警：显式 $引入 <库名>$ 带入的私有全局函数（[函数]X，private 且 owner 非空）若与引入方自身（owner = None）的同名 函数 / 公开函数 冲突。
+/// 撞名编译告警：显式 $引入 <库名>$ 带入的私有全局函数（`[函数]`X，private 且 owner 非空）若与引入方自身（owner = None）的同名 函数 / 公开函数 冲突。
 pub fn lib_private_conflict_warnings(
     dic_funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
     file: &str,
@@ -819,23 +831,6 @@ pub(super) fn merge_import_value_opts(
                         local_value: existing.local_value.clone(),
                         dic_funcs: Arc::new(funcs),
                         fn_map: Arc::new(fn_map),
-                    }),
-                );
-            } else if let Some(incoming) = class.dic_funcs.get("静态函数") {
-                // 跨库同名类保留先引入的方法，仅补齐 `静态函数` 里缺失的入口。
-                let mut funcs = (*existing.dic_funcs).clone();
-                let entry = funcs.entry("静态函数".to_string()).or_default();
-                for item in incoming {
-                    if !entry.iter().any(|e| e.trigger == item.trigger) {
-                        entry.push(item.clone());
-                    }
-                }
-                pkg.class.insert(
-                    name.clone(),
-                    Arc::new(DicClass {
-                        local_value: existing.local_value.clone(),
-                        dic_funcs: Arc::new(funcs),
-                        fn_map: existing.fn_map.clone(),
                     }),
                 );
             }

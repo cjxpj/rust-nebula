@@ -221,7 +221,7 @@ pub(crate) fn check_build_with_class_sigs(
 
 fn build_sigs(funcs: &HashMap<String, Vec<Arc<BuildDic>>>) -> HashMap<String, Option<Sig>> {
     let mut out: HashMap<String, Option<Sig>> = HashMap::new();
-    for cat in ["函数", "公开函数", "静态函数"] {
+    for cat in ["函数", "公开函数"] {
         let Some(list) = funcs.get(cat) else {
             continue;
         };
@@ -1320,16 +1320,13 @@ fn has_type_var(ty: &Type) -> bool {
     }
 }
 
-/// 跨库 / 类成员调用签名：`模块.函数` 解析引入库公开函数，`类名.方法` 解析类方法 / 静态方法。
+/// 跨库 / 类成员调用签名：`模块.函数` 解析引入库公开函数，`类名.方法` 解析类方法。
 fn member_sig(classes: &HashMap<String, Arc<DicClass>>, name: &str) -> Option<Sig> {
     let (owner, method) = name.split_once('.')?;
     if owner.is_empty() || method.is_empty() {
         return None;
     }
-    let entry =
-        crate::runtime::core::model::class_find_method(classes, owner, method).or_else(|| {
-            crate::runtime::core::model::class_find_static_method(classes, owner, method, None)
-        })?;
+    let entry = crate::runtime::core::model::class_find_method(classes, owner, method)?;
     Some(Sig {
         params: parse_param_spec(&entry.param_rule),
         ret: entry.ret_type.clone(),

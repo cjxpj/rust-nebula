@@ -3,6 +3,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod broadcast;
 pub mod channel;
+pub mod context;
 pub mod pool;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runtime_bus;

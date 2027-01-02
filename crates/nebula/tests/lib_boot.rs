@@ -501,6 +501,55 @@ fn runtime_unload_lib_with_escaped_pointers() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// 运行期加载的库在事件回调里仍需读到本库模块变量（`[f]初始化` 里声明的 `.变量`）。
+#[test]
+fn runtime_loaded_lib_event_reads_module_vars() {
+    let _g = serial();
+    nebula::init();
+    let base = temp_dir("hotplug-module-state");
+    let app = base.join("data");
+    fs::create_dir_all(app.join("private/system/config")).unwrap();
+
+    let lib = write_lib(
+        &base,
+        "ModStatePlug",
+        "名称 = ModStatePlug\n版本 = 1.0.0\n自启动 = false\n",
+        concat!(
+            "\n[f]初始化\n",
+            ".配置值:就绪\n",
+            "事:new $事件$\n",
+            "$事.监听 modstate_probe %函数@读值%$\n",
+            "\n[函数]读值\n",
+            "$写文件 %库目录%/seen %配置值%$\n",
+        ),
+    );
+
+    nebula::base::paths::set_app_dir(&app.to_string_lossy());
+    nebula::base::paths::set_program_dir(&base.to_string_lossy());
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::runtime::dict::imports::clear_imported_libs();
+
+    nebula::runtime::dict::startup::import_library_runtime("ModStatePlug").expect("运行期加载应成功");
+    // 由另一个词库触发事件，模拟面板等宿主调用方持有自己的词库根帧。
+    let caller = nebula::NebulaDic::from_text(
+        "caller.n",
+        "\n[f]main\n事:new $事件$\n$事.发送 modstate_probe 甲$\n",
+    );
+    nebula::dic_run(&caller, "main");
+    let seen = fs::read_to_string(lib.join("seen")).unwrap_or_default();
+    assert_eq!(seen.trim(), "就绪", "回调应能读到库模块变量，实际：{seen:?}");
+
+    nebula::runtime::dict::lib_boot::unload_library("ModStatePlug").ok();
+    nebula::runtime::state::broadcast::clear();
+    nebula::runtime::dict::runner::clear_lib_init_done();
+    nebula::runtime::dict::imports::clear_imported_libs();
+    for s in nebula::net::http::all() {
+        s.close();
+    }
+    let _ = fs::remove_dir_all(&base);
+}
+
 fn any_string(v: &nebula::Value) -> String {
     match v {
         nebula::Value::Str(s) => s.clone(),

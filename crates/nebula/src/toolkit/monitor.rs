@@ -726,7 +726,7 @@ fn value_bytes(value: &Value, depth: usize, seen: &mut HashSet<usize>, cap: usiz
                     .unwrap_or(32)
             }
         }
-        Value::Func(_) | Value::Ptr(_) | Value::Task(_) => 16,
+        Value::Func(_) | Value::Ptr(_) | Value::Task(_) | Value::Ctx(_) => 16,
     };
     size.min(cap)
 }

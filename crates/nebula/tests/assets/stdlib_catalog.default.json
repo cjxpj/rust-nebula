@@ -1152,8 +1152,7 @@
       "void": false,
       "stability": "stable",
       "availability": [
-        "desktop",
-        "package:官方HTTP"
+        "desktop"
       ],
       "caps": [
         {
@@ -2369,8 +2368,7 @@
       "void": false,
       "stability": "stable",
       "availability": [
-        "desktop",
-        "package:官方HTTP"
+        "desktop"
       ],
       "caps": [
         {
@@ -2381,6 +2379,19 @@
           "net_resource": true
         }
       ],
+      "alias_of": null
+    },
+    {
+      "name": "创建上下文",
+      "category": "core",
+      "l": 0,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
       "alias_of": null
     },
     {
@@ -2451,8 +2462,7 @@
       "void": false,
       "stability": "stable",
       "availability": [
-        "desktop",
-        "package:官方HTTP"
+        "desktop"
       ],
       "caps": [
         {
@@ -3003,8 +3013,7 @@
       "void": false,
       "stability": "stable",
       "availability": [
-        "desktop",
-        "package:官方HTTP"
+        "desktop"
       ],
       "caps": [
         {
@@ -3204,6 +3213,19 @@
       "unlimited": true,
       "void": false,
       "stability": "internal",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "在上下文中执行",
+      "category": "core",
+      "l": 2,
+      "unlimited": true,
+      "void": false,
+      "stability": "stable",
       "availability": [
         "all"
       ],
@@ -3854,6 +3876,19 @@
       "name": "弧度转角度",
       "category": "math",
       "l": 1,
+      "unlimited": false,
+      "void": false,
+      "stability": "stable",
+      "availability": [
+        "all"
+      ],
+      "caps": [],
+      "alias_of": null
+    },
+    {
+      "name": "当前上下文",
+      "category": "core",
+      "l": 0,
       "unlimited": false,
       "void": false,
       "stability": "stable",
@@ -6479,8 +6514,7 @@
       "void": false,
       "stability": "internal",
       "availability": [
-        "desktop",
-        "package:官方机器人总线"
+        "desktop"
       ],
       "caps": [],
       "alias_of": null
@@ -6493,8 +6527,7 @@
       "void": false,
       "stability": "internal",
       "availability": [
-        "desktop",
-        "package:官方机器人总线"
+        "desktop"
       ],
       "caps": [
         {
@@ -6835,8 +6868,7 @@
       "void": false,
       "stability": "stable",
       "availability": [
-        "platform:host",
-        "package:官方HTTP"
+        "platform:host"
       ],
       "caps": [
         {
@@ -6857,8 +6889,7 @@
       "void": false,
       "stability": "internal",
       "availability": [
-        "desktop",
-        "package:官方机器人总线"
+        "desktop"
       ],
       "caps": [
         {
@@ -6879,8 +6910,7 @@
       "void": false,
       "stability": "stable",
       "availability": [
-        "desktop",
-        "package:官方HTTP"
+        "desktop"
       ],
       "caps": [
         {
@@ -7397,8 +7427,7 @@
       "void": false,
       "stability": "stable",
       "availability": [
-        "desktop",
-        "package:官方HTTP"
+        "desktop"
       ],
       "caps": [
         {
@@ -8923,8 +8952,7 @@
       "void": false,
       "stability": "stable",
       "availability": [
-        "desktop",
-        "package:官方机器人总线"
+        "desktop"
       ],
       "caps": [
         {

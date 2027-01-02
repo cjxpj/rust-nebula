@@ -55,7 +55,7 @@ pub fn lower_leaf(text: &str) -> Option<Arc<LowerPlan>> {
     }))
 }
 
-/// [算术] 常量折叠：把文本中「内容不含 %/$、含运算符、且能被 [crate::runtime::num::count::count] 求值」的 [...] 段替换为其结果。仅用于会被 count_text 求值的上下文（条件、循环表达式、
+/// `[算术]` 常量折叠：把文本中「内容不含 %/$、含运算符、且能被 [crate::runtime::num::count::count] 求值」的 [...] 段替换为其结果。仅用于会被 count_text 求值的上下文（条件、循环表达式、
 pub fn fold_const_arith(text: &str) -> Option<String> {
     fold_const_arith_impl(text, true)
 }

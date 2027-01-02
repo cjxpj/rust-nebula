@@ -574,6 +574,9 @@ fn render_var(v: &Val, vv: Option<&Val>, val: &str) -> Value {
     }
 
     match val {
+        "当前上下文" => {
+            return Value::Ctx(crate::runtime::state::context::current_or_root())
+        }
         "时间" => return Value::Time(chrono::Local::now()),
         "时间戳" => return Value::Str(chrono::Local::now().timestamp().to_string()),
         "毫秒时间戳" => {

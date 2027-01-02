@@ -63,7 +63,7 @@ pub fn web_local_render_text(path: &str, text: &str) -> Result<(u16, String, Vec
     Ok((out.status, out.content_type, out.body))
 }
 
-/// 编译诊断 → 展示文本：统一走 diagnostic::Diagnostic，保留旧格式。
+/// 编译诊断 → 展示文本：统一走 diagnostic::Diagnostic。
 fn fmt_build_warning(w: &crate::runtime::core::model::BuildWarning) -> String {
     crate::lang::diagnostic::Diagnostic::from_warning(w).render_compact()
 }
@@ -248,36 +248,30 @@ fn check_inline_if_pairing(lines: &[(usize, String)], warns: &mut Vec<(usize, St
     let mut stack: Vec<(usize, bool)> = Vec::new();
     for (no, line) in lines {
         let t = line.trim();
-        if let Some(count) = crate::lang::syntax::close_repeat(t, "如果尾") {
-            for _ in 0..count {
-                match stack.iter().rposition(|(_, is_if)| *is_if) {
-                    Some(pos) => {
-                        stack.truncate(pos);
-                    }
-                    None => {
-                        warns.push((
-                            *no,
-                            format!("第 {} 行：多余的 `如果尾`（没有匹配的 `如果:条件`）", no),
-                        ));
-                        break;
-                    }
+        if crate::lang::syntax::is_close_keyword(t, "如果尾") {
+            match stack.iter().rposition(|(_, is_if)| *is_if) {
+                Some(pos) => {
+                    stack.truncate(pos);
+                }
+                None => {
+                    warns.push((
+                        *no,
+                        format!("第 {} 行：多余的 `如果尾`（没有匹配的 `如果:条件`）", no),
+                    ));
                 }
             }
-        } else if let Some(count) = crate::lang::syntax::close_repeat(t, "结尾") {
-            for _ in 0..count {
-                match stack.pop() {
-                    Some((_, true)) => warns.push((
-                        *no,
-                        format!(
-                            "第 {} 行：判断块只能用 `如果尾` 闭合（`结尾` 只闭合其它块）",
-                            no
-                        ),
-                    )),
-                    Some((_, false)) => {}
-                    None => {
-                        warns.push((*no, format!("第 {} 行：多余的 `结尾`（没有打开的块）", no)));
-                        break;
-                    }
+        } else if crate::lang::syntax::is_close_keyword(t, "结尾") {
+            match stack.pop() {
+                Some((_, true)) => warns.push((
+                    *no,
+                    format!(
+                        "第 {} 行：判断块只能用 `如果尾` 闭合（`结尾` 只闭合其它块）",
+                        no
+                    ),
+                )),
+                Some((_, false)) => {}
+                None => {
+                    warns.push((*no, format!("第 {} 行：多余的 `结尾`（没有打开的块）", no)));
                 }
             }
         } else if crate::lang::syntax::python_if_header(t).is_some() || crate::lang::syntax::is_bare_if(t) {
@@ -479,5 +473,6 @@ pub fn value_text(v: &Value) -> String {
         Value::Class(_) | Value::Func(_) => "[对象]".to_string(),
         Value::Ptr(_) => "[指针]".to_string(),
         Value::Task(_) => "[任务]".to_string(),
+        Value::Ctx(_) => "[上下文]".to_string(),
     }
 }

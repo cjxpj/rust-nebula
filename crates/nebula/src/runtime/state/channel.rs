@@ -160,9 +160,7 @@ impl Channel {
         inner: MutexGuard<'a, Inner>,
         deadline: Option<Instant>,
     ) -> Result<(MutexGuard<'a, Inner>, Woke), String> {
-        if cancel::is_cancelled() {
-            return Err("执行已取消".to_string());
-        }
+        cancel::check()?;
         let now = Instant::now();
         let mut slice = CANCEL_POLL;
         if let Some(deadline) = deadline {
@@ -175,9 +173,7 @@ impl Channel {
             .ready
             .wait_timeout(inner, slice)
             .unwrap_or_else(|e| e.into_inner());
-        if cancel::is_cancelled() {
-            return Err("执行已取消".to_string());
-        }
+        cancel::check()?;
         if past(deadline) {
             return Ok((guard, Woke::TimedOut));
         }

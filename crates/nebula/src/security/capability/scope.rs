@@ -23,7 +23,7 @@ pub fn set_policy(policy: CapPolicy) {
     *lock_policy() = Some(Arc::new(policy));
 }
 
-/// 清除进程级能力策略（回到 Legacy 行为，测试与嵌入式宿主使用）。
+/// 清除进程级能力策略（不再检查能力，测试与嵌入式宿主使用）。
 pub fn clear_policy() {
     *lock_policy() = None;
 }
@@ -33,12 +33,12 @@ pub fn policy() -> Option<SharedPolicy> {
     lock_policy().clone()
 }
 
-/// 当前是否有任何 Enforce 策略（全局或子策略）生效。
+/// 当前是否有任何能力策略（全局或子策略）生效。
 pub fn enforcing() -> bool {
-    if policy().map(|p| p.is_enforce()).unwrap_or(false) {
+    if policy().is_some() {
         return true;
     }
-    CHILD_POLICIES.with(|stack| stack.borrow().iter().any(|p| p.is_enforce()))
+    CHILD_POLICIES.with(|stack| !stack.borrow().is_empty())
 }
 
 pub(super) fn child_policies() -> Vec<SharedPolicy> {
@@ -111,14 +111,14 @@ pub fn enter_child(policy: CapPolicy) -> CapScope {
     CapScope { depth: 1 }
 }
 
-/// 供 sandbox::enter_inherit 使用：全局 Enforce 时随执行器继承同一策略。
+/// 供 sandbox::enter_inherit 使用：全局策略存在时随执行器继承同一策略。
 /// 子策略与全局策略取交集，因此不会放宽父策略。
 pub fn enter_inherited() -> CapScope {
     match policy() {
-        Some(p) if p.is_enforce() => {
+        Some(p) => {
             CHILD_POLICIES.with(|stack| stack.borrow_mut().push(p));
             CapScope { depth: 1 }
         }
-        _ => CapScope { depth: 0 },
+        None => CapScope { depth: 0 },
     }
 }

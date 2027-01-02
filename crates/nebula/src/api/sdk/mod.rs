@@ -162,7 +162,7 @@ pub extern "C" fn NebulaDicRunTimeout(
     })
 }
 
-/// 执行词库内部触发（以给定触发词执行 [内部]触发词）。
+/// 执行词库内部触发（以给定触发词执行 `[内部]`触发词）。
 #[no_mangle]
 pub extern "C" fn NebulaDicRunPrivate(
     path: *const c_char,
@@ -194,7 +194,7 @@ pub extern "C" fn NebulaDicRunEvent(
     })
 }
 
-/// 静态读取词库 [函数]词库信息 的名称/描述/价格。
+/// 静态读取词库 `[函数]`词库信息 的名称/描述/价格。
 #[no_mangle]
 pub extern "C" fn NebulaDicReadInfo(path: *const c_char, content: *const c_char) -> *mut c_char {
     guard(|| {
@@ -255,12 +255,9 @@ use account::EV_QUEUE_MAX;
 use account::ev_queue;
 #[allow(unused_imports)]
 use account::push_event;
-#[allow(unused_imports)]
-use account::poll_event;
 pub use account::NebulaSetUserCores;
 pub use account::NebulaSetUserVip;
 pub use account::NebulaAccountStats;
-pub use account::NebulaPollEvent;
 #[allow(unused_imports)]
 use web::WEB_TMP_SEQ;
 #[allow(unused_imports)]
@@ -346,12 +343,10 @@ use events::warnings_json;
 pub use events::NebulaHostDiagnostics;
 pub use events::NebulaHostPluginDiagnostics;
 pub use events::NebulaHostPluginEventTriggers;
-pub use events::NebulaHostRun;
 #[allow(unused_imports)]
 use events::parse_event_payload;
 #[allow(unused_imports)]
 use events::dispatch_on;
-pub use events::NebulaHostDispatch;
 #[allow(unused_imports)]
 use events::event_names;
 #[allow(unused_imports)]
@@ -364,9 +359,7 @@ pub use events::NebulaHostReloadPlugin;
 pub use events::NebulaHostEpoch;
 pub use events::NebulaHostUnloadPlugin;
 pub use events::NebulaHostListPlugins;
-pub use events::NebulaHostRunPlugin;
 pub use events::NebulaHostRunSection;
-pub use events::NebulaHostDispatchPlugin;
 pub use events::NebulaHostDispatchAll;
 pub use abi::NebulaAbiInfo;
 #[allow(unused_imports)]

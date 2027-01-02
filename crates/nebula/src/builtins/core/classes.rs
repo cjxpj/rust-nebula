@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::base::error::EngineError;
-use crate::runtime::dict::imports::register_injected_class;
+use crate::runtime::dict::imports::register_builtin_class;
 use crate::runtime::core::inputs::DicInputs;
 use crate::runtime::core::model::NasFunc;
 use crate::runtime::dict::runner::{call_func, dic_run, NebulaDic};
@@ -142,7 +142,7 @@ fn register_bot() {
         }),
     );
 
-    register_injected_class("机器人", methods);
+    register_builtin_class("机器人", methods);
 }
 
 fn register_event() {
@@ -237,7 +237,7 @@ fn register_event() {
         }),
     );
 
-    register_injected_class("事件", methods);
+    register_builtin_class("事件", methods);
 }
 
 /// 读词库文件并列出其全局函数（函数 / 公开函数）：[{"name":…,"rule":…}]。
@@ -274,7 +274,7 @@ fn register_func_class() {
         "列表".to_string(),
         method(|d| Ok(Value::Str(list_funcs(&d.inputs.string(1))))),
     );
-    register_injected_class("词库函数", methods);
+    register_builtin_class("词库函数", methods);
 }
 
 /// 输出类：面向对象的原样输出通道。
@@ -297,7 +297,7 @@ fn register_output_class() {
         }),
     );
 
-    register_injected_class("输出", methods);
+    register_builtin_class("输出", methods);
 }
 
 /// 注册全部词库注入类（幂等：重复调用覆盖同名方法表）。

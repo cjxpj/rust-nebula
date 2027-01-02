@@ -264,6 +264,7 @@ pub(crate) fn is_global_var(name: &str) -> bool {
             | "连接"
             | "地址"
             | "状态"
+            | "当前上下文"
             | "时间"
             | "发送者"
             | "接收者"
@@ -291,7 +292,6 @@ pub(crate) fn is_global_var(name: &str) -> bool {
             | "会话"
             | "用户"
             | "余额"
-            | "结果"
             | "错误"
             | "错误信息"
             | "标题"
@@ -1148,6 +1148,9 @@ pub(crate) fn same_value_assign_part(t: &str, indent: i64) -> Option<SameValueAs
     })
 }
 
+/// 合并后 `:` 前变量名列表的最大 UTF-8 字节数：超过后不再提示合并（一行塞太多变量名反而难读）。
+const MAX_MERGED_KEY_BYTES: usize = 64;
+
 /// 连续多行给不同变量赋同一个值（NEB0108）：
 ///
 /// ```text
@@ -1160,6 +1163,7 @@ pub(crate) fn same_value_assign_part(t: &str, indent: i64) -> Option<SameValueAs
 /// 等价于多值赋值 `横,纵,宽,高:0`（右值只求值一次）；库作用域声明合并成 `.横,.纵:0` / `pub .横,.纵:0`。
 /// 只认相邻代码行、同缩进、同声明关键字与同前缀、右值原文相同；右值含 `$` / `>>>`、
 /// 以 `@` / `#:` / 文本框开头、或本身是块开启行时不提示：合并后会改求值次数或语义。
+/// 合并后 `:` 前变量名列表超过 [`MAX_MERGED_KEY_BYTES`] 字节时不提示。
 /// `[JSON]` 结构体正文、结构块 / 原样 JSON 块 / 值链正文里的 `键:值` 不是赋值，整段跳过。
 pub(crate) fn check_same_value_assigns(
     lines: &[String],
@@ -1223,7 +1227,6 @@ pub(crate) fn check_same_value_assigns(
             keys.push(cur.key.as_str());
             end += 1;
         }
-        // 合并后的每个变量名都 ≤ 64 字节（解析阶段已校验），合计长度不再限制。
         if keys.len() >= 2 {
             let head = first.prefix.trim_end_matches('.');
             let mark = if first.prefix.is_empty() { "" } else { "." };
@@ -1232,20 +1235,23 @@ pub(crate) fn check_same_value_assigns(
                 .map(|k| format!("{mark}{k}"))
                 .collect::<Vec<_>>()
                 .join(",");
-            warnings.push(BuildWarning::new(
-                crate::lang::diagnostic::code::SAME_VALUE_ASSIGN,
-                "warning",
-                dic_path,
-                (*start + 1) as i64,
-                first.indent,
-                format!(
-                    "连续 {} 行给不同变量赋同一个值：可合并成一行 `{}{}:{}`",
-                    keys.len(),
-                    head,
-                    merged,
-                    first.value
-                ),
-            ));
+            // 合并后 `:` 前的变量名列表（含库作用域前缀、前导点与逗号）过长时不提示。
+            if head.len() + merged.len() <= MAX_MERGED_KEY_BYTES {
+                warnings.push(BuildWarning::new(
+                    crate::lang::diagnostic::code::SAME_VALUE_ASSIGN,
+                    "warning",
+                    dic_path,
+                    (*start + 1) as i64,
+                    first.indent,
+                    format!(
+                        "连续 {} 行给不同变量赋同一个值：可合并成一行 `{}{}:{}`",
+                        keys.len(),
+                        head,
+                        merged,
+                        first.value
+                    ),
+                ));
+            }
             pos = end;
             continue;
         }

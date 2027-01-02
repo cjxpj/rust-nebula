@@ -391,13 +391,62 @@ fn html_parse(d: &mut DicInputs, text_mode: bool) -> Result<Value> {
 #[cfg(feature = "markdown")]
 pub(crate) fn markdown_to_html(d: &mut DicInputs) -> Result<Value> {
     let mut options = comrak::Options::default();
+    // 放行 raw HTML（GitHub 行为：`<p align="center">` 等直接参与渲染），
+    // 产物统一过下方白名单净化；未放行的内容按 GitHub 同款策略剥除。
     options.render.r#unsafe = true;
     options.extension.table = true;
     options.extension.strikethrough = true;
     options.extension.autolink = true;
     options.extension.tasklist = true;
     let html = comrak::markdown_to_html(&d.inputs.string(1), &options);
-    Ok(Value::Str(html))
+    Ok(Value::Str(sanitize_markdown_html(&html)))
+}
+
+/// GitHub 风格 raw HTML 白名单净化。
+///
+/// 面板文档、公开文档页与默认路由的 .md 都经 `$MD转HTML$` 渲染后由前端 `v-html` 直出，
+/// 其中库文档可能来自云端第三方仓库，属于不可信输入。策略对齐 GitHub：
+/// 常见展示标签与属性放行（含 `align`），其余一律剥除——
+/// script/style 连内容删除；iframe/form/video 等未知标签拆壳留文本；
+/// on* 事件属性、style、id、非 `language-*` 的 class 全部剥掉；
+/// 链接/图片 URL 只认 http/https/mailto 与相对地址（拦截 javascript:/data: 等）。
+///
+/// 白名单按 `crate::builtins::md_allowlist` 的常量**显式全量**构建，不依赖 ammonia 默认值；
+/// `doc --check` 据同一份常量校验函数文档里的全集清单（见 `doccheck::check_md_allowlist`）。
+#[cfg(feature = "markdown")]
+fn sanitize_markdown_html(html: &str) -> String {
+    use crate::builtins::md_allowlist;
+    let mut b = ammonia::Builder::default();
+    b.tags(md_allowlist::TAGS.iter().copied().collect());
+    b.clean_content_tags(md_allowlist::CLEAN_CONTENT_TAGS.iter().copied().collect());
+    b.generic_attributes(md_allowlist::GENERIC_ATTRS.iter().copied().collect());
+    b.tag_attributes(
+        md_allowlist::TAG_ATTRS
+            .iter()
+            .map(|(tag, attrs)| (*tag, attrs.iter().copied().collect()))
+            .collect(),
+    );
+    // 任务清单：把 type 强制成 checkbox，裸 <input> 不会变成可输入的文本框。
+    b.set_tag_attribute_value("input", "type", "checkbox");
+    // class 只放行代码块语言标记（<code class="language-n">，前端按语言高亮依赖它），
+    // 其余 class 一律剥掉，避免借面板既有 class 钩子伪装 UI。
+    b.attribute_filter(|_element, attribute, value| {
+        if attribute != "class" {
+            return Some(value.into());
+        }
+        let kept: Vec<&str> = value
+            .split_whitespace()
+            .filter(|c| c.len() > "language-".len() && c.starts_with("language-"))
+            .collect();
+        if kept.is_empty() {
+            None
+        } else {
+            Some(kept.join(" ").into())
+        }
+    });
+    // a/img 的协议白名单与 GitHub 相同；相对地址（文档互链、#锚点、图片）始终放行。
+    b.url_schemes(md_allowlist::URL_SCHEMES.iter().copied().collect());
+    b.clean(html).to_string()
 }
 
 /// HTML 转义（< > & " '）。
@@ -607,10 +656,92 @@ mod tests {
         assert!(!plain.contains("<a "), "got {:?}", plain);
         let encoded = run("\n[f]main\n$MD转HTML [查看](#a%20b)$\n");
         assert!(
-            encoded.contains("<a href=\"#a%20b\">查看</a>"),
+            encoded.contains("<a href=\"#a%20b\" rel=\"noopener noreferrer\">查看</a>"),
             "got {:?}",
             encoded
         );
+    }
+
+    // raw HTML 白名单净化：GitHub 风格放行展示标签，剥掉脚本/事件/危险协议。
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn markdown_to_html_raw_html_align_kept() {
+        let out = run(
+            "\n[f]main\nm:\"\"\"\n<p align=\"center\">标题甲</p>\n\"\"\"\n$MD转HTML %m%$\n",
+        );
+        assert!(
+            out.contains("<p align=\"center\">标题甲</p>"),
+            "got {:?}",
+            out
+        );
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn markdown_to_html_details_summary_kept() {
+        let out = run(
+            "\n[f]main\nm:\"\"\"\n<details><summary>展开</summary>内容</details>\n\"\"\"\n$MD转HTML %m%$\n",
+        );
+        assert!(
+            out.contains("<details><summary>展开</summary>内容</details>"),
+            "got {:?}",
+            out
+        );
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn markdown_to_html_tasklist_checkbox_kept() {
+        let out = run(
+            "\n[f]main\nm:\"\"\"\n- [ ] 甲\n- [x] 乙\n\"\"\"\n$MD转HTML %m%$\n",
+        );
+        assert!(out.contains("type=\"checkbox\""), "got {:?}", out);
+        assert!(out.contains("checked=\"\""), "got {:?}", out);
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn markdown_to_html_keeps_code_language_class() {
+        let out = run(
+            "\n[f]main\nm:\"\"\"\n```n\n甲乙丙\n```\n\"\"\"\n$MD转HTML %m%$\n",
+        );
+        assert!(out.contains("<code class=\"language-n\">"), "got {:?}", out);
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn markdown_to_html_strips_style_and_foreign_class() {
+        let out = run(
+            "\n[f]main\nm:\"\"\"\n<div style=\"color:red\" class=\"box\" markdown=\"1\">内文</div>\n\"\"\"\n$MD转HTML %m%$\n",
+        );
+        assert!(out.contains("<div>内文</div>"), "got {:?}", out);
+        assert!(!out.contains("style="), "got {:?}", out);
+        assert!(!out.contains("class=\"box\""), "got {:?}", out);
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn markdown_to_html_removes_script_and_event_handlers() {
+        let out = run(
+            "\n[f]main\nm:\"\"\"\n<script>alert(1)</script>\n<img src=\"x.png\" onerror=\"alert(1)\">\n\"\"\"\n$MD转HTML %m%$\n",
+        );
+        assert!(!out.contains("script"), "got {:?}", out);
+        assert!(!out.contains("onerror"), "got {:?}", out);
+        assert!(out.contains("<img src=\"x.png\">"), "got {:?}", out);
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn markdown_to_html_drops_javascript_links() {
+        let out = run(
+            "\n[f]main\nm:\"\"\"\n[点我](javascript:alert(1))\n\"\"\"\n$MD转HTML %m%$\n",
+        );
+        assert!(
+            out.contains("<a rel=\"noopener noreferrer\">点我</a>"),
+            "got {:?}",
+            out
+        );
+        assert!(!out.contains("javascript"), "got {:?}", out);
     }
 
     #[test]

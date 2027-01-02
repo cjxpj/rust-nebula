@@ -275,7 +275,7 @@ impl NebulaDic {
         ))
     }
 
-    /// 以引擎同一套执行逻辑运行 [函数]词库信息 正文，返回其变量表。
+    /// 以引擎同一套执行逻辑运行 `[函数]`词库信息 正文，返回其变量表。
     fn run_info_vars(&self) -> Result<std::collections::HashMap<String, crate::runtime::core::value::Value>> {
         let data = self.data.clone();
         let entry = data.dic_funcs.get("函数").and_then(|v| {
@@ -308,7 +308,7 @@ impl NebulaDic {
         Ok(vars)
     }
 
-    /// 静态读取 [函数]词库信息 的名称 / 描述 / 价格： 以引擎同一套执行逻辑运行 [函数]词库信息 正文，再读取局部变量（名称/描述/价格）。
+    /// 静态读取 `[函数]`词库信息 的名称 / 描述 / 价格： 以引擎同一套执行逻辑运行 `[函数]`词库信息 正文，再读取局部变量（名称/描述/价格）。
     pub fn read_info(&self) -> Result<serde_json::Value> {
         let vars = self.run_info_vars()?;
         let name = vars
@@ -333,7 +333,7 @@ impl NebulaDic {
         Ok(serde_json::json!({ "name": name, "desc": desc, "price": price }))
     }
 
-    /// 静态读取 [函数]词库信息 的全部变量（值统一转字符串）， 供插件在「名称 / 描述 / 价格」之外携带自定义元信息（如 版本 / 菜单 / 路由 / 接口）。
+    /// 静态读取 `[函数]`词库信息 的全部变量（值统一转字符串）， 供插件在「名称 / 描述 / 价格」之外携带自定义元信息（如 版本 / 菜单 / 路由 / 接口）。
     pub fn read_info_all(&self) -> Result<serde_json::Value> {
         let vars = self.run_info_vars()?;
         let mut m = serde_json::Map::new();
@@ -343,7 +343,7 @@ impl NebulaDic {
         Ok(serde_json::Value::Object(m))
     }
 
-    /// 静态读取词库头部 [函数]词库信息（读取失败时返回空信息）。
+    /// 静态读取词库头部 `[函数]`词库信息（读取失败时返回空信息）。
     pub fn info(&self) -> serde_json::Value {
         self.read_info()
             .unwrap_or_else(|_| serde_json::json!({ "name": "", "desc": "", "price": 0 }))
@@ -483,6 +483,7 @@ pub use invoke::dic_run_test;
 #[allow(unused_imports)]
 use invoke::test_entry_name;
 pub use invoke::call_func;
+pub use invoke::call_func_values;
 #[allow(unused_imports)]
 use invoke::ptr_file_fingerprint;
 pub use invoke::ptr_run;

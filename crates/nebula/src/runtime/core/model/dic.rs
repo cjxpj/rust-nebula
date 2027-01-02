@@ -427,8 +427,7 @@ impl BuildValue {
     /// 还原装饰器收集的函数指针列表：按所属库与函数名找回词条，写成 `Value::Func` 列表。
     ///
     /// 必须在 `[f]初始化` 之后调用：初始化里的 `.f:[]` / `f:[]` 会先占位，再由这里填入真实指针。
-    /// 带所属库的收集结果写入该库的模块作用域（对应库内 `.f` 变量），不依赖调用方根变量遮蔽关系；
-    /// 同时按变量名合并写一份到实例根，兼容直接引用 `%f%` 的写法。
+    /// 带所属库的收集结果只写入该库的模块作用域；普通词库写入实例根。
     pub fn apply_deco_vars(&self, val: &Arc<Val>) {
         if self.deco_vars.is_empty() {
             return;
@@ -443,12 +442,13 @@ impl BuildValue {
             }
             if let Some(lib) = owner {
                 let module = crate::runtime::dict::runner::lib_module(lib);
-                let merged = merge_pointer_items(module.get_raw(name), items.clone());
+                let merged = merge_pointer_items(module.get_raw(name), items);
                 module.set(name, merged);
-            }
-            match root_vars.iter_mut().find(|(n, _)| n == name) {
-                Some((_, list)) => list.extend(items),
-                None => root_vars.push((name.clone(), items)),
+            } else {
+                match root_vars.iter_mut().find(|(n, _)| n == name) {
+                    Some((_, list)) => list.extend(items),
+                    None => root_vars.push((name.clone(), items)),
+                }
             }
         }
         for (name, items) in root_vars {
@@ -539,7 +539,7 @@ pub fn is_reserved_trigger(t: &str) -> bool {
     t == INIT_TRIGGER || t == HEADER_TRIGGER
 }
 
-/// 「并入」时仍需保留的词条名：生命周期钩子（初始化 / 头部中间件）与库初始化词条 （库初始化::<库名>，由 [crate::runtime::dict::imports::transform_lib_entry] 改名）。
+/// 「并入」时仍需保留的词条名：生命周期钩子（初始化 / 头部中间件）与库初始化词条 （库初始化::<库名>，由 `crate::runtime::dict::imports::transform_lib_entry` 改名）。
 pub fn is_merge_reserved(t: &str) -> bool {
     t == INIT_TRIGGER || t == HEADER_TRIGGER || t.starts_with(LIB_INIT_PREFIX)
 }

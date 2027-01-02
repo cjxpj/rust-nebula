@@ -55,7 +55,7 @@ pub fn record_fields(ty: &Type) -> Option<&[(String, Type)]> {
     }
 }
 
-/// 字段类型是否只接受文本（Text / Optional<Text> / 全为文本的联合）。
+/// 字段类型是否只接受文本（`Text` / `Optional<Text>` / 全为文本的联合）。
 pub fn expects_text_only(ty: &Type) -> bool {
     match ty {
         Type::Text => true,
@@ -315,8 +315,8 @@ pub fn label_struct_value(value: Value, name: &str, fields: &[(String, Type)]) -
     }
 }
 
-/// 路径写入检查：在结构体 / 嵌套结构上校验键存在并按字段类型校验、绑定叶子值。
-/// 普通 JSON 容器保持旧行为（原样返回叶子值）。
+/// 路径写入检查：在结构体 / 嵌套结构上校验键存在并按字段类型校验、绑定叶子值；
+/// 普通 JSON 容器原样返回叶子值。
 pub fn check_set_path(data: &Value, keys: &[String], leaf: Value) -> Result<Value, String> {
     walk_typed_path(data, keys, leaf, LeafMode::Set)
 }
@@ -474,7 +474,6 @@ fn walk_typed_path(
                                     bind_at(leaf, &inner, &format!("[{}] ", idx))
                                 }
                                 AppendTarget::Any => Ok(leaf),
-                                AppendTarget::Text => Ok(Value::Str(any_to_string(&leaf))),
                                 AppendTarget::Denied => {
                                     Err(format!("数组元素 [{}] 不是数组，不能追加", idx))
                                 }
@@ -528,8 +527,6 @@ enum AppendTarget {
     List(Type),
     /// 任意 / JSON 字段：不校验。
     Any,
-    /// 文本字段：按文本拼接（兼容 `变量.字段+:值` 旧写法）。
-    Text,
     /// 标量 / 对象字段：不能追加。
     Denied,
 }
@@ -539,7 +536,6 @@ fn append_target(ty: &Type) -> AppendTarget {
         Type::List(inner) => AppendTarget::List((**inner).clone()),
         Type::Optional(inner) => append_target(inner),
         Type::Any | Type::Json => AppendTarget::Any,
-        Type::Text => AppendTarget::Text,
         Type::Union(ts) => {
             if let Some(inner) = ts.iter().find_map(|branch| match branch {
                 Type::List(sub) => Some((**sub).clone()),
@@ -551,8 +547,6 @@ fn append_target(ty: &Type) -> AppendTarget {
                 .any(|branch| matches!(branch, Type::Any | Type::Json))
             {
                 AppendTarget::Any
-            } else if ts.iter().any(|branch| matches!(branch, Type::Text)) {
-                AppendTarget::Text
             } else {
                 AppendTarget::Denied
             }
@@ -567,7 +561,6 @@ fn append_at(leaf: Value, ty: &Type, key: &str) -> Result<Value, String> {
             bind_at(leaf, &inner, &format!("字段「{}」", key))
         }
         AppendTarget::Any => Ok(leaf),
-        AppendTarget::Text => Ok(Value::Str(any_to_string(&leaf))),
         AppendTarget::Denied => Err(format!("字段「{}」不是数组，不能追加", key)),
     }
 }

@@ -18,7 +18,7 @@ pub enum FuncBody {
 pub struct FuncBox {
     pub default: String,
     pub body: FuncBody,
-    /// 命名参数规则（来自 [函数]名 名 名:默认值 / 名=类型）；空表示按位置传参。
+    /// 命名参数规则（来自 `[函数]`名 名 名:默认值 / 名=类型）；空表示按位置传参。
     pub params: String,
     /// 返回值类型标注（`=> 类型`）；None 表示不检查。
     pub ret_type: Option<crate::lang::types::Type>,

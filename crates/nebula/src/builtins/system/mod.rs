@@ -20,6 +20,8 @@ pub mod monitor;
 pub mod log;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ext;
+/// `$MD转HTML$` 原生 HTML 白名单声明（纯常量，ext 与 doccheck 共用的事实源）。
+pub mod md_allowlist;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod debugrun;
 #[cfg(not(target_arch = "wasm32"))]

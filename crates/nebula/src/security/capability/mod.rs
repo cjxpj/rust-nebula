@@ -182,40 +182,6 @@ impl fmt::Display for Cap {
     }
 }
 
-/// 能力模式：Legacy 完全沿用旧沙箱；Enforce 按声明拒绝。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CapMode {
-    Legacy,
-    Enforce,
-}
-
-impl CapMode {
-    pub fn parse(raw: &str) -> Option<CapMode> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "legacy" | "宽松" | "兼容" | "off" => Some(CapMode::Legacy),
-            "enforce" | "声明" | "严格" | "on" => Some(CapMode::Enforce),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            CapMode::Legacy => "legacy",
-            CapMode::Enforce => "enforce",
-        }
-    }
-
-    pub fn is_enforce(self) -> bool {
-        self == CapMode::Enforce
-    }
-}
-
-impl fmt::Display for CapMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 /// 策略层：清单是基线，租户/宿主只能进一步收窄（各层取交集）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
@@ -319,29 +285,26 @@ impl CapDecision {
 
 }
 
-/// 一组能力层 + 模式。Enforce 下每一层都必须放行（交集），因此子策略只能收窄。
+/// 一组能力层；每一层都必须放行（交集），因此子策略只能收窄。
 #[derive(Debug, Clone)]
 pub struct CapPolicy {
-    pub mode: CapMode,
     pub layers: Vec<CapLayer>,
 }
 
+impl Default for CapPolicy {
+    fn default() -> Self {
+        CapPolicy::new()
+    }
+}
+
 impl CapPolicy {
-    pub fn new(mode: CapMode) -> CapPolicy {
-        CapPolicy {
-            mode,
-            layers: Vec::new(),
-        }
+    pub fn new() -> CapPolicy {
+        CapPolicy { layers: Vec::new() }
     }
 
-    pub fn legacy() -> CapPolicy {
-        CapPolicy::new(CapMode::Legacy)
-    }
-
-    /// Enforce 下的空策略：所有能力均未声明，全部拒绝（失败关闭用）。
+    /// 空策略：所有能力均未声明，全部拒绝（失败关闭用）。
     pub fn enforce_empty() -> CapPolicy {
         CapPolicy {
-            mode: CapMode::Enforce,
             layers: vec![CapLayer::new(Layer::Manifest)],
         }
     }
@@ -351,15 +314,8 @@ impl CapPolicy {
         self
     }
 
-    pub fn is_enforce(&self) -> bool {
-        self.mode.is_enforce()
-    }
-
-    /// 判定一次资源访问；Legacy 模式直接放行。
+    /// 判定一次资源访问。
     pub fn evaluate(&self, cap: Cap, resource: &str, func: &str) -> CapDecision {
-        if !self.is_enforce() {
-            return CapDecision::Allow;
-        }
         if self.layers.is_empty() {
             return CapDecision::Deny {
                 cap,
@@ -405,14 +361,10 @@ thread_local! {
 /// 统一能力检查：全局策略与全部子策略都必须放行。
 pub fn check(cap: Cap, resource: &str, func: &str) -> Result<()> {
     if let Some(p) = policy() {
-        if p.is_enforce() {
-            p.check(cap, resource, func)?;
-        }
+        p.check(cap, resource, func)?;
     }
     for p in child_policies() {
-        if p.is_enforce() {
-            p.check(cap, resource, func)?;
-        }
+        p.check(cap, resource, func)?;
     }
     Ok(())
 }
@@ -486,9 +438,6 @@ use parse::is_capability_section;
 #[allow(unused_imports)]
 use parse::is_meta_key;
 pub use parse::from_ini;
-pub use parse::from_ini_with_mode;
-#[allow(unused_imports)]
-use parse::ini_mode;
 #[allow(unused_imports)]
 use parse::check_ini_version;
 #[allow(unused_imports)]
@@ -501,19 +450,15 @@ use parse::json_scalar;
 use parse::json_value_list;
 #[allow(unused_imports)]
 use parse::json_grants;
-#[allow(unused_imports)]
-use parse::json_mode;
+
 pub use parse::from_json;
-pub use parse::from_json_with_mode;
+
 #[allow(unused_imports)]
 use parse::has_capability_section;
 #[allow(unused_imports)]
 use parse::root_has_capability_keys;
-pub use parse::default_mode;
 pub use parse::load;
-pub use parse::load_with_mode;
 pub use parse::load_manifest;
-pub use parse::load_manifest_with_mode;
 pub use parse::install_from_settings;
 #[cfg(test)]
 mod tests;

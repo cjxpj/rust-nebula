@@ -623,7 +623,11 @@ pub(super) fn build_sqlite_class(handle: Arc<DbHandle>) -> Value {
 /// 语句执行错误：被取消（SQLITE_INTERRUPT）时统一返回「执行已取消」，其它错误保留动作前缀。
 fn sqlite_stmt_error(action: &str, e: &rusqlite::Error) -> crate::base::error::EngineError {
     if is_sqlite_interrupt(e) {
-        database_error("执行已取消")
+        database_error(
+            crate::base::cancel::check()
+                .err()
+                .unwrap_or_else(|| "执行已取消".to_string()),
+        )
     } else {
         database_error(format!("{action}：{e}"))
     }
@@ -725,7 +729,11 @@ fn migrate_sqlite(d: &DicInputs, id: i64, raw: &str) -> Result<Value> {
             if let Err(e) = outcome {
                 let _ = conn.execute_batch("ROLLBACK");
                 if is_sqlite_interrupt(&e) {
-                    return Err(database_error("执行已取消"));
+                    return Err(database_error(
+                        crate::base::cancel::check()
+                            .err()
+                            .unwrap_or_else(|| "执行已取消".to_string()),
+                    ));
                 }
                 return Err(database_error(format!("迁移 {} 失败：{e}", m.version)));
             }

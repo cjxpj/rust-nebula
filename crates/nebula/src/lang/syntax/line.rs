@@ -51,7 +51,7 @@ pub fn lex_line(line: &str) -> LineForm {
     LineForm::Text
 }
 
-/// 判断一行是否为词条定义行（[函数]名 参数1 参数2 / [内部]名 / [函数:类]名 等）。
+/// 判断一行是否为词条定义行（`[函数]`名 参数1 参数2 / `[内部]`名 / `[函数:类]`名 等）。
 pub fn parse_entry_head(line: &str) -> Option<EntryHead> {
     let t = line.trim_start();
     if !t.starts_with('[') {

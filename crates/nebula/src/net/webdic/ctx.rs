@@ -6,17 +6,48 @@ pub(super) fn current_web_ctx() -> Option<Arc<WebCtx>> {
 }
 
 /// 在给定请求上下文内执行 f，返回后恢复上层上下文。
+///
+/// 同时安装请求级 `上下文`（Go 风格 ctx）：请求处理链路中的函数与派生任务
+/// 可通过 `%当前上下文%` / `$当前上下文$` 读取请求信息与取消状态（方法调用先存入变量）。
 pub(super) fn with_web_ctx<T>(ctx: Arc<WebCtx>, f: impl FnOnce() -> T) -> T {
-    let prev = WEB_CTX.with(|c| c.borrow_mut().replace(ctx));
+    let prev = WEB_CTX.with(|c| c.borrow_mut().replace(ctx.clone()));
+    let _ctx_scope = crate::runtime::state::context::enter(ctx.ctx_node.clone());
     let ret = f();
     WEB_CTX.with(|c| *c.borrow_mut() = prev);
     ret
+}
+
+/// 为一次 HTTP 请求构建根上下文：预置请求路径 / 方法 / 客户端 IP / 查询 / 追踪编号 / 租户。
+fn request_context_node(req: &HttpRequest) -> Arc<crate::runtime::state::context::ContextNode> {
+    let mut values = HashMap::new();
+    values.insert("请求路径".to_string(), Value::Str(req.path.clone()));
+    values.insert("请求方法".to_string(), Value::Str(req.method.clone()));
+    values.insert("客户端IP".to_string(), Value::Str(req.remote_addr.clone()));
+    let mut query = IndexMap::new();
+    for (k, v) in &req.query {
+        query.insert(k.clone(), Value::Str(v.clone()));
+    }
+    values.insert("查询".to_string(), Value::map(query));
+    if let Some(trace) = crate::host::logger::trace_current() {
+        if !trace.is_empty() {
+            values.insert("追踪编号".to_string(), Value::Str(trace));
+        }
+    }
+    if let Some(tenant) = crate::security::tenant::current() {
+        values.insert(
+            "租户".to_string(),
+            Value::Str(tenant.as_str().to_string()),
+        );
+    }
+    crate::runtime::state::context::ContextNode::root_with_values(values)
 }
 
 pub(super) struct WebCtx {
     pub(super) g: Arc<Val>,
     pub(super) funcs: HashMap<String, NasFunc>,
     pub(super) headers: Arc<Mutex<Vec<(String, String)>>>,
+    /// 请求级上下文节点（Go 风格 ctx）。
+    pub(super) ctx_node: Arc<crate::runtime::state::context::ContextNode>,
 }
 
 impl WebCtx {
@@ -78,7 +109,8 @@ impl WebCtx {
 
         let headers = Arc::new(Mutex::new(Vec::new()));
         let funcs = make_web_funcs(headers.clone(), req.query.clone(), post, files);
-        WebCtx { g, funcs, headers }
+        let ctx_node = request_context_node(req);
+        WebCtx { g, funcs, headers, ctx_node }
     }
 
     /// 依据线程局部的请求信息构建一个轻量上下文（无请求头与请求体）。

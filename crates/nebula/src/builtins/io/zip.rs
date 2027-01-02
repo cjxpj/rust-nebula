@@ -190,7 +190,7 @@ fn build_tool_methods() -> HashMap<String, NasFunc> {
 }
 
 fn register_zip_tool_class() {
-    crate::runtime::dict::imports::register_injected_class("ZIP工具", (*tool_methods()).clone());
+    crate::runtime::dict::imports::register_builtin_class("ZIP工具", (*tool_methods()).clone());
 
 }
 
@@ -353,7 +353,7 @@ fn register_zip_class() {
         }) as NasFunc,
     );
 
-    crate::runtime::dict::imports::register_injected_class("ZIP", methods);
+    crate::runtime::dict::imports::register_builtin_class("ZIP", methods);
 }
 
 /// 备份服务器：先确定备份 zip 的相对名字并立即返回，压缩在后台线程进行。

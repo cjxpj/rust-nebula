@@ -343,7 +343,7 @@ pub(super) fn put_var_typed(
     true
 }
 
-/// `let 名=类型:` 只声明类型不校验空值：按旧语义写入空文本，并记录绑定类型（T-G2）。
+/// `let 名=类型:` 只声明类型不校验空值：写入空文本，并记录绑定类型（T-G2）。
 pub(super) fn put_var_typed_decl_empty(ctx: &ExecCtx, decl: Decl, key: &str, ty: Option<&str>) {
     let Some(raw) = ty else {
         put_var(ctx, decl, key, Value::Str(String::new()));

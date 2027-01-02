@@ -16,7 +16,7 @@ cargo build -p nebula --lib
 python examples/ffi/python-minimal/run.py
 ```
 
-可用环境变量 `NEBULA_DLL` 指定动态库路径。成功时输出 `python-minimal OK (abiVersion=11)`。
+可用环境变量 `NEBULA_DLL` 指定动态库路径。成功时输出 `python-minimal OK (abiVersion=12)`。
 
 ## 说明
 

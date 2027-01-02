@@ -96,13 +96,16 @@ unsafe extern "C" fn reenter_run(
     cap: c_longlong,
 ) -> c_longlong {
     let trigger = cs("内层");
-    let raw = NebulaHostRun(user, trigger.as_ptr());
+    let raw = NebulaHostRunResult(user, trigger.as_ptr());
     let inner = if raw.is_null() {
         "NULL".to_string()
     } else {
         let s = CStr::from_ptr(raw).to_string_lossy().into_owned();
         crate::api::ffi::NebulaFreeString(raw);
-        s
+        serde_json::from_str::<serde_json::Value>(&s)
+            .ok()
+            .and_then(|v| v["output"].as_str().map(str::to_string))
+            .unwrap_or(s)
     };
     let reply = format!("inner={inner}");
     let b = reply.as_bytes();
@@ -185,7 +188,6 @@ fn abi_info_has_required_fields_and_matches_docs() {
         "NebulaHostCallFunc",
         "NebulaHostCallFuncPlugin",
         "NebulaHostRunSection",
-        "NebulaPollEvent",
     ] {
         assert!(header.contains(sym), "头文件缺少导出声明 {sym}");
         assert!(docs.contains(sym), "ffi.md 缺少符号说明 {sym}");
@@ -196,7 +198,6 @@ fn abi_info_has_required_fields_and_matches_docs() {
         "ffi.md 未写明 ABI 版本"
     );
     assert!(docs.contains("error_info"), "ffi.md 未写明 error_info 错误信封");
-    assert!(docs.contains("NebulaPollEvent") && docs.contains("废弃"), "ffi.md 未标注 PollEvent 废弃");
 }
 
 /// 统一错误信封带 `error_info`，旧字符串错误归一为「运行时」。
@@ -359,10 +360,6 @@ fn callback_overflow_is_explicit_in_structured_result() {
     let r2 = take_json(NebulaHostRunResult(h, cs("负二").as_ptr()));
     assert_eq!(r2["ok"], false, "{r2}");
     assert!(r2["error_info"]["信息"].as_str().unwrap_or_default().contains("-2"), "{r2}");
-
-    // 旧符号也不能悄悄返回截断文本。
-    let legacy = take_str(NebulaHostRun(h, cs("main").as_ptr()));
-    assert!(legacy.contains("缓冲") && !legacy.contains("xxxx"), "{legacy}");
 
     let caught = take_json(NebulaHostRunResult(h, cs("捕获").as_ptr()));
     assert_eq!(caught["ok"], true, "{caught}");

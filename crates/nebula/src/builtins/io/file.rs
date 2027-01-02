@@ -482,11 +482,8 @@ fn copy_file_interruptible(src: &Path, dst: &Path) -> std::io::Result<()> {
     let mut buf = vec![0u8; 1024 * 1024];
     let mut result = Ok(());
     loop {
-        if crate::base::cancel::is_cancelled() {
-            result = Err(std::io::Error::new(
-                std::io::ErrorKind::Interrupted,
-                "执行已取消",
-            ));
+        if let Err(e) = crate::base::cancel::check() {
+            result = Err(std::io::Error::new(std::io::ErrorKind::Interrupted, e));
             break;
         }
         match std::io::Read::read(&mut input, &mut buf) {
@@ -527,19 +524,13 @@ fn copy_file_interruptible(src: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if crate::base::cancel::is_cancelled() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::Interrupted,
-            "执行已取消",
-        ));
+    if let Err(e) = crate::base::cancel::check() {
+        return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, e));
     }
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
-        if crate::base::cancel::is_cancelled() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Interrupted,
-                "执行已取消",
-            ));
+        if let Err(e) = crate::base::cancel::check() {
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, e));
         }
         let entry = entry?;
         let p = entry.path();
@@ -1594,7 +1585,7 @@ pub(crate) mod file_object {
 
     /// 把方法表注册成原生类 `文件`（供 `$new 文件$` 与沙箱守卫使用）。
     pub(super) fn register() {
-        crate::runtime::dict::imports::register_injected_class("文件", (*methods()).clone());
+        crate::runtime::dict::imports::register_builtin_class("文件", (*methods()).clone());
     
 }
 

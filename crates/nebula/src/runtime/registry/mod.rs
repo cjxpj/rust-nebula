@@ -341,19 +341,6 @@ pub fn reg_deprecated(name: &str, since: &'static str, replacement: Option<&'sta
     }
 }
 
-/// 标记某个内置函数为官方能力包的兼容入口（目录可用性追加 Package 标注）。
-pub fn reg_package(name: &str, package: &'static str) {
-    let mut reg = lock_registry();
-    let value = Availability::Package(package);
-    if let Some(meta) = reg.meta.get_mut(name) {
-        let mut list = meta.availability.to_vec();
-        if !list.contains(&value) {
-            list.push(value);
-        }
-        meta.availability = catalog::intern_availability(&list);
-    }
-}
-
 /// 标记某个全局函数为纯函数（无能力需求，审计用）。
 pub fn mark_pure(name: &str) {
     let mut reg = lock_registry();

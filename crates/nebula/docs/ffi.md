@@ -13,14 +13,15 @@
 
 | 常量 | 当前值 | 含义 |
 | --- | --- | --- |
-| `NEBULA_ABI_VERSION` | `11` | **整体 C ABI 版本**：导出符号集合、返回形态与语义的总版本 |
-| `NEBULA_HOST_ABI_VERSION` | `10` | **宿主会话符号代次**：`NebulaHost*` 会话 / 插件 / 方法回调这一组符号的兼容代次 |
+| `NEBULA_ABI_VERSION` | `12` | **整体 C ABI 版本**：导出符号集合、返回形态与语义的总版本 |
+| `NEBULA_HOST_ABI_VERSION` | `11` | **宿主会话符号代次**：`NebulaHost*` 会话 / 插件 / 方法回调这一组符号的兼容代次 |
 | 引擎版本 | `crate::VERSION`（如 `0.12.6`） | 产物版本，随发布递增，不影响 ABI 兼容判断 |
 | 词库适配号 | `crate::LIB_ADAPTER_VERSION` | 语言层库能力破坏性变更时递增，与 ABI 版本独立 |
 
 关系：`NEBULA_ABI_VERSION` 覆盖全部导出符号，`NEBULA_HOST_ABI_VERSION` 是它的子集代次。
-v11 只做**加法**（新增 `NebulaAbiInfo`、结构化 `NebulaHost*Result`、能力声明与溢出显式状态），
-宿主会话符号本身未变，所以 `NEBULA_HOST_ABI_VERSION` 仍为 `10`。
+v12 移除了已废弃的旧宿主符号（`NebulaHostRun` / `NebulaHostDispatch` / `NebulaHostRunPlugin` /
+`NebulaHostDispatchPlugin`、`NebulaPollEvent`），统一改用 `NebulaHost*Result` 结构化结果；
+宿主方法回调返回 `-1` 从空串改为可捕获错误，因此 `NEBULA_HOST_ABI_VERSION` 同步递增为 `11`。
 宿主加载本库后必须调用 `NebulaAbiInfo()`，校验 `abiVersion >= 需要的版本` 且
 `hostAbiVersion >= 需要的会话代次`。
 
@@ -36,10 +37,10 @@ char *NebulaAbiInfo(void); /* 返回 JSON 信封，用 NebulaFreeString 释放 *
 {
   "ok": true,
   "data": {
-    "engineVersion": "0.12.6",
-    "adapterVersion": 7,
-    "abiVersion": 11,
-    "hostAbiVersion": 10,
+    "engineVersion": "0.13.1",
+    "adapterVersion": 8,
+    "abiVersion": 12,
+    "hostAbiVersion": 11,
     "symbolGenerations": ["v9", "v10", "v11"],
     "features": ["jit", "standard", "sqlite"],
     "platform": {
@@ -60,14 +61,13 @@ char *NebulaAbiInfo(void); /* 返回 JSON 信封，用 NebulaFreeString 释放 *
   `ui` / `http-client` / `fuzz-support`）；未启用时为空数组。
 - `symbolGenerations` 列出已支持的符号代次；宿主据此判断旧年代符号是否可链接。
 
-### 1.3 符号演进规则（只增不改）
+### 1.3 符号演进规则
 
-1. **只增不改**导出符号：不得删除既有符号、不得改变其调用约定 / 参数类型 / 返回形态 / 语义。
+1. 新增导出符号只追加：不改既有符号的调用约定 / 参数类型 / 返回形态。
 2. 结构体（`NebulaBuf`、`NebulaHostApi` 等）布局变化、符号删除或语义收紧必须递增
    `NEBULA_ABI_VERSION`，并同时递增对应子代次（如 `NEBULA_HOST_ABI_VERSION`）。
-3. 旧符号在被替代后至少保留一个次版本的弃用期，并在本文件符号表与头文件中标注 `deprecated`；
-   当前唯一弃用项是 `NebulaPollEvent`（见 §2）。
-4. 新增符号只追加：优先提供新名字（如 `NebulaHostRunResult`），不要改旧符号签名。
+3. 旧符号在被替代后直接移除，不保留兼容桩；契约测试同步检查头文件与本文一致。
+4. 优先提供新名字（如 `NebulaHostRunResult`），不要改旧符号签名。
 5. CI 校验：契约测试检查头文件与本文中的版本常量、全部关键导出符号、`error_info` 与弃用标注；
    头文件、文档、实现三者不一致即失败。
 
@@ -92,11 +92,10 @@ char *NebulaAbiInfo(void); /* 返回 JSON 信封，用 NebulaFreeString 释放 *
 | --- | --- | --- |
 | JSON 信封 `{"ok":true,"data":...}` / `{"ok":false,"error":"...","error_info":{...}}` | 非会话的基础符号（`NebulaInit`、`NebulaVersion`、`NebulaDicRun*`、`NebulaAbiInfo`、`NebulaInjectFunc` 等） | `char*` 用 `NebulaFreeString`；解析 `ok` |
 | 结构化结果 `{"ok","status","output","error","error_info"}` | v11 `NebulaHost*Result` | `char*` 用 `NebulaFreeString`；始终非空 |
-| 裸 `char*` / `NULL` | v10/v11 旧宿主会话符号（`NebulaHostRun`、`NebulaHostDispatch*` 等） | `char*` 用 `NebulaFreeString`；`NULL` 表示失败 / 不存在 |
+| 裸 `char*` / `NULL` | `NebulaHostRunSection`、`NebulaHostDispatchAll` | `char*` 用 `NebulaFreeString`；`NULL` 表示失败 / 不存在 |
 | `int` 状态 `1` / `-1` | `NebulaHostRegisterMethod*`、`Compile`、`Load/Unload/ReloadPlugin`、`SetMethodCaps` | `1` 成功，`-1` 失败 |
 | `long long` | `NebulaHostEpoch` | 坏句柄 `-1` |
 | 不透明句柄 / `void` | `NebulaHostCreate` / `NebulaHostDestroy`、`NebulaFreeString` | `NULL` 表示创建失败 |
-| 裸字符串（兼容例外） | `NebulaPollEvent`（已废弃，恒返回空串） | 不以信封解释 |
 
 ### 2.2 导出符号表
 
@@ -121,7 +120,6 @@ char *NebulaAbiInfo(void); /* 返回 JSON 信封，用 NebulaFreeString 释放 *
 | `NebulaSetUserCores` | `char* NebulaSetUserCores(int cores, const char* uid)` | 下发账号并发核数 |
 | `NebulaSetUserVip` | `char* NebulaSetUserVip(long long expire, const char* uid)` | 下发账号会员到期时间 |
 | `NebulaAccountStats` | `char* NebulaAccountStats(void)` | 账号配置快照（`active` / `percent` 恒为 0） |
-| `NebulaPollEvent` | `char* NebulaPollEvent(void)` | **deprecated**：空实现桩，恒返回空串（非信封）；用宿主主动 `Dispatch` / 回调注册模型替代 |
 | `NebulaFreeString` | `void NebulaFreeString(char* s)` | 释放本库分配的字符串；`NULL` 安全 |
 | `NebulaInjectFunc` | `char* NebulaInjectFunc(const char* name, unsigned int l, bool unlimited, NebulaHostFunc func)` | 注入 / 覆盖宿主全局函数（见 §2.4） |
 | `NebulaRemoveFunc` | `char* NebulaRemoveFunc(const char* name)` | 注销宿主全局函数（同时清除其能力声明） |
@@ -130,7 +128,7 @@ char *NebulaAbiInfo(void); /* 返回 JSON 信封，用 NebulaFreeString 释放 *
 | `NebulaCallRunning` | `char* NebulaCallRunning(const char* dic, const char* func, const char* argsJSON)` | 调用运行中星云进程的面板公开函数 |
 | `NebulaPanelCall` | `char* NebulaPanelCall(const char* func, const char* argsJSON)` | 等价 `NebulaCallRunning` 传空 `dic` |
 
-#### v10 宿主会话符号（stable，返回约定为兼容例外）
+#### v10 宿主会话符号（stable）
 
 | 符号 | 返回 | 说明 |
 | --- | --- | --- |
@@ -140,8 +138,6 @@ char *NebulaAbiInfo(void); /* 返回 JSON 信封，用 NebulaFreeString 释放 *
 | `NebulaHostRegisterMethodEx` | `int` | 同注册，另以 `kinds` 标记函数值实参位次（`'1'` / `'0'`，从 0 起） |
 | `NebulaHostUnregisterMethod` | `int` | 注销方法；类空了整类回收；不存在返回 `-1` |
 | `NebulaHostCompile` | `int` | 编译主词库（每次重编，不进缓存）；结果看诊断 |
-| `NebulaHostRun` | `char*` | 运行主词库触发词；输出文本（未捕获错误按旧行为写入文本）；坏句柄 / 未编译返回 `NULL` |
-| `NebulaHostDispatch` | `char*` | 对主词库执行 `[事件]<event>`；空事件 / 非对象 payload / 坏句柄返回 `NULL` |
 | `NebulaHostEventTriggers` | `char*` | 声明的事件名 JSON 数组（已排序去重）；未编译返回 `NULL` |
 | `NebulaHostDiagnostics` | `char*` | 最近一次 `Compile` 诊断数组 `[{"code","level","file","line","column","text"}]` |
 | `NebulaHostLoadPlugin` | `int` | 装载或替换插件（同 id 覆盖）；`1` 只代表编译完成 |
@@ -149,9 +145,7 @@ char *NebulaAbiInfo(void); /* 返回 JSON 信封，用 NebulaFreeString 释放 *
 | `NebulaHostReloadPlugin` | `int` | 沿用 id / path 重编新源码（热重载）；不存在返回 `-1` |
 | `NebulaHostEpoch` | `long long` | 注册表代次：装载 / 卸载 / 重载各 +1；坏句柄 `-1` |
 | `NebulaHostListPlugins` | `char*` | `[{"id","path","entries","events"}]`，按 id 排序；`entries` 只统计插件自身词条 |
-| `NebulaHostRunPlugin` | `char*` | 运行指定插件触发词；不存在返回 `NULL` |
 | `NebulaHostRunSection` | `char*` | 运行插件指定段（如 `[指令]`）的触发词，payload 键值注入帧变量 |
-| `NebulaHostDispatchPlugin` | `char*` | 向指定插件分发事件 |
 | `NebulaHostDispatchAll` | `char*` | 向所有订阅该事件的插件分发，返回 `{"outputs":[{"id","text"}],"epoch":N}` |
 | `NebulaHostPluginDiagnostics` | `char*` | 该插件装载时的诊断数组；不存在返回 `NULL` |
 | `NebulaHostPluginEventTriggers` | `char*` | 该插件声明的事件名 JSON 数组；不存在返回 `NULL` |
@@ -195,8 +189,6 @@ typedef long long (*NebulaHostMethodCallback)(void *user, const char *args_json,
 #### 未实现项（`// TODO(port)` 语义）
 
 - `NebulaAccountStats`：仅返回账号配置快照（`cores` / `vipExpire`），`active` / `percent` 恒为 0。
-- `NebulaPollEvent`：**已废弃**；本 SDK 未链接机器人能力，事件队列恒空，恒返回空串。
-  保留导出仅为旧宿主可链接。
 
 ### 2.3 词库脚本侧约定
 
@@ -253,7 +245,7 @@ char* r = NebulaPanelCall("加文档", "[\"外部/说明.md\",\"D:/docs/说明.m
 | --- | --- | --- |
 | `0 .. cap-1` | 实际写入字节数（不含 NUL） | 正常，取该前缀作为结果文本 |
 | `>= cap` | 结果被截断，返回完整结果**所需字节数** | 视为**显式溢出**：不再静默截断，语言层得到可 `try` 捕获的错误 |
-| `-1`（`NEBULA_HOST_CB_FAIL`） | 失败（旧约定） | 兼容旧语义：语言侧结果为**空串**，不抛错 |
+| `-1`（`NEBULA_HOST_CB_FAIL`） | 失败 | 语言层得到可 `try` 捕获的错误，信息含 `-1` |
 | `-2`（`NEBULA_HOST_CB_OVERFLOW`） | 显式溢出（所需长度未知） | 视为显式溢出错误 |
 
 - 旧回调若仍把 `written` 夹到 `cap-1` 后返回 `cap-1`，引擎无法区分「刚好填满」与「截断」；
@@ -301,18 +293,13 @@ char* r = NebulaPanelCall("加文档", "[\"外部/说明.md\",\"D:/docs/说明.m
 - 纯字符串错误（无 `ErrorValue`）归一为 `error_info = {"类型":"运行时","信息": <error>}`。
 - 字段只增不改；新增字段不改变既有含义。
 
-### 4.2 旧符号兼容例外与 vN 统一计划
+### 4.2 符号返回形态
 
-| 符号组 | 现行返回 | 状态 |
-| --- | --- | --- |
-| `NebulaHost*`（v10） | `void*` / `int` / `long long` / 裸 `char*` / `NULL` | 永久兼容冻结；错误通过 `NULL` / `-1` 表达；推荐改用 v11 结构化结果 |
-| `NebulaPollEvent` | 裸空串 | **deprecated**；不纳入信封 |
-| `NebulaDicRun*` 等 v9 词库执行 | `ok:true` + 输出文本（未捕获错误按旧行为写入输出文本） | 保持兼容；结构化错误改用宿主会话结果 API |
-| `NebulaHost*Result`（v11） | 结构化 JSON（§4.3） | 新接入推荐路径 |
-
-后续 vN 统一计划：新增结构化符号而非改旧符号；旧符号在弃用期后仍保留（见 §1.3），
-`NebulaPollEvent` 在下一个破坏性大版本（递增 `NEBULA_ABI_VERSION` 与 `NEBULA_HOST_ABI_VERSION`）
-评审移除。
+| 符号组 | 返回形态 |
+| --- | --- |
+| `NebulaHost*`（v10） | `void*` / `int` / `long long` / 裸 `char*` / `NULL`；错误通过 `NULL` / `-1` 表达 |
+| `NebulaDicRun*` 等 v9 词库执行 | `ok:true` + 输出文本 |
+| `NebulaHost*Result`（v11） | 结构化 JSON（§4.3） |
 
 ### 4.3 结构化结果
 
@@ -335,8 +322,8 @@ char* r = NebulaPanelCall("加文档", "[\"外部/说明.md\",\"D:/docs/说明.m
 
 ### 4.4 宿主回调的错误语义
 
-- 宿主方法回调返回 `-1`（`NEBULA_HOST_CB_FAIL`）：**兼容旧语义**，语言侧该调用结果为空串，
-  不抛错、不设置 `报错`。需要向脚本表达业务失败时，建议：
+- 宿主方法回调返回 `-1`（`NEBULA_HOST_CB_FAIL`）：语言侧该调用抛出可 `try` 捕获的错误，信息含 `-1`。
+  需要向脚本表达业务失败时，建议：
   1. 在回调结果里返回业务文本（如 `{"ok":false,"error":"库存不足"}`）由脚本判断并 `$报错$` / `$抛出$`；
   2. 或返回 `-2` / `>= cap` 触发溢出错误（§3.1）；
   3. 需要抛语言错误时，由脚本显式 `$抛出 业务 信息$`，宿主在结构化结果里拿到
@@ -353,8 +340,7 @@ char* r = NebulaPanelCall("加文档", "[\"外部/说明.md\",\"D:/docs/说明.m
 - **句柄串行**：同一 `void*` 会话句柄必须由宿主串行调用（引擎不提供跨线程互斥锁）。
 - **会话并发**：不同会话可在不同线程并发使用。注入类表（解析期）与运行期实例表都存放在
   `HostSession` 内，并通过线程局部作用域临时安装到当前线程（退出 / panic 自动恢复）；
-  因此多个宿主 / 租户 / 测试可并发注册同名类而互不干扰。进程级 `INJECTED_CLASSES` 只保留内置类
-  与旧 `register_injected_class` 兼容注册。
+  因此多个宿主 / 租户 / 测试可并发注册同名类而互不干扰。进程级 `INJECTED_CLASSES` 只保留引擎内置类。
 - **Compile / Run 线程**：不再要求同一线程。`NebulaHostCompile` 在调用线程安装类表完成编译后即恢复；
   编译产物中的宿主回调闭包自包含（持有本会话的 `FuncTable` / `ClassSpecs` / 回调 / `outCap`），
   `Run` / `Dispatch` / `CallFunc` 可在别的线程（只要同一句柄串行）执行。
@@ -367,8 +353,9 @@ char* r = NebulaPanelCall("加文档", "[\"外部/说明.md\",\"D:/docs/说明.m
 宿主回调（`NebulaHostMethodCallback`）执行期间不持有 `FuncTable` / `ClassSpecs` 锁，引擎也不会在
 回调期间持有 `&mut HostSession`：因此回调内可以安全重入以下 API（同一线程、同一会话）：
 
-- **允许**：`NebulaHostRun` / `NebulaHostDispatch` / `NebulaHostRunPlugin` /
-  `NebulaHostDispatchPlugin` / `NebulaHostDispatchAll` / `NebulaHostCallFunc*`，
+- **允许**：`NebulaHostRunResult` / `NebulaHostDispatchResult` /
+  `NebulaHostRunPluginResult` / `NebulaHostDispatchPluginResult` / `NebulaHostDispatchAll` /
+  `NebulaHostCallFunc*`，
   以及只读查询（`NebulaHostEpoch`、`Diagnostics`、`ListPlugins`、`EventTriggers`、
   `NebulaHostGetMethodCaps`）和 `NebulaFreeString`；
 - **允许（其他句柄）**：对另一个会话句柄的任何 API 调用；
@@ -382,10 +369,9 @@ char* r = NebulaPanelCall("加文档", "[\"外部/说明.md\",\"D:/docs/说明.m
 
 ### 5.3 异步任务与事件模型
 
-- 事件模型以**宿主主动 `Dispatch` / `DispatchAll` + 回调注册**为主；`NebulaHostDispatchAll`
+- 事件模型以**宿主主动 `DispatchResult` / `DispatchAll` + 回调注册**为主；`NebulaHostDispatchAll`
   聚合所有订阅该事件的插件输出 `{"outputs":[{"id","text"}],"epoch":N}`。
-- `NebulaPollEvent` 桩已废弃（§2.2）；异步任务完成回调 / 取消通知由宿主在自己调度层处理，
-  引擎不维护跨会话事件队列。
+- 异步任务完成回调 / 取消通知由宿主在自己调度层处理，引擎不维护跨会话事件队列。
 
 ## 6. 生命周期与销毁
 
@@ -418,8 +404,8 @@ char* r = NebulaPanelCall("加文档", "[\"外部/说明.md\",\"D:/docs/说明.m
   结构化结果 `status:"invalid"`，`NebulaHostEpoch` 返回 `-1`）。
 - 已 `NebulaHostDestroy` 的句柄再次传入是**未定义行为**（指针已悬空，引擎无法校验）；
   宿主必须保证销毁后不再使用，且销毁前确认没有回调正在执行。
-- 未编译时调用 `Run*`：旧符号返回 `NULL`，结构化结果返回 `status:"invalid"`；`Dispatch*` 同理。
-- 事件名为空或 payload 不是 JSON 对象：`Dispatch*` 旧符号返回 `NULL`，结构化结果返回
+- 未编译时调用 `Run*` / `Dispatch*`：结构化结果返回 `status:"invalid"`（`DispatchAll` 返回 `NULL`）。
+- 事件名为空或 payload 不是 JSON 对象：结构化结果返回
   `status:"invalid"`（空串 payload 按空对象处理）。
 
 ## 7. 安全与权限
@@ -439,10 +425,9 @@ char* r = NebulaPanelCall("加文档", "[\"外部/说明.md\",\"D:/docs/说明.m
     读回；会话级存储，随会话销毁。
   - 宿主全局函数：`NebulaSetInjectFuncCaps(name, "[\"device.info\"]")`，`NebulaGetInjectFuncCaps`
     读回；随 `NebulaRemoveFunc` / `NebulaClose` 清除。
-  - 声明仅是元数据：引擎不代替宿主做资源级鉴权，宿主 / 沙箱策略（如 `capability_mode` 策略）
-    可读取声明决定是否放行；未声明能力的方法视为宿主自担风险 / 纯计算。
-- **旧全局注册**：`register_injected_class` / 旧 `INJECTED_CLASSES` 仅用于引擎内置注入类与兼容测试，
-  不对应宿主权限模型；新宿主一律使用会话级方法注册。
+  - 声明仅是元数据：引擎不代替宿主做资源级鉴权，宿主 / 沙箱策略可读取声明决定是否放行；
+    未声明能力的方法视为宿主自担风险 / 纯计算。
+- **全局注册**：`INJECTED_CLASSES` 仅用于引擎内置注入类；宿主一律使用会话级方法注册。
 - **官方扩展信任**：官方词库包与原生扩展的签名 / 信任白名单由 `O` 线（官方包分层发布，见计划 §6.3）
   负责；本 SDK 只做引擎能力边界，不承担包来源校验。原生扩展仅允许放在对应库的 `扩展/` 下，
   加载前由 `ALLOW_EXTENSIONS` / 签名策略放行。

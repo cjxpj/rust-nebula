@@ -130,7 +130,7 @@ use expand::is_close_line;
 pub(crate) use expand::is_match_block_header;
 #[allow(unused_imports)]
 use expand::end_is_if_branch;
-pub(crate) use expand::close_repeat;
+pub(crate) use expand::is_close_keyword;
 pub use expand::expand_end_blocks;
 pub use expand::EndBlockExpansion;
 #[allow(unused_imports)]

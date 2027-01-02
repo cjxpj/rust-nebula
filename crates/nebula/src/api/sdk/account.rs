@@ -86,10 +86,6 @@ pub(super) fn push_event(raw: String) {
     q.push_back(raw);
 }
 
-pub(super) fn poll_event() -> String {
-    ev_queue().lock().unwrap().pop_front().unwrap_or_default()
-}
-
 // ---------------------------------------------------------------------------
 // 账号配额与事件
 // ---------------------------------------------------------------------------
@@ -120,8 +116,3 @@ pub extern "C" fn NebulaAccountStats() -> *mut c_char {
     guard(|| ok_env(account_stats()))
 }
 
-/// 取出一个事件（空串表示暂无事件）。
-#[no_mangle]
-pub extern "C" fn NebulaPollEvent() -> *mut c_char {
-    guard(poll_event)
-}

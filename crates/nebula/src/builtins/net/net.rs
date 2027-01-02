@@ -36,9 +36,14 @@ fn proxy_for(mode: &ProxyMode, target: &str) -> Result<Option<(ureq::Proxy, Stri
 }
 
 fn build_agent(url: &str, timeout_secs: Option<u64>) -> Result<ureq::Agent> {
+    // 上下文已取消 / 超时：发起前直接报错，不进入网络等待。
+    crate::base::cancel::check().map_err(super::err)?;
     let mut total = Duration::from_secs(timeout_secs.unwrap_or(30).max(1));
-    // 不越过本线程剩余的墙钟预算，避免执行已超时后还继续等满 30s。
+    // 不越过本线程剩余的墙钟预算与上下文截止时间，避免执行已超时后还继续等满 30s。
     if let Some(remaining) = crate::security::quota::remaining_wall() {
+        total = total.min(remaining);
+    }
+    if let Some(remaining) = crate::runtime::state::context::remaining() {
         total = total.min(remaining);
     }
     let total = total.max(Duration::from_millis(1));
@@ -57,7 +62,16 @@ fn build_agent(url: &str, timeout_secs: Option<u64>) -> Result<ureq::Agent> {
 
 /// `$下载文件$` / 网络图片复用的下载代理：跟随全局代理，保留最多 5 跳跳转。
 pub(crate) fn download_agent(url: &str, timeout_secs: u64) -> Result<ureq::Agent> {
-    let total = Duration::from_secs(timeout_secs.max(1));
+    crate::base::cancel::check().map_err(super::err)?;
+    let mut total = Duration::from_secs(timeout_secs.max(1));
+    // 与 `$访问$` 一致：总超时不越过墙钟预算与上下文截止时间。
+    if let Some(remaining) = crate::security::quota::remaining_wall() {
+        total = total.min(remaining);
+    }
+    if let Some(remaining) = crate::runtime::state::context::remaining() {
+        total = total.min(remaining);
+    }
+    let total = total.max(Duration::from_millis(1));
     let mut b = ureq::AgentBuilder::new()
         .timeout_connect(total.min(Duration::from_secs(30)))
         .timeout(total)
@@ -104,6 +118,11 @@ fn body_value_auto(resp: ureq::Response) -> Result<Value> {
 
 /// 错误分类：把 ureq 的底层错误归入 DNS / 连接 / TLS / 超时 / 网络，便于 try 捕获后分支处理。
 fn net_error(prefix: &str, e: ureq::Error) -> crate::base::error::EngineError {
+    // 失败时上下文已取消 / 超时：返回细分上下文文本（`上下文超时` / `上下文已取消：…`），
+    // 与延迟、任务等待等阻塞点保持一致；其余网络错误仍按 ureq 错误分类。
+    if let Some(msg) = crate::runtime::state::context::current_error_text() {
+        return super::err(msg);
+    }
     use std::error::Error as _;
     let mut msg = e.to_string();
     let mut src = e.source();
@@ -765,6 +784,8 @@ fn send_once(st: &AccessRequest, method: &str, url: &str, stream: bool) -> Resul
 /// 超时策略：发送 用整体超时（默认 30s）；流式不设整体超时，改为连接/单次读取超时，
 /// 避免长连接（SSE）被总时长截断。连接超时最多 5s，读取超时 15s。
 fn build_request_agent(st: &AccessRequest, url: &str, stream: bool) -> Result<ureq::Agent> {
+    // 上下文已取消 / 超时：发起前直接报错（重定向每一跳都会重新检查）。
+    crate::base::cancel::check().map_err(super::err)?;
     let mut total = Duration::from_secs(
         if st.timeout > 0 {
             st.timeout as u64
@@ -774,6 +795,10 @@ fn build_request_agent(st: &AccessRequest, url: &str, stream: bool) -> Result<ur
         .max(1),
     );
     if let Some(remaining) = crate::security::quota::remaining_wall() {
+        total = total.min(remaining);
+    }
+    // 对象显式设置的超时也受上下文剩余时间约束（只收紧，不放宽）。
+    if let Some(remaining) = crate::runtime::state::context::remaining() {
         total = total.min(remaining);
     }
     let total = total.max(Duration::from_millis(1));
@@ -985,12 +1010,21 @@ fn stream_read(state: &Arc<Mutex<DataStream>>) -> Result<Value> {
     if st.ended {
         return Ok(Value::Str(String::new()));
     }
+    // 上下文已取消 / 超时：提前结束流，避免每次读取都等满 read 超时。
+    if let Err(e) = crate::base::cancel::check() {
+        st.ended = true;
+        st.reader = None;
+        return Err(super::err(e));
+    }
     let mut buf = [0u8; 4096];
     let read = match st.reader.as_mut() {
         Some(r) => match r.read(&mut buf) {
             Ok(n) if n > 0 => Ok(Some(String::from_utf8_lossy(&buf[..n]).to_string())),
             Ok(_) => Ok(None),
-            Err(e) => Err(format!("流式读取失败: {}", e)),
+            Err(e) => Err(match crate::runtime::state::context::current_error_text() {
+                Some(ctx_msg) => ctx_msg,
+                None => format!("流式读取失败: {}", e),
+            }),
         },
         None => Ok(None),
     };

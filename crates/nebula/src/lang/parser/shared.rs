@@ -11,19 +11,19 @@ pub(crate) struct IfHeader<'a> {
     pub cond: &'a str,
 }
 
-/// 解析判断块头（`如果:条件` / `如果:赋值;条件` / `否则如果:条件`，兼容 `if:` / `elif:`）。
+/// 解析判断块头（`如果:条件` / `如果:赋值;条件` / `否则如果:条件`）。
 ///
-/// 只有首分支 `如果:` / `if:` 支持 `;` 初始化语句；返回的文本都是原字符串切片，可直接用于定位。
+/// 只有首分支 `如果:` 支持 `;` 初始化语句；返回的文本都是原字符串切片，可直接用于定位。
 pub(crate) fn parse_if_header(t: &str) -> Option<IfHeader<'_>> {
     let t = t.trim();
-    let (kw, rest) = ["如果:", "if:", "否则如果:", "elif:"]
+    let (kw, rest) = ["如果:", "否则如果:"]
         .iter()
         .find_map(|kw| t.strip_prefix(kw).map(|rest| (*kw, rest)))?;
     let rest = rest.trim();
     if rest.is_empty() || rest.ends_with(':') {
         return None;
     }
-    if matches!(kw, "如果:" | "if:") {
+    if matches!(kw, "如果:") {
         if let Some((init, cond)) = crate::lang::syntax::split_if_init(rest) {
             if cond.is_empty() || cond.ends_with(':') {
                 return None;
@@ -925,17 +925,6 @@ fn parse_json_struct_body(
                 && crate::runtime::core::inputs::split_once_top_level(key, ':').is_none();
             if typed {
                 let spec = rhs.trim();
-                if crate::lang::types::starts_with_optional_prefix(spec) {
-                    out.errors.push((
-                        local,
-                        format!(
-                            "可缺省字段写 `{}?=类型`（`?` / `？` 紧跟键名，不再写 `{}=?类型`）",
-                            key, key
-                        ),
-                    ));
-                    i += 1;
-                    continue;
-                }
                 // 内联结构声明块：`键=@{ … }` / `键?=@{ … }`
                 if spec == "@{" {
                     let (sub, next) = parse_json_struct_body(lines, i + 1, end, structs, true);

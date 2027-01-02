@@ -103,23 +103,6 @@ pub extern "C" fn NebulaHostPluginEventTriggers(
         .unwrap_or(std::ptr::null_mut())
 }
 
-/// Run one trigger against the compiled dictionary. Free with NebulaFreeString.
-#[no_mangle]
-pub extern "C" fn NebulaHostRun(h: *mut c_void, trigger: *const c_char) -> *mut c_char {
-    let Some(session) = host_session(h) else {
-        return std::ptr::null_mut();
-    };
-    let Some(dic) = session.dic.clone() else {
-        return std::ptr::null_mut();
-    };
-    let trigger = unsafe { cstr(trigger) };
-    // 运行期作用域：`$类.方法$` 按名字查变量时，先命中本会话的实例。
-    // 快照按需缓存，事件热路径上不再克隆这张表。
-    let vars = session.runtime_snapshot();
-    let out = crate::runtime::core::value::with_host_vars(vars, || dic_run(dic.as_ref(), &trigger));
-    CString::new(out).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
-}
-
 /// 把 `payload_json` 解析成「变量名 → 字符串」。空串当作空对象；
 /// 非对象或坏 JSON 返回 None（由调用方决定报错方式）。
 pub(super) fn parse_event_payload(payload: &str) -> Option<Vec<(String, String)>> {
@@ -160,37 +143,6 @@ pub(super) fn dispatch_on(
     Some(crate::runtime::core::value::with_host_vars(host_vars, || {
         crate::runtime::dict::runner::dic_run_event_with_p(dic, "事件", event, scope)
     }))
-}
-
-/// 分发一个事件到**主词库**：执行 `[事件]<名字>` 的处理体。
-///
-/// `payload_json` 是对象，键值作为字符串变量注入事件帧（`%名字%` 可直接用）。
-/// 返回事件输出（可能为空串）；句柄/词库无效、事件名为空、payload 不是 JSON 对象时
-/// 返回 `NULL`。输出由 `NebulaFreeString` 释放。
-///
-/// 已装载插件的事件用 [`NebulaHostDispatchPlugin`]；按 JNI 语义「遍历所有插件并收集动作」
-/// 的聚合分发要等动作队列（P1.3）。
-#[no_mangle]
-pub extern "C" fn NebulaHostDispatch(
-    h: *mut c_void,
-    event: *const c_char,
-    payload_json: *const c_char,
-) -> *mut c_char {
-    let Some(session) = host_session(h) else {
-        return std::ptr::null_mut();
-    };
-    let Some(dic) = session.dic.clone() else {
-        return std::ptr::null_mut();
-    };
-    let event = unsafe { cstr(event) };
-    let payload = unsafe { cstr(payload_json) };
-    let host_vars = session.runtime_snapshot();
-    match dispatch_on(&dic, &event, &payload, host_vars) {
-        Some(out) => CString::new(out)
-            .map(CString::into_raw)
-            .unwrap_or(std::ptr::null_mut()),
-        None => std::ptr::null_mut(),
-    }
 }
 
 /// 词库里声明的事件名（排序去重）。主词库与插件共用。
@@ -365,33 +317,10 @@ pub extern "C" fn NebulaHostListPlugins(h: *mut c_void) -> *mut c_char {
         .unwrap_or(std::ptr::null_mut())
 }
 
-/// 运行指定插件的触发词。返回输出；插件不存在或尚未装载时返回 `NULL`。
-#[no_mangle]
-pub extern "C" fn NebulaHostRunPlugin(
-    h: *mut c_void,
-    id: *const c_char,
-    trigger: *const c_char,
-) -> *mut c_char {
-    let Some(session) = host_session(h) else {
-        return std::ptr::null_mut();
-    };
-    let id = unsafe { cstr(id) };
-    let trigger = unsafe { cstr(trigger) };
-    let Some(plugin) = session.plugins.get(&id).cloned() else {
-        return std::ptr::null_mut();
-    };
-    let host_vars = session.runtime_snapshot();
-    let out = crate::runtime::core::value::with_host_vars(host_vars, || dic_run(plugin.dic.as_ref(), &trigger));
-    CString::new(out)
-        .map(CString::into_raw)
-        .unwrap_or(std::ptr::null_mut())
-}
-
 /// 运行插件里**指定段**的某个触发器（`[指令]商店|shop` 这类）。
 ///
-/// `NebulaHostRunPlugin` 按触发器名在全部段里找，遇到 `[函数]商店` 与 `[指令]商店`
-/// 同名就会歧义；指令分发必须点名 `section`，否则跑错段。语义与 `NebulaHostDispatchPlugin`
-/// 一致：payload 是对象，键值注入帧变量；空串/NULL 当空对象。
+/// 按触发器名在全部段里找遇到同名就会歧义，指令分发必须点名 `section`，否则跑错段。
+/// payload 是对象，键值注入帧变量；空串/NULL 当空对象。
 #[no_mangle]
 pub extern "C" fn NebulaHostRunSection(
     h: *mut c_void,
@@ -427,32 +356,6 @@ pub extern "C" fn NebulaHostRunSection(
     CString::new(out)
         .map(CString::into_raw)
         .unwrap_or(std::ptr::null_mut())
-}
-
-/// 向指定插件分发事件（语义同 [`NebulaHostDispatch`]，只是作用在注册表里的某个插件上）。
-#[no_mangle]
-pub extern "C" fn NebulaHostDispatchPlugin(
-    h: *mut c_void,
-    id: *const c_char,
-    event: *const c_char,
-    payload_json: *const c_char,
-) -> *mut c_char {
-    let Some(session) = host_session(h) else {
-        return std::ptr::null_mut();
-    };
-    let id = unsafe { cstr(id) };
-    let event = unsafe { cstr(event) };
-    let payload = unsafe { cstr(payload_json) };
-    let Some(plugin) = session.plugins.get(&id).cloned() else {
-        return std::ptr::null_mut();
-    };
-    let host_vars = session.runtime_snapshot();
-    match dispatch_on(&plugin.dic, &event, &payload, host_vars) {
-        Some(out) => CString::new(out)
-            .map(CString::into_raw)
-            .unwrap_or(std::ptr::null_mut()),
-        None => std::ptr::null_mut(),
-    }
 }
 
 /// 向**所有**声明了该事件的插件分发，返回聚合结果（JSON，`NebulaFreeString` 释放）：

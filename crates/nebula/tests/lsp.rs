@@ -200,8 +200,9 @@ fn hover_has_builtin_and_local_docs() {
     let value = builtin["result"]["contents"]["value"]
         .as_str()
         .unwrap_or("");
-    assert!(value.contains("内置函数"), "内置悬停：{value}");
-    assert!(!value.contains("Nebula 内置函数"), "内置悬停：{value}");
+    assert!(value.contains("[函数]计算"), "内置悬停：{value}");
+    assert!(!value.contains("内置函数"), "内置悬停：{value}");
+    assert!(!value.contains("参数规则"), "内置悬停不再展示元信息：{value}");
 
     let local = request(&mut server, "textDocument/hover", position(7, 2));
     let value = local["result"]["contents"]["value"].as_str().unwrap_or("");
@@ -221,11 +222,45 @@ fn hover_builtin_title_uses_function_header_and_signature() {
     let res = request(&mut server, "textDocument/hover", position(3, 2));
     let value = res["result"]["contents"]["value"].as_str().unwrap_or("");
     assert!(
-        value.starts_with("**[函数]JSON追加 容器=任意 键=文本 值=任意 => JSON**"),
+        value.starts_with("**[函数]JSON追加 容器=任意 键=文本 值=任意? => JSON**"),
         "内置悬停标题：{value}"
     );
-    assert!(value.contains("参数规则：3"), "内置悬停参数规则：{value}");
-    assert!(!value.contains("参数规则：JSON追加"), "内置悬停规则：{value}");
+    assert!(!value.contains("参数规则"), "内置悬停不展示参数规则：{value}");
+    assert!(!value.contains("可用性"), "内置悬停不展示默认可用性：{value}");
+    assert!(!value.contains("能力需求"), "内置悬停不展示纯函数能力提示：{value}");
+}
+
+#[test]
+fn hover_builtin_method_uses_panel_doc() {
+    let _g = serial();
+    let prev = nebula::base::paths::app_dir();
+    let app = std::env::temp_dir().join(format!(
+        "nebula_lsp_app_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let docs = app.join("pkg").join("管理面板").join("文档").join("函数");
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::write(
+        docs.join("绘图与图片处理.md"),
+        "| 函数名 | 可传参数 | 是否会报错 | 返回类型 | 详细介绍 |\n\
+         | --- | --- | --- | --- | --- |\n\
+         | `$创建画布$` | 高,宽 | 是 | 画布对象 | [查看](#画布) |\n\
+         | `$a.获取$` | 格式（可选） | 是 | 字节 | [查看](#画布) |\n",
+    )
+    .unwrap();
+    nebula::base::paths::set_app_dir_force(&app.to_string_lossy());
+    let mut server = nebula::toolkit::lsp::Server::new();
+    open(&mut server, "\n[f]main\n图:$创建画布 8 8$\n图:$图.获取 png$\n");
+    let res = request(&mut server, "textDocument/hover", position(3, 5));
+    nebula::base::paths::set_app_dir_force(&prev);
+    let value = res["result"]["contents"]["value"].as_str().unwrap_or("");
+    assert!(value.contains("[函数]获取 格式（可选） => 字节"), "方法悬停：{value}");
+    assert!(value.contains("《绘图与图片处理.md》/ 画布"), "方法悬停：{value}");
+    let _ = std::fs::remove_dir_all(&app);
 }
 
 #[test]

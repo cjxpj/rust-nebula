@@ -2,11 +2,11 @@
 
 use super::*;
 
-/// 整体 C ABI 版本：新增导出符号 / 语义扩展时递增；只增不改，旧符号保留至少一个次版本。
-pub const NEBULA_ABI_VERSION: u32 = 11;
+/// 整体 C ABI 版本：新增导出符号时递增；删除符号 / 语义收紧等破坏性变更同样必须递增。
+pub const NEBULA_ABI_VERSION: u32 = 12;
 
-/// 宿主会话（`NebulaHost*`）符号代次：v11 只做加法，会话符号仍为 v10。
-pub const NEBULA_HOST_ABI_VERSION: u32 = 10;
+/// 宿主会话（`NebulaHost*`）符号代次：会话符号发生不兼容变化时递增。
+pub const NEBULA_HOST_ABI_VERSION: u32 = 11;
 
 /// 已支持的符号代次；宿主据此判断某个年代的符号是否可用。
 pub const SYMBOL_GENERATIONS: &[&str] = &["v9", "v10", "v11"];

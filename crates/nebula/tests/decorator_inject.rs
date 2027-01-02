@@ -172,7 +172,7 @@ fn collected_pointers_merge_through_import() {
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::write(
         lib.join("main.n"),
-        "\n[f]初始化\nf:[]\n\n[装饰器:f]机器人函数\n.f+:%f%\n\n@$机器人函数$\n[公开函数]打招呼 参数1\n你好 %参数1%\n",
+        "\n[f]初始化\nf:[]\n\n[装饰器:f]机器人函数\n.f+:%f%\n\n@$机器人函数$\n[公开函数]打招呼 参数1\n你好 %参数1%\n\n[公开函数]指针数\n$JSON长度 %f%$\n",
     )
     .unwrap();
 
@@ -181,10 +181,10 @@ fn collected_pointers_merge_through_import() {
 
     let d = NebulaDic::from_text(
         "入口.n",
-        "$引入 演示库$\n\n[f]main\n数:$JSON长度 %f%$\n%数%\n",
+        "$引入 演示库$\n\n[f]main\n数:$演示库.指针数$\n%数%\n",
     );
     let out = dic_run(&d, "main");
-    assert_eq!(out.trim(), "1", "引入方应拿到收集到的指针：{out:?}");
+    assert_eq!(out.trim(), "1", "库模块应拿到收集到的指针：{out:?}");
 
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -231,7 +231,7 @@ fn injected_function_restores_caller_source_path() {
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::write(
         lib.join("main.n"),
-        "\n[f]初始化\nf:[]\n\n[装饰器:f]机器人函数\n.f+:%f%\n\n@$机器人函数$\n[函数]打招呼\n你好\n",
+        "\n[f]初始化\nf:[]\n\n[装饰器:f]机器人函数\n.f+:%f%\n\n@$机器人函数$\n[函数]打招呼\n你好\n\n[公开函数]函数列表\n%f%\n",
     )
     .unwrap();
     nebula::base::paths::set_app_dir_force(&app.to_string_lossy());
@@ -249,7 +249,7 @@ fn injected_function_restores_caller_source_path() {
     let d = NebulaDic::from_text(
         "入口.n",
         &format!(
-            "$引入 还原库$\n\n[f]main\n执:$创建执行 独立$\n数:$执.注入函数 %f%$\n面:$执.执行文件 {user_path} 测试$\n$面.结果$\n"
+            "$引入 还原库$\n\n[f]main\n执:$创建执行 独立$\n表:$还原库.函数列表$\n数:$执.注入函数 %表%$\n面:$执.执行文件 {user_path} 测试$\n$面.结果$\n"
         ),
     );
     let out = dic_run(&d, "main");

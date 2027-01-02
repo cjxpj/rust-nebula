@@ -571,7 +571,7 @@ impl HostNative {
         self.max_restarts = cfg.max_restarts;
     }
 
-    /// 构造后端；真正启动宿主在 [`NativeLib::init`]。
+    /// 构造后端；真正启动宿主在 `NativeLib::init`。
     pub fn new(ext_path: &Path, lib_name: &str, lib_dir: &Path) -> Result<Self> {
         let cfg = host_config();
         let program = cfg.program.or_else(default_program).ok_or_else(|| {

@@ -1,7 +1,6 @@
 //! v11 结构化执行结果与统一错误信封。
 //!
-//! 旧 `NebulaHostRun` / `NebulaHostDispatch*` 保留裸文本 / `NULL` 返回（兼容旧宿主）；
-//! 新 `NebulaHost*Result` 始终返回一个 JSON 对象，包含 `ok` / `status` / `output` /
+//! `NebulaHost*Result` 始终返回一个 JSON 对象，包含 `ok` / `status` / `output` /
 //! `error` / `error_info`，其中 `error_info` 与统一错误信封共用同一套 `ErrorValue` 字段。
 
 use super::*;

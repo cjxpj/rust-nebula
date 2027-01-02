@@ -71,7 +71,7 @@ impl EnumDecl {
     }
 }
 
-/// 类的父类名（由 [继承:类名]父类名 声明）。
+/// 类的父类名（由 `[继承:类名]`父类名 声明）。
 pub fn class_parent(classes: &HashMap<String, Arc<DicClass>>, name: &str) -> Option<String> {
     let c = classes.get(name)?;
     let first = c.dic_funcs.get("继承")?.first()?;
@@ -162,27 +162,6 @@ pub fn class_own_new(
         if let Some(list) = c.dic_funcs.get(cat) {
             for e in list {
                 if e.trigger == "new" {
-                    return Some(e.clone());
-                }
-            }
-        }
-    }
-    None
-}
-
-/// 沿继承链查找类名静态函数（自身优先）；类静态函数表保留兼容，当前语法不再写入。
-pub fn class_find_static_method(
-    classes: &HashMap<String, Arc<DicClass>>,
-    name: &str,
-    method: &str,
-    caller_owner: Option<&str>,
-) -> Option<Arc<BuildDic>> {
-    for cn in class_chain(classes, name) {
-        let Some(c) = classes.get(&cn) else { continue };
-        if let Some(list) = c.dic_funcs.get("静态函数") {
-            for e in list {
-                // 注册函数保持原函数可见性：`[函数]` 注册来的只在同库可调。
-                if e.trigger == method && (!e.private || e.owner.as_deref() == caller_owner) {
                     return Some(e.clone());
                 }
             }

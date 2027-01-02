@@ -235,6 +235,8 @@ impl TaskHandle {
     /// 待执行任务直接报错，超时返回「超时：任务等待超过 N ms」（任务继续运行，不 join）。
     pub fn wait(&self, timeout_ms: Option<u64>) -> Result<String, String> {
         let deadline = timeout_ms.map(|ms| Instant::now() + Duration::from_millis(ms));
+        // 调用方处于可取消环境（取消令牌或上下文）时，分段等待以响应取消/超时。
+        let cancel_aware = crate::base::cancel::active();
         let mut inner = self.lock();
         if inner.status == PENDING {
             return Err("任务尚未执行：先调用 $任务.执行$".to_string());
@@ -278,17 +280,30 @@ impl TaskHandle {
                     }),
                 };
             }
-            inner = match deadline {
-                Some(deadline) => {
-                    let now = Instant::now();
-                    if now >= deadline {
-                        return Err(format!("超时：任务等待超过 {} ms", timeout_ms.unwrap_or(0)));
-                    }
-                    self.done
-                        .wait_timeout(inner, deadline - now)
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0
+            if cancel_aware {
+                crate::base::cancel::check()?;
+            }
+            let now = Instant::now();
+            if let Some(limit) = deadline {
+                if now >= limit {
+                    return Err(format!("超时：任务等待超过 {} ms", timeout_ms.unwrap_or(0)));
                 }
+            }
+            let step = match (
+                deadline.map(|limit| limit.saturating_duration_since(now)),
+                cancel_aware,
+            ) {
+                (Some(remain), true) => Some(remain.min(Duration::from_millis(20))),
+                (Some(remain), false) => Some(remain),
+                (None, true) => Some(Duration::from_millis(20)),
+                (None, false) => None,
+            };
+            inner = match step {
+                Some(dur) => self
+                    .done
+                    .wait_timeout(inner, dur)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0,
                 None => self.done.wait(inner).unwrap_or_else(|e| e.into_inner()),
             };
         }

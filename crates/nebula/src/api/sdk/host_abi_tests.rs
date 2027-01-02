@@ -122,13 +122,15 @@ unsafe extern "C" fn tagged(
     b.len() as c_longlong
 }
 
+fn take_output(raw: *mut c_char) -> String {
+    let s = take(raw);
+    let v: serde_json::Value = serde_json::from_str(&s).unwrap_or_else(|e| panic!("结果不是 JSON：{e}，原文：{s}"));
+    v["output"].as_str().unwrap_or_default().to_string()
+}
+
 fn run_of(h: *mut c_void) -> String {
     let trigger = CString::new("main").unwrap();
-    let raw = NebulaHostRun(h, trigger.as_ptr());
-    assert!(!raw.is_null(), "Run 返回空指针");
-    let s = unsafe { CStr::from_ptr(raw) }.to_string_lossy().into_owned();
-    crate::api::ffi::NebulaFreeString(raw);
-    s
+    take_output(crate::api::sdk::NebulaHostRunResult(h, trigger.as_ptr()))
 }
 
 /// **P2.1 的核心用例**：两个会话注册同名类，各查各的实现，互不覆盖。
@@ -334,6 +336,11 @@ fn unregister_drops_method_then_empty_class() {
     NebulaHostDestroy(h);
 }
 
+fn take_json_obj(raw: *mut c_char) -> serde_json::Value {
+    let s = take(raw);
+    serde_json::from_str(&s).unwrap_or_else(|e| panic!("结果不是 JSON：{e}，原文：{s}"))
+}
+
 fn take(raw: *mut c_char) -> String {
     assert!(!raw.is_null(), "返回空指针");
     let s = unsafe { CStr::from_ptr(raw) }.to_string_lossy().into_owned();
@@ -355,18 +362,25 @@ fn dispatch_runs_event_with_payload_and_lists_triggers() {
 
     let event = CString::new("自定义").unwrap();
     let payload = CString::new("{\"名字\":\"小明\"}").unwrap();
-    assert_eq!(take(NebulaHostDispatch(h, event.as_ptr(), payload.as_ptr())), "你好小明");
+    assert_eq!(
+        take_output(crate::api::sdk::NebulaHostDispatchResult(h, event.as_ptr(), payload.as_ptr())),
+        "你好小明"
+    );
 
     // 未知事件：仍是合法调用，返回空串
     let unknown = CString::new("不存在").unwrap();
-    assert_eq!(take(NebulaHostDispatch(h, unknown.as_ptr(), payload.as_ptr())), "");
+    let unknown_res = take_json_obj(crate::api::sdk::NebulaHostDispatchResult(
+        h,
+        unknown.as_ptr(),
+        payload.as_ptr(),
+    ));
+    assert_eq!(unknown_res["status"], "ok");
+    assert_eq!(unknown_res["output"], "");
 
-    // 坏 payload（数组不是对象）：返回 NULL，让宿主能区分“没输出”和“调用失败”
+    // 坏 payload（数组不是对象）：返回 invalid，让宿主能区分“没输出”和“调用失败”
     let bad = CString::new("[1,2]").unwrap();
-    assert!(
-        NebulaHostDispatch(h, event.as_ptr(), bad.as_ptr()).is_null(),
-        "非对象 payload 应返回 NULL"
-    );
+    let bad_res = take_json_obj(crate::api::sdk::NebulaHostDispatchResult(h, event.as_ptr(), bad.as_ptr()));
+    assert_eq!(bad_res["status"], "invalid");
 
     NebulaHostDestroy(h);
 }
@@ -406,13 +420,24 @@ fn plugin_registry_roundtrip() {
     assert_eq!(arr[1]["events"], 0);
 
     let main = CString::new("主").unwrap();
-    assert_eq!(take(NebulaHostRunPlugin(h, alpha.as_ptr(), main.as_ptr())), "插件甲");
-    assert_eq!(take(NebulaHostRunPlugin(h, beta.as_ptr(), main.as_ptr())), "插件乙");
+    assert_eq!(
+        take_output(crate::api::sdk::NebulaHostRunPluginResult(h, alpha.as_ptr(), main.as_ptr())),
+        "插件甲"
+    );
+    assert_eq!(
+        take_output(crate::api::sdk::NebulaHostRunPluginResult(h, beta.as_ptr(), main.as_ptr())),
+        "插件乙"
+    );
 
     let event = CString::new("自定义").unwrap();
     let payload = CString::new("{\"名字\":\"小明\"}").unwrap();
     assert_eq!(
-        take(NebulaHostDispatchPlugin(h, alpha.as_ptr(), event.as_ptr(), payload.as_ptr())),
+        take_output(crate::api::sdk::NebulaHostDispatchPluginResult(
+            h,
+            alpha.as_ptr(),
+            event.as_ptr(),
+            payload.as_ptr()
+        )),
         "甲收到小明"
     );
     // 每插件事件表：宿主用它做分发过滤
@@ -440,10 +465,12 @@ fn plugin_registry_roundtrip() {
     // 卸载
     assert_eq!(NebulaHostUnloadPlugin(h, beta.as_ptr()), 1);
     assert_eq!(NebulaHostUnloadPlugin(h, beta.as_ptr()), -1, "重复卸载应返回 -1");
-    assert!(
-        NebulaHostRunPlugin(h, beta.as_ptr(), main.as_ptr()).is_null(),
-        "已卸载插件的运行应返回 NULL"
-    );
+    let removed = take_json_obj(crate::api::sdk::NebulaHostRunPluginResult(
+        h,
+        beta.as_ptr(),
+        main.as_ptr(),
+    ));
+    assert_eq!(removed["status"], "invalid", "已卸载插件的运行应返回 invalid");
     let listed = take(NebulaHostListPlugins(h));
     assert!(listed.contains("alpha") && !listed.contains("beta"), "{listed}");
 
@@ -464,18 +491,34 @@ fn reload_plugin_swaps_code_and_bumps_epoch() {
 
     assert_eq!(NebulaHostLoadPlugin(h, id.as_ptr(), path.as_ptr(), v1.as_ptr()), 1);
     assert_eq!(NebulaHostEpoch(h), 1);
-    assert_eq!(take(NebulaHostRunPlugin(h, id.as_ptr(), main.as_ptr())), "一号");
     assert_eq!(
-        take(NebulaHostDispatchPlugin(h, id.as_ptr(), event.as_ptr(), payload.as_ptr())),
+        take_output(crate::api::sdk::NebulaHostRunPluginResult(h, id.as_ptr(), main.as_ptr())),
+        "一号"
+    );
+    assert_eq!(
+        take_output(crate::api::sdk::NebulaHostDispatchPluginResult(
+            h,
+            id.as_ptr(),
+            event.as_ptr(),
+            payload.as_ptr()
+        )),
         "旧版小明"
     );
 
     let v2 = CString::new("\n[f]主\n二号\n\n[事件]自定义\n新版%名字%\n").unwrap();
     assert_eq!(NebulaHostReloadPlugin(h, id.as_ptr(), v2.as_ptr()), 1);
     assert_eq!(NebulaHostEpoch(h), 2, "重载应让代次 +1");
-    assert_eq!(take(NebulaHostRunPlugin(h, id.as_ptr(), main.as_ptr())), "二号");
     assert_eq!(
-        take(NebulaHostDispatchPlugin(h, id.as_ptr(), event.as_ptr(), payload.as_ptr())),
+        take_output(crate::api::sdk::NebulaHostRunPluginResult(h, id.as_ptr(), main.as_ptr())),
+        "二号"
+    );
+    assert_eq!(
+        take_output(crate::api::sdk::NebulaHostDispatchPluginResult(
+            h,
+            id.as_ptr(),
+            event.as_ptr(),
+            payload.as_ptr()
+        )),
         "新版小明"
     );
 
@@ -502,8 +545,14 @@ fn plugin_registries_are_session_scoped() {
     assert_eq!(NebulaHostLoadPlugin(h2, id.as_ptr(), path.as_ptr(), text2.as_ptr()), 1);
 
     let main = CString::new("主").unwrap();
-    assert_eq!(take(NebulaHostRunPlugin(h1, id.as_ptr(), main.as_ptr())), "一号");
-    assert_eq!(take(NebulaHostRunPlugin(h2, id.as_ptr(), main.as_ptr())), "二号");
+    assert_eq!(
+        take_output(crate::api::sdk::NebulaHostRunPluginResult(h1, id.as_ptr(), main.as_ptr())),
+        "一号"
+    );
+    assert_eq!(
+        take_output(crate::api::sdk::NebulaHostRunPluginResult(h2, id.as_ptr(), main.as_ptr())),
+        "二号"
+    );
     NebulaHostDestroy(h1);
     NebulaHostDestroy(h2);
 }

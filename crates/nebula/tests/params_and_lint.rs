@@ -539,87 +539,6 @@ fn tail_return_inside_loop_or_tx_does_not_warn() {
     }
 }
 
-/// 文件末尾连续的 `如果尾` / `结尾` 多余：文件末尾开着的块会自动收尾（NEB0114），删除后结果一致。
-#[test]
-fn tail_block_close_warns() {
-    let src = "\n[f]main\nx:1\n如果:%x%==1\n    文\n如果尾\n";
-    let d = build(src);
-    let hits: Vec<_> = d
-        .data
-        .warnings
-        .iter()
-        .filter(|w| w.code == "NEB0114")
-        .collect();
-    assert_eq!(hits.len(), 1, "末尾 `如果尾` 应报一次：{:?}", d.data.warnings);
-    assert_eq!(hits[0].line, 6, "应指向 `如果尾` 行：{:?}", hits[0]);
-    assert!(hits[0].text.contains("如果尾"), "{}", hits[0].text);
-
-    let no_close = "\n[f]main\nx:1\n如果:%x%==1\n    文\n";
-    assert_eq!(
-        dic_run(&d, "main"),
-        dic_run(&build(no_close), "main"),
-        "省略末尾 `如果尾` 输出应一致"
-    );
-
-    let src = "\n[f]main\n循环:i=2\n    %i%\n结尾\n";
-    let d = build(src);
-    let hits: Vec<_> = d
-        .data
-        .warnings
-        .iter()
-        .filter(|w| w.code == "NEB0114")
-        .collect();
-    assert_eq!(hits.len(), 1, "末尾 `结尾` 应报一次：{:?}", d.data.warnings);
-    assert_eq!(hits[0].line, 5, "应指向 `结尾` 行：{:?}", hits[0]);
-    assert!(hits[0].text.contains("结尾"), "{}", hits[0].text);
-
-    let no_close = "\n[f]main\n循环:i=2\n    %i%\n";
-    assert_eq!(
-        dic_run(&d, "main"),
-        dic_run(&build(no_close), "main"),
-        "省略末尾 `结尾` 输出应一致"
-    );
-}
-
-/// 词条末尾、空行前的闭合行同样多余：空行后接下一个词条头时块会隐式收尾（NEB0114）。
-#[test]
-fn tail_block_close_warns_before_entry_boundary() {
-    let src = "\n[f]甲\n如果:1==1\n    内\n如果尾\n\n[f]乙\n乙内\n";
-    let d = build(src);
-    let hits: Vec<_> = d
-        .data
-        .warnings
-        .iter()
-        .filter(|w| w.code == "NEB0114")
-        .collect();
-    assert_eq!(hits.len(), 1, "词条末尾空行前的 `如果尾` 应报一次：{:?}", d.data.warnings);
-    assert_eq!(hits[0].line, 5, "应指向 `如果尾` 行：{:?}", hits[0]);
-
-    let no_close = "\n[f]甲\n如果:1==1\n    内\n\n[f]乙\n乙内\n";
-    assert_eq!(
-        dic_run(&d, "甲"),
-        dic_run(&build(no_close), "甲"),
-        "省略词条末尾 `如果尾` 输出应一致"
-    );
-    assert_eq!(
-        dic_run(&d, "乙"),
-        dic_run(&build(no_close), "乙"),
-        "后续词条应正常注册"
-    );
-}
-
-/// 闭合行后紧跟本词条正文语句时不能省略，不报 NEB0114。
-#[test]
-fn tail_block_close_skips_non_tail() {
-    let src = "\n[f]甲\n如果:1==1\n    内\n如果尾\n尾\n\n[f]乙\n乙内\n";
-    let d = build(src);
-    assert!(
-        !d.data.warnings.iter().any(|w| w.code == "NEB0114"),
-        "闭合行后还有正文时不应报 NEB0114：{:?}",
-        d.data.warnings
-    );
-}
-
 /// `a:$函数$` 紧跟 `%a%`：赋值只用于输出，告警 NEB0092；运行结果与合并写法一致。
 #[test]
 fn redundant_assign_output_warns() {
@@ -693,6 +612,21 @@ fn redundant_assign_output_on_struct_block() {
         "\n[JSON]状态\nstatus=文本:ok\nopen:false\n\n[f]main\n回:@状态{\nstatus::ok\n}\n%回%\n用:%回%\n";
     let d3 = build(reused);
     assert!(!d3.data.warnings.iter().any(|w| w.code == "NEB0092"));
+}
+
+/// 曾经保留为系统变量名的 `结果` 按普通局部变量处理：结构块赋值后只用于下一行输出时告警 NEB0092。
+#[test]
+fn redundant_assign_output_on_legacy_reserved_name() {
+    let src = "\n[公开函数]表_成品 表头=JSON[] 表行=JSON[]\n结果:@{\n    表头:%表头%\n    行:%表行%\n}\n%结果%\n";
+    let d = build(src);
+    let hits: Vec<_> = d
+        .data
+        .warnings
+        .iter()
+        .filter(|w| w.code == "NEB0092")
+        .collect();
+    assert_eq!(hits.len(), 1, "应报且只报一次：{:?}", d.data.warnings);
+    assert_eq!(hits[0].line, 3, "应指向块头：{:?}", hits[0]);
 }
 
 /// 单行结构体复制 `let x:@名` 紧跟 `%x%` 与 `返回`：合并成 `返回 @名{}`，告警 NEB0092。
@@ -1962,25 +1896,45 @@ fn same_value_assigns_no_false_positive() {
         );
     }
 
-    // 每个变量名 ≤ 64 字节时，合计长度不再限制：长键名也能合并并给出提示。
+    // 合并后 `:` 前变量名列表超过 64 字节时不再提示：两个 63 字节键名合并后 127 字节，不报。
     let key_a = "甲".repeat(21);
     let key_b = "乙".repeat(21);
-    let long_ok = format!("\n[f]main\n{key_a}:0\n{key_b}:0\n%{key_a}%|%{key_b}%\n");
-    let d = build(&long_ok);
-    let hits: Vec<_> = d
+    let long_over = format!("\n[f]main\n{key_a}:0\n{key_b}:0\n%{key_a}%|%{key_b}%\n");
+    let d = build(&long_over);
+    assert!(
+        !d.data.warnings.iter().any(|w| w.code == "NEB0108"),
+        "合并后变量名列表过长不应提示：{:?}",
+        d.data.warnings
+    );
+
+    // 合计恰好 64 字节时仍提示（32 + 逗号 1 + 31 = 64），再多 1 字节就不提示。
+    let a32 = "a".repeat(32);
+    let b31 = "b".repeat(31);
+    let ok64 = format!("\n[f]main\n{a32}:0\n{b31}:0\n%{a32}%|%{b31}%\n");
+    let d64 = build(&ok64);
+    let hits: Vec<_> = d64
         .data
         .warnings
         .iter()
         .filter(|w| w.code == "NEB0108")
         .collect();
-    assert_eq!(hits.len(), 1, "长键名应按单变量名限制且给出合并提示：{:?}", d.data.warnings);
+    assert_eq!(hits.len(), 1, "合计 64 字节应给出合并提示：{:?}", d64.data.warnings);
     assert!(
-        hits[0].text.contains(&format!("{key_a},{key_b}:0")),
+        hits[0].text.contains(&format!("{a32},{b31}:0")),
         "建议文案应给出合并写法：{:?}",
         hits[0]
     );
-    let merged = format!("\n[f]main\n{key_a},{key_b}:0\n%{key_a}%|%{key_b}%\n");
-    assert_eq!(dic_run(&build(&merged), "main"), dic_run(&d, "main"));
+    let merged = format!("\n[f]main\n{a32},{b31}:0\n%{a32}%|%{b31}%\n");
+    assert_eq!(dic_run(&build(&merged), "main"), dic_run(&d64, "main"));
+
+    let b32 = "b".repeat(32);
+    let over65 = format!("\n[f]main\n{a32}:0\n{b32}:0\n%{a32}%|%{b32}%\n");
+    let d65 = build(&over65);
+    assert!(
+        !d65.data.warnings.iter().any(|w| w.code == "NEB0108"),
+        "合计 65 字节不应提示：{:?}",
+        d65.data.warnings
+    );
 }
 
 /// 连续几行 `.变量:0` 提示合并成 `.甲,.乙:0`，合并写法与原写法输出一致。

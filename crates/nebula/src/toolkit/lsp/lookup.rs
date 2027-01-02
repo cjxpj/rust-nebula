@@ -253,7 +253,7 @@ impl Server {
         entry_doc_at(&target_uri, line)
     }
 
-    pub(super) fn symbol_doc(&self, doc: &Document, name: &str) -> Option<String> {
+    pub(super) fn symbol_doc(&self, doc: &Document, vars: &VarTypes, name: &str) -> Option<String> {
         let lines: Vec<&str> = doc.text.lines().collect();
         for (line_idx, line) in lines.iter().enumerate() {
             let Some(head) = crate::lang::syntax::parse_entry_head(line) else {
@@ -276,9 +276,9 @@ impl Server {
                 return Some(text);
             }
         }
-        if let Some((_, rule)) = crate::builtins::list_funcs()
+        if crate::builtins::list_funcs()
             .into_iter()
-            .find(|(n, _)| n == name)
+            .any(|(n, _)| n == name)
         {
             let meta = crate::builtins::find_meta(name);
             let mut header = match meta.as_ref().and_then(|m| m.signature) {
@@ -288,16 +288,25 @@ impl Server {
             if let Some(ret) = meta.as_ref().and_then(|m| m.ret) {
                 header.push_str(&format!(" => {ret}"));
             }
-            let mut text = format!("**{header}**\n\n内置函数，参数规则：{rule}。");
+            let mut text = format!("**{header}**");
             if let Some(meta) = &meta {
-                text.push_str("\n\n");
-                text.push_str(&builtin_hover_meta(meta, &rule));
+                let info = builtin_hover_meta(meta);
+                if !info.is_empty() {
+                    text.push_str("\n\n");
+                    text.push_str(&info);
+                }
             }
             if let Some(hint) = builtin_doc_hint(name) {
                 text.push_str("\n\n");
                 text.push_str(&hint);
             }
             return Some(text);
+        }
+        if let Some((receiver, method)) = name.split_once('.') {
+            let receiver_type = vars.types.get(receiver).map(String::as_str);
+            if let Some(text) = method_doc_hover(receiver_type, method) {
+                return Some(text);
+            }
         }
         keyword_help(name).map(|help| format!("**{name}**\n\n{help}"))
     }
@@ -324,25 +333,31 @@ pub(super) fn builtin_completion_detail(meta: &crate::builtins::BuiltinMeta, rul
     out
 }
 
-/// 悬停说明：分组、稳定性、可用性、能力需求与别名信息。
-pub(super) fn builtin_hover_meta(meta: &crate::builtins::BuiltinMeta, rule: &str) -> String {
-    let mut lines = vec![format!(
-        "分组：{} · 参数规则：{rule} · 稳定性：{}",
-        meta.category.label(),
-        meta.stability.label()
-    )];
-    if let crate::builtins::Stability::Deprecated { since, replacement } = &meta.stability {
-        let mut line = format!("已废弃（自 {since}）");
-        if let Some(replacement) = replacement {
-            line.push_str(&format!("，替代：{replacement}"));
+/// 悬停说明：只展示需要提醒的元信息（实验 / 内部、废弃、平台限制、能力需求与别名）。
+pub(super) fn builtin_hover_meta(meta: &crate::builtins::BuiltinMeta) -> String {
+    let mut lines = Vec::new();
+    match &meta.stability {
+        crate::builtins::Stability::Stable => {}
+        crate::builtins::Stability::Experimental => lines.push("稳定性：实验".to_string()),
+        crate::builtins::Stability::Internal => lines.push("稳定性：内部".to_string()),
+        crate::builtins::Stability::Deprecated { since, replacement } => {
+            let mut line = format!("已废弃（自 {since}）");
+            if let Some(replacement) = replacement {
+                line.push_str(&format!("，替代：{replacement}"));
+            }
+            lines.push(line);
         }
-        lines.push(line);
     }
-    let availability: Vec<String> = meta.availability.iter().map(|a| a.label()).collect();
-    lines.push(format!("可用性：{}", availability.join(" / ")));
-    if meta.caps.is_empty() {
-        lines.push("能力需求：无（纯函数）".to_string());
-    } else {
+    let availability: Vec<String> = meta
+        .availability
+        .iter()
+        .filter(|a| !matches!(a, crate::builtins::Availability::All))
+        .map(|a| a.label())
+        .collect();
+    if !availability.is_empty() {
+        lines.push(format!("可用性：{}", availability.join(" / ")));
+    }
+    if !meta.caps.is_empty() {
         let caps: Vec<String> = meta
             .caps
             .iter()

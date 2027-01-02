@@ -25,13 +25,15 @@ pub fn import_library_runtime(name: &str) -> Result<()> {
     }
     crate::runtime::dict::pkg_index::ensure_imported_library_indexed(name, &dir);
     let path = dir.to_string_lossy().replace('\\', "/");
-    let dic = match crate::runtime::dict::runner::NebulaDic::from_file(&path) {
+    let mut dic = match crate::runtime::dict::runner::NebulaDic::from_file(&path) {
         Ok(d) => d,
         Err(e) => {
             claim.fail(&e.message);
             return Err(e);
         }
     };
+    // 运行期加载的库同样给自身词条补上 owner，回调里的库函数才能挂回本库模块读取 `.变量`。
+    crate::runtime::dict::imports::mark_owner_unset(dic.build_mut(), name);
     if let Some(w) = dic.data.warnings.iter().find(|w| {
         w.level == "error"
             && matches!(

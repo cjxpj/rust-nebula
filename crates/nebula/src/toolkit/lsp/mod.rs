@@ -140,6 +140,8 @@ use protocol::keyword_help;
 #[allow(unused_imports)]
 use protocol::builtin_doc_hint;
 #[allow(unused_imports)]
+use protocol::method_doc_hover;
+#[allow(unused_imports)]
 use protocol::entry_display;
 #[allow(unused_imports)]
 use protocol::entry_line;

@@ -1,6 +1,6 @@
 use super::*;
 
-/// 带错误上报的 [算术] 求值。
+/// 带错误上报的 `[算术]` 求值。
 pub fn count_text(ctx: &ExecCtx, text: &str) -> Value {
     let reporter = |err: &str, raw: &str| {
         ctx.output.clear();

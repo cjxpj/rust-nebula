@@ -257,7 +257,7 @@ fn tracker_covers_all_block_kinds() {
         t.feed(close);
         assert!(!t.is_open(), "未关闭：{} / {}", open, close);
     }
-    // 循环框默认按旧版显式块处理（正文不缩进，由闭合行结束）。
+    // 循环框默认按显式块处理（正文不缩进，由闭合行结束）。
     for (open, close) in [
         (format!("{LOOP_OPEN}i=2"), LOOP_CLOSE),
         (format!("{FOREVER_OPEN}1==1"), LOOP_CLOSE),

@@ -9,9 +9,9 @@ pub(super) enum BlockFrame {
     Text {
         delim: &'static str,
     },
-    /// 旧版非缩进 `如果:` 块，由 `如果尾` 闭合。
+    /// 非缩进 `如果:` 块，由 `如果尾` 闭合。
     ExplicitIf,
-    /// 旧版非缩进循环块，由 `LOOP_CLOSE` / `EACH_CLOSE` 闭合。
+    /// 非缩进循环块，由 `LOOP_CLOSE` / `EACH_CLOSE` 闭合。
     ExplicitLoop(&'static str),
 }
 
@@ -90,7 +90,7 @@ pub struct BlockTracker {
     pub(super) indent: Vec<IndentFrame>,
     /// 结构块（`@…{` / `@…[`）的闭合符栈：块内空行同样不切断词条。
     ///
-    /// `键:{` 交给 `BlockFrame::Json`（旧写法已有处理），这里只收 `@` 开头的块头。
+    /// `键:{` 交给 `BlockFrame::Json`，这里只收 `@` 开头的块头。
     pub(super) structs: Vec<char>,
 }
 
@@ -163,7 +163,7 @@ impl BlockTracker {
         self.feed_with_next(raw, None);
     }
 
-    /// 喂入一行，并给出其后的第一条非空行；用于区分 `如果:` 的缩进块与旧版非缩进块。
+    /// 喂入一行，并给出其后的第一条非空行；用于区分 `如果:` 的缩进块与非缩进块。
     pub fn feed_with_next(&mut self, raw: &str, next_nonblank: Option<&str>) {
         let line = raw.trim();
         if line.is_empty() {
@@ -226,30 +226,20 @@ impl BlockTracker {
             }
         }
 
-        // 折叠闭合行与连写 N 次单行闭合等价：先收显式帧，缩进帧仍交给下面的缩进逻辑。
-        if let Some(count) = close_repeat(line, "如果尾") {
-            for _ in 0..count {
-                let pos = self
-                    .stack
-                    .iter()
-                    .rposition(|f| matches!(f, BlockFrame::ExplicitIf));
-                match pos {
-                    Some(pos) => {
-                        self.stack.truncate(pos);
-                    }
-                    None => break,
-                }
+        // 闭合行先收显式帧，缩进帧仍交给下面的缩进逻辑。
+        if is_close_keyword(line, "如果尾") {
+            if let Some(pos) = self
+                .stack
+                .iter()
+                .rposition(|f| matches!(f, BlockFrame::ExplicitIf))
+            {
+                self.stack.truncate(pos);
             }
         }
-        if let Some(count) = close_repeat(line, "结尾") {
-            for _ in 0..count {
-                match self.stack.last() {
-                    Some(BlockFrame::ExplicitLoop(_)) => {
-                        self.stack.pop();
-                    }
-                    _ => break,
-                }
-            }
+        if is_close_keyword(line, "结尾")
+            && matches!(self.stack.last(), Some(BlockFrame::ExplicitLoop(_)))
+        {
+            self.stack.pop();
         }
 
         let branch = is_indent_branch(line);
@@ -282,7 +272,7 @@ impl BlockTracker {
                 None => true,
             };
 
-        // `如果:` 两种写法：正文缩进时按缩进块；正文不缩进时按旧版显式块，由 `如果尾` 闭合。
+        // `如果:` 两种写法：正文缩进时按缩进块；正文不缩进时按显式块，由 `如果尾` 闭合。
         if !in_match && (python_if_header(line).is_some() || is_bare_if(line)) {
             let explicit = match next_nonblank {
                 Some(next) => indent_width(next) <= indent,
@@ -302,7 +292,7 @@ impl BlockTracker {
             return;
         }
 
-        // 循环框：正文缩进时按缩进块；正文不缩进时按旧版显式块，由 `LOOP_CLOSE` / `EACH_CLOSE` 闭合。
+        // 循环框：正文缩进时按缩进块；正文不缩进时按显式块，由 `LOOP_CLOSE` / `EACH_CLOSE` 闭合。
         if let Some((_, closer)) = indent_loop_header(line) {
             let explicit = match next_nonblank {
                 Some(next) => indent_width(next) <= indent,

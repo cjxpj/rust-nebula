@@ -44,7 +44,8 @@ fuzz-support = []
 pinyin = ["dep:pinyin"]
 dns = ["dep:hickory-resolver"]
 # Markdown 转 HTML（comrak）：面板/静态站 .md 路由在关闭时降级为纯文本。
-markdown = ["dep:comrak"]
+# ammonia：comrak `unsafe` 放行 raw HTML 后的 GitHub 风格白名单净化，两者同挂 markdown。
+markdown = ["dep:comrak", "dep:ammonia"]
 # 目录监视（notify）：面板在关闭时跳过监视分支。
 notify = ["dep:notify"]
 # SQLite（rusqlite 内嵌 SQLite）：引擎唯一内置数据库后端，提供 db.rs 的 SQLite 连接、连接池与全局数据库。
@@ -162,6 +163,8 @@ markup5ever_rcdom = { version = "0.39", optional = true }
 hickory-resolver = { version = "0.26", optional = true }
 # Markdown 转 HTML
 comrak = { version = "0.56", optional = true }
+# raw HTML 白名单净化（html5ever 生态，rustdoc / crates.io 同款）
+ammonia = { version = "4", optional = true }
 # 通用套接字原语（词库实现二进制协议）：TLS 客户端 + PEM CA 解析。
 rustls-pemfile = "2"
 # TLS 内置根证书（创建TLS连接 / 套接字升级TLS 未提供 CA 时使用）。

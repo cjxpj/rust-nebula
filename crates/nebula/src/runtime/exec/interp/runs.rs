@@ -48,7 +48,7 @@ pub(super) fn take_out_struct(sys: &SysState, res: &str) -> Option<Value> {
     }
 }
 
-/// 返回类型显式标注为 `文本` 时保持旧行为，不把结构化值原样返回。
+/// 返回类型显式标注为 `文本` 时按文本返回，不把结构化值原样返回。
 pub(super) fn force_text_return(ret: Option<&crate::lang::types::Type>) -> bool {
     matches!(ret, Some(crate::lang::types::Type::Text))
 }
@@ -87,7 +87,7 @@ pub(super) fn bind_return_value(value: Value, ret: Option<&crate::lang::types::T
 }
 
 /// 函数 / 类方法 / 自定义类型方法统一收尾：显式字节 → 末行字节 → 末行结构化值 → 文本。
-pub(super) fn take_call_result(
+pub(crate) fn take_call_result(
     sys: &SysState,
     res: String,
     halted: bool,

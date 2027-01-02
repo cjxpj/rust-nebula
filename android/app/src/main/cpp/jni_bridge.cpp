@@ -22,7 +22,6 @@ char *NebulaSandboxScan(const char *content);
 char *NebulaSetUserCores(int cores, const char *uid);
 char *NebulaSetUserVip(long long expire, const char *uid);
 char *NebulaAccountStats(void);
-char *NebulaPollEvent(void);
 
 typedef char *(*NebulaHostFunc)(const char *name, const char *args_json);
 char *NebulaInjectFunc(const char *name, unsigned int l, bool unlimited, NebulaHostFunc func);
@@ -177,11 +176,6 @@ Java_com_nebula_Nebula_setUserVip(JNIEnv *env, jobject , jlong expire, jstring u
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_nebula_Nebula_accountStats(JNIEnv *env, jobject ) {
     return consume_to_jstring(env, NebulaAccountStats());
-}
-
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_nebula_Nebula_pollEvent(JNIEnv *env, jobject ) {
-    return consume_to_jstring(env, NebulaPollEvent());
 }
 
 namespace {

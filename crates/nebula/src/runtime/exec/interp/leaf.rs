@@ -565,7 +565,7 @@ pub fn run_leaf(ctx: &ExecCtx, line: i64, text: &str, lower: Option<&LowerPlan>)
             return res;
         }
         if vs.is_empty() {
-            // `let 名=类型:` 只声明不校验空值，但记录绑定类型（T-G2）；无类型标注保持旧语义。
+            // `let 名=类型:` 只声明不校验空值，但记录绑定类型（T-G2）；无类型标注时不校验。
             super::assign::put_var_typed_decl_empty(ctx, decl, &vp, typed);
             return String::new();
         }
@@ -675,6 +675,10 @@ pub(super) fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
     let dic_arc = ctx.dic.clone();
     let root_val = ctx.val.root();
     let owner_ctx = ctx.owner.clone();
+    // 匿名异步上下文：继承创建时的当前上下文并派生独立取消节点（父取消/超时同样级联）。
+    let async_ctx = crate::runtime::state::context::ContextNode::derive_isolated(
+        crate::runtime::state::context::current(),
+    );
     // 异步 `#:` 体同样继承初始化栈，任务体运行期 `$引入` 可参与依赖等待与环检测。
     let holding = crate::runtime::dict::runner::task_holding_snapshot();
     let body = move || {
@@ -693,6 +697,7 @@ pub(super) fn spawn_async_val_chain(ctx: &ExecCtx, parts: Vec<String>) {
         let _quota = quota.as_ref().map(|q| crate::security::quota::enter(q.clone()));
         let _depth = crate::security::quota::enter_depth_limit(depth_limit);
         let _cancel = crate::base::cancel::enter_tokens(cancel_tokens);
+        let _ctx_scope = crate::runtime::state::context::enter(async_ctx);
         if let Some(m) = module {
             child.val.scope.set_parent(Some(m));
         }
@@ -775,6 +780,12 @@ pub(super) fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) -> A
     let root_val = ctx.val.root();
     let owner_ctx = ctx.owner.clone();
     let stop_token = token.clone();
+    // 任务上下文：继承创建时的当前上下文，本节点取消令牌与任务取消令牌共享，
+    // `$任务.取消$` 置位后任务体里的 `%当前上下文%` 同步变为已取消。
+    let task_ctx = crate::runtime::state::context::ContextNode::derive_for_token(
+        crate::runtime::state::context::current(),
+        token.clone(),
+    );
     // 库初始化期间创建的任务继承初始化栈：任务体运行期 `$引入` 仍能识别所属库并参与环检测。
     let holding = crate::runtime::dict::runner::task_holding_snapshot();
     let handle = crate::runtime::state::task::TaskHandle::new(
@@ -795,6 +806,7 @@ pub(super) fn create_task(ctx: &ExecCtx, decl: Decl, key: &str, body: &str) -> A
             let _quota = quota.as_ref().map(|q| crate::security::quota::enter(q.clone()));
             let _depth = crate::security::quota::enter_depth_limit(depth_limit);
             let _cancel = crate::base::cancel::enter_tokens(cancel_tokens);
+            let _ctx_scope = crate::runtime::state::context::enter(task_ctx);
             if let Some(m) = module {
                 child.val.scope.set_parent(Some(m));
             }

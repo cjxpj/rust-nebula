@@ -71,7 +71,7 @@ impl Level {
 /// 输出格式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
-    /// 2026-10-28T14:20:23.153+08:00 INFO  [目标] 消息 key=value
+    /// 2026-10-28T14:20:23.153+08:00 INFO  `[目标]` 消息 key=value
     Text,
     /// 每行一个 JSON 对象。
     Json,
@@ -520,6 +520,7 @@ pub fn value_kind(value: &crate::runtime::core::value::Value) -> &'static str {
         crate::runtime::core::value::Value::Error(_) => "错误",
         crate::runtime::core::value::Value::Result(_) => "结果",
         crate::runtime::core::value::Value::Task(_) => "任务",
+        crate::runtime::core::value::Value::Ctx(_) => "上下文",
     }
 }
 

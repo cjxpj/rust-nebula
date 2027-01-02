@@ -6,8 +6,8 @@
 - **JSON 信封**：除 `NebulaHost*` 外，返回 `{"ok":true,"data":…}` 或 `{"ok":false,"error":"…","error_info":{…}}`（`error_info` 对应 `ErrorValue`：类型 / 信息 / 位置 / 详情 / 堆栈 / 原因）；`data` 的类型见各函数。
 - **入参宽容**：字符串参数可传 `NULL`（按空串处理），非法 UTF-8 做有损替换。
 - **panic 隔离**：每个导出函数都在 `catch_unwind` 内，panic 转成 `{"ok":false,"error":"内部异常…"}`，不会跨 FFI 边界。
-- **并发与线程**：全局表没有内部锁；同一 `NebulaHost*` 句柄由宿主串行调用，不同句柄可并发；`NebulaHostCompile` 与 `NebulaHostRun` 不再要求在创建线程上执行。宿主回调期间允许重入 `Run` / `Dispatch` / `CallFunc*` 与只读查询，同一会话的写操作（注册 / 注销方法、`Compile`、插件加载 / 卸载 / 重载）会被拒绝（返回 `-1`）以防数据竞争。
-- **版本握手**：`NebulaAbiInfo()` 返回引擎版本、适配版本、ABI 版本、宿主 ABI 版本、编译特性、平台与缓冲上限的 JSON；符号只增不改，删除 / 语义变化必须升 ABI 版本。完整规范见 `crates/nebula/docs/ffi.md`。
+- **并发与线程**：全局表没有内部锁；同一 `NebulaHost*` 句柄由宿主串行调用，不同句柄可并发；`NebulaHostCompile` 与 `NebulaHostRunResult` 不再要求在创建线程上执行。宿主回调期间允许重入 `RunResult` / `DispatchResult` / `CallFunc*` 与只读查询，同一会话的写操作（注册 / 注销方法、`Compile`、插件加载 / 卸载 / 重载）会被拒绝（返回 `-1`）以防数据竞争。
+- **版本握手**：`NebulaAbiInfo()` 返回引擎版本、适配版本、ABI 版本、宿主 ABI 版本、编译特性、平台与缓冲上限的 JSON；新增符号只追加，删除符号或语义收紧必须递增 ABI 版本并同步头文件 / 文档 / 契约测试。完整规范见 `crates/nebula/docs/ffi.md`。
 
 ## 生命周期与版本
 
@@ -82,9 +82,8 @@ typedef char* (*NebulaHostFunc)(const char* name, const char* args_json);
 | `NebulaSetUserCores` | `char* NebulaSetUserCores(int cores, const char* uid)` | 下发账号并发上限（夹在 1–64），`data` 为 `null` |
 | `NebulaSetUserVip` | `char* NebulaSetUserVip(long long expire, const char* uid)` | 下发会员到期时间（unix 秒），`data` 为 `null` |
 | `NebulaAccountStats` | `char* NebulaAccountStats(void)` | `data` 为 `{uid:{"cores","active","percent","vipExpire"}}` |
-| `NebulaPollEvent` | `char* NebulaPollEvent(void)` | 已废弃：保留符号兼容旧宿主，队列恒空、`data` 为空串；事件统一走宿主会话的 `Dispatch` / 回调注册模型 |
 
-本 SDK 未链接机器人能力，`NebulaAccountStats` 的 `active` / `percent` 恒为 0，事件队列恒空。
+本 SDK 未链接机器人能力，`NebulaAccountStats` 的 `active` / `percent` 恒为 0；事件统一走宿主会话的 `DispatchResult` / 回调注册模型。
 
 ## v10 宿主会话
 
@@ -112,15 +111,15 @@ void  NebulaHostDestroy(void *handle);
 - 方法回调收到 `args_json`（字符串数组，不含方法名）；实参按词库侧原值转字符串。
 - 注册时用 `NebulaHostRegisterMethodEx` 声明为函数的位次，实参里会变成 `\u0001nebula-func:<句柄>`；宿主保存句柄后用 `NebulaHostCallFunc` 回调。
 - 宿主方法返回 `\u0001nebula-obj:<类名>:<实例ID>` 时，引擎把它当作对象实例，词库侧可直接 `$对象.方法$`；实例 ID 会作为回调实参的第 0 项传入。
-- 回调返回写入 `out` 的字节数（含结尾 NUL），缓冲容量由 `outCap` 决定；超出时回调应返回所需字节数（`>= cap`）或 `-2`，引擎改为明确报错（错误信息含 `outCap` 与所需字节数），不再静默截断；返回 `<= 0` 视为空串（`-1` 保持旧语义）。
+- 回调返回写入 `out` 的字节数（不含结尾 NUL），缓冲容量由 `outCap` 决定；超出时回调应返回所需字节数（`>= cap`）或 `-2`，引擎改为明确报错（错误信息含 `outCap` 与所需字节数），不再静默截断；返回 `-1` 时语言侧收到可 `try` 捕获的错误。
 
 ### 主词库
 
 | C 符号 | 返回值 | 说明 |
 | --- | --- | --- |
 | `NebulaHostCompile` | `1` / `-1` | 编译主词库（每次重新编译，无缓存）；错误看诊断 |
-| `NebulaHostRun` | `char*` | 运行触发词，返回输出文本；未编译或句柄无效返回 `NULL` |
-| `NebulaHostDispatch` | `char*` | 执行 `[事件]<event>`；空串 payload 按空对象，事件名为空或 payload 不是 JSON 对象时返回 `NULL` |
+| `NebulaHostRunResult` | `char*` | 结构化运行触发词，返回 `{ok,status,output,error,error_info}`；未编译或句柄无效时 `status:"invalid"` |
+| `NebulaHostDispatchResult` | `char*` | 执行 `[事件]<event>` 的结构化结果；空串 payload 按空对象，事件名为空或 payload 不是 JSON 对象时 `status:"invalid"` |
 | `NebulaHostEventTriggers` | `char*` | 主词库声明的事件名（JSON 字符串数组，已排序去重）；未编译返回 `NULL` |
 | `NebulaHostDiagnostics` | `char*` | 最近一次编译的诊断数组 `[{"code","level","file","line","column","text"}]` |
 
@@ -133,9 +132,9 @@ void  NebulaHostDestroy(void *handle);
 | `NebulaHostReloadPlugin` | `1` / `-1` | 沿用 `id` / `path` 重编新源码（热重载）；插件不存在返回 `-1` |
 | `NebulaHostEpoch` | `long long` | 注册表代次：装载 / 卸载 / 重载各 +1；坏句柄返回 `-1` |
 | `NebulaHostListPlugins` | `char*` | `[{"id","path","entries","events"}]`，按 `id` 排序 |
-| `NebulaHostRunPlugin` | `char*` | 运行插件触发词；插件不存在返回 `NULL` |
+| `NebulaHostRunPluginResult` | `char*` | 运行插件触发词的结构化结果；插件不存在时 `status:"invalid"` |
 | `NebulaHostRunSection` | `char*` | 运行插件指定段（如 `[指令]`）的触发器，`payload_json` 键值注入帧变量；段名或触发词为空返回 `NULL` |
-| `NebulaHostDispatchPlugin` | `char*` | 向指定插件分发事件 |
+| `NebulaHostDispatchPluginResult` | `char*` | 向指定插件分发事件的结构化结果 |
 | `NebulaHostDispatchAll` | `char*` | 向所有**声明了该事件**的插件分发，返回 `{"outputs":[{"id","text"}],"epoch":N}`，空输出不收录 |
 | `NebulaHostPluginDiagnostics` | `char*` | 该插件装载时的诊断数组；插件不存在返回 `NULL` |
 | `NebulaHostPluginEventTriggers` | `char*` | 该插件声明的事件名（JSON 字符串数组）；插件不存在返回 `NULL` |

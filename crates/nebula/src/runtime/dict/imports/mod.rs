@@ -186,6 +186,7 @@ use load::record_imported_lib;
 #[allow(unused_imports)]
 use load::transform_lib_entry;
 pub use load::mark_owner;
+pub use load::mark_owner_unset;
 pub use load::lib_private_conflict_warnings;
 pub use load::duplicate_function_warnings;
 pub use load::ImportStack;
@@ -225,13 +226,12 @@ pub use cache::DicCacheItem;
 pub use cache::list_dic_cache;
 #[allow(unused_imports)]
 use classes::INJECTED_CLASSES;
-pub use classes::register_injected_class;
+pub(crate) use classes::register_builtin_class;
 #[allow(unused_imports)]
 use classes::ScopedClassesGuard;
 pub use classes::with_scoped_classes;
 pub use classes::scoped_classes_active;
 pub use classes::injected_classes;
-pub use classes::clear_injected_classes;
 #[allow(unused_imports)]
 use classes::injected_class_names;
 #[allow(unused_imports)]

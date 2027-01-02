@@ -152,24 +152,6 @@ fn optional_bare_question_in_struct_forms() {
     assert!(out.contains("1"), "output was {out:?}");
 }
 
-/// 旧写法 `键=?` / `键=?类型` 报迁移提示；`a=?@{` 旧头提示改 `?=@{`。
-#[test]
-fn removed_optional_forms_report_hint() {
-    nebula::init();
-    let src = "\n[JSON]用户\n名=?文本\n\n[f]main\n%1%\n";
-    let warns = nebula::runtime::dict::runner::check_dic("t.n", src).expect("词库应能编译");
-    assert!(
-        warns.iter().any(|w| w.text.contains("?=类型")),
-        "应提示迁移到 `键?=类型`: {warns:?}"
-    );
-    let src2 = "\n[f]main\na=?@{\n键=文本\n}\n";
-    let warns2 = nebula::runtime::dict::runner::check_dic("t2.n", src2).expect("词库应能编译");
-    assert!(
-        warns2.iter().any(|w| w.text.contains("?=@{")),
-        "应提示迁移到 `?=@{{`: {warns2:?}"
-    );
-}
-
 /// 变量级可空头 `a?=@{`：null 值放行，非空值按字段校验。
 #[test]
 fn optional_variable_multiline_head() {

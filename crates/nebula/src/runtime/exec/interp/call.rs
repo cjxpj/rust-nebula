@@ -308,6 +308,15 @@ fn funcs_dispatch(
                     _ => None,
                 }
             };
+            // 上下文对象方法（`$上下文.值$` 等）同层派发。
+            let ctx_target = if is_self_name {
+                None
+            } else {
+                match ctx.val.get(var_name) {
+                    Some(Value::Ctx(node)) => Some(node),
+                    _ => None,
+                }
+            };
             let mut method_args = vec![member.to_string()];
             method_args.extend(args.string_after_list(1));
             // 父.方法(...)：显式调用父类实现（仅类内方法上下文有意义）。
@@ -330,6 +339,17 @@ fn funcs_dispatch(
                     ctx,
                     name,
                     &format!("任务对象不存在方法：{}", method_args[0]),
+                    capture_err,
+                )));
+            }
+            if let Some(node) = ctx_target {
+                if let Some(res) = run_ctx_method(ctx, &node, &method_args, capture_err) {
+                    return Ok(res);
+                }
+                return Ok(Value::Str(handle_func_error(
+                    ctx,
+                    name,
+                    &format!("上下文对象不存在方法：{}", method_args[0]),
                     capture_err,
                 )));
             }

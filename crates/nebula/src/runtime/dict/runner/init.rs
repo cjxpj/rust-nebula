@@ -107,7 +107,7 @@ pub fn lib_entry_initialized(name: &str) -> bool {
     super::gate::is_ready(name)
 }
 
-/// 清空「库已初始化 / 模块作用域」记录（热重载 / 测试用），使库入口 [f]初始化 可再次执行。
+/// 清空「库已初始化 / 模块作用域」记录（热重载 / 测试用），使库入口 `[f]初始化` 可再次执行。
 pub fn clear_lib_init_done() {
     if let Ok(mut g) = lib_modules().lock() {
         g.clear();

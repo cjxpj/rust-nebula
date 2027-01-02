@@ -1063,7 +1063,7 @@ function inferVariables(text) {
     const { head: headText, ret } = splitVarReturn(t)
     const head = parseVarEntryHead(headText)
     if (!head) continue
-    if (!['函数', '公开函数', '广播函数', '静态函数', '类型函数', '公开类型函数'].includes(head.category)) {
+    if (!['函数', '公开函数', '广播函数', '类型函数', '公开类型函数'].includes(head.category)) {
       continue
     }
     if ((head.category === '类型函数' || head.category === '公开类型函数') && head.class) {

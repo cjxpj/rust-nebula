@@ -151,9 +151,6 @@ int main(int argc, char **argv)
     /* 8) 脚本 $! 捕获后继续执行 → 整次调用仍是 ok。 */
     ok &= check_and_free("run caught", NebulaHostRunResult(h, "捕获"), "已捕获");
 
-    /* 9) 旧符号仍可用（返回裸输出文本）。 */
-    ok &= check_and_free("legacy run", NebulaHostRun(h, "main"), "已发送");
-
     NebulaHostDestroy(h);
     check_and_free("close", NebulaClose(), "\"ok\":true");
 

@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicUsize;
 // NebulaInjectFunc 做不到的。
 //
 // 会话隔离：每个 HostSession 自己持有注入类表（解析期）与运行期实例表，不写进程级
-// INJECTED_CLASSES（全局表只保留内置注入类与旧 register_injected_class 的兼容注册）。
+// INJECTED_CLASSES（全局表只保留内置注入类）。
 // Compile/Load/Reload 通过线程局部作用域（with_scoped_classes）安装本会话的类表；
 // Run/Dispatch/CallFunc 通过线程局部宿主变量（with_host_vars）安装本会话的实例表，
 // 退出（含 panic）自动恢复。因此多个会话可以在不同线程并发注册同名类而互不干扰；
@@ -34,7 +34,7 @@ pub(super) const HOST_CB_OVERFLOW: c_longlong = -2;
 /// - `0..cap`：实际写入的字节数（不含 NUL）；
 /// - `>= cap`：结果被截断，返回完整结果所需字节数 —— 引擎会把它当作显式溢出错误，
 ///   不再静默截断；
-/// - `-1`（`NEBULA_HOST_CB_FAIL`）：失败，沿用旧语义，语言侧得到空串；
+/// - `-1`（`NEBULA_HOST_CB_FAIL`）：失败，语言侧收到错误；
 /// - `-2`（`NEBULA_HOST_CB_OVERFLOW`）：显式溢出（所需长度未知）。
 pub type NebulaHostMethodCallback = unsafe extern "C" fn(
     *mut c_void,
@@ -206,7 +206,7 @@ pub(super) enum HostReply {
     Text(String),
     /// 回调返回的所需长度超出 `outCap`（`needed` = 回调返回的完整长度；`-2` 时为 None）。
     Overflow { needed: Option<usize> },
-    /// 回调返回 -1（兼容旧语义：语言侧结果为空串）。
+    /// 回调返回 -1：宿主方法调用失败。
     Failed,
 }
 
@@ -326,8 +326,9 @@ pub(super) fn host_closure(
         in_callback.fetch_sub(1, Ordering::SeqCst);
         let out = match reply {
             HostReply::Text(s) => s,
-            // 旧语义：回调返回 -1 视为失败，语言侧得到空串。
-            HostReply::Failed => String::new(),
+            HostReply::Failed => {
+                return Err(crate::EngineError::new("宿主方法回调返回失败（-1）"));
+            }
             HostReply::Overflow { needed } => {
                 return Err(crate::EngineError::new(overflow_text(out_cap, needed)));
             }
@@ -533,7 +534,7 @@ pub extern "C" fn NebulaHostCallFunc(
     let Some(crate::runtime::core::value::Value::Func(f)) = session.funcs.get(handle) else {
         return std::ptr::null_mut();
     };
-    // 作用域与 `NebulaHostDispatch` 保持同一套：宿主变量走 `with_host_vars`，
+    // 作用域与 `NebulaHostDispatchResult` 保持同一套：宿主变量走 `with_host_vars`，
     // 父帧开一个 call frame。`FuncBox.captured` 会自动还原定义时的局部变量，
     // 但模块 / 实例根沿父帧实时读取——所以这里不能省成空作用域。
     let host_vars = session.runtime_snapshot();
@@ -560,7 +561,7 @@ pub extern "C" fn NebulaHostCallFunc(
 /// 在**指定插件**的词库里回点一个函数值句柄（宿主 GUI 点击用）。
 ///
 /// `id` 是 `NebulaHostLoadPlugin` 装载进来的插件名；`handle` 来自宿主方法收到的
-/// `\u{1}nebula-func:<n>` 实参。作用域与 `NebulaHostDispatchPlugin` 同构：
+/// `\u{1}nebula-func:<n>` 实参。作用域与 `NebulaHostDispatchPluginResult` 同构：
 /// 父帧开 call frame、宿主变量走 `with_host_vars`，`FuncBox.captured` 负责还原闭包局部量。
 ///
 /// 插件或句柄无效返回 `NULL`；成功返回回调结果的文本（`NebulaFreeString` 释放）。

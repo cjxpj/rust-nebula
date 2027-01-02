@@ -103,11 +103,6 @@ pub(crate) fn strip_optional_mark(s: &str) -> Option<&str> {
     matches!(c, '?' | '？').then(|| &s[..s.len() - c.len_utf8()])
 }
 
-/// 是否以可选前缀开头（旧写法 `?类型` / `？类型` 的兼容与迁移提示共用）。
-pub(crate) fn starts_with_optional_prefix(s: &str) -> bool {
-    s.starts_with('?') || s.starts_with('？')
-}
-
 /// 把目标类型包成指针类型：指针目标不能是可空 / 联合 / 多值（联合里每个成员各自写 `*`，如 `文本|*数值`；可空指针写 `*T?`；逗号只分割多值返回，不能写在 `*()` 内）。
 pub(crate) fn make_ptr_type(inner: Type) -> Result<Type, String> {
     if matches!(inner, Type::Optional(_) | Type::Union(_) | Type::Tuple(_)) {
@@ -398,18 +393,6 @@ pub fn parse_type_in(raw: &str, vars: &[String]) -> Result<Type, String> {
     if vars.iter().any(|v| v == s) {
         return Ok(Type::Var(s.to_string()));
     }
-    // 旧版数组类型 `[T]` 已移除：明确提示新写法，避免只报一个含糊的未知类型。
-    if s.starts_with('[') && s.ends_with(']') && s.len() >= 2 {
-        return Err(format!(
-            "未知类型：{s}（旧数组类型写法 [T] 已移除，数组类型请改写为 @{s}）"
-        ));
-    }
-    // 不再提供单独的 null / 空 类型名：可空直接写后缀 `?`（如 `文本?`）。
-    if s == "null" || s == "Null" || s == "空" {
-        return Err(format!(
-            "未知类型：{s}（不再提供空值类型名，可空请用后缀 `?`，如 `文本?`）"
-        ));
-    }
     Err(format!("未知类型：{}", s))
 }
 
@@ -672,6 +655,7 @@ pub fn value_type_name(v: &Value) -> &'static str {
         Value::Error(_) => "错误",
         Value::Result(_) => "结果",
         Value::Task(_) => "任务",
+        Value::Ctx(_) => "上下文",
     }
 }
 
@@ -725,6 +709,7 @@ pub fn value_kind(v: &Value) -> &'static str {
         Value::Error(_) => "错误",
         Value::Result(_) => "结果",
         Value::Task(_) => "任务",
+        Value::Ctx(_) => "上下文",
     }
 }
 
@@ -892,7 +877,7 @@ fn check_value_mode(v: &Value, ty: &Type, strict: bool) -> Result<(), String> {
             let Some(map) = map else {
                 return Err(mismatch(ty, v));
             };
-            // 结构类型只接受声明的字段（空字段表表示任意对象，保持 `@{}` / `@[]` 旧语义）。
+            // 结构类型只接受声明的字段（空字段表表示任意对象，即 `@{}` / `@[]`）。
             if !fields.is_empty() {
                 for key in map.keys() {
                     if !fields.iter().any(|(name, _)| name == key) {
@@ -1263,20 +1248,16 @@ mod tests {
             parse_type("文本|数值").unwrap(),
             Type::Union(vec![Type::Text, Type::Number])
         );
-        // 不再提供单独的 null / 空 类型名：可空统一用后缀 `?`。
         assert_eq!(Type::Null.display(), "null");
-        for legacy in ["null", "Null", "空", "数值|null", "数值|空"] {
-            let err = parse_type(legacy).unwrap_err();
+        for invalid in ["null", "Null", "空", "数值|null", "数值|空"] {
+            let err = parse_type(invalid).unwrap_err();
             assert!(
-                err.contains("未知类型") && err.contains('?'),
-                "空值类型名应提示改用 `?`：{legacy} -> {err}"
+                err.contains("未知类型"),
+                "未知类型应报错：{invalid} -> {err}"
             );
         }
         let err = parse_type("[文本]").unwrap_err();
-        assert!(
-            err.contains("未知类型：[文本]") && err.contains("@[文本]"),
-            "旧数组类型应提示新写法：{err}"
-        );
+        assert!(err.contains("未知类型：[文本]"), "未知类型应报错：{err}");
         assert_eq!(
             parse_type("{文本:数值}").unwrap(),
             Type::Map(Box::new(Type::Text), Box::new(Type::Number))

@@ -118,7 +118,7 @@ pub fn serve_with_route_func(
     ctx.to_response(body, false)
 }
 
-/// 以请求上下文执行一个 .n 词库文件（触发词默认 main，即执行 [f]main）。
+/// 以请求上下文执行一个 .n 词库文件（触发词默认 main，即执行 `[f]main`）。
 pub fn dic_run_file(path: &str, trigger: &str) -> crate::base::error::Result<String> {
     crate::init();
     let mut dic = NebulaDic::from_file(path)?;
@@ -264,7 +264,7 @@ pub fn serve_content(
     })
 }
 
-/// 默认分发规则（多文件路由模式）： - /、目录 → index.wn - .wn → 网页词库渲染（HTML） - .n → API 词库，以 main（[f]main）为触发词执行 - .md → Markdown 转 HTML
+/// 默认分发规则（多文件路由模式）： - /、目录 → index.wn - .wn → 网页词库渲染（HTML） - .n → API 词库，以 main（`[f]main`）为触发词执行 - .md → Markdown 转 HTML
 pub fn serve_web_dic(url_path: &str, req: &HttpRequest) -> Option<HttpResponse> {
     crate::init();
 

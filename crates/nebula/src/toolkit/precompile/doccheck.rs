@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::builtins::{self as funcs, FuncInfo};
+use crate::builtins::md_allowlist;
 
 /// 未传路径时默认检查的文档目录。
 pub const DEFAULT_DOCS_DIR: &str = "pkg/管理面板/文档/函数";
@@ -122,6 +123,51 @@ pub struct LinkIssue {
     pub kind: LinkIssueKind,
 }
 
+/// 原生 HTML 白名单声明问题的类型。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AllowlistIssueKind {
+    /// 文档放行了引擎白名单里没有的标签。
+    Tag,
+    /// 文档放行了引擎白名单里没有的属性。
+    Attr,
+    /// 白名单声明文档缺少「放行的标签 / 属性」声明行，校验落空。
+    Missing,
+}
+
+impl AllowlistIssueKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AllowlistIssueKind::Tag => "tag",
+            AllowlistIssueKind::Attr => "attr",
+            AllowlistIssueKind::Missing => "missing",
+        }
+    }
+
+    /// 报告里跟在位置后面的解释。
+    pub fn reason(self) -> &'static str {
+        match self {
+            AllowlistIssueKind::Tag => "文档放行了引擎白名单没有的标签（同步 md_allowlist::TAGS）",
+            AllowlistIssueKind::Attr => {
+                "文档放行了引擎白名单没有的属性（同步 md_allowlist 的属性常量）"
+            }
+            AllowlistIssueKind::Missing => {
+                "缺少「放行的标签（全集）：」「放行的属性（全集）：」声明行，白名单校验落空"
+            }
+        }
+    }
+}
+
+/// 一条原生 HTML 白名单声明问题：文档清单必须是引擎白名单（`md_allowlist`）的子集。
+#[derive(Clone, Debug)]
+pub struct AllowlistIssue {
+    pub file: PathBuf,
+    /// 声明行行号，从 1 开始；整条声明缺失时为 0。
+    pub line: usize,
+    /// 越界的标签 / 属性名；整条声明缺失时为空。
+    pub word: String,
+    pub kind: AllowlistIssueKind,
+}
+
 /// 一次文档检查的完整结果。
 #[derive(Clone, Debug, Default)]
 pub struct Report {
@@ -143,6 +189,8 @@ pub struct Report {
     pub allowlisted: Vec<ExtraFunc>,
     /// 文档内链接问题（目标含空格、锚点找不到标题），计入漂移。
     pub links: Vec<LinkIssue>,
+    /// 原生 HTML 白名单声明问题（文档清单越界 / 声明行缺失），计入漂移。
+    pub allowlist: Vec<AllowlistIssue>,
 }
 
 impl Report {
@@ -153,7 +201,10 @@ impl Report {
 
     /// 是否存在需要处理的漂移。
     pub fn has_drift(&self) -> bool {
-        !self.missing.is_empty() || !self.extra.is_empty() || !self.links.is_empty()
+        !self.missing.is_empty()
+            || !self.extra.is_empty()
+            || !self.links.is_empty()
+            || !self.allowlist.is_empty()
     }
 
     /// 文本报告。
@@ -191,6 +242,21 @@ impl Report {
                     ));
                 }
             }
+            if !self.allowlist.is_empty() {
+                out.push_str(&format!(
+                    "\n原生HTML白名单（{}）：\n",
+                    self.allowlist.len()
+                ));
+                for a in &self.allowlist {
+                    out.push_str(&format!(
+                        "  {}:{} {}  ← {}\n",
+                        a.file.display(),
+                        a.line,
+                        if a.word.is_empty() { "（声明行缺失）" } else { &a.word },
+                        a.kind.reason()
+                    ));
+                }
+            }
             out.push_str("\n结果：发现漂移\n");
         } else {
             out.push_str("结果：通过\n");
@@ -221,7 +287,7 @@ impl Report {
         out
     }
 
-    /// `--index` 文本输出：每行「函数名<TAB>文件:行<TAB>标题」。
+    /// `--index` 文本输出：每行「函数名`<TAB>`文件:行`<TAB>`标题」。
     pub fn index_text(&self) -> String {
         let mut out = String::new();
         for (name, refs) in &self.index {
@@ -255,6 +321,12 @@ impl Report {
                 "line": l.line,
                 "target": l.target,
                 "kind": l.kind.as_str(),
+            })).collect::<Vec<_>>(),
+            "allowlist": self.allowlist.iter().map(|a| serde_json::json!({
+                "file": a.file.display().to_string(),
+                "line": a.line,
+                "word": a.word,
+                "kind": a.kind.as_str(),
             })).collect::<Vec<_>>(),
         })
     }
@@ -328,8 +400,9 @@ pub fn scan(paths: &[PathBuf]) -> Result<Report, String> {
     let files = collect_doc_files(paths)?;
     let mut index: BTreeMap<String, Vec<DocRef>> = BTreeMap::new();
     let mut links: Vec<LinkIssue> = Vec::new();
+    let mut allowlist: Vec<AllowlistIssue> = Vec::new();
     for file in &files {
-        parse_file(file, &mut index, &mut links)?;
+        parse_file(file, &mut index, &mut links, &mut allowlist)?;
     }
 
     let lib_funcs = bundled_lib_functions();
@@ -399,6 +472,7 @@ pub fn scan(paths: &[PathBuf]) -> Result<Report, String> {
         extra,
         allowlisted,
         links,
+        allowlist,
     })
 }
 
@@ -478,16 +552,18 @@ fn is_markdown(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// 解析一个 Markdown 文件，收集 `$...$` 中的函数名，并检查站内链接。
+/// 解析一个 Markdown 文件，收集 `$...$` 中的函数名，并检查站内链接与白名单声明。
 fn parse_file(
     path: &Path,
     index: &mut BTreeMap<String, Vec<DocRef>>,
     links: &mut Vec<LinkIssue>,
+    allowlist: &mut Vec<AllowlistIssue>,
 ) -> Result<(), String> {
     let text =
         std::fs::read_to_string(path).map_err(|e| format!("{}：读取失败：{e}", path.display()))?;
     let lines: Vec<&str> = text.lines().collect();
     check_links(path, &lines, links);
+    check_md_allowlist(path, &lines, allowlist);
     let mut title = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -601,6 +677,126 @@ fn check_links(path: &Path, lines: &[&str], out: &mut Vec<LinkIssue>) {
                 kind: LinkIssueKind::Anchor,
             });
         }
+    }
+}
+
+/// 白名单声明所在的函数文档（按路径末两段识别，兼容任意文档根）。
+const ALLOWLIST_DOC_TAIL: (&str, &str) = ("文本", "解析与转换.md");
+/// 标签 / 属性全集声明行的起始措辞（与 `解析与转换.md` 的 Markdown 节约定）。
+const ALLOWLIST_TAGS_PREFIX: &str = "放行的标签（全集）";
+const ALLOWLIST_ATTRS_PREFIX: &str = "放行的属性（全集）";
+
+/// 校验原生 HTML 白名单声明：文档清单必须是引擎白名单（`md_allowlist`）的子集。
+///
+/// 在任何文档里，以「放行的标签（全集）」/「放行的属性（全集）」开头的行（含同段续行）
+/// 中的反引号纯标识符词都会与 `md_allowlist` 比对；白名单声明文档本身若没有这两行声明，
+/// 整条校验会静默失效，也计为漂移。代码围栏内的示例文字不参与。
+fn check_md_allowlist(path: &Path, lines: &[&str], out: &mut Vec<AllowlistIssue>) {
+    // 只有白名单声明文档要求两行声明存在；其他文档只对出现的声明行做子集校验
+    let mut comps = path.components().rev();
+    let tail: Vec<_> = comps.by_ref().take(2).collect();
+    // rev() 之后首个组件是文件名，其次才是所在目录
+    let is_decl_doc = tail.len() == 2
+        && tail[0].as_os_str() == ALLOWLIST_DOC_TAIL.1
+        && tail[1].as_os_str() == ALLOWLIST_DOC_TAIL.0;
+
+    let tags: BTreeSet<&str> = md_allowlist::TAGS.iter().copied().collect();
+    let attrs: BTreeSet<&str> = {
+        let mut set: BTreeSet<&str> = md_allowlist::GENERIC_ATTRS.iter().copied().collect();
+        for (_tag, list) in md_allowlist::TAG_ATTRS {
+            set.extend(list.iter().copied());
+        }
+        set
+    };
+
+    let mut found_tags = false;
+    let mut found_attrs = false;
+    let mut in_fence = false;
+    let mut i = 0;
+    while i < lines.len() {
+        let trimmed = lines[i].trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            i += 1;
+            continue;
+        }
+        if in_fence {
+            i += 1;
+            continue;
+        }
+        let (prefix, kind, set): (&str, AllowlistIssueKind, &BTreeSet<&str>) =
+            if trimmed.starts_with(ALLOWLIST_TAGS_PREFIX) {
+                (ALLOWLIST_TAGS_PREFIX, AllowlistIssueKind::Tag, &tags)
+            } else if trimmed.starts_with(ALLOWLIST_ATTRS_PREFIX) {
+                (ALLOWLIST_ATTRS_PREFIX, AllowlistIssueKind::Attr, &attrs)
+            } else {
+                i += 1;
+                continue;
+            };
+        // 收集同段（直到空行）的续行：全集清单可以换行排版
+        let mut j = i;
+        loop {
+            let line = lines[j].trim();
+            let body = line.strip_prefix(prefix).unwrap_or(line);
+            for word in inline_code_spans(body) {
+                if !is_plain_identifier(word) || set.contains(word) {
+                    continue;
+                }
+                out.push(AllowlistIssue {
+                    file: path.to_path_buf(),
+                    line: j + 1,
+                    word: word.to_string(),
+                    kind,
+                });
+            }
+            j += 1;
+            if j >= lines.len() || lines[j].trim().is_empty() {
+                break;
+            }
+        }
+        match kind {
+            AllowlistIssueKind::Tag => found_tags = true,
+            AllowlistIssueKind::Attr => found_attrs = true,
+            AllowlistIssueKind::Missing => {}
+        }
+        i = j;
+    }
+
+    if is_decl_doc && (!found_tags || !found_attrs) {
+        out.push(AllowlistIssue {
+            file: path.to_path_buf(),
+            line: 0,
+            word: String::new(),
+            kind: AllowlistIssueKind::Missing,
+        });
+    }
+}
+
+/// 一行里成对反引号的内容；不成对的尾段忽略。
+fn inline_code_spans(line: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = line;
+    while let Some(start) = rest.find('`') {
+        let after = &rest[start + 1..];
+        match after.find('`') {
+            Some(end) => {
+                out.push(&after[..end]);
+                rest = &after[end + 1..];
+            }
+            None => break,
+        }
+    }
+    out
+}
+
+/// 只认全小写开头的标识符（如 `h1`）；跳过 `<p align="center">`、`language-*` 这类复合写法。
+fn is_plain_identifier(s: &str) -> bool {
+    let mut cs = s.chars();
+    match cs.next() {
+        Some(c) if c.is_ascii_lowercase() => {
+            cs.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        }
+        _ => false,
     }
 }
 
@@ -883,5 +1079,78 @@ mod tests {
     fn link_title_and_inline_code_are_ignored() {
         assert!(issues(&["## 用法", "[查看](#用法 \"标题\")"]).is_empty());
         assert!(issues(&["## 用法", "写法是 `[查看](#没有 这个标题)`"]).is_empty());
+    }
+
+    fn allowlist_issues(path: &str, lines: &[&str]) -> Vec<AllowlistIssue> {
+        let mut out = Vec::new();
+        check_md_allowlist(Path::new(path), lines, &mut out);
+        out
+    }
+
+    #[test]
+    fn allowlist_out_of_band_words_are_flagged() {
+        let out = allowlist_issues(
+            "文本/解析与转换.md",
+            &[
+                "## Markdown",
+                "放行的标签（全集）：`p` `div` `video` `script`",
+                "",
+                "放行的属性（全集）：`align` `onerror`",
+            ],
+        );
+        let words: Vec<(&str, AllowlistIssueKind)> = out
+            .iter()
+            .map(|a| (a.word.as_str(), a.kind))
+            .collect();
+        assert_eq!(
+            words,
+            vec![("video", AllowlistIssueKind::Tag), ("script", AllowlistIssueKind::Tag), ("onerror", AllowlistIssueKind::Attr)],
+            "got {out:?}"
+        );
+    }
+
+    #[test]
+    fn allowlist_wrapped_lines_are_collected() {
+        // 全集清单换行排版：续行（同段非空行）同样参与校验
+        // 用非声明文档路径，只验证续行收集，不触发声明行缺失检查
+        let out = allowlist_issues(
+            "文本/别的.md",
+            &["放行的标签（全集）：", "`p` `div`", "`iframe`", ""],
+        );
+        assert_eq!(out.len(), 1, "got {out:?}");
+        assert_eq!(out[0].word, "iframe");
+        assert_eq!(out[0].line, 3);
+    }
+
+    #[test]
+    fn allowlist_missing_declaration_is_flagged() {
+        let out = allowlist_issues("文本/解析与转换.md", &["# 解析与转换", "正文"]);
+        assert_eq!(out.len(), 1, "got {out:?}");
+        assert_eq!(out[0].kind, AllowlistIssueKind::Missing);
+        assert_eq!(out[0].line, 0);
+    }
+
+    #[test]
+    fn allowlist_other_files_need_no_declaration() {
+        let out = allowlist_issues("文本/别的.md", &["# 其他", "正文没有声明行"]);
+        assert!(out.is_empty(), "got {out:?}");
+    }
+
+    #[test]
+    fn allowlist_code_spans_and_compound_words_are_skipped() {
+        // 复合写法（`<p align="center">`）与围栏示例不参与；合法词不报
+        let out = allowlist_issues(
+            "文本/解析与转换.md",
+            &[
+                "放行的属性（全集）：`align`（`<p align=\"center\">` 居中的关键）",
+                "",
+                "```n",
+                "放行的标签（全集）：`iframe`",
+                "```",
+                "",
+                "放行的标签（全集）：`p`",
+            ],
+        );
+        assert!(out.is_empty(), "got {out:?}");
     }
 }

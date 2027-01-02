@@ -4,7 +4,7 @@
 // Full text: the LICENSE file at the repository root.
 // SPDX-License-Identifier: MIT
 //! Nebula 语言引擎与 C ABI SDK：词法 → AST → 字节码 → VM，内置函数、HTTP/WS、
-//! 词库库运行环境，以及 [`sdk`] / [`ffi`] 暴露的公开语言 API。
+//! 词库库运行环境，以及 [`api::sdk`] / [`api::ffi`] 暴露的公开语言 API。
 //!
 //! 源码按区域组织：`base`（基础原语）、`lang`（语言前端）、`runtime`（运行时核心）、
 //! `builtins`（内置函数）、`net`（网络与 Web）、`host`（宿主装配）、`security`（安全治理）、

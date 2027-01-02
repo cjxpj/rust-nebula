@@ -931,7 +931,7 @@ fn interpolation_end(raw: &str, start: usize) -> Option<usize> {
     Some(end)
 }
 
-/// RunCountText：把文本中的 [算术] 就地求值。
+/// RunCountText：把文本中的 `[算术]` 就地求值。
 #[allow(clippy::type_complexity)]
 pub fn run_count_text(
     dv: &DicVal,

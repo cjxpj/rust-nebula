@@ -9,7 +9,9 @@ struct LibInitGroup {
 /// 初始化被中断时取可读原因（优先取解释器写入的 `报错`）。
 fn init_halt_reason(ctx: &ExecCtx) -> String {
     if ctx.cancelled() {
-        return "执行已取消".to_string();
+        return crate::base::cancel::check()
+            .err()
+            .unwrap_or_else(|| "执行已取消".to_string());
     }
     if let Some(Value::Error(ev)) = ctx.val.get("报错") {
         let text = ev.text();

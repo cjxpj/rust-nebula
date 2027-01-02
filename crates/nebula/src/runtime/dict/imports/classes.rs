@@ -1,14 +1,13 @@
 use super::*;
 
-/// 进程级注入类表：只保留内置注入类（文件 / ZIP / 机器人 / 事件 等）与旧
-/// `register_injected_class` 的兼容注册；宿主会话的类存放在各自的 `HostSession` 里，
-/// 通过线程局部 `SCOPED_CLASSES` 覆盖层临时生效，不写这张表。
+/// 进程级注入类表：只保留内置注入类（文件 / ZIP / 机器人 / 事件 等）；
+/// 宿主会话的类存放在各自的 `HostSession` 里，通过线程局部 `SCOPED_CLASSES`
+/// 覆盖层临时生效，不写这张表。
 pub(super) static INJECTED_CLASSES: LazyLock<Mutex<HashMap<String, HashMap<String, NasFunc>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// 注册一个引擎注入的原生类（类名 -> 方法表）。同名后者覆盖前者。
-/// 该全局注册对所有词库生效；宿主会话请用 `NebulaHostRegisterMethod`（会话级隔离）。
-pub fn register_injected_class(name: &str, methods: HashMap<String, NasFunc>) {
+/// 注册一个引擎内置的原生类（类名 -> 方法表）。同名后者覆盖前者。
+pub(crate) fn register_builtin_class(name: &str, methods: HashMap<String, NasFunc>) {
     INJECTED_CLASSES
         .lock()
         .unwrap()
@@ -65,11 +64,6 @@ pub fn injected_classes() -> Vec<(String, HashMap<String, NasFunc>)> {
     };
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
-}
-
-/// 清空注入原生类注册表（供测试隔离）。
-pub fn clear_injected_classes() {
-    INJECTED_CLASSES.lock().unwrap().clear();
 }
 
 /// 注入原生类的类名集合（序列化豁免 + 反序列化重建用）。

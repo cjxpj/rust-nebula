@@ -49,7 +49,7 @@ pub trait Runtime {
     fn match_unbind(&mut self) {}
     /// a+:1 一类「整数自增/自减/自乘」快路径；未处理时返回 false 回退通用赋值。
     fn assign_int_fast(&mut self, id: u32, v_type: i8, arg: i64) -> bool;
-    /// a:[表达式] 的编译期表达式快路径；失败时返回 false 回退通用赋值。
+    /// a:`[表达式]` 的编译期表达式快路径；失败时返回 false 回退通用赋值。
     fn assign_expr_fast(&mut self, id: u32, plan: &crate::lang::expr::ExprPlan) -> bool;
     /// a:字面量 的常量赋值快路径；`num` 为编译期折叠出的 Number 值。
     fn assign_const_fast(&mut self, id: u32, value: &str) -> bool;

@@ -28,12 +28,11 @@ thread_local! {
 
 impl Entry {
     fn capture(ctx: &ExecCtx, text: String, line: i64) -> Entry {
-        // 值捕获：保存登记时的变量快照，块内局部变量在函数结束时仍能读到。
-        let (locals, anchor) = ctx.val.scope.snapshot_locals_and_anchor();
+        // 值捕获：保存登记时的完整作用域快照，块内局部与实例 / 库变量都按登记时取值。
         let scope = Val::arc();
         scope.set_call_frame(true);
-        scope.reset(locals);
-        scope.set_parent(Some(anchor));
+        scope.reset(ctx.val.scope.get_all_chain());
+        scope.set_parent(Some(ctx.val.root()));
         Entry {
             text,
             line,

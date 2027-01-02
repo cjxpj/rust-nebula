@@ -24,7 +24,7 @@ pub struct ParamSig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FuncSig {
     pub name: String,
-    /// `公开函数` / `函数` / `静态函数`。
+    /// `公开函数` / `函数`。
     pub category: String,
     pub public: bool,
     pub params: Vec<ParamSig>,
@@ -229,7 +229,10 @@ fn entry_sig(e: &BuildDic, category: &str) -> FuncSig {
             name: p.name.clone(),
             ty: p.ty.clone(),
             ptr: p.ptr,
-            optional: p.default.is_some(),
+            optional: p.default.is_some()
+                || p.ty
+                    .as_deref()
+                    .is_some_and(|t| crate::lang::types::strip_optional_mark(t.trim()).is_some()),
             default: p.default.clone(),
         })
         .collect();
@@ -267,8 +270,8 @@ pub fn collect_signatures(
     let mut fn_names: Vec<&String> = funcs.keys().collect();
     fn_names.sort();
     for cat in fn_names {
-        // 只导出公开函数 / 普通函数 / 静态函数；生命周期等保留词条不进签名表。
-        if !matches!(cat.as_str(), "函数" | "公开函数" | "静态函数") {
+        // 只导出公开函数 / 普通函数；生命周期等保留词条不进签名表。
+        if !matches!(cat.as_str(), "函数" | "公开函数") {
             continue;
         }
         let Some(list) = funcs.get(cat) else {
@@ -290,7 +293,7 @@ pub fn collect_signatures(
         let parent = crate::runtime::core::model::class_parent(classes, name);
         let mut constructors = Vec::new();
         let mut methods = Vec::new();
-        for cat in ["函数", "公开函数", "静态函数"] {
+        for cat in ["函数", "公开函数"] {
             let Some(list) = c.dic_funcs.get(cat) else {
                 continue;
             };

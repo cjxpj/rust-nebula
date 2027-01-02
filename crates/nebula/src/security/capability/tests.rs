@@ -1,10 +1,9 @@
 use super::*;
 
 #[test]
-fn ini_manifest_parses_mode_and_grants() {
-    let text = "[能力]\n能力版本 = 1\n能力模式 = 声明\n允许文件写 = C:/data;D:/lib\n允许网络出 = *.example.com\n";
-    let policy = from_ini_with_mode(text, CapMode::Legacy).expect("清单应解析成功");
-    assert!(policy.is_enforce());
+fn ini_manifest_parses_grants() {
+    let text = "[能力]\n能力版本 = 1\n允许文件写 = C:/data;D:/lib\n允许网络出 = *.example.com\n";
+    let policy = from_ini(text).expect("清单应解析成功");
     assert!(policy
         .evaluate(Cap::FsWrite, "C:/data/a.txt", "写")
         .is_allow());
@@ -21,8 +20,8 @@ fn ini_manifest_parses_mode_and_grants() {
 
 #[test]
 fn unknown_version_is_rejected() {
-    let text = "[能力]\n能力版本 = 2\n能力模式 = 声明\n";
-    assert!(from_ini_with_mode(text, CapMode::Legacy).is_err());
+    let text = "[能力]\n能力版本 = 2\n";
+    assert!(from_ini(text).is_err());
 }
 
 #[test]
@@ -34,9 +33,8 @@ fn exact_path_pattern_does_not_match_children() {
 
 #[test]
 fn json_policy_accepts_layers() {
-    let text = r#"{"能力模式":"声明","清单":{"允许文件读":["C:/data"]},"宿主":{"允许文件读":["C:/data/sub"]}}"#;
-    let policy = from_json_with_mode(text, CapMode::Legacy).expect("JSON 应解析成功");
-    assert!(policy.is_enforce());
+    let text = r#"{"清单":{"允许文件读":["C:/data"]},"宿主":{"允许文件读":["C:/data/sub"]}}"#;
+    let policy = from_json(text).expect("JSON 应解析成功");
     assert!(policy
         .evaluate(Cap::FsRead, "C:/data/sub/x", "读文件")
         .is_allow());
@@ -122,7 +120,7 @@ fn scope_snapshot_reproduces_child_stack() {
         assert_eq!(child_policies().len(), base + 1);
         assert!(check(Cap::FsWrite, "C:/tmp/x", "写").is_err());
         {
-            let _extra = enter_child(CapPolicy::legacy());
+            let _extra = enter_child(CapPolicy::new());
             assert_eq!(child_policies().len(), base + 2);
         }
         assert_eq!(child_policies().len(), base + 1);

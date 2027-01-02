@@ -24,13 +24,13 @@ pub struct Manifest {
     pub dependencies: Vec<String>,
     /// 包类型：`app` | `lib`（旧清单无此字段时为 `lib`）。
     pub kind: String,
-    /// 引擎适配号：[engine] adapter / 旧清单 `适配版本`。
+    /// 引擎适配号：`[engine]` adapter / 旧清单 `适配版本`。
     pub adapter: Option<u32>,
-    /// 类型转换策略：[types] policy / 旧清单 `类型策略`。
+    /// 类型转换策略：`[types]` policy / 旧清单 `类型策略`。
     pub types_policy: TypesPolicy,
-    /// [run] autostart / 旧清单 `自启动`。
+    /// `[run]` autostart / 旧清单 `自启动`。
     pub autostart: bool,
-    /// [run] auto_update / 旧清单 `自动更新`。
+    /// `[run]` auto_update / 旧清单 `自动更新`。
     pub auto_update: bool,
     /// `nebula.toml` 中 `[dependencies]` 的完整声明（旧清单为空）。
     pub dep_decls: Vec<DependencyDecl>,

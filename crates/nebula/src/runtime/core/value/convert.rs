@@ -37,6 +37,7 @@ pub fn any_to_string(v: &Value) -> String {
             }
         },
         Value::Task(_) => "[任务]".to_string(),
+        Value::Ctx(_) => "[上下文]".to_string(),
         Value::Error(e) => e.text(),
         Value::Result(r) => r.text(),
         Value::Tuple(items) => tuple_text(items),
@@ -77,7 +78,7 @@ fn image_bytes_marker(b: &[u8]) -> Option<String> {
 
 /// 图片信封 → (原始字节, MIME)；不是信封或解不开返回 None。
 ///
-/// 与 [`image_bytes_marker`] 互逆。HTTP 路由把函数返回值当响应体时用它还原二进制，
+/// 与 `image_bytes_marker` 互逆。HTTP 路由把函数返回值当响应体时用它还原二进制，
 /// 否则浏览器拿到的是 `±img=<base64>±` 这串文本。
 pub fn decode_image_marker(s: &str) -> Option<(Vec<u8>, &'static str)> {
     let b64 = s.strip_prefix("±img=")?.strip_suffix('±')?;
@@ -147,6 +148,7 @@ fn value_to_json_at(v: &Value, depth: usize, container_depth: usize) -> serde_js
         Value::Func(_) => J::Null,
         Value::Ptr(_) => J::Null,
         Value::Task(_) => J::Null,
+        Value::Ctx(_) => J::Null,
     }
 }
 

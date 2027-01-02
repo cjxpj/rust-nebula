@@ -34,6 +34,7 @@ pub use g_core::flow;
 pub use g_core::misc;
 pub use g_core::stream;
 pub use g_core::sync;
+pub use g_core::context;
 pub use g_core::type_methods;
 pub use g_core::var;
 pub use g_data::config;
@@ -92,6 +93,7 @@ pub use g_system::debugrun;
 pub use g_system::ext;
 pub use g_system::info;
 pub use g_system::log;
+pub use g_system::md_allowlist;
 pub use g_system::memory;
 pub use g_system::monitor;
 #[cfg(not(target_arch = "wasm32"))]
@@ -113,8 +115,6 @@ pub use crate::runtime::registry::{
     BuiltinCategory, BuiltinMeta, CapUse, FuncDef, FuncInfo, Scope, Stability,
 };
 
-pub mod official;
-pub use official::{official_compat_of, official_packages, OfficialCompat, OFFICIAL_COMPAT};
 
 mod register;
 pub use register::register_all;
@@ -320,9 +320,6 @@ pub fn publish_catalog_metadata() {
         reg_internal(name);
     }
     crate::security::capability::publish_catalog();
-    for item in OFFICIAL_COMPAT {
-        crate::runtime::registry::reg_package(item.builtin, item.package);
-    }
     publish_pure_flags();
 }
 

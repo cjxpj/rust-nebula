@@ -67,3 +67,46 @@ fn references_span_workspace_files_and_respect_word_boundaries() {
     assert_eq!(hits.len(), 2, "目标缓存不是同一个词，不能算引用：{hits:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn method_doc_lookup_matches_receiver_type() {
+    let dir = std::env::temp_dir().join(format!(
+        "nebula_lsp_method_docs_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("绘图与图片处理.md"),
+        "| 函数名 | 可传参数 | 是否会报错 | 返回类型 | 详细介绍 |\n\
+         | --- | --- | --- | --- | --- |\n\
+         | `$创建画布$` | 高,宽 | 是 | 画布对象 | [查看](#画布) |\n\
+         | `$a.获取$` | 格式（可选） | 是 | 字节 | [查看](#画布) |\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("窗口组件.md"),
+        "| 函数名 | 可传参数 | 是否会报错 | 返回类型 | 详细介绍 |\n\
+         | --- | --- | --- | --- | --- |\n\
+         | `$创建窗口$` | 标题（可选） | 否 | 窗口对象 | 无 |\n\
+         | `$窗口.获取$` | 范围（可选） | 否 | 文本 | [查看](#获取) |\n",
+    )
+    .unwrap();
+    let docs = super::protocol::scan_method_docs(&dir);
+    let canvas = super::protocol::lookup_method_doc(&docs, Some("画布对象"), "获取").unwrap();
+    assert!(canvas.contains("[函数]获取 格式（可选） => 字节"), "{canvas}");
+    assert!(canvas.contains("《绘图与图片处理.md》/ 画布"), "{canvas}");
+    assert!(!canvas.contains("窗口组件"), "{canvas}");
+    let window = super::protocol::lookup_method_doc(&docs, Some("窗口对象"), "获取").unwrap();
+    assert!(window.contains("[函数]获取 范围（可选） => 文本"), "{window}");
+    assert!(window.contains("《窗口组件.md》/ 获取"), "{window}");
+    let any = super::protocol::lookup_method_doc(&docs, None, "获取").unwrap();
+    assert!(any.contains("**方法 获取**"), "{any}");
+    assert!(any.contains("`$a.获取$`"), "{any}");
+    assert!(any.contains("`$窗口.获取$`"), "{any}");
+    assert!(super::protocol::lookup_method_doc(&docs, None, "不存在").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

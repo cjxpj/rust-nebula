@@ -29,7 +29,7 @@ use crate::toolkit::precompile::checks::{
     check_private_lib_var_reads, check_redundant_alias_assign, check_redundant_append_assign,
     check_redundant_assign_output, check_redundant_cond_assign, check_redundant_empty_decl,
     check_redundant_quotes, check_regex_char_class, check_same_value_assigns,
-    check_struct_block_field_merge, check_struct_copy_append, check_tail_block_close,
+    check_struct_block_field_merge, check_struct_copy_append,
     check_tail_return, check_too_many_args, check_trigger_anchor, check_true_compare,
     check_unclosed_dollar, check_undefined_funcs, check_undefined_vars, check_unknown_struct_ref,
     check_unused_vars, collect_known_funcs, collect_local_arity, collect_var_scope,
@@ -143,34 +143,23 @@ pub(crate) struct ClassBuild {
     pub(crate) fn_map: HashMap<String, crate::runtime::core::model::NasFunc>,
 }
 
-/// 合并引入库的类定义：同名类保留先引入的方法，仅补齐 `静态函数` 里缺失的入口。
+/// 合并引入库的类定义：同名类保留先引入的方法。
 fn merge_class_build(
     class_text: &mut HashMap<String, ClassBuild>,
     name: &str,
     funcs: &HashMap<String, Vec<Arc<BuildDic>>>,
     fn_map: &HashMap<String, crate::runtime::core::model::NasFunc>,
 ) {
-    match class_text.get_mut(name) {
-        Some(existing) => {
-            if let Some(incoming) = funcs.get("静态函数") {
-                let list = existing.funcs.entry("静态函数".to_string()).or_default();
-                for item in incoming {
-                    if !list.iter().any(|e| e.trigger == item.trigger) {
-                        list.push(item.clone());
-                    }
-                }
-            }
-        }
-        None => {
-            class_text.insert(
-                name.to_string(),
-                ClassBuild {
-                    funcs: funcs.clone(),
-                    fn_map: fn_map.clone(),
-                },
-            );
-        }
+    if class_text.contains_key(name) {
+        return;
     }
+    class_text.insert(
+        name.to_string(),
+        ClassBuild {
+            funcs: funcs.clone(),
+            fn_map: fn_map.clone(),
+        },
+    );
 }
 
 /// 词库所在目录 / 程序根清单是否声明严格类型策略（`nebula.toml` `[types] policy = "strict"`）。
@@ -195,13 +184,13 @@ fn manifest_strict_types(dic_path: &str) -> bool {
     false
 }
 
-/// 编译词库源码为 BuildValue（发布模式：剥离 [测试] 词条）。
+/// 编译词库源码为 BuildValue（发布模式：剥离 `[测试]` 词条）。
 pub fn build_dic(dic_path: &str, lines: &[String]) -> BuildValue {
     let mut stack = ImportStack::new(&crate::base::paths::private_root_rel(dic_path));
     build_dic_opts(dic_path, lines, false, &mut stack)
 }
 
-/// 编译词库源码为 BuildValue；keep_tests 为真时保留 [测试] 词条（测试运行器专用）。
+/// 编译词库源码为 BuildValue；keep_tests 为真时保留 `[测试]` 词条（测试运行器专用）。
 pub fn build_dic_with_tests(dic_path: &str, lines: &[String]) -> BuildValue {
     let mut stack = ImportStack::new(&crate::base::paths::private_root_rel(dic_path));
     build_dic_opts(dic_path, lines, true, &mut stack)
@@ -319,8 +308,6 @@ pub(crate) fn build_dic_opts(
     };
     // 函数框头空格的检查要用原始行：展开阶段会把 `[函数]` 改写成内部标记并丢掉空格。
     check_func_box_header_space(&raw_lines, dic_path, &mut warnings);
-    // 文件末尾多余的闭合行（`如果尾` / `结尾`）：文件末尾开着的块会自动收尾。
-    check_tail_block_close(&raw_lines, dic_path, &mut warnings);
     // 源码块写法：先统一展开（判断块用 `如果尾`、其它块用 `结尾`），文件末尾缺失的闭合行按隐式收尾。
     let expanded_end;
     let expanded_nums: Vec<i64>;

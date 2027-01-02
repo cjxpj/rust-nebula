@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use nebula::security::capability::{self, Cap, CapLayer, CapMode, CapPolicy, Layer};
+use nebula::security::capability::{self, Cap, CapLayer, CapPolicy, Layer};
 use nebula::net::http::http_types::{HttpHandler, HttpRequest, HttpResponse, RouteRegistry};
 use nebula::runtime::core::inputs::Args;
 use nebula::security::sandbox::{self, Sandbox};
@@ -103,7 +103,7 @@ fn write_secret(tag: &str) -> (PathBuf, PathBuf) {
 }
 
 fn read_policy(base: &Path) -> CapPolicy {
-    CapPolicy::new(CapMode::Enforce).with_layer(
+    CapPolicy::new().with_layer(
         CapLayer::new(Layer::Manifest).allow(Cap::FsRead, &base.join("allowed").to_string_lossy()),
     )
 }
@@ -193,7 +193,7 @@ fn scheduled_task_keeps_scope_captured_at_registration() {
     std::fs::write(&dic, format!("\n[f]main\n结果:$读文件 {shown}$\n%结果%\n")).unwrap();
     let dic_path = dic.to_string_lossy().to_string();
     capability::set_policy(
-        CapPolicy::new(CapMode::Enforce)
+        CapPolicy::new()
             .with_layer(CapLayer::new(Layer::Manifest).allow(Cap::FsRead, &base.to_string_lossy())),
     );
 
@@ -222,7 +222,7 @@ fn net_grants_match_scheme_and_port() {
     let _guard = lock();
     reset();
     capability::set_policy(
-        CapPolicy::new(CapMode::Enforce).with_layer(
+        CapPolicy::new().with_layer(
             CapLayer::new(Layer::Manifest)
                 .allow(Cap::NetOut, "https://api.example.com:8443")
                 .allow(Cap::NetOut, "*.mirror.example.org:443")
@@ -258,17 +258,17 @@ fn net_grants_match_scheme_and_port() {
 }
 
 #[test]
-fn legacy_mode_ignores_grants_but_keeps_old_behavior() {
+fn no_policy_allows_all_requests() {
     let _guard = lock();
     reset();
-    capability::set_policy(CapPolicy::legacy());
-    let (secret, _allowed) = write_secret("legacy");
+    capability::clear_policy();
+    let (secret, _allowed) = write_secret("no-policy");
     let server = TestServer::new();
     server
         .routes()
         .register("GET", "/read", read_route(secret.clone()));
     let (status, body) = server.get("/read");
-    assert_eq!(status, 200, "Legacy 模式不应拦截：{body}");
+    assert_eq!(status, 200, "未配置能力策略不应拦截：{body}");
     assert!(body.contains("TOPSECRET"), "{body}");
     assert!(sandbox::guard_call("访问", &args(&["访问", "http://example.com/x"])).is_ok());
     assert!(sandbox::guard_call("创建服务器", &args(&["创建服务器", "0.0.0.0:1"])).is_ok());

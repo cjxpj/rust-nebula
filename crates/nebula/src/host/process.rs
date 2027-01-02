@@ -144,7 +144,10 @@ pub fn run(spec: &ProcessSpec) -> io::Result<ProcessOutput> {
             let _ = child.wait();
             let _ = out_thread.join();
             let _ = err_thread.join();
-            return Err(io::Error::new(ErrorKind::Interrupted, "执行已取消"));
+            let reason = crate::base::cancel::check()
+                .err()
+                .unwrap_or_else(|| "执行已取消".to_string());
+            return Err(io::Error::new(ErrorKind::Interrupted, reason));
         }
 
         if let Some(limit) = spec.timeout {

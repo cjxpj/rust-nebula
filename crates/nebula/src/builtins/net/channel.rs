@@ -240,8 +240,8 @@ pub(crate) fn select(d: &mut DicInputs) -> Result<Value> {
         if channels.iter().all(|(_, channel)| channel.is_closed()) {
             return Ok(selected(Value::Str(String::new()), ""));
         }
-        if cancel::is_cancelled() {
-            return Err(err("执行已取消"));
+        if let Err(e) = cancel::check() {
+            return Err(err(e));
         }
         match timeout {
             Timeout::Attempt => return Ok(Value::Str(String::new())),

@@ -6,6 +6,7 @@ pub(crate) use super::{err, reg, reg_void, truthy};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod classes;
 pub mod collections;
+pub mod context;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod enums;
 pub mod extra;

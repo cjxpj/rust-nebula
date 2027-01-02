@@ -817,16 +817,12 @@ fn scan_enum_flow(
                 return;
             }
         }
-        if let Some(n) = crate::lang::syntax::close_repeat(t, "如果尾") {
-            for _ in 0..n {
-                close_if_frame(&mut frames, &mut state);
-            }
+        if crate::lang::syntax::is_close_keyword(t, "如果尾") {
+            close_if_frame(&mut frames, &mut state);
             return;
         }
-        if let Some(n) = crate::lang::syntax::close_repeat(t, "结尾") {
-            for _ in 0..n {
-                close_flow_frame(&mut frames, &mut state);
-            }
+        if crate::lang::syntax::is_close_keyword(t, "结尾") {
+            close_flow_frame(&mut frames, &mut state);
             return;
         }
         if t == "如果:" || crate::lang::syntax::python_if_header(t).is_some() {
@@ -932,12 +928,12 @@ pub(crate) fn check_tail_return(
             code_lines.push(i);
         }
     });
-    // 跳过末尾连续闭合行（`如果尾` / `结尾` 及折叠写法），找到函数主干最后一条语句。
+    // 跳过末尾连续闭合行（`如果尾` / `结尾`），找到函数主干最后一条语句。
     let mut end = code_lines.len();
     while end > 0 {
         let t = texts[code_lines[end - 1]].trim();
-        if crate::lang::syntax::close_repeat(t, "如果尾").is_some()
-            || crate::lang::syntax::close_repeat(t, "结尾").is_some()
+        if crate::lang::syntax::is_close_keyword(t, "如果尾")
+            || crate::lang::syntax::is_close_keyword(t, "结尾")
         {
             end -= 1;
         } else {
@@ -1022,75 +1018,6 @@ pub(crate) fn check_tail_return(
     ));
 }
 
-/// 词条 / 文件末尾多余的 `如果尾` / `结尾`：后面只剩空行 / 注释或直接到文件末尾时，
-/// 空行（后接下一个词条头）与文件末尾都会隐式收尾尚未闭合的块，删掉闭合行结果一致。
-/// 闭合行后还有本词条正文语句时不报。
-pub(crate) fn check_tail_block_close(
-    lines: &[String],
-    dic_path: &str,
-    warnings: &mut Vec<BuildWarning>,
-) {
-    let mut is_code = vec![false; lines.len()];
-    for_each_code_line(lines, |idx, raw| {
-        if !raw.trim().is_empty() {
-            is_code[idx] = true;
-        }
-    });
-    for (i, raw) in lines.iter().enumerate() {
-        if !is_code[i] {
-            continue;
-        }
-        let t = raw.trim();
-        let kind = if crate::lang::syntax::close_repeat(t, "如果尾").is_some() {
-            "如果尾"
-        } else if crate::lang::syntax::close_repeat(t, "结尾").is_some() {
-            "结尾"
-        } else {
-            continue;
-        };
-        let mut saw_blank = false;
-        let mut next_is_entry = false;
-        let mut next_is_code = false;
-        for (k, later) in lines.iter().enumerate().skip(i + 1) {
-            let lt = later.trim();
-            if !is_code[k] {
-                if lt.is_empty() {
-                    saw_blank = true;
-                }
-                continue;
-            }
-            if crate::lang::syntax::close_repeat(lt, "如果尾").is_some()
-                || crate::lang::syntax::close_repeat(lt, "结尾").is_some()
-            {
-                continue;
-            }
-            next_is_code = true;
-            next_is_entry = saw_blank && crate::lang::syntax::is_any_entry_head_line(lt);
-            break;
-        }
-        if next_is_code && !next_is_entry {
-            continue;
-        }
-        let message = if next_is_code {
-            format!(
-                "词条末尾多余的 `{t}`：遇到空行时未闭合的块会自动收尾，末尾的 `{kind}` 可以省略；删除本行后块体会延伸到空行，结果一致"
-            )
-        } else {
-            format!(
-                "文件末尾多余的 `{t}`：文件末尾仍开着的块会自动收尾，末尾的 `{kind}` 可以省略；删除本行后块体会一直延伸到文件末尾，结果一致"
-            )
-        };
-        warnings.push(BuildWarning::new(
-            crate::lang::diagnostic::code::TAIL_BLOCK_CLOSE,
-            "warning",
-            dic_path,
-            (i + 1) as i64,
-            crate::lang::diagnostic::indent_column(raw),
-            message,
-        ));
-    }
-}
-
 /// 外层判断体只套一条嵌套判断（NEB0110）：
 ///
 /// ```text
@@ -1142,10 +1069,7 @@ pub(crate) fn check_nested_if_merge(
         while j < code.len() {
             let (_, ind, t) = &code[j];
             let is_else = *ind == *inner_indent
-                && (t.starts_with("否则如果:")
-                    || t.starts_with("elif:")
-                    || t.as_str() == "否则"
-                    || t.as_str() == "else");
+                && (t.starts_with("否则如果:") || t.as_str() == "否则");
             has_else |= is_else;
             if if_block_head(t).is_some() {
                 depth += 1;
@@ -1185,12 +1109,9 @@ pub(crate) fn check_nested_if_merge(
     }
 }
 
-/// 判断块头：`如果:条件` / `if:条件` → (块头原文, 去空白条件)。
+/// 判断块头：`如果:条件` → (块头原文, 去空白条件)。
 pub(crate) fn if_block_head(t: &str) -> Option<(&'static str, &str)> {
-    if let Some(rest) = t.strip_prefix("如果:") {
-        return Some(("如果:", rest.trim()));
-    }
-    t.strip_prefix("if:").map(|rest| ("if:", rest.trim()))
+    t.strip_prefix("如果:").map(|rest| ("如果:", rest.trim()))
 }
 
 /// 两个判断条件能否直接用 `&&` 合并：含 `||` / 按位符 / 方括号 / 括号 / 三目 / `$调用$` 时

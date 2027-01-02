@@ -300,7 +300,14 @@ impl Server {
                     None => format!("内置函数 · 参数 {rule}"),
                 };
                 let documentation = match &meta {
-                    Some(meta) => super::lookup::builtin_hover_meta(meta, &rule),
+                    Some(meta) => {
+                        let info = super::lookup::builtin_hover_meta(meta);
+                        if info.is_empty() {
+                            "内置函数".to_string()
+                        } else {
+                            info
+                        }
+                    }
                     None => "内置函数".to_string(),
                 };
                 push_item(
@@ -367,8 +374,8 @@ impl Server {
         let text = if is_variable_position(line, start, end, &token, &vars) {
             Some(variable_doc(&vars, &token))
         } else {
-            self.symbol_doc(doc, &qualified)
-                .or_else(|| self.symbol_doc(doc, &token))
+            self.symbol_doc(doc, &vars, &qualified)
+                .or_else(|| self.symbol_doc(doc, &vars, &token))
                 .or_else(|| self.index_entry_doc(uri, &qualified))
                 .or_else(|| self.index_entry_doc(uri, &token))
                 .or_else(|| self.import_entry_doc(uri, &doc.text, &qualified))

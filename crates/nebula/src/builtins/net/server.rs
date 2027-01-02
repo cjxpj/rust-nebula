@@ -1503,6 +1503,11 @@ fn run_ws_message(
     text: &str,
     typ: &str,
 ) -> String {
+    // WS 回调可能跑在没有上下文作用域的连接线程：每条消息安装一个上下文，
+    // 脚本内 `%当前上下文%` / 派生任务都能看到稳定的同一节点。
+    let _ctx_scope = crate::runtime::state::context::enter(
+        crate::runtime::state::context::current_or_root(),
+    );
     inject_ws_session_vars(req, ws_obj);
     if let Some(h) = session.func.as_ref() {
         return call_ws_func(h, vec![Value::Str(text.to_string())], "类型", typ);
@@ -1859,9 +1864,7 @@ impl WsInbox {
     fn wait_cancellable(&self, timeout_ms: u64) -> std::result::Result<String, String> {
         // 锁毒化时不 panic：关闭唤醒比毒化标记更重要，继续用内部数据。
         let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
-        if crate::base::cancel::is_cancelled() {
-            return Err("执行已取消".to_string());
-        }
+        crate::base::cancel::check()?;
         if let Some(m) = q.pop_front() {
             return Ok(m);
         }
@@ -1871,9 +1874,7 @@ impl WsInbox {
         let generation = self.generation.load(Ordering::SeqCst);
         let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms.max(1));
         loop {
-            if crate::base::cancel::is_cancelled() {
-                return Err("执行已取消".to_string());
-            }
+            crate::base::cancel::check()?;
             if let Some(m) = q.pop_front() {
                 return Ok(m);
             }
@@ -2261,6 +2262,8 @@ pub(crate) fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                 // 接收线程不继承父线程的 thread-local，显式把取消链带过去，
                 // 宿主取消后读循环才能退出并 close 收件箱。
                 let cancel_tokens = crate::base::cancel::tokens();
+                // 线程局部上下文同样不跨线程：把创建时的上下文带进接收 / 心跳线程。
+                let ctx_parent = crate::runtime::state::context::current_or_root();
                 if auto {
                     let (tx2, stop2, inbox2) = (tx.clone(), stop.clone(), inbox.clone());
                     let (e, inj, h, p) =
@@ -2268,8 +2271,10 @@ pub(crate) fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                     let cfg2 = cfg.clone();
                     if let Some(rx) = rx {
                         let tokens = cancel_tokens.clone();
+                        let ctx = ctx_parent.clone();
                         std::thread::spawn(move || {
                             let _cancel = crate::base::cancel::enter_tokens(tokens);
+                            let _ctx_scope = crate::runtime::state::context::enter(ctx);
                             ws_client_auto(url, e, rx, tx2, stop2, h, inbox2, inj, cfg2, p)
                         });
                     }
@@ -2297,8 +2302,10 @@ pub(crate) fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                     let (inbox2, cfg2) = (inbox.clone(), cfg.clone());
                     if let Some(rx) = rx {
                         let tokens = cancel_tokens.clone();
+                        let ctx = ctx_parent.clone();
                         std::thread::spawn(move || {
                             let _cancel = crate::base::cancel::enter_tokens(tokens);
+                            let _ctx_scope = crate::runtime::state::context::enter(ctx);
                             ws_client_loop(&mut socket, &mut run, &rx, &inbox2, &cfg2);
                         });
                     }
@@ -2308,8 +2315,10 @@ pub(crate) fn ws_connect(d: &mut DicInputs) -> Result<Value> {
                     let run = WsClientRun::new(entry.clone(), tx.clone(), &inject_json);
                     // 心跳线程同样继承取消链：宿主取消后不停连也不会留下永久线程。
                     let tokens = cancel_tokens.clone();
+                    let ctx = ctx_parent.clone();
                     std::thread::spawn(move || {
                         let _cancel = crate::base::cancel::enter_tokens(tokens);
+                        let _ctx_scope = crate::runtime::state::context::enter(ctx);
                         ws_client_heartbeat(run, tx2, stop2, hb_ms);
                     });
                 }
@@ -2608,7 +2617,7 @@ fn ws_client_auto(
         if let Ok((mut socket, _resp)) =
             client_request(&url, Some(&headers)).and_then(|req| ws_dial(req, &proxy))
         {
-            retry = 0;
+            let connected_at = std::time::Instant::now();
             set_ws_nonblocking(&socket);
             // 上一轮断线时收件箱被关闭；重连成功后恢复，后续等待继续阻塞。
             inbox.reopen();
@@ -2620,6 +2629,11 @@ fn ws_client_auto(
             }
             if ws_client_loop(&mut socket, &mut run, &rx, &inbox, &cfg) {
                 return;
+            }
+            // 只有连接稳定存活过（>=5 秒）才清零重试计数；服务端握手后立即断开时
+            // 继续按失败累加退避，避免退避永远回到最短间隔形成高频重连死循环。
+            if connected_at.elapsed() >= Duration::from_secs(5) {
+                retry = 0;
             }
         }
         if stop.load(Ordering::Relaxed) || crate::base::cancel::is_cancelled() {

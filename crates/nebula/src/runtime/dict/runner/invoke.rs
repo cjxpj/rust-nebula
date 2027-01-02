@@ -42,7 +42,7 @@ pub fn dic_run_timeout(d: &Arc<NebulaDic>, trigger: &str, timeout_ms: u64) -> Ru
     }
 }
 
-/// 执行特殊事件（[事件]触发词）。
+/// 执行特殊事件（`[事件]`触发词）。
 pub fn dic_run_event(d: &NebulaDic, event: &str, trigger: &str) -> String {
     dic_run_event_with_p(d, event, trigger, Val::arc())
 }
@@ -137,7 +137,7 @@ pub fn inject_func(
     Ok(())
 }
 
-/// 以私有局部变量表运行 [内部]触发词。
+/// 以私有局部变量表运行 `[内部]`触发词。
 pub fn dic_run_private(dic: &NebulaDic, trigger: &str) -> String {
     dic_run_event(dic, "内部", trigger)
 }
@@ -363,7 +363,7 @@ pub fn call_broadcast_func_value(d: &NebulaDic, func: &str, data: &Value, p: Arc
     call_broadcast_func_value_at(d, func, data, p, &d.path)
 }
 
-/// 同 [call_broadcast_func_value]，但优先执行来源文件为 [prefer_path] 的广播词条。
+/// 同 [call_broadcast_func_value]，但优先执行来源文件为 `prefer_path` 的广播词条。
 pub fn call_broadcast_func_value_at(
     d: &NebulaDic,
     func: &str,
@@ -387,31 +387,74 @@ pub(super) fn call_entry_with_values_p(
     args: &[Value],
     p: Arc<Val>,
 ) -> String {
-    let data = d.data.clone();
+    call_entry_values_impl(&d.data, &d.path, d.val.root(), entry, func, args, p).0
+}
+
+/// 在内置函数里按名调用当前词库函数：实参按值传递（保留对象 / 映射 / 上下文句柄等结构化值），
+/// 返回值同样保留结构化值（函数只输出一行对象 / 列表 / 类实例时原样返回）。
+/// 找不到函数或函数体报错时返回可 try 捕获的错误文本。
+pub fn call_func_values(
+    data: &Arc<crate::runtime::core::model::BuildValue>,
+    root: &Arc<Val>,
+    func: &str,
+    args: &[Value],
+) -> std::result::Result<Value, String> {
+    let Some(entry) = lookup_func(data, func, args.len()) else {
+        return Err(format!("函数不存在：{func}"));
+    };
+    let path = match root.get("_词库路径_") {
+        Some(Value::Str(p)) => p,
+        _ => String::new(),
+    };
+    let (_out, err, value) = call_entry_values_impl(
+        data,
+        &path,
+        root.clone(),
+        &entry,
+        func,
+        args,
+        Val::arc(),
+    );
+    match err {
+        Some(e) => Err(e),
+        None => Ok(value),
+    }
+}
+
+fn call_entry_values_impl(
+    data: &Arc<crate::runtime::core::model::BuildValue>,
+    path: &str,
+    root: Arc<Val>,
+    entry: &Arc<crate::runtime::core::model::BuildDic>,
+    func: &str,
+    args: &[Value],
+    p: Arc<Val>,
+) -> (String, Option<String>, Value) {
+    let data = data.clone();
     let instrs = compiled_instrs_cached(entry, data.fold_env());
     let pid = path_id();
-    if !d.val.root().str_eq_id(pid, &d.path) {
-        d.val.root().set_raw_id(pid, Value::Str(d.path.clone()));
+    if !root.str_eq_id(pid, path) {
+        root.set_raw_id(pid, Value::Str(path.to_string()));
     }
     let frame = crate::runtime::exec::interp::pooled_val();
     frame.set_call_frame(true);
     for (k, v) in p.get_all() {
         frame.set_raw(&k, v);
     }
-    let root = d.val.root();
     if entry.owner.is_some() {
         if let Some(o) = entry.owner.as_deref() {
             frame.set_parent(Some(lib_module(o)));
         }
     } else {
-        if let Some(o) = entry.source_lib.as_deref().or_else(|| d.lib_name()) {
+        let lib_name = crate::runtime::dict::runner::lib_name_of_path(path);
+        if let Some(o) = entry.source_lib.as_deref().or(lib_name.as_deref()) {
             let module = lib_module(o);
             // 根帧就是库模块时不能再把父帧指向自己，否则变量查找会沿自引用无限递归。
             if root.parent().is_none() && !Arc::ptr_eq(&root, &module) {
                 root.set_parent(Some(module));
             }
         }
-        frame.set_parent(Some(root));
+        frame.set_parent(Some(root.clone()));
     }
     let (trigger_id, trigger_word_id, paren0_id, param0_id) = reserved_call_ids();
     let name_val = Value::Str(func.to_string());
@@ -475,12 +518,12 @@ pub(super) fn call_entry_with_values_p(
         if let Some(o) = entry.owner.as_deref() {
             frame.set_parent(Some(lib_module(o)));
         } else {
-            frame.set_parent(Some(d.val.root()));
+            frame.set_parent(Some(root.clone()));
         }
     }
     let ctx = crate::runtime::exec::interp::PooledFrame::new(
         data.clone(),
-        d.val.root(),
+        root.clone(),
         frame,
         entry.owner.clone(),
     );
@@ -493,7 +536,21 @@ pub(super) fn call_entry_with_values_p(
     );
     let _dbg_src = crate::toolkit::debug::enter_source(&entry.source_path);
     let _source = enter_source_path(&entry.source_path);
-    dic_run_instrs_meta_boundary(&ctx, &instrs.instrs, instrs.skip_line)
+    let out = dic_run_instrs_meta_boundary(&ctx, &instrs.instrs, instrs.skip_line);
+    let halted = ctx.halted();
+    let value = crate::runtime::exec::interp::take_call_result(&ctx.sys, out.clone(), halted, false);
+    let err = if ctx.stop() {
+        let msg = match ctx.val.scope.get("报错") {
+            Some(Value::Error(e)) => e.text(),
+            Some(Value::Str(text)) if !text.is_empty() => text,
+            Some(Value::Null) | None => String::new(),
+            Some(other) => crate::runtime::core::value::convert::any_to_string(&other),
+        };
+        Some(if msg.is_empty() { out.clone() } else { msg })
+    } else {
+        None
+    };
+    (out, err, value)
 }
 
 /// 按函数名与实参个数查找词条（[call_func] 专用）。

@@ -47,7 +47,7 @@ pub fn hit(owner: Option<&str>, line: i64) {
     });
 }
 
-/// 主词库中所有可执行语句的源码行号（不含 [测试] 等词条头）。
+/// 主词库中所有可执行语句的源码行号（不含 `[测试]` 等词条头）。
 pub fn executable_lines(data: &BuildValue, source: &str) -> BTreeSet<i64> {
     let source_lines: Vec<&str> = source.lines().collect();
     let mut out = BTreeSet::new();

@@ -902,7 +902,7 @@ pub(crate) use runs::record_out_value;
 #[allow(unused_imports)]
 use runs::is_structured_out;
 #[allow(unused_imports)]
-use runs::take_call_result;
+pub(crate) use runs::take_call_result;
 #[allow(unused_imports)]
 use runs::bind_return_value;
 #[allow(unused_imports)]
@@ -951,6 +951,8 @@ use class::invoke_class_entry;
 use class::run_script_ctor;
 #[allow(unused_imports)]
 use class::run_task_method;
+#[allow(unused_imports)]
+use class::run_ctx_method;
 #[allow(unused_imports)]
 use class::call_native_class_method;
 #[allow(unused_imports)]

@@ -82,6 +82,8 @@ pub enum Value {
     Result(Arc<ResultValue>),
     /// 后台任务对象（`异步=变量:语句` 创建），按对象引用传递。
     Task(Arc<crate::runtime::state::task::TaskHandle>),
+    /// 上下文对象（Go 风格 ctx）：取消/超时/请求级键值树，按对象引用传递。
+    Ctx(Arc<crate::runtime::state::context::ContextNode>),
 }
 
 /// 结果值：`成功` 携带内部值，`失败` 携带结构化错误对象。
@@ -558,6 +560,7 @@ impl Value {
             Value::Class(_) | Value::Func(_) => serde_json::Value::String("[对象]".to_string()),
             Value::Ptr(_) => serde_json::Value::String("[指针]".to_string()),
             Value::Task(_) => serde_json::Value::String("[任务]".to_string()),
+            Value::Ctx(_) => serde_json::Value::String("[上下文]".to_string()),
         }
     }
 
@@ -798,7 +801,7 @@ pub fn copy_value(v: &Value) -> Value {
 //
 // 为什么需要它：`$世界.方法$` 的接收者在运行期是按名字查全局变量的。
 // 如果两个宿主会话注册了同名类，全局变量只会留下最后一个 —— 会话隔离
-// 就必须在这里再挡一层。作用域只在 `NebulaHostRun` 内部生效，退出即恢复，
+// 就必须在这里再挡一层。作用域只在 `NebulaHostRunResult` 内部生效，退出即恢复，
 // 不写任何全局状态。
 thread_local! {
     static HOST_VARS: std::cell::RefCell<Option<std::sync::Arc<std::collections::HashMap<String, Value>>>> =

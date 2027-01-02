@@ -144,6 +144,247 @@ pub(super) fn builtin_doc_hint(name: &str) -> Option<String> {
     Some(format!("详见面板文档《{}》/ {}", file, hit.title))
 }
 
+/// 面板文档函数表里的一条对象方法记录（`$a.获取$` / `$窗口.设置文本$`）。
+#[derive(Clone, Debug)]
+pub(super) struct MethodDoc {
+    pub(super) receiver: String,
+    pub(super) method: String,
+    pub(super) params: String,
+    pub(super) returns: String,
+    pub(super) section: String,
+    pub(super) file: String,
+}
+
+/// 面板文档方法索引：方法行 + 构造函数返回类型到文档文件的归属。
+#[derive(Default)]
+pub(super) struct MethodDocs {
+    pub(super) methods: Vec<MethodDoc>,
+    pub(super) owners: BTreeMap<String, Vec<String>>,
+}
+
+/// 读取（并按文档目录缓存）`文档/函数` 下的方法索引。
+pub(super) fn method_docs_at(dir: &Path) -> std::sync::Arc<MethodDocs> {
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<MethodDocs>>>> = OnceLock::new();
+    let key = dir.to_path_buf();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(hit) = cache.lock().unwrap().get(&key) {
+        return hit.clone();
+    }
+    let docs = Arc::new(scan_method_docs(dir));
+    cache.lock().unwrap().insert(key, docs.clone());
+    docs
+}
+
+/// 扫描方法文档目录：收集表格里的 `$对象.方法$` 行与构造函数返回类型归属。
+pub(super) fn scan_method_docs(dir: &Path) -> MethodDocs {
+    let mut files = Vec::new();
+    collect_markdown_files(dir, &mut files);
+    let mut docs = MethodDocs::default();
+    for path in files {
+        let Some(file) = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+        else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for raw in text.lines() {
+            let trimmed = raw.trim();
+            if !trimmed.starts_with('|') {
+                continue;
+            }
+            let cells: Vec<&str> = trimmed.split('|').map(str::trim).collect();
+            if cells.len() < 6 {
+                continue;
+            }
+            let Some(head) = doc_table_head(cells[1]) else {
+                continue;
+            };
+            let returns = normalize_doc_cell(cells[4]);
+            if let Some((receiver, method)) = head.split_once('.') {
+                let receiver = receiver.trim();
+                let method = method.trim();
+                if receiver.is_empty() || method.is_empty() {
+                    continue;
+                }
+                docs.methods.push(MethodDoc {
+                    receiver: receiver.to_string(),
+                    method: method.to_string(),
+                    params: normalize_doc_cell(cells[2]),
+                    returns: returns.clone(),
+                    section: doc_table_anchor(cells[5]).unwrap_or_default(),
+                    file: file.clone(),
+                });
+                continue;
+            }
+            for token in returns.split([',', '，', '、']) {
+                let token = token.trim();
+                if token.ends_with("对象") || token == "任务" {
+                    let list = docs.owners.entry(token.to_string()).or_default();
+                    if !list.iter().any(|f| f == &file) {
+                        list.push(file.clone());
+                    }
+                }
+            }
+        }
+    }
+    docs
+}
+
+fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_markdown_files(&path, out);
+        } else if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        {
+            out.push(path);
+        }
+    }
+}
+
+/// 表格首列 `$函数名$` / `$对象.方法$` 里的名称（取首个空白前的 token）。
+fn doc_table_head(cell: &str) -> Option<String> {
+    let cell = cell.trim().trim_matches('`').trim();
+    let rest = cell.strip_prefix('$')?;
+    let end = rest.find('$')?;
+    let head = rest[..end].split_whitespace().next()?;
+    (!head.is_empty()).then(|| head.to_string())
+}
+
+fn normalize_doc_cell(cell: &str) -> String {
+    let cell = cell.trim();
+    if cell == "无" || cell == "-" {
+        String::new()
+    } else {
+        cell.to_string()
+    }
+}
+
+/// `[查看](#章节)` 里的章节名。
+fn doc_table_anchor(cell: &str) -> Option<String> {
+    let start = cell.find("](#")? + 3;
+    let rest = &cell[start..];
+    let end = rest.find(')')?;
+    let anchor = rest[..end].trim();
+    (!anchor.is_empty()).then(|| anchor.to_string())
+}
+
+/// 悬停文档：按接收者类型优先匹配对应的对象方法，未知类型时列出全部同名方法。
+pub(super) fn method_doc_hover(receiver_type: Option<&str>, method: &str) -> Option<String> {
+    let dir = crate::base::paths::app_dir_path()
+        .join("pkg")
+        .join("管理面板")
+        .join("文档")
+        .join("函数");
+    let docs = method_docs_at(&dir);
+    lookup_method_doc(&docs, receiver_type, method)
+}
+
+/// 在已解析的方法索引里查方法说明并渲染成悬停文本。
+pub(super) fn lookup_method_doc(docs: &MethodDocs, receiver_type: Option<&str>, method: &str) -> Option<String> {
+    let all: Vec<&MethodDoc> = docs
+        .methods
+        .iter()
+        .filter(|m| m.method == method)
+        .collect();
+    if all.is_empty() {
+        return None;
+    }
+    let mut picked: Vec<&MethodDoc> = Vec::new();
+    let ty = receiver_type
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && *t != "任意");
+    if let Some(ty) = ty {
+        if let Some(files) = docs.owners.get(ty) {
+            picked = all
+                .iter()
+                .copied()
+                .filter(|m| files.iter().any(|f| f == &m.file))
+                .collect();
+        }
+        if picked.is_empty() {
+            let stem = ty.strip_suffix("对象").unwrap_or(ty);
+            picked = all
+                .iter()
+                .copied()
+                .filter(|m| m.receiver == ty || m.receiver == stem)
+                .collect();
+        }
+        if picked.is_empty() {
+            let stem = ty.strip_suffix("对象").unwrap_or(ty);
+            if !stem.is_empty() {
+                picked = all
+                    .iter()
+                    .copied()
+                    .filter(|m| m.file.contains(stem) || m.section.contains(stem))
+                    .collect();
+            }
+        }
+    }
+    if picked.is_empty() {
+        picked = all;
+    }
+    Some(render_method_docs(&picked))
+}
+
+fn render_method_docs(docs: &[&MethodDoc]) -> String {
+    if docs.len() == 1 {
+        let m = docs[0];
+        let mut sig = format!("[函数]{}", m.method);
+        if !m.params.is_empty() {
+            sig.push(' ');
+            sig.push_str(&m.params);
+        }
+        if !m.returns.is_empty() {
+            sig.push_str(" => ");
+            sig.push_str(&m.returns);
+        }
+        return format!(
+            "**{sig}**\n\n详见面板文档{}",
+            doc_file_section(&m.file, &m.section)
+        );
+    }
+    let mut text = format!("**方法 {}**", docs[0].method);
+    for m in docs {
+        let mut line = format!("- `${}.{}$`", m.receiver, m.method);
+        if !m.params.is_empty() {
+            line.push(' ');
+            line.push_str(&m.params);
+        }
+        if !m.returns.is_empty() {
+            line.push_str(" => ");
+            line.push_str(&m.returns);
+        }
+        line.push_str(&format!(
+            "（{}）",
+            doc_file_section(&m.file, &m.section)
+        ));
+        text.push_str("\n\n");
+        text.push_str(&line);
+    }
+    text
+}
+
+fn doc_file_section(file: &str, section: &str) -> String {
+    if section.is_empty() {
+        format!("《{file}》")
+    } else {
+        format!("《{file}》/ {section}")
+    }
+}
+
 pub(super) fn entry_display(head: &crate::lang::syntax::EntryHead) -> String {
     if head.class.is_empty() {
         head.name.clone()

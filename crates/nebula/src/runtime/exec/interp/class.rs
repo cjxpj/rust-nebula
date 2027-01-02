@@ -476,6 +476,112 @@ pub(super) fn run_task_method(
     }
 }
 
+/// 上下文对象方法：取消 / 已取消 / 原因 / 检查 / 截止 / 剩余 / 值 / 有 / 全部值 / 带取消 / 带超时 / 带值。
+pub(super) fn run_ctx_method(
+    ctx: &ExecCtx,
+    node: &Arc<crate::runtime::state::context::ContextNode>,
+    method_args: &[String],
+    capture_err: bool,
+) -> Option<Value> {
+    let method = method_args.first()?.as_str();
+    let text_arg = |ctx: &ExecCtx, i: usize| -> Option<String> {
+        method_args
+            .get(i)
+            .map(|raw| any_to_string(&eval_arg_text(ctx, raw)))
+    };
+    match method {
+        "取消" => {
+            let reason = text_arg(ctx, 1).filter(|s| !s.is_empty());
+            Some(Value::Bool(node.cancel(reason)))
+        }
+        "已取消" => Some(Value::Bool(node.is_cancelled())),
+        "原因" => Some(Value::Str(node.error_text().unwrap_or_default())),
+        "检查" => match node.error_text() {
+            Some(msg) => Some(Value::Str(handle_func_error(ctx, method, &msg, capture_err))),
+            None => Some(Value::Str(String::new())),
+        },
+        "截止" => Some(match node.deadline_ms() {
+            Some(ms) => Value::number(ms),
+            None => Value::Null,
+        }),
+        "剩余" => Some(Value::number(node.remaining_ms().unwrap_or(-1))),
+        "值" => {
+            let key = text_arg(ctx, 1).unwrap_or_default();
+            if key.is_empty() {
+                return Some(Value::Str(handle_func_error(
+                    ctx,
+                    method,
+                    "缺少键名",
+                    capture_err,
+                )));
+            }
+            Some(node.value(&key).unwrap_or(Value::Null))
+        }
+        "有" => {
+            let key = text_arg(ctx, 1).unwrap_or_default();
+            Some(Value::Bool(!key.is_empty() && node.value(&key).is_some()))
+        }
+        "全部值" => Some(Value::map(node.all_values())),
+        "带取消" => Some(Value::Ctx(node.derive_cancel())),
+        "带超时" => {
+            let raw = match text_arg(ctx, 1) {
+                Some(s) => s,
+                None => {
+                    return Some(Value::Str(handle_func_error(
+                        ctx,
+                        method,
+                        "需要超时毫秒",
+                        capture_err,
+                    )))
+                }
+            };
+            let trimmed = raw.trim();
+            match trimmed.parse::<i64>() {
+                Ok(ms) if ms >= 0 => Some(Value::Ctx(node.derive_timeout(ms as u64))),
+                Ok(_) => Some(Value::Str(handle_func_error(
+                    ctx,
+                    method,
+                    "超时毫秒不能为负数",
+                    capture_err,
+                ))),
+                Err(_) => Some(Value::Str(handle_func_error(
+                    ctx,
+                    method,
+                    &format!("超时毫秒需要非负整数，实际为：{trimmed}"),
+                    capture_err,
+                ))),
+            }
+        }
+        "带值" => {
+            let key = match text_arg(ctx, 1) {
+                Some(k) => k.trim().to_string(),
+                None => {
+                    return Some(Value::Str(handle_func_error(
+                        ctx,
+                        method,
+                        "需要键名",
+                        capture_err,
+                    )))
+                }
+            };
+            if key.is_empty() {
+                return Some(Value::Str(handle_func_error(
+                    ctx,
+                    method,
+                    "键名不能为空",
+                    capture_err,
+                )));
+            }
+            let value = match method_args.get(2) {
+                Some(raw) => eval_arg_text(ctx, raw),
+                None => Value::Str(String::new()),
+            };
+            Some(Value::Ctx(node.derive_value(key, value)))
+        }
+        _ => None,
+    }
+}
+
 /// 调用类命名空间里的原生可调用名（`fn_map`，注入类方法）：构造方法输入并执行。
 /// `inputs` 为预先求值好的参数（已过原生守卫）；为空时按 `method_args` 现场求值。
 pub(super) fn call_native_class_method(
@@ -518,7 +624,7 @@ pub(super) fn call_native_class_method(
     }
 }
 
-/// 调用类名静态函数：经 类名.名 访问，不绑定实例。
+/// 类名限定调用：经 类名.名 访问原生类方法表，不绑定实例。
 pub(super) fn run_static_method(
     ctx: &ExecCtx,
     class_name: &str,
@@ -529,7 +635,7 @@ pub(super) fn run_static_method(
         return None;
     }
     let cd = ctx.dic.class.get(class_name)?.clone();
-    // 注入类（原生类）只有方法表、没有静态函数词条：类名限定调用直接落到 fn_map，
+    // 注入类（原生类）只有方法表：类名限定调用直接落到 fn_map，
     // 让 `$输出.打印 …$` 这种写法不必先 `new` 一次。
     if cd.fn_map.contains_key(&method_args[0]) {
         let mut list = vec![Value::Str(method_args[0].clone())];
@@ -559,13 +665,7 @@ pub(super) fn run_static_method(
             capture_err,
         ));
     }
-    let entry = crate::runtime::core::model::class_find_static_method(
-        &ctx.dic.class,
-        class_name,
-        &method_args[0],
-        ctx.owner.as_deref(),
-    )?;
-    invoke_class_entry(ctx, &cd, &entry, method_args, capture_err)
+    None
 }
 
 /// 父.方法(...)：显式调用父类实现，沿用当前实例。

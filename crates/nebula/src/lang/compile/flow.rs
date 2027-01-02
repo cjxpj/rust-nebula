@@ -156,15 +156,9 @@ impl Compiler {
     }
 }
 pub(super) fn inline_if_start(text: &str) -> Option<String> {
-    if let Some(rest) = text.strip_prefix("如果:") {
-        let cond = rest.trim();
-        return (!cond.ends_with(':')).then(|| cond.to_string());
-    }
-    if let Some(rest) = text.strip_prefix("if:") {
-        let cond = rest.trim();
-        return (!cond.ends_with(':')).then(|| cond.to_string());
-    }
-    None
+    let rest = text.strip_prefix("如果:")?;
+    let cond = rest.trim();
+    (!cond.ends_with(':')).then(|| cond.to_string())
 }
 
 pub(super) fn inline_elif_cond(text: &str) -> Option<String> {
@@ -172,15 +166,11 @@ pub(super) fn inline_elif_cond(text: &str) -> Option<String> {
         let cond = text[13..].trim();
         return (!cond.is_empty() && !cond.ends_with(':')).then(|| cond.to_string());
     }
-    if text.len() > 5 && text.starts_with("elif:") {
-        let cond = text[5..].trim();
-        return (!cond.is_empty() && !cond.ends_with(':')).then(|| cond.to_string());
-    }
     None
 }
 
 pub(super) fn inline_is_else(text: &str) -> bool {
-    text == "else" || text == "否则"
+    text == "否则"
 }
 
 pub(super) fn inline_is_endif(text: &str) -> bool {

@@ -46,7 +46,7 @@ fn apply_log_setting(key: &str) {
 pub fn apply_runtime_side_effects(name: &str) {
     let key = name.trim().to_ascii_uppercase();
     match key.as_str() {
-        "CAPABILITY_MODE" | "CAPABILITY_POLICY" => {
+        "CAPABILITY_POLICY" => {
             let _ = crate::security::capability::install_from_settings();
         }
         "DISABLE_SANDBOX" | "ALLOW_PATHS" | "ALLOW_NET" => {

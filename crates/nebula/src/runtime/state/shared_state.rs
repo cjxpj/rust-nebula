@@ -70,8 +70,8 @@ impl LockHandle {
         }
         inner.waiting += 1;
         let outcome = loop {
-            if cancel::is_cancelled() {
-                break Err("执行已取消".to_string());
+            if let Err(e) = cancel::check() {
+                break Err(e);
             }
             if past(deadline) {
                 break Ok(false);

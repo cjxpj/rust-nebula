@@ -1255,7 +1255,7 @@ fn cond_header_of(t: &str) -> Option<(&'static str, &str)> {
         if h.init.is_some() {
             return None;
         }
-        if matches!(h.kw, "如果:" | "否则如果:" | "if:" | "elif:") {
+        if matches!(h.kw, "如果:" | "否则如果:") {
             return Some((h.kw, h.cond));
         }
     }

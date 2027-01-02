@@ -69,11 +69,16 @@ pub(super) fn is_match_branch_head(t: &str) -> bool {
     t.starts_with(MATCH_CASE_HEAD) || python_else_header(t).is_some()
 }
 
-/// 闭合行判断，兼容展开阶段写出的 `// 如果尾` / `// 结尾` 注释形态。
+/// 闭合行判断，识别展开阶段写出的 `// 如果尾` / `// 结尾` 注释形态。
 pub(super) fn is_close_line(t: &str, keyword: &str) -> bool {
-    close_repeat(t, keyword).is_some()
+    is_close_keyword(t, keyword)
         || t.strip_prefix("//")
-            .is_some_and(|rest| close_repeat(rest.trim(), keyword).is_some())
+            .is_some_and(|rest| is_close_keyword(rest.trim(), keyword))
+}
+
+/// 是否为单独的闭合行 `如果尾` / `结尾`。
+pub(crate) fn is_close_keyword(line: &str, keyword: &str) -> bool {
+    line.trim() == keyword
 }
 
 /// `匹配:表达式` 是匹配块头，还是变量名恰好叫 `匹配` 的普通赋值。
@@ -142,26 +147,8 @@ pub(super) fn end_is_if_branch(t: &str) -> bool {
     python_elif_header(t).is_some() || python_else_header(t).is_some()
 }
 
-/// 解析闭合行与折叠次数：`如果尾` / `结尾` 返回 1，`如果尾x4` / `结尾x3` 返回 4 / 3（兼容全角 `×`）。
-/// 关键字后不是合法次数时返回 None，该行按普通正文处理。
-pub(crate) fn close_repeat(line: &str, keyword: &str) -> Option<usize> {
-    let rest = line.strip_prefix(keyword)?.trim();
-    if rest.is_empty() {
-        return Some(1);
-    }
-    let digits = rest
-        .strip_prefix('x')
-        .or_else(|| rest.strip_prefix('×'))?
-        .trim();
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    Some(digits.parse::<usize>().unwrap_or(usize::MAX))
-}
-
 /// 把 `结尾` 风格源码改写为等价的缩进源码（`结尾` / `如果尾` 变为同级注释，行数不变）。
 /// `如果尾` 只闭合最近一个 `如果:` 块；判断块只认 `如果尾`，`结尾` 只闭合其它块。
-/// 闭合行可折叠：`如果尾x4` 等于连写 4 个 `如果尾`，`结尾x3` 等于连写 3 个 `结尾`。
 /// 返回值中的问题使用源行号。
 pub fn expand_end_blocks(lines: &[String], line_nums: &[i64]) -> (Vec<String>, Vec<(i64, String)>) {
     let full = expand_end_blocks_full(lines, line_nums);
@@ -287,16 +274,6 @@ pub fn expand_end_blocks_full(lines: &[String], line_nums: &[i64]) -> EndBlockEx
         }
         // 多行匿名结构类型块：`a=@{ … }` / `a?=@{ … }`，折叠成单行 `a=@{键:类型, ...}`。
         if frames.is_empty() && arrays.is_empty() && json_buf.is_none() {
-            // 旧写法 `a=?@{` / `a=？@{`：可空标记已移到变量名后（`a?=@{`）。
-            if t.trim_end().ends_with("=?@{") || t.trim_end().ends_with("=？@{") {
-                issues.push((
-                    line_no(i),
-                    "可空写法改为 `?=@{`（`?` / `？` 紧跟变量名，如 `a?=@{`）".to_string(),
-                ));
-                let parsed = crate::lang::syntax::parse_typed_struct_block(lines, i + 1);
-                skip_to = parsed.close_idx.saturating_add(1).min(lines.len());
-                continue;
-            }
             if let Some(prefix) = crate::lang::syntax::return_type_block_head(t) {
                 let parsed = crate::lang::syntax::parse_typed_struct_block(lines, i + 1);
                 for (idx, msg) in parsed.errors {
@@ -623,81 +600,39 @@ pub fn expand_end_blocks_full(lines: &[String], line_nums: &[i64]) -> EndBlockEx
                 continue;
             }
         }
-        if let Some(count) = close_repeat(t, "如果尾") {
-            if count == 0 {
-                issues.push((line_no(i), "折叠闭合次数必须 ≥ 1（`如果尾x0`）".to_string()));
-                continue;
-            }
-            let mut closed = 0usize;
-            while closed < count {
-                match stack
-                    .iter()
-                    .rposition(|(kind, _, _, _)| *kind == EndKind::If)
-                {
-                    Some(pos) => {
-                        // 旧写法允许内层块省略闭合：一起收到 `如果:` 为止。
-                        while stack.len() > pos {
-                            let (_, lvl, _, _) = stack.pop().unwrap();
-                            level = lvl;
-                        }
-                        out.push(format!("{}// 如果尾", "    ".repeat(level)));
-                        closed += 1;
-                    }
-                    None => break,
+        if is_close_keyword(t, "如果尾") {
+            match stack.last() {
+                Some((EndKind::If, lvl, _, _)) => {
+                    let lvl = *lvl;
+                    stack.pop();
+                    level = lvl;
+                    out.push(format!("{}// 如果尾", "    ".repeat(level)));
                 }
-            }
-            if closed < count {
-                issues.push((
+                Some(_) => issues.push((
                     line_no(i),
-                    if count == 1 {
-                        "多余的 `如果尾`（没有打开的 `如果:` 块）".to_string()
-                    } else {
-                        format!(
-                            "`如果尾x{count}` 折叠次数过多：只找到 {closed} 个可闭合的 `如果:` 块"
-                        )
-                    },
-                ));
+                    "`如果尾` 前有未闭合的块（缺少 `结尾`）".to_string(),
+                )),
+                None => issues.push((
+                    line_no(i),
+                    "多余的 `如果尾`（没有打开的 `如果:` 块）".to_string(),
+                )),
             }
             continue;
         }
-        if let Some(count) = close_repeat(t, "结尾") {
-            if count == 0 {
-                issues.push((line_no(i), "折叠闭合次数必须 ≥ 1（`结尾x0`）".to_string()));
-                continue;
-            }
-            let mut closed = 0usize;
-            while closed < count {
-                match stack.pop() {
-                    Some((kind, lvl, _, _)) => {
-                        level = lvl;
-                        if kind == EndKind::If {
-                            issues.push((
-                                line_no(i),
-                                if count == 1 {
-                                    "判断块只能用 `如果尾` 闭合（`结尾` 只闭合其它块）".to_string()
-                                } else {
-                                    format!(
-                                        "`结尾x{count}` 碰到的最后一个块是判断块：判断块只能用 `如果尾` 闭合"
-                                    )
-                                },
-                            ));
-                        }
-                        out.push(format!("{}// 结尾", "    ".repeat(level)));
-                        closed += 1;
+        if is_close_keyword(t, "结尾") {
+            match stack.pop() {
+                Some((kind, lvl, _, _)) => {
+                    level = lvl;
+                    if kind == EndKind::If {
+                        issues.push((
+                            line_no(i),
+                            "判断块只能用 `如果尾` 闭合（`结尾` 只闭合其它块）".to_string(),
+                        ));
                     }
-                    None => break,
+                    out.push(format!("{}// 结尾", "    ".repeat(level)));
                 }
-            }
-            if closed < count {
-                issues.push((
-                    line_no(i),
-                    if count == 1 {
-                        "多余的 `结尾`（没有打开的块）".to_string()
-                    } else {
-                        format!("`结尾x{count}` 折叠次数过多：只找到 {closed} 个可闭合的块")
-                    },
-                ));
-                if closed == 0 {
+                None => {
+                    issues.push((line_no(i), "多余的 `结尾`（没有打开的块）".to_string()));
                     out.push("// 结尾".to_string());
                 }
             }
@@ -801,8 +736,7 @@ pub fn has_block_syntax(lines: &[String]) -> bool {
             }
             continue;
         }
-        if close_repeat(t, "结尾").is_some()
-            || close_repeat(t, "如果尾").is_some()
+        if is_close_keyword(t, "结尾") || is_close_keyword(t, "如果尾")
             || end_block_header(t).is_some()
             || end_is_if_branch(t)
             || struct_block_header(return_prefix(t).1).is_some()

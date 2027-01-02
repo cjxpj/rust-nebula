@@ -1,9 +1,9 @@
-//! R3 能力策略集成测试：Legacy 沿用旧行为、Enforce 拒绝/放行、执行器子策略收窄。
+//! R3 能力策略集成测试：未配置放行、策略拒绝/放行、执行器子策略收窄。
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use nebula::security::capability::{self, Cap, CapLayer, CapMode, CapPolicy, Layer};
+use nebula::security::capability::{self, Cap, CapLayer, CapPolicy, Layer};
 use nebula::runtime::core::inputs::Args;
 use nebula::security::sandbox::{self, Sandbox};
 
@@ -34,19 +34,17 @@ fn allow_layer(cap: Cap, root: &Path, layer: Layer) -> CapLayer {
 }
 
 fn write_policy(root: &Path) -> CapPolicy {
-    CapPolicy::new(CapMode::Enforce).with_layer(allow_layer(Cap::FsWrite, root, Layer::Manifest))
+    CapPolicy::new().with_layer(allow_layer(Cap::FsWrite, root, Layer::Manifest))
 }
 
 #[test]
-fn legacy_mode_keeps_old_behavior() {
+fn no_policy_allows_calls() {
     let _guard = lock();
     reset();
-    capability::set_policy(CapPolicy::legacy());
-    let root = temp_root("legacy");
+    let root = temp_root("no-policy");
     let inside = root.join("a.txt");
     let inside = inside.to_string_lossy().to_string();
     assert!(sandbox::guard_call("写", &args(&["写", &inside])).is_ok());
-    // 旧沙箱未启用时网络访问不受限制，Legacy 能力模式必须保持这一点。
     assert!(sandbox::guard_call("访问", &args(&["访问", "http://127.0.0.1:9/x"])).is_ok());
     reset();
 }
@@ -91,11 +89,10 @@ fn ini_manifest_grants_are_enforced() {
     reset();
     let root = temp_root("ini");
     let text = format!(
-        "[能力]\n能力版本 = 1\n能力模式 = 声明\n允许文件写 = {}\n",
+        "[能力]\n能力版本 = 1\n允许文件写 = {}\n",
         root.display()
     );
     let policy = capability::from_ini(&text).expect("清单应解析成功");
-    assert!(policy.is_enforce());
     capability::set_policy(policy);
     let inside = root.join("a.txt").to_string_lossy().to_string();
     assert!(sandbox::guard_call("写", &args(&["写", &inside])).is_ok());
@@ -112,7 +109,7 @@ fn ini_manifest_grants_are_enforced() {
 fn net_host_grant_allows_declared_and_rejects_others() {
     let _guard = lock();
     reset();
-    let policy = CapPolicy::new(CapMode::Enforce).with_layer(
+    let policy = CapPolicy::new().with_layer(
         CapLayer::new(Layer::Manifest).allow(Cap::NetOut, "example.com"),
     );
     capability::set_policy(policy);

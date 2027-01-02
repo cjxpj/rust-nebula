@@ -325,7 +325,6 @@ pub use class::class_name_of;
 pub use class::instance_named;
 pub use class::class_find_method;
 pub use class::class_own_new;
-pub use class::class_find_static_method;
 #[allow(unused_imports)]
 use class::static_value;
 pub use class::apply_class_metadata;

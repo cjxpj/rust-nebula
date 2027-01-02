@@ -249,7 +249,6 @@ getters_u32! {
 getters_text! {
     log_level => LOG_LEVEL,
     log_format => LOG_FORMAT,
-    capability_mode => CAPABILITY_MODE,
     tenant_auth_file => TENANT_AUTH_FILE,
     tenant_quota_file => TENANT_QUOTA_FILE,
 }
@@ -672,8 +671,6 @@ pub const EXECUTOR_POOL_IDLE_MS: u64 = 60_000;
 pub const EXECUTOR_POOL_ACQUIRE_MS: u64 = 5_000;
 /// 能力策略文件路径（简单 INI/JSON）；None 表示只读取数据目录下的 nebula.ini。
 pub const CAPABILITY_POLICY: Option<&str> = None;
-/// 能力策略默认模式：legacy 沿用旧沙箱行为，enforce 按清单声明拒绝未授权能力。
-pub const CAPABILITY_MODE: &str = "legacy";
 /// Engine 启动时额外放行的文件路径前缀；空列表表示只放行数据目录与 pkg 根。
 pub const ALLOW_PATHS: &[&str] = &[];
 /// Engine 启动时额外放行的网络主机；空列表表示只允许非内网地址。

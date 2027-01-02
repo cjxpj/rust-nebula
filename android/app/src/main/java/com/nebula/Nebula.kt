@@ -67,9 +67,6 @@ object Nebula {
     // 账号 CPU 占用快照。
     external fun accountStats(): String
 
-    // 轮询事件（空串表示暂无事件）。
-    external fun pollEvent(): String
-
     @Volatile
     var hostHandler: ((String, String) -> String)? = null
 

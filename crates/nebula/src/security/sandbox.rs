@@ -788,7 +788,7 @@ pub fn guard_path_arg(raw: &str) -> Result<()> {
     }
 }
 
-/// 供原生类方法使用的网络守卫：接受 URL 或 host[:port]，按全局与派生策略校验。
+/// 供原生类方法使用的网络守卫：接受 URL 或 `host[:port]`，按全局与派生策略校验。
 /// 空地址按「未提供」跳过；未启用沙箱时放行；无法解析的非空地址按拒绝处理。
 pub fn guard_net_arg(raw: &str) -> Result<()> {
     if !active() {
@@ -823,7 +823,7 @@ pub fn guard_net_arg(raw: &str) -> Result<()> {
 pub enum NativeGuard {
     /// 这些参数下标是文件/目录路径。
     Path(&'static [usize]),
-    /// 这些参数下标是 URL 或 host[:port]。
+    /// 这些参数下标是 URL 或 `host[:port]`。
     Net(&'static [usize]),
     /// 同时包含路径参数与网络参数。
     PathAndNet {
@@ -1171,7 +1171,7 @@ pub fn guard_native(class: &str, method: &str, args: &[String]) -> Result<()> {
             class, method
         )));
     };
-    // 资源级能力先于旧的路径/网络/进程守卫；Legacy 模式在内部直接放行。
+    // 资源级能力先于路径/网络/进程守卫。
     crate::security::capability::guard_native_cap(class, method, &spec.guard, args)?;
     let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
     match spec.guard {
@@ -1215,7 +1215,7 @@ pub fn guard_native(class: &str, method: &str, args: &[String]) -> Result<()> {
 
 /// 函数分发出统一守卫：仅当全局沙箱启用时生效（check_path/check_net 内部已判定启用状态）。
 pub fn guard_call(name: &str, inputs: &crate::runtime::core::inputs::Args) -> Result<()> {
-    // 资源级能力先于旧的沙箱黑白名单；Legacy 模式在内部直接放行，行为与旧版一致。
+    // 资源级能力先于沙箱黑白名单。
     crate::security::capability::guard_builtin(name, inputs)?;
     // 执行器（派生执行）里的高危能力不能被脚本通过 删除禁用函数/允许函数 重新打开：
     // 这里是能力层兜底，优先于词库级黑白名单。

@@ -27,7 +27,7 @@ pub(super) fn infer_variables(text: &str) -> VarTypes {
         };
         if !matches!(
             head.category.as_str(),
-            "函数" | "公开函数" | "广播函数" | "静态函数" | "类型函数" | "公开类型函数"
+            "函数" | "公开函数" | "广播函数" | "类型函数" | "公开类型函数"
         ) {
             continue;
         }

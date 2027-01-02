@@ -176,12 +176,12 @@ impl Engine {
 
 }
 
-/// 统一日志入口：输出 [标签] 信息。
+/// 统一日志入口：输出 `[标签]` 信息。
 pub fn log_tag(tag: &str, msg: &str) {
     println!("[{}] {}", tag, msg);
 }
 
-/// 统一错误入口：输出 [标签] 信息 到 stderr。
+/// 统一错误入口：输出 `[标签]` 信息 到 stderr。
 pub fn log_tag_err(tag: &str, msg: &str) {
     eprintln!("[{}] {}", tag, msg);
 }

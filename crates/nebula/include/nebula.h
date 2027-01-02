@@ -12,13 +12,14 @@ extern "C" {
 /* ==========================================================================
  * 版本与能力握手（规范见 crates/nebula/docs/ffi.md）
  *
- * NEBULA_ABI_VERSION    整体 C ABI 版本：新增符号 / 语义扩展时递增；只增不改。
+ * NEBULA_ABI_VERSION    整体 C ABI 版本：新增符号 / 语义扩展时递增；删除符号或
+ *                       语义收紧等破坏性变更同样必须递增。
  * NEBULA_HOST_ABI_VERSION 宿主会话（NebulaHost*）符号代次：只在会话符号发生
- *                       不兼容变化时递增；v11 只做加法，会话符号仍为 v10。
+ *                       不兼容变化时递增；v12 移除旧 Run / Dispatch / Plugin 符号并收紧回调失败语义，代次升为 v11。
  * 宿主加载本库后应调用 NebulaAbiInfo() 校验 abiVersion / hostAbiVersion。
  * ========================================================================== */
-#define NEBULA_ABI_VERSION 11u
-#define NEBULA_HOST_ABI_VERSION 10u
+#define NEBULA_ABI_VERSION 12u
+#define NEBULA_HOST_ABI_VERSION 11u
 
 /* 宿主方法回调返回码（详见 NebulaHostMethodCallback 注释）。 */
 #define NEBULA_HOST_CB_FAIL ((long long)-1)
@@ -149,7 +150,7 @@ typedef struct NebulaHostApi {
 } NebulaHostApi;
 
 /* ---- 通用约定（完整规范见 docs/ffi.md） ----
- * - 除 v10/v11 宿主会话符号与废弃的 NebulaPollEvent 外，返回的 char* 均为 JSON 信封：
+ * - 除 v10/v11 宿主会话符号外，返回的 char* 均为 JSON 信封：
  *   成功 {"ok":true,"data":...}，失败 {"ok":false,"error":"...","error_info":{...}}。
  * - 所有返回的 char* 由本库分配，调用方必须用 NebulaFreeString 释放；NULL 入参按空串处理，
  *   非法 UTF-8 做有损替换。所有导出函数用 catch_unwind 隔离 panic。
@@ -179,13 +180,10 @@ char *NebulaDicRunWeb(const char *path, const char *content);
 char *NebulaSandboxScan(const char *content);
 char *NebulaCloudServe(const char *reqJSON);
 
-/* 账号配额与事件（NebulaPollEvent 为废弃桩，见 docs/ffi.md）。 */
+/* 账号配额与统计。 */
 char *NebulaSetUserCores(int cores, const char *uid);
 char *NebulaSetUserVip(long long expire, const char *uid);
 char *NebulaAccountStats(void);
-/* 已废弃（v10）：本 SDK 未链接机器人能力，事件队列恒空；保留导出以兼容旧宿主。
- * 返回空串（兼容例外，非 JSON 信封）；新代码请用宿主主动 Dispatch / 回调注册模型。 */
-char *NebulaPollEvent(void);
 
 /* 宿主全局函数注入：宿主函数返回 C malloc 分配的文本，引擎读取后 free。
  * 文本按信封解释：{"ok":true,"data":...} / {"ok":false,"error":"..."}；其余按普通字符串。 */
@@ -212,7 +210,7 @@ char *NebulaGetOpuiUrl(void);
  * 回调写 UTF-8 结果到 out（容量 cap，含结尾 NUL），返回值协议（snprintf 风格）：
  *   0..cap  实际写入字节数（不含 NUL）；
  *   >= cap  结果被截断，返回完整所需字节数——引擎返回显式溢出错误（不静默截断）；
- *   -1      失败（NEBULA_HOST_CB_FAIL），兼容旧语义：语言侧结果为空串；
+ *   -1      失败（NEBULA_HOST_CB_FAIL）：语言侧收到可 try 捕获的错误；
  *   -2      显式溢出（NEBULA_HOST_CB_OVERFLOW）。
  * 没有跨边界的内存所有权转移。大对象 / 二次取数接口候选（NebulaHostRegisterMethodRef）
  * 见 docs/ffi.md §3.2，尚未导出。
@@ -220,18 +218,18 @@ char *NebulaGetOpuiUrl(void);
  * 隔离与线程：
  *   - 每个会话自己持有注入类表与运行期实例表，不写进程级全局表；多个会话可在不同线程
  *     并发注册同名类，互不干扰。
- *   - 同一句柄请串行调用（句柄表无内部锁）；Compile / Run 不再要求同一线程。
- *   - 回调期间不持 FuncTable 锁；允许重入只读 / 运行类 API（Run / Dispatch / CallFunc 等），
+ *   - 同一句柄请串行调用（句柄表无内部锁）；Compile / RunResult 不再要求同一线程。
+ *   - 回调期间不持 FuncTable 锁；允许重入只读 / 运行类 API（RunResult / DispatchResult / CallFunc 等），
  *     修改会话的 API 在回调期间返回 -1 / NULL，Destroy 被忽略（不会释放正在使用的会话）。
  *
- * 返回约定（v10 兼容例外，不使用 JSON 信封）：
+ * 返回约定（除结构化结果外，会话符号不使用 JSON 信封）：
  *   NebulaHostCreate -> 不透明句柄（失败 NULL）
  *   Register/Unregister/Compile/Load/Unload/Reload/SetMethodCaps -> 1 成功 / -1 失败
- *   Run / Dispatch / *Plugin / RunSection / CallFunc* -> 本库分配的 char*，NULL 表示失败 / 不存在
+ *   RunSection / DispatchAll / CallFunc* -> 本库分配的 char*，NULL 表示失败 / 不存在
  *   Diagnostics / EventTriggers / ListPlugins / MethodCaps -> 本库分配的 JSON 数组
  *   Epoch -> 注册表代次（装载/卸载/重载各 +1），坏句柄 -1
  * v11 新增的 NebulaHost*Result 始终返回结构化 JSON（ok / status / output / error / error_info），
- * 是推荐的宿主接入方式；旧符号继续可用。
+ * 是推荐的宿主接入方式；旧的 NebulaHostRun / NebulaHostDispatch / 插件裸文本符号已在 v12 移除。
  * ========================================================================== */
 typedef long long (*NebulaHostMethodCallback)(void *user, const char *args_json,
                                               char *out, long long cap);
@@ -256,8 +254,6 @@ int NebulaHostSetMethodCaps(void *handle, const char *class_name,
 char *NebulaHostGetMethodCaps(void *handle, const char *class_name,
                               const char *method_name);
 int NebulaHostCompile(void *handle, const char *path, const char *text);
-char *NebulaHostRun(void *handle, const char *trigger);
-char *NebulaHostDispatch(void *handle, const char *event, const char *payload_json);
 char *NebulaHostEventTriggers(void *handle);
 char *NebulaHostDiagnostics(void *handle);
 
@@ -276,11 +272,8 @@ int NebulaHostUnloadPlugin(void *handle, const char *id);
 int NebulaHostReloadPlugin(void *handle, const char *id, const char *text);
 long long NebulaHostEpoch(void *handle);
 char *NebulaHostListPlugins(void *handle);
-char *NebulaHostRunPlugin(void *handle, const char *id, const char *trigger);
 char *NebulaHostRunSection(void *handle, const char *id, const char *section,
                            const char *trigger, const char *payload_json);
-char *NebulaHostDispatchPlugin(void *handle, const char *id, const char *event,
-                               const char *payload_json);
 char *NebulaHostDispatchAll(void *handle, const char *event, const char *payload_json);
 char *NebulaHostPluginDiagnostics(void *handle, const char *id);
 char *NebulaHostPluginEventTriggers(void *handle, const char *id);
@@ -290,12 +283,6 @@ char *NebulaHostCallFuncPlugin(void *handle, const char *id, uint64_t handle_id,
 
 /* 释放本库返回的任意 C 字符串。 */
 void NebulaFreeString(char *s);
-
-// 历史插件入口：未由本 SDK 导出，保留仅为旧头文件兼容。
-const char *nebula_plugin_info(void);
-int nebula_plugin_init(const NebulaHostApi *host);
-int nebula_plugin_start(void);
-int nebula_plugin_stop(void);
 
 #ifdef __cplusplus
 }

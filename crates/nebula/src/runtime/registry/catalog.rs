@@ -138,8 +138,6 @@ pub enum Availability {
     Desktop,
     Platform(&'static str),
     Feature(&'static str),
-    /// §6 官方包分层后使用：能力由官方包提供。
-    Package(&'static str),
 }
 
 impl Availability {
@@ -150,7 +148,6 @@ impl Availability {
             Availability::Desktop => "desktop".to_string(),
             Availability::Platform(p) => format!("platform:{p}"),
             Availability::Feature(f) => format!("feature:{f}"),
-            Availability::Package(p) => format!("package:{p}"),
         }
     }
 
@@ -161,7 +158,6 @@ impl Availability {
             Availability::Desktop => "桌面".to_string(),
             Availability::Platform(p) => format!("平台:{p}"),
             Availability::Feature(f) => format!("特性:{f}"),
-            Availability::Package(p) => format!("官方包:{p}"),
         }
     }
 
@@ -273,12 +269,6 @@ impl Scope {
     /// 指定平台专属。
     pub fn platform(mut self, name: &'static str) -> Scope {
         self.push_availability(Availability::Platform(name));
-        self
-    }
-
-    /// 由官方包提供。
-    pub fn package(mut self, name: &'static str) -> Scope {
-        self.push_availability(Availability::Package(name));
         self
     }
 

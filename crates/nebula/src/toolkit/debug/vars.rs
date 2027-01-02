@@ -442,6 +442,7 @@ fn scalar_text(value: &Value) -> String {
         Value::Func(_) => "<函数>".to_string(),
         Value::Ptr(_) => "<指针>".to_string(),
         Value::Task(_) => "<任务>".to_string(),
+        Value::Ctx(_) => "<上下文>".to_string(),
         other => crate::runtime::core::value::convert::any_to_string(other),
     };
     truncate(text)
@@ -474,6 +475,7 @@ fn type_name(value: &Value) -> &'static str {
         Value::Error(_) => "错误",
         Value::Result(_) => "结果",
         Value::Task(_) => "任务",
+        Value::Ctx(_) => "上下文",
     }
 }
 
@@ -510,7 +512,7 @@ pub fn is_sensitive(name: &str) -> bool {
 }
 /// 在暂停线程上执行一个受限表达式。
 ///
-/// 允许的写法：普通变量名、%变量% 插值、[算术] 表达式、条件表达式。禁止
+/// 允许的写法：普通变量名、%变量% 插值、`[算术]` 表达式、条件表达式。禁止
 /// $函数...$ 调用与赋值；任何失败都返回中文错误，不会影响正在调试的会话。
 pub fn eval(ctx: &ExecCtx, expr: &str) -> Result<EvalOutcome, String> {
     let text = expr.trim();

@@ -48,19 +48,33 @@ pub fn enter_tokens(tokens: Vec<Arc<AtomicBool>>) -> CancelGuard {
     })
 }
 
-/// 当前线程是否登记了至少一个取消令牌。
-pub fn active() -> bool {
+fn tokens_active() -> bool {
     TOKENS.with(|t| !t.borrow().is_empty())
 }
 
-/// 当前线程是否已被取消（任意一段嵌套执行取消即返回 true）。
-pub fn is_cancelled() -> bool {
+fn tokens_cancelled() -> bool {
     TOKENS.with(|t| t.borrow().iter().any(|token| token.load(Ordering::Relaxed)))
 }
 
+/// 当前线程是否登记了至少一个取消令牌，或处于某个上下文作用域内。
+pub fn active() -> bool {
+    tokens_active() || crate::runtime::state::context::active()
+}
+
+/// 当前线程是否已被取消（任意一段嵌套执行取消，或当前上下文已取消/超时）。
+pub fn is_cancelled() -> bool {
+    crate::runtime::state::context::current_error_text().is_some() || tokens_cancelled()
+}
+
 /// 取消检查点：已取消时返回可被 try 捕获的错误文本。
+///
+/// 上下文取消/超时优先给出细分文本（`上下文已取消：…` / `上下文超时`）；
+/// 其余令牌取消仍返回统一的 `执行已取消`。
 pub fn check() -> Result<(), String> {
-    if is_cancelled() {
+    if let Some(msg) = crate::runtime::state::context::current_error_text() {
+        return Err(msg);
+    }
+    if tokens_cancelled() {
         Err("执行已取消".to_string())
     } else {
         Ok(())
